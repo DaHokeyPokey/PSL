@@ -1,45 +1,52 @@
 # PSL Backend
 
-This is the approved no-code scaffold for the Progressive Sealed League FastAPI backend.
+This is the FastAPI backend for Progressive Sealed League.
 
 Current status:
 
-- Architecture is approved in `.codex-agent/architecture-plan.md`.
-- `.codex-agent/implementation-plan.md` is approved.
-- `.codex-agent/execution-plan.md` exists and includes planned backend task sessions.
-- No backend implementation code, routes, services, models, migrations, tests, package files, or runtime config exist yet.
+- Task 001 created the backend tooling manifest, FastAPI skeleton, settings layer, structured API error foundation, SQLAlchemy async session/base foundation, Alembic foundation, and minimal skeleton tests.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- Backend tooling direction is Python `.venv` managed by `uv`; package/dependency files must wait for an approved task session.
+- No real auth tables, domain models, business routes, services, migrations, runtime config, or secrets exist yet.
 
-Planned backend areas:
+## Layout
 
-- `app/api/` - API boundary.
-- `app/core/` - backend configuration and shared core concerns once approved.
-- `app/db/` - PostgreSQL database access and migration integration once approved.
+- `app/main.py` - FastAPI application factory and health endpoint.
+- `app/api/` - API route composition.
+- `app/core/` - settings and shared error handling.
+- `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
 - `app/modules/` - module-oriented domain boundaries.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
-- `tests/` - backend tests once approved execution tasks create test setup.
+- `tests/` - backend tests.
 
-Planned backend dependency baseline:
+## Tooling
 
-- FastAPI
-- Uvicorn
-- SQLAlchemy 2.x
-- Alembic
-- asyncpg
-- pydantic-settings
-- argon2-cffi
-- httpx
-- APScheduler
-- pytest
-- ruff
-- mypy
+Backend tooling uses Python 3.14, `uv`, and `pyproject.toml`.
 
-This baseline is planning context only. It is not approval to create package files or install dependencies.
+Dependency lower bounds are set for Python 3.14 compatibility. HTTPX is paired with an explicit `httpcore>=1.0.8` floor because that version fixes a Python 3.14 import issue in HTTP Core.
+
+Commands below are the intended local backend commands. They were not executed in the task-001 session because dependency installation and lockfile generation require explicit approval.
+
+```powershell
+uv sync --group dev
+uv run uvicorn app.main:app --reload
+uv run pytest
+uv run ruff check .
+uv run mypy app tests
+```
+
+Run commands from the `backend/` directory.
+
+## Configuration
+
+Settings are read from environment variables with the `PSL_` prefix. No `.env*` file is created by Codex.
+
+- `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
+- `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
+- `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
 
 Refined beta backend scope:
 
@@ -63,8 +70,8 @@ Refined beta backend scope:
 
 Not approved yet:
 
-- Backend implementation before approval of a specific task session.
-- Backend dependencies or package files outside an approved task session.
+- Additional backend implementation outside an approved task session.
+- Backend dependency or package changes outside an approved task session.
 - Runtime configuration files.
-- SQL DDL, ORM models, or Alembic migrations.
-- Concrete API routes, services, jobs, or tests.
+- SQL DDL, ORM models, or real Alembic migrations.
+- Business API routes, services, jobs, or domain tests.
