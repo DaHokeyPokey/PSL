@@ -5,12 +5,12 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 ## Current Status
 
 - Foundation planning is approved.
-- Implementation-planning question resolution is in progress.
+- Implementation plan drafting is complete and `.codex-agent/implementation-plan.md` is pending user approval.
 - `backend/` is an approved no-code FastAPI scaffold.
 - `frontend/` is an approved no-code React/Vite scaffold.
-- `.codex-agent/schema/psl.dbml` is a DBML-first PostgreSQL planning artifact, but it is currently stale against the refined beta scope and must be reconciled before implementation-plan approval.
+- `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No application implementation code, package/dependency files, migrations, test implementation, runtime config, or deployment config exists yet.
-- Implementation work must wait for approved implementation planning, execution planning, and a specific task session.
+- Implementation work must wait for user approval of `.codex-agent/implementation-plan.md`, then approved execution planning, then a specific task session.
 
 ## Project Layout
 
@@ -20,7 +20,7 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
 - `.codex-agent/architecture-plan.md` - approved foundation architecture.
-- `.codex-agent/schema/psl.dbml` - draft DBML schema planning artifact.
+- `.codex-agent/schema/psl.dbml` - reconciled DBML schema planning artifact.
 
 ## Quick Start
 
@@ -29,8 +29,8 @@ There is no runnable app yet. No install, start, test, lint, typecheck, build, m
 Expected future local development direction is:
 
 - React/Vite frontend with `npm`.
-- FastAPI backend with a Python `.venv`.
-- Local PostgreSQL development database.
+- FastAPI backend with a Python `.venv` managed by `uv`.
+- Local PostgreSQL development database running in Docker.
 
 ## Beta Scope
 
@@ -39,19 +39,25 @@ The refined beta direction includes:
 - Self-registration with email verification before app access.
 - Email-or-username plus password login.
 - Password reset links.
-- PostgreSQL-backed opaque session hashes for beta with HttpOnly cookie sessions.
+- Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
+- PostgreSQL-backed opaque session hashes for beta with HttpOnly cookie sessions, SameSite=Lax, 14-day normal session expiration, logout revocation, and all-session revocation after password reset or password change.
+- Password policy of 12-128 characters, Argon2id hashes, generic login errors, and backend-enforced common-password/context/pattern checks.
 - Cloudflare Email Service REST API for verification, password reset, and league invite email, with a local/development logged-email fallback.
 - League creation, limited public league search, and member-only league pages.
 - Commissioner-sent invites to selected existing users through in-app notification and email.
-- League settings for selected set, league dates, playoff dates, league size, deck minimum size, and optional max-copies-per-card limit.
+- League settings for selected set, `season_start_date`, `week_start_day` defaulting to Saturday, `season_end_date`, playoff dates, `playoff_slots`, league size, deck minimum size, and optional max-copies-per-card limit.
 - First-class stored Scryfall sets and cards.
+- Admin manual Scryfall sync plus once-daily scheduled sync with one-sync-at-a-time coordination, transient retry/backoff, safe status/errors, and successful-sync cache namespace invalidation if caching exists.
 - League-scoped player card pools where players manually enter quantities for cards in the league's selected set.
-- Up to 5 saved decks per user per league, built from the league-scoped card pool.
-- Commissioner manual scheduling and randomized round-robin generation with edit-before-publish.
+- Up to 5 non-archived saved decks per user per league, built from the league-scoped card pool.
+- Commissioner manual scheduling and randomized round-robin generation into weekly round windows, with player-coordinated optional exact match times and commissioner edit-before-publish.
 - Best-of-3 match results with no draws, two-stage player submissions, automatic confirmation for matching submissions, and commissioner disputes for mismatches.
 - Standings based on total points, match wins, game wins, then head-to-head.
+- Best-of-3 single-elimination playoffs after regular-season standings finalization, with commissioner draft bracket review/edit and Admin override after finalization.
+- League member and user profile records showing regular-season W-L with playoff W-L in parentheses.
 - In-app notifications for league invites, invite outcomes, disputes, and reminders.
-- System-wide audit logging for auth, account, role, league, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions.
+- System-wide audit logging for auth, account, role, league, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions. Security-sensitive audit write failure fails the user action closed.
+- React/Vite frontend with TypeScript where needed, Bulma for beta styling, and lucide-react icons.
 
 Not beta scope:
 
@@ -76,10 +82,6 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- Exact backend dependencies for auth, password hashing, sessions, email, scheduler/jobs, and database access.
-- DBML reconciliation for first-class Scryfall sets, league-scoped card pools, league invites, notifications, result submissions, disputes, playoff dates, and removal of beta profile-vault scope.
-- Scryfall sync scheduling, retries, monitoring, and cache invalidation.
-- Round-robin defaults for match cadence, times, byes, odd member counts, and playoff handoff.
-- Detailed playoff behavior after the beta regular season.
-- Launch audit event taxonomy.
-- Production server/container topology for backend, frontend serving, PostgreSQL, and Redis.
+- User approval of `.codex-agent/implementation-plan.md`.
+- Execution planning and task/session boundaries.
+- Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

@@ -2,32 +2,19 @@
 
 ## Overview
 
-PSL's approved durable database direction is PostgreSQL. The database will store users, roles, email verification/reset token state, leagues, memberships, commissioner-sent invites, in-app notifications, Scryfall-backed sets/cards, league-scoped card pools, decks, match result submissions, disputes, confirmed results, league history, and system-wide audit logs.
+PSL's approved durable database direction is PostgreSQL. The database will store users, roles, sessions, email verification/reset token state, leagues, memberships, commissioner-sent invites, in-app notifications, Scryfall-backed sets/cards, league-scoped card pools, decks, match result submissions, disputes, confirmed results, playoff brackets, profile records or derived record views, league history, and system-wide audit logs.
 
 Redis is planned only for production cache/session infrastructure. Redis is not modeled as durable storage and must not replace PostgreSQL as the source of truth.
 
 ## Schema Source
 
-The current schema source is a draft DBML planning artifact:
+The current schema source is a reconciled DBML planning artifact:
 
 - `.codex-agent/schema/psl.dbml`
 
-This DBML file is not executable, has not been run against a database, and is not a migration. It is also currently stale against the refined beta scope recorded in the design doc, architecture plan, workflow state, and decision log.
+This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-Known DBML reconciliation needs:
-
-- Add email verification and password reset token support.
-- Add first-class Scryfall sets.
-- Link leagues to a selected set.
-- Replace beta profile-vault assumptions with league-scoped player card pools.
-- Replace beta request-to-join assumptions with commissioner-sent invites.
-- Add in-app notifications.
-- Add match result drafts/submissions.
-- Add match disputes.
-- Add playoff date fields.
-- Reconcile deck validation and league settings for deck minimum size and optional max-copies-per-card limit.
-
-The approved workflow is to review DBML first, then convert approved schema decisions into SQL DDL or SQLAlchemy/Alembic migrations during later implementation planning.
+The approved workflow is to convert DBML into SQL DDL or SQLAlchemy/Alembic migrations later during approved implementation execution tasks.
 
 No SQL DDL, migrations, ORM models, database package files, or runtime database config exists yet.
 
@@ -37,37 +24,54 @@ No SQL DDL, migrations, ORM models, database package files, or runtime database 
 | --- | --- | --- |
 | `users` | Account identity, profile fields, password hash, and account status. | `.codex-agent/schema/psl.dbml` |
 | `user_global_roles` | Global role assignments, especially Admin. | `.codex-agent/schema/psl.dbml` |
-| `user_sessions` | Optional PostgreSQL-backed session planning table for beta/simple deployment. | `.codex-agent/schema/psl.dbml` |
-| `leagues` | League records, settings, status, visibility, and date fields. | `.codex-agent/schema/psl.dbml` |
+| `user_sessions` | PostgreSQL-backed session token hashes for beta. | `.codex-agent/schema/psl.dbml` |
+| `account_action_tokens` | Hashed email verification and password reset token state. | `.codex-agent/schema/psl.dbml` |
+| `scryfall_sets` | First-class Scryfall set metadata. | `.codex-agent/schema/psl.dbml` |
+| `card_printings` | Scryfall-backed card printing records with finish/version metadata. | `.codex-agent/schema/psl.dbml` |
+| `scryfall_sync_runs` | Scryfall sync status, counts, timing, one-sync-at-a-time coordination, and safe error summaries. | `.codex-agent/schema/psl.dbml` |
+| `leagues` | League records, selected set, season dates, week start day, playoff settings, size/deck settings, and finalization fields. | `.codex-agent/schema/psl.dbml` |
 | `league_memberships` | Users in leagues, including league-scoped member or commissioner roles. | `.codex-agent/schema/psl.dbml` |
-| `league_join_requests` | Earlier request-to-join planning table. This is stale for beta because request-to-join is deferred. | `.codex-agent/schema/psl.dbml` |
-| `card_printings` | Scryfall-backed local card printing records for search, future league card pools, and decks. | `.codex-agent/schema/psl.dbml` |
-| `scryfall_sync_runs` | Scryfall sync status, counts, timing, and safe error summaries. | `.codex-agent/schema/psl.dbml` |
-| `card_vault_entries` | Earlier profile-vault planning table. This is stale for beta because beta uses league-scoped card pools. | `.codex-agent/schema/psl.dbml` |
-| `decks` | User-created deck metadata. Needs reconciliation for beta league-scoped deck limits and league card-pool ownership. | `.codex-agent/schema/psl.dbml` |
+| `league_invites` | Commissioner-sent invites to existing users, with hashed invite tokens and lifecycle status. | `.codex-agent/schema/psl.dbml` |
+| `notifications` | Per-user in-app notifications with safe metadata. | `.codex-agent/schema/psl.dbml` |
+| `league_card_pool_entries` | League-scoped player card quantities by printing and finish. | `.codex-agent/schema/psl.dbml` |
+| `decks` | League-scoped user deck metadata and validation summary. | `.codex-agent/schema/psl.dbml` |
 | `deck_cards` | Cards and quantities in a deck. | `.codex-agent/schema/psl.dbml` |
-| `matches` | Scheduled league matches and match status. | `.codex-agent/schema/psl.dbml` |
+| `league_rounds` | Regular-season weekly round windows. | `.codex-agent/schema/psl.dbml` |
+| `playoff_brackets` | Draft/finalized playoff brackets. | `.codex-agent/schema/psl.dbml` |
+| `playoff_seeds` | Playoff seed assignments and commissioner adjustments. | `.codex-agent/schema/psl.dbml` |
+| `matches` | Regular-season and playoff matches. | `.codex-agent/schema/psl.dbml` |
 | `match_participants` | Users participating in a match and their results. | `.codex-agent/schema/psl.dbml` |
-| `match_results` | Reported or confirmed match outcomes. Needs reconciliation for two-stage submissions and disputes. | `.codex-agent/schema/psl.dbml` |
+| `match_result_submissions` | Player result drafts/submissions. | `.codex-agent/schema/psl.dbml` |
+| `match_disputes` | Dispute workflow for mismatched result submissions. | `.codex-agent/schema/psl.dbml` |
+| `match_results` | Confirmed or commissioner/Admin-resolved match outcomes used for standings. | `.codex-agent/schema/psl.dbml` |
+| `league_member_record_summaries` | League member regular-season and playoff W-L summaries. | `.codex-agent/schema/psl.dbml` |
+| `user_record_summaries` | Overall user regular-season and playoff W-L summaries. | `.codex-agent/schema/psl.dbml` |
 | `league_history_events` | League-safe history events. | `.codex-agent/schema/psl.dbml` |
 | `audit_logs` | System-wide audit trail with redacted metadata. | `.codex-agent/schema/psl.dbml` |
 
-The current DBML planning artifact contains 16 tables, 14 enums, and 30 refs, but those counts describe the stale draft rather than the reconciled beta schema.
+The current DBML planning artifact contains 26 tables, 23 enums, and 61 refs.
 
 ## Relationships
 
 Key planned relationships:
 
 - Users can have global roles through `user_global_roles`.
-- Leagues are created by users.
+- Users can have PostgreSQL-backed beta sessions through `user_sessions`.
+- Users can have email verification and password reset token state through `account_action_tokens`.
+- Card printings belong to Scryfall sets.
+- Leagues are created by users and reference a selected Scryfall set.
 - Users join leagues through `league_memberships`.
 - League Commissioner is a league-scoped role in `league_memberships`, not a global role.
-- The current DBML still models join requests through `league_join_requests`, but beta now uses commissioner-sent invites to selected existing users instead.
-- The current DBML still models profile-vault entries through `card_vault_entries`, but beta now uses league-scoped player card pools tied to the league's selected set.
-- Decks belong to users and may optionally associate with a league.
+- League invites connect leagues, invitees, and inviting commissioners.
+- Notifications can reference users, leagues, actors, and related resources.
+- League card pool entries belong to a league, user, card printing, and finish.
+- Decks belong to a league and owner user.
 - Deck cards belong to decks and reference `card_printings`.
-- Matches belong to leagues.
-- Match participants and match results connect matches to users. The current DBML still needs result-submission and dispute tables for the refined beta workflow.
+- League rounds belong to leagues.
+- Playoff brackets belong to leagues and playoff seeds belong to brackets.
+- Matches belong to leagues and can optionally belong to a round or playoff bracket.
+- Match participants, submissions, disputes, and results connect matches to users.
+- League and user record summaries connect users to derived regular-season and playoff records.
 - League history events belong to leagues and may reference an actor user.
 - Audit logs may reference an actor user and league.
 
@@ -75,7 +79,7 @@ Key planned relationships:
 
 No migration tool, migration directory, migration file, or executable schema has been approved or created.
 
-The approved architecture recommends SQLAlchemy plus Alembic for PostgreSQL access and migrations, pending dependency approval during implementation planning.
+SQLAlchemy plus Alembic are the approved planning direction for PostgreSQL access and migrations. Package files and migrations should be created only inside approved execution tasks.
 
 ## Seed and Reference Data
 
@@ -89,7 +93,7 @@ No deck imports or set imports are planned for now.
 
 Planned data movement and reporting:
 
-- Scryfall API populates local set/card data.
+- Scryfall API populates local set/card data. Beta sync includes Admin manual sync, once-daily scheduled sync, one-sync-at-a-time coordination, upsert behavior, preservation of existing data on partial failure, safe status/error storage, and cache namespace invalidation after successful sync if caching exists.
 - Cloudflare Email Service sends beta email for verification, password reset, and league invites. Email provider payloads and secrets must not be stored as durable business data.
 - Standings and leaderboards are derived from matching confirmed result submissions or commissioner-resolved disputes for beta.
 - League history is captured from match results, league lifecycle, and safe history/audit events.
@@ -116,6 +120,7 @@ Approved database security direction:
 - Never store plain-text passwords.
 - Never store raw session tokens, raw reset tokens, secrets, cookies, or private credentials.
 - Never store raw verification or invite tokens.
+- Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
 - Store only redacted audit metadata.
 - Do not store raw Cloudflare Email Service credentials or raw provider payloads containing secrets.
 - Avoid raw IP and raw user-agent storage by default; hash them if captured unless raw storage is explicitly approved.
@@ -126,9 +131,6 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 ## Unknowns / TODOs
 
-- Revise DBML for email verification, password reset, Scryfall sets, league selected sets, league card pools, invites, notifications, match result submissions, disputes, and playoff dates.
-- Decide whether league card-pool/deck quantity rules should track card printing, oracle identity, version/finish, or a combination.
-- Define exact beta match result submission and dispute schema.
-- Promote approved league settings from `settings_json` into first-class columns where needed, including playoff dates, selected set, league size, deck minimum, and optional max-copies-per-card limit.
-- Define exact audit event taxonomy for launch.
-- Convert reviewed DBML into approved SQL DDL or SQLAlchemy/Alembic migrations.
+- Convert reviewed DBML into approved SQLAlchemy/Alembic migrations during approved execution tasks.
+- Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during migration conversion.
+- Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

@@ -8,8 +8,11 @@ Current status:
 - Implementation-planning question resolution is in progress.
 - No frontend implementation code, components, routes, API clients, tests, package files, or styling implementation exist yet.
 - React with Vite and TypeScript where needed is the approved frontend direction.
-- No component library is approved yet.
+- Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
+- lucide-react is the approved beta icon direction.
+- No React component library is approved for beta.
 - The refined beta scope now uses league-scoped card pools instead of a profile-wide card vault.
+- Frontend tooling direction is `npm`; package/dependency files are not approved yet.
 
 Planned frontend areas:
 
@@ -22,17 +25,46 @@ Planned frontend areas:
 - `src/features/` - feature-oriented UI boundaries.
 - `tests/` - frontend tests once implementation planning approves test setup.
 
+Planned frontend dependency baseline:
+
+- React
+- React DOM
+- Vite
+- TypeScript
+- @vitejs/plugin-react
+- React Router
+- Vitest
+- Testing Library
+- user-event
+- jsdom
+- Bulma
+- lucide-react
+
+This baseline is planning context only. It is not approval to create package files or install dependencies.
+
 Refined beta frontend scope:
 
 - Auth screens for self-registration, email verification, login, password reset, password change, and current-user loading.
 - Home dashboard with league invite notifications, upcoming match context, result reminders, and league shortcuts.
 - League search showing limited public information only.
 - Member-only league pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
-- Commissioner controls for settings, selected set, playoff dates, member invites, schedule generation/edit/publish, result overrides, and dispute resolution.
+- Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, member invites, schedule generation/edit/publish, result overrides, and dispute resolution.
 - Selected-set card browsing and league-scoped card-pool quantity entry.
 - League deck list and deck builder with up to 5 decks per user per league, deck minimum validation, and optional max-copies-per-card validation.
 - Match result draft/save/submit flow and dispute status display.
+- Regular-season standings finalization, playoff draft bracket review/edit, bracket finalization, and Admin override states.
+- League member and user profile record views showing regular-season W-L with playoff W-L in parentheses.
 - Admin views for audit and Scryfall sync status.
+
+Planned frontend validation focus:
+
+- Route guards and current-user loading.
+- Auth and account forms.
+- API error states.
+- Permission UI.
+- Deck validation display.
+- Match result submission flow.
+- Commissioner controls.
 
 Not approved yet:
 

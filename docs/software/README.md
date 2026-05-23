@@ -4,18 +4,20 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus approved no-code scaffold only. Implementation-planning question resolution is in progress. There is no runnable backend or frontend application yet.
+Current repo state is planning plus approved no-code scaffold only. `.codex-agent/implementation-plan.md` has been drafted and is pending user approval. There is no runnable backend or frontend application yet.
 
 ## Architecture
 
 The approved foundation architecture uses two application boundaries:
 
 - `backend/` - FastAPI backend, PostgreSQL persistence, backend-owned Scryfall integration, and future background jobs.
-- `frontend/` - React/Vite frontend with TypeScript where needed.
+- `frontend/` - React/Vite frontend with TypeScript where needed, Bulma for beta styling, and lucide-react icons.
 
 The planned durable database is PostgreSQL. Redis is planned for production cache/session infrastructure, including hot card search/autocomplete caching, server-side sessions, rate limiting, sync coordination, and job coordination. Redis is not required for beta and is not the durable source of truth.
 
 Cloudflare Email Service REST API is the planned beta outbound email provider for verification, password reset, and league invite email. Local/development email may use logged-email fallback. No email implementation or configuration exists yet.
+
+Backend planning baseline: FastAPI, Uvicorn, SQLAlchemy 2.x, Alembic, asyncpg, pydantic-settings, argon2-cffi, httpx, APScheduler, pytest, ruff, and mypy. Frontend planning baseline: React, React DOM, Vite, TypeScript, @vitejs/plugin-react, React Router, Vitest, Testing Library, user-event, jsdom, Bulma, and lucide-react. These are planning baselines only; no package files or installs are approved yet.
 
 Approved backend module boundaries:
 
@@ -81,16 +83,28 @@ Planned user flows:
 - Users create leagues and search limited public league information.
 - League Commissioners search existing users and send league invites by in-app notification and email.
 - Invited users accept or decline league invites. Acceptance adds the user only if league capacity remains.
-- League Commissioners manage league settings, members, selected set, playoff dates, schedules, disputes, and match outcomes for their leagues.
+- League Commissioners manage league settings, members, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, schedules, disputes, and match outcomes for their leagues.
 - Users search the local PSL set/card database, backed by stored Scryfall data.
 - League members manually enter card quantities into a league-scoped card pool for that league's selected set.
 - Users build and save up to 5 decks per league from the league-scoped card pool.
 - League pages show selected set, member-visible card pools, member-visible decks, schedule, leaderboard, disputes, history, and league details.
 - Players save result drafts, submit results for review, and matching submissions auto-apply to standings.
 - Mismatched result submissions create commissioner disputes.
+- Commissioners finalize regular-season standings before playoff bracket generation. Finalization locks standings-affecting regular-season changes unless Admin override is used.
+- Playoffs use best-of-3 single elimination, bracket-friendly slot counts, seeding from finalized standings, commissioner draft bracket review/edit, and Admin override after finalization.
+- League member profiles show all-time league regular-season W-L with playoff W-L in parentheses. User profiles show overall regular-season W-L across leagues with playoff W-L in parentheses.
 - Admins manage system-level operations, including audit review and card sync controls.
 
 These flows are approved planning direction only; no routes, components, APIs, or services have been implemented.
+
+## Implementation Plan
+
+`.codex-agent/implementation-plan.md` exists and is pending user approval. The first recommended vertical slice is auth foundation plus app shell:
+
+- Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
+- Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
+
+Execution planning has not started.
 
 ## APIs and Contracts
 
@@ -106,6 +120,7 @@ Planned API boundaries from the approved architecture:
 - `decks` - league-scoped user decks and deck cards.
 - `matches` - league schedules, round-robin generation, match detail, result drafts/submissions, disputes, and match outcomes.
 - `standings` - league standings and leaderboard.
+- `playoffs` - playoff bracket generation, review, finalization, advancement, and Admin override behavior.
 - `history` - safe league history views.
 - `audit` - Admin-only system audit access.
 
@@ -124,11 +139,14 @@ Approved security direction:
 - Prefer secure HttpOnly cookie sessions with opaque server-side sessions.
 - Store beta session token hashes in PostgreSQL unless later planning approves another beta session store.
 - Require email verification before authenticated feature access.
-- Verification tokens expire after 24 hours.
-- Password reset tokens expire after 1 hour.
+- Verification tokens expire after 1 hour.
+- Password reset tokens expire after 15 minutes.
 - Verification, reset, and invite tokens must be high-entropy, single-use or lifecycle-controlled where applicable, stored hashed, and never logged or audited raw.
-- Passwords must be stored as hashes only; Argon2id is preferred, bcrypt is acceptable if implementation support is better.
+- Passwords must be 12-128 characters, allow passphrases without arbitrary symbol/number rules, reject blank/all-whitespace values, and be stored only as Argon2id hashes.
+- Login errors must remain generic, and basic throttling/rate limiting should be used where practical.
+- Backend validation should reject common/context/pattern passwords.
 - Audit logs must not include secrets, passwords, password hashes, raw tokens, cookies, full sensitive request bodies, raw email-provider payloads with secrets, or private credentials.
+- Security-sensitive audit write failure fails the user action closed.
 - Public API errors should avoid stack traces, secrets, and internal implementation detail.
 
 ## Configuration
@@ -145,6 +163,8 @@ No runtime configuration files are present or approved. Future configuration det
 
 Do not create `.env*`, dependency files, package files, runtime config, or deployment config without explicit approval.
 
+Local development direction is a local PostgreSQL Docker container, `npm` for frontend tooling, and Python `.venv` managed by `uv` for backend tooling. Local `.env` files may eventually hold credentials and database URLs, but Codex must not create `.env*` without explicit approval.
+
 ## Validation
 
 No test, lint, typecheck, build, migration, or run command exists yet. No package manager configuration exists.
@@ -157,16 +177,18 @@ Current verified state:
 - No migrations exist.
 - No runtime or deployment config exists.
 
+Planned validation baseline:
+
+- Backend: pytest, ruff, and mypy.
+- Frontend: Vitest, Testing Library, user-event, and jsdom.
+- E2E browser automation is deferred until enough app surface exists.
+
 ## Deployment / Runtime Notes
 
-The approved runtime direction is a Docker container running on a server. Exact production topology is not approved yet, including how frontend assets are served, how PostgreSQL is hosted, how Redis is deployed, and how Cloudflare Email Service configuration is supplied.
+The approved runtime direction is a Docker container running on a server, but Docker for app hosting is deferred until hosted beta/production readiness. Exact production topology is not approved yet, including how frontend assets are served, how PostgreSQL is hosted, how Redis is deployed, and how Cloudflare Email Service configuration is supplied.
 
 ## Unknowns / TODOs
 
-- Choose exact backend dependencies for auth, password hashing, sessions, email, scheduler/jobs, and database access.
-- Reconcile the DBML schema with refined beta decisions before drafting the implementation plan.
-- Decide Scryfall sync scheduling, retries, monitoring, and cache invalidation.
-- Decide round-robin defaults for match cadence, times, byes, odd member counts, and playoff handoff.
-- Decide detailed playoff behavior after the beta regular season.
-- Define launch audit event taxonomy.
-- Define production topology for backend, frontend serving, PostgreSQL, and Redis.
+- Review and approve `.codex-agent/implementation-plan.md`.
+- Create and approve `.codex-agent/execution-plan.md` after the implementation plan is approved.
+- Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
