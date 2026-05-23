@@ -5,14 +5,15 @@ This is the approved no-code scaffold for the Progressive Sealed League React/Vi
 Current status:
 
 - Architecture is approved in `.codex-agent/architecture-plan.md`.
-- Implementation-planning question resolution is in progress.
+- `.codex-agent/implementation-plan.md` is approved.
+- `.codex-agent/execution-plan.md` exists and includes planned frontend task sessions.
 - No frontend implementation code, components, routes, API clients, tests, package files, or styling implementation exist yet.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
 - No React component library is approved for beta.
 - The refined beta scope now uses league-scoped card pools instead of a profile-wide card vault.
-- Frontend tooling direction is `npm`; package/dependency files are not approved yet.
+- Frontend tooling direction is `npm`; package/dependency files must wait for an approved task session.
 
 Planned frontend areas:
 
@@ -23,7 +24,7 @@ Planned frontend areas:
 - `src/styles/` - styling once approved.
 - `src/types/` - TypeScript types and DTOs once approved.
 - `src/features/` - feature-oriented UI boundaries.
-- `tests/` - frontend tests once implementation planning approves test setup.
+- `tests/` - frontend tests once approved execution tasks create test setup.
 
 Planned frontend dependency baseline:
 
@@ -68,6 +69,7 @@ Planned frontend validation focus:
 
 Not approved yet:
 
-- Frontend dependencies or package files.
+- Frontend implementation before approval of a specific task session.
+- Frontend dependencies or package files outside an approved task session.
 - Routes, components, API clients, state management, styling implementation, or tests.
 - A component library.

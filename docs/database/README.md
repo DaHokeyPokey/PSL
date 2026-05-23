@@ -14,7 +14,7 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-The approved workflow is to convert DBML into SQL DDL or SQLAlchemy/Alembic migrations later during approved implementation execution tasks.
+The approved workflow is to convert DBML into SQL DDL or SQLAlchemy/Alembic migrations later during approved implementation execution tasks. The execution plan schedules that work by task session; implementation still requires approval of each specific task session before migrations or models are created.
 
 No SQL DDL, migrations, ORM models, database package files, or runtime database config exists yet.
 
@@ -131,6 +131,6 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 ## Unknowns / TODOs
 
-- Convert reviewed DBML into approved SQLAlchemy/Alembic migrations during approved execution tasks.
+- Convert reconciled DBML into approved SQLAlchemy/Alembic migrations during approved execution tasks.
 - Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during migration conversion.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

@@ -5,13 +5,14 @@ This is the approved no-code scaffold for the Progressive Sealed League FastAPI 
 Current status:
 
 - Architecture is approved in `.codex-agent/architecture-plan.md`.
-- `.codex-agent/implementation-plan.md` has been drafted and is pending user approval.
+- `.codex-agent/implementation-plan.md` is approved.
+- `.codex-agent/execution-plan.md` exists and includes planned backend task sessions.
 - No backend implementation code, routes, services, models, migrations, tests, package files, or runtime config exist yet.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- Backend tooling direction is Python `.venv` managed by `uv`; package/dependency files are not approved yet.
+- Backend tooling direction is Python `.venv` managed by `uv`; package/dependency files must wait for an approved task session.
 
 Planned backend areas:
 
@@ -21,7 +22,7 @@ Planned backend areas:
 - `app/modules/` - module-oriented domain boundaries.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
-- `tests/` - backend tests once implementation planning approves test setup.
+- `tests/` - backend tests once approved execution tasks create test setup.
 
 Planned backend dependency baseline:
 
@@ -62,7 +63,8 @@ Refined beta backend scope:
 
 Not approved yet:
 
-- Backend dependencies or package files.
+- Backend implementation before approval of a specific task session.
+- Backend dependencies or package files outside an approved task session.
 - Runtime configuration files.
 - SQL DDL, ORM models, or Alembic migrations.
 - Concrete API routes, services, jobs, or tests.

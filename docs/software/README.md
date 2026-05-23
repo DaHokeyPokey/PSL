@@ -4,7 +4,7 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus approved no-code scaffold only. `.codex-agent/implementation-plan.md` has been drafted and is pending user approval. There is no runnable backend or frontend application yet.
+Current repo state is planning plus approved no-code scaffold only. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is no runnable backend or frontend application yet.
 
 ## Architecture
 
@@ -99,12 +99,12 @@ These flows are approved planning direction only; no routes, components, APIs, o
 
 ## Implementation Plan
 
-`.codex-agent/implementation-plan.md` exists and is pending user approval. The first recommended vertical slice is auth foundation plus app shell:
+`.codex-agent/implementation-plan.md` is approved. `.codex-agent/execution-plan.md` maps the beta implementation into 9 planned story sessions and 43 planned task sessions. The first recommended vertical slice is auth foundation plus app shell:
 
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Execution planning has not started.
+The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-001-backend-tooling-app-skeleton/session.md`. Implementation must not start until that specific task session is approved.
 
 ## APIs and Contracts
 
@@ -189,6 +189,6 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Review and approve `.codex-agent/implementation-plan.md`.
-- Create and approve `.codex-agent/execution-plan.md` after the implementation plan is approved.
+- Approve the next specific task session before implementation begins.
+- Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

@@ -5,12 +5,13 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 ## Current Status
 
 - Foundation planning is approved.
-- Implementation plan drafting is complete and `.codex-agent/implementation-plan.md` is pending user approval.
+- `.codex-agent/implementation-plan.md` is approved.
+- `.codex-agent/execution-plan.md` exists and maps work into 9 planned story sessions and 43 planned task sessions.
 - `backend/` is an approved no-code FastAPI scaffold.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No application implementation code, package/dependency files, migrations, test implementation, runtime config, or deployment config exists yet.
-- Implementation work must wait for user approval of `.codex-agent/implementation-plan.md`, then approved execution planning, then a specific task session.
+- Implementation work must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-001-backend-tooling-app-skeleton/session.md`.
 
 ## Project Layout
 
@@ -20,6 +21,9 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
 - `.codex-agent/architecture-plan.md` - approved foundation architecture.
+- `.codex-agent/implementation-plan.md` - approved beta implementation order.
+- `.codex-agent/execution-plan.md` - planned story/task execution order.
+- `.codex-agent/sessions/README.md` - story and task session index.
 - `.codex-agent/schema/psl.dbml` - reconciled DBML schema planning artifact.
 
 ## Quick Start
@@ -82,6 +86,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of `.codex-agent/implementation-plan.md`.
-- Execution planning and task/session boundaries.
+- User approval of the next specific task session before implementation begins.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
