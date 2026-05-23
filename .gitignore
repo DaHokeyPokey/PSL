@@ -22,12 +22,20 @@ AGENTS.md
 .env.*
 !.env.example
 !.env.sample
+.venv/
+**/.venv/
+uv-cache/
+**/uv-cache/
 
 # Logs and temporary files
 *.log
 logs/
 tmp/
 temp/
+.pytest_cache/
+**/.pytest_cache/
+__pycache__/
+**/__pycache__/
 
 # OS files
 .DS_Store
