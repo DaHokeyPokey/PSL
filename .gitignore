@@ -1,0 +1,51 @@
+# Codex Agent local-only package
+# Keep Codex prompts, workflows, state, planning, sessions, templates, tools, and AGENTS.md files local.
+# These files are not intended to be shared or tracked in the repo.
+prompts/
+.codex-agent/
+
+# Local-only Codex instructions
+AGENTS.md
+**/AGENTS.md
+
+# Local-only Codex planning artifacts
+# These paths are already covered by `.codex-agent/`, but are listed to document intent.
+.codex-agent/design-doc.md
+.codex-agent/architecture-plan.md
+.codex-agent/implementation-plan.md
+.codex-agent/execution-plan.md
+.codex-agent/state/
+.codex-agent/sessions/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Logs and temporary files
+*.log
+logs/
+tmp/
+temp/
+
+# OS files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Editor and local machine files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
