@@ -14,9 +14,9 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-The approved workflow is to convert DBML into SQL DDL or SQLAlchemy/Alembic migrations later during approved implementation execution tasks. The execution plan schedules that work by task session; implementation still requires approval of each specific task session before migrations or models are created.
+The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created only the Alembic environment foundation; task 002 is the planned auth schema/model/migration task and still requires approval before work begins.
 
-No SQL DDL, migrations, ORM models, database package files, or runtime database config exists yet.
+No SQL DDL, real migration revisions, ORM models, or runtime database config exists yet.
 
 ## Tables / Entities
 
@@ -77,9 +77,9 @@ Key planned relationships:
 
 ## Migrations
 
-No migration tool, migration directory, migration file, or executable schema has been approved or created.
+Alembic is configured under `backend/app/db/migrations/` and `backend/alembic.ini` as a foundation from task 001.
 
-SQLAlchemy plus Alembic are the approved planning direction for PostgreSQL access and migrations. Package files and migrations should be created only inside approved execution tasks.
+No real migration revision or executable schema has been created. SQLAlchemy plus Alembic are the approved direction for PostgreSQL access and migrations; concrete models and migration revisions should be created only inside approved execution tasks.
 
 ## Seed and Reference Data
 
@@ -131,6 +131,6 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 ## Unknowns / TODOs
 
-- Convert reconciled DBML into approved SQLAlchemy/Alembic migrations during approved execution tasks.
+- Convert reconciled DBML into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
 - Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during migration conversion.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.
