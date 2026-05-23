@@ -7,15 +7,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Foundation planning is approved.
 - `.codex-agent/implementation-plan.md` is approved.
 - `.codex-agent/execution-plan.md` exists and maps work into 9 planned story sessions and 43 planned task sessions.
-- `backend/` is an approved no-code FastAPI scaffold.
+- Backend task 001 is complete: `backend/` now has a Python 3.14 FastAPI skeleton, `pyproject.toml`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, and minimal skeleton tests.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No application implementation code, package/dependency files, migrations, test implementation, runtime config, or deployment config exists yet.
-- Implementation work must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-001-backend-tooling-app-skeleton/session.md`.
+- No auth/domain behavior, frontend implementation, real migration revisions, lockfiles, runtime config, or deployment config exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-002-auth-schema-migrations/session.md`.
 
 ## Project Layout
 
-- `backend/` - planned FastAPI backend boundary and no-code module scaffold.
+- `backend/` - FastAPI backend boundary with task-001 tooling and app skeleton.
 - `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
@@ -28,7 +28,7 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 
 ## Quick Start
 
-There is no runnable app yet. No install, start, test, lint, typecheck, build, migration, or deployment command has been approved or verified.
+There is no complete runnable app yet. Backend skeleton commands are documented in `backend/README.md`, but dependency installation, lockfile generation, broader validation, migrations, and database writes still require explicit approval.
 
 Expected future local development direction is:
 
@@ -86,5 +86,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific task session before implementation begins.
+- User approval of the next specific task session before additional implementation begins.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
