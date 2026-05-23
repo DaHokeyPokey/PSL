@@ -1,13 +1,14 @@
 # Progressive Sealed League
 
-Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app for card vaults, deck building, league schedules, scoreboards, leaderboards, and league history.
+Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app for league-scoped card pools, deck building, league schedules, match results, disputes, scoreboards, leaderboards, and league history.
 
 ## Current Status
 
 - Foundation planning is approved.
+- Implementation-planning question resolution is in progress.
 - `backend/` is an approved no-code FastAPI scaffold.
 - `frontend/` is an approved no-code React/Vite scaffold.
-- `.codex-agent/schema/psl.dbml` is a DBML-first PostgreSQL planning artifact.
+- `.codex-agent/schema/psl.dbml` is a DBML-first PostgreSQL planning artifact, but it is currently stale against the refined beta scope and must be reconciled before implementation-plan approval.
 - No application implementation code, package/dependency files, migrations, test implementation, runtime config, or deployment config exists yet.
 - Implementation work must wait for approved implementation planning, execution planning, and a specific task session.
 
@@ -31,9 +32,38 @@ Expected future local development direction is:
 - FastAPI backend with a Python `.venv`.
 - Local PostgreSQL development database.
 
+## Beta Scope
+
+The refined beta direction includes:
+
+- Self-registration with email verification before app access.
+- Email-or-username plus password login.
+- Password reset links.
+- PostgreSQL-backed opaque session hashes for beta with HttpOnly cookie sessions.
+- Cloudflare Email Service REST API for verification, password reset, and league invite email, with a local/development logged-email fallback.
+- League creation, limited public league search, and member-only league pages.
+- Commissioner-sent invites to selected existing users through in-app notification and email.
+- League settings for selected set, league dates, playoff dates, league size, deck minimum size, and optional max-copies-per-card limit.
+- First-class stored Scryfall sets and cards.
+- League-scoped player card pools where players manually enter quantities for cards in the league's selected set.
+- Up to 5 saved decks per user per league, built from the league-scoped card pool.
+- Commissioner manual scheduling and randomized round-robin generation with edit-before-publish.
+- Best-of-3 match results with no draws, two-stage player submissions, automatic confirmation for matching submissions, and commissioner disputes for mismatches.
+- Standings based on total points, match wins, game wins, then head-to-head.
+- In-app notifications for league invites, invite outcomes, disputes, and reminders.
+- System-wide audit logging for auth, account, role, league, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions.
+
+Not beta scope:
+
+- Profile-wide user card vault.
+- League request-to-join.
+- Public/shareable invite links.
+- Pack reward automation.
+- Physical-card verification.
+
 ## Configuration
 
-No runtime configuration files are approved or present. Future configuration is expected to include PostgreSQL connection settings, application secrets, Scryfall integration settings, and production Redis settings, but exact names and formats are not approved yet.
+No runtime configuration files are approved or present. Future configuration is expected to include PostgreSQL connection settings, application secrets, Cloudflare Email Service settings, Scryfall integration settings, and production Redis settings, but exact names and formats are not approved yet.
 
 Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall runtime configuration, or production data.
 
@@ -46,8 +76,10 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- Auth/session libraries and persistence implementation.
+- Exact backend dependencies for auth, password hashing, sessions, email, scheduler/jobs, and database access.
+- DBML reconciliation for first-class Scryfall sets, league-scoped card pools, league invites, notifications, result submissions, disputes, playoff dates, and removal of beta profile-vault scope.
 - Scryfall sync scheduling, retries, monitoring, and cache invalidation.
-- First beta league scheduling rules.
+- Round-robin defaults for match cadence, times, byes, odd member counts, and playoff handoff.
+- Detailed playoff behavior after the beta regular season.
 - Launch audit event taxonomy.
 - Production server/container topology for backend, frontend serving, PostgreSQL, and Redis.

@@ -2,9 +2,9 @@
 
 ## Overview
 
-Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The product will support authenticated users, league creation and membership, card database search, personal card vaults, deck building, schedules, match outcomes, standings, leaderboards, league history, and system-wide audit logging.
+Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus approved no-code scaffold only. There is no runnable backend or frontend application yet.
+Current repo state is planning plus approved no-code scaffold only. Implementation-planning question resolution is in progress. There is no runnable backend or frontend application yet.
 
 ## Architecture
 
@@ -14,6 +14,8 @@ The approved foundation architecture uses two application boundaries:
 - `frontend/` - React/Vite frontend with TypeScript where needed.
 
 The planned durable database is PostgreSQL. Redis is planned for production cache/session infrastructure, including hot card search/autocomplete caching, server-side sessions, rate limiting, sync coordination, and job coordination. Redis is not required for beta and is not the durable source of truth.
+
+Cloudflare Email Service REST API is the planned beta outbound email provider for verification, password reset, and league invite email. Local/development email may use logged-email fallback. No email implementation or configuration exists yet.
 
 Approved backend module boundaries:
 
@@ -27,6 +29,8 @@ Approved backend module boundaries:
 - `standings`
 - `audit`
 
+The `vault` scaffold name is retained from the original foundation scaffold, but the refined beta product scope no longer includes a profile-wide user card vault. Beta inventory is league-scoped card pools.
+
 Approved frontend feature boundaries:
 
 - `auth`
@@ -39,6 +43,8 @@ Approved frontend feature boundaries:
 - `standings`
 - `audit`
 - `admin`
+
+The frontend `vault` feature folder is a scaffold placeholder. Future planning may rename or repurpose it for league-scoped card-pool work.
 
 ## Current Scaffold
 
@@ -69,14 +75,19 @@ These directories contain no implementation files yet. The only approved files i
 
 Planned user flows:
 
-- Users sign up or log in.
-- Users land on a home page with next match, last deck, and card vault context.
-- Users search leagues, request to join leagues, and create leagues.
-- League Commissioners manage league settings, members, schedules, and match outcomes for their leagues.
-- Users search the local PSL card database, backed by stored Scryfall data.
-- Users add cards to their card vault.
-- Users build and save decks from owned cards.
-- League pages show schedule, leaderboard, history, and league details.
+- Users self-register, verify email, and log in with email-or-username plus password.
+- Users can request password reset links.
+- Users land on a home page with league invite notifications, upcoming match context, result reminders, and league shortcuts.
+- Users create leagues and search limited public league information.
+- League Commissioners search existing users and send league invites by in-app notification and email.
+- Invited users accept or decline league invites. Acceptance adds the user only if league capacity remains.
+- League Commissioners manage league settings, members, selected set, playoff dates, schedules, disputes, and match outcomes for their leagues.
+- Users search the local PSL set/card database, backed by stored Scryfall data.
+- League members manually enter card quantities into a league-scoped card pool for that league's selected set.
+- Users build and save up to 5 decks per league from the league-scoped card pool.
+- League pages show selected set, member-visible card pools, member-visible decks, schedule, leaderboard, disputes, history, and league details.
+- Players save result drafts, submit results for review, and matching submissions auto-apply to standings.
+- Mismatched result submissions create commissioner disputes.
 - Admins manage system-level operations, including audit review and card sync controls.
 
 These flows are approved planning direction only; no routes, components, APIs, or services have been implemented.
@@ -85,13 +96,15 @@ These flows are approved planning direction only; no routes, components, APIs, o
 
 Planned API boundaries from the approved architecture:
 
-- `auth` - register, login, logout, current user, password change, optional password reset.
+- `auth` - register, email verification, login, logout, current user, password change, and password reset.
 - `users` - profile/account settings and admin user management.
-- `leagues` - league CRUD, league search, join requests, settings, and members.
+- `leagues` - league CRUD, limited public league search, settings, members, and commissioner-sent invites.
+- `notifications` - current user's in-app notifications, including league invites and match/dispute reminders.
 - `cards` - card search and card detail from the local PostgreSQL database.
-- `vault` - current user's card vault entries.
-- `decks` - current user's decks and deck cards.
-- `matches` - league schedules, match detail, and match outcomes.
+- `sets` - Scryfall-backed set search/detail and league selected-set support.
+- `league card pools` - current user's card quantities for a league and member-visible league card pools.
+- `decks` - league-scoped user decks and deck cards.
+- `matches` - league schedules, round-robin generation, match detail, result drafts/submissions, disputes, and match outcomes.
 - `standings` - league standings and leaderboard.
 - `history` - safe league history views.
 - `audit` - Admin-only system audit access.
@@ -109,8 +122,13 @@ Approved security direction:
 - Admin is a global role.
 - League Commissioner is league-scoped through membership or a league-scoped assignment.
 - Prefer secure HttpOnly cookie sessions with opaque server-side sessions.
+- Store beta session token hashes in PostgreSQL unless later planning approves another beta session store.
+- Require email verification before authenticated feature access.
+- Verification tokens expire after 24 hours.
+- Password reset tokens expire after 1 hour.
+- Verification, reset, and invite tokens must be high-entropy, single-use or lifecycle-controlled where applicable, stored hashed, and never logged or audited raw.
 - Passwords must be stored as hashes only; Argon2id is preferred, bcrypt is acceptable if implementation support is better.
-- Audit logs must not include secrets, passwords, password hashes, raw tokens, cookies, full sensitive request bodies, or private credentials.
+- Audit logs must not include secrets, passwords, password hashes, raw tokens, cookies, full sensitive request bodies, raw email-provider payloads with secrets, or private credentials.
 - Public API errors should avoid stack traces, secrets, and internal implementation detail.
 
 ## Configuration
@@ -120,6 +138,7 @@ No runtime configuration files are present or approved. Future configuration det
 - Backend app settings.
 - PostgreSQL connection settings.
 - Secret keys and session settings.
+- Cloudflare Email Service settings.
 - Scryfall sync/runtime settings.
 - Redis production cache/session settings.
 - Frontend environment values.
@@ -140,13 +159,14 @@ Current verified state:
 
 ## Deployment / Runtime Notes
 
-The approved runtime direction is a Docker container running on a server. Exact production topology is not approved yet, including how frontend assets are served, how PostgreSQL is hosted, and how Redis is deployed.
+The approved runtime direction is a Docker container running on a server. Exact production topology is not approved yet, including how frontend assets are served, how PostgreSQL is hosted, how Redis is deployed, and how Cloudflare Email Service configuration is supplied.
 
 ## Unknowns / TODOs
 
-- Choose exact auth/session libraries and persistence implementation.
-- Decide whether password reset is beta scope.
+- Choose exact backend dependencies for auth, password hashing, sessions, email, scheduler/jobs, and database access.
+- Reconcile the DBML schema with refined beta decisions before drafting the implementation plan.
 - Decide Scryfall sync scheduling, retries, monitoring, and cache invalidation.
-- Decide first beta league scheduling rules.
+- Decide round-robin defaults for match cadence, times, byes, odd member counts, and playoff handoff.
+- Decide detailed playoff behavior after the beta regular season.
 - Define launch audit event taxonomy.
 - Define production topology for backend, frontend serving, PostgreSQL, and Redis.
