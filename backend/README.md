@@ -5,11 +5,13 @@ This is the FastAPI backend for Progressive Sealed League.
 Current status:
 
 - Task 001 created the backend tooling manifest, FastAPI skeleton, settings layer, structured API error foundation, SQLAlchemy async session/base foundation, Alembic foundation, and minimal skeleton tests.
+- Task 002 added users, global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- No real auth tables, domain models, business routes, services, migrations, runtime config, or secrets exist yet.
+- The local development database has been migrated through `20260523_0001`.
+- No business routes, services, production runtime config, or committed secrets exist yet.
 
 ## Layout
 
@@ -24,11 +26,11 @@ Current status:
 
 ## Tooling
 
-Backend tooling uses Python 3.14, `uv`, and `pyproject.toml`.
+Backend tooling uses Python 3.14, `uv`, `pyproject.toml`, and `uv.lock`.
 
 Dependency lower bounds are set for Python 3.14 compatibility. HTTPX is paired with an explicit `httpcore>=1.0.8` floor because that version fixes a Python 3.14 import issue in HTTP Core.
 
-Commands below are the intended local backend commands. They were not executed in the task-001 session because dependency installation and lockfile generation require explicit approval.
+Commands below are the intended local backend commands. Dependency sync, migration execution, and broad validation still require approval when they are outside an approved task/session scope.
 
 ```powershell
 uv sync --group dev
@@ -42,11 +44,25 @@ Run commands from the `backend/` directory.
 
 ## Configuration
 
-Settings are read from environment variables with the `PSL_` prefix. No `.env*` file is created by Codex.
+Settings are read from environment variables with the `PSL_` prefix. A local `backend/.env` may exist for development only and must not be committed.
 
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
+
+For local development, `backend/.env` may define `PSL_DATABASE_URL`. Keep real credential values local and out of docs.
+
+```text
+PSL_DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST:PORT/DATABASE
+```
+
+Load the local `.env` value into the shell before running Alembic if your shell or tooling does not load it automatically.
+
+```powershell
+$line = Get-Content .env | Where-Object { $_ -like 'PSL_DATABASE_URL=*' } | Select-Object -First 1
+$env:PSL_DATABASE_URL = $line.Substring('PSL_DATABASE_URL='.Length)
+uv run alembic upgrade head
+```
 
 Refined beta backend scope:
 
@@ -71,7 +87,7 @@ Refined beta backend scope:
 Not approved yet:
 
 - Additional backend implementation outside an approved task session.
-- Backend dependency or package changes outside an approved task session.
-- Runtime configuration files.
-- SQL DDL, ORM models, or real Alembic migrations.
+- Backend dependency, package, or lockfile changes outside an approved task session.
+- Production runtime configuration files.
+- Schema outside the approved auth/audit migration slice.
 - Business API routes, services, jobs, or domain tests.
