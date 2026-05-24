@@ -8,6 +8,7 @@ Current status:
 - `.codex-agent/implementation-plan.md` is approved.
 - `.codex-agent/execution-plan.md` exists and includes planned frontend task sessions.
 - Task 006 created the frontend package/tooling foundation, app shell, typed API client, router foundation, Bulma/app CSS, and focused tests.
+- Task 007 created login, signup, verification-required and `/verify-email` routes, protected/public route guards, logout behavior, auth API mutation methods, protected `/home`, and focused route/form tests.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -22,12 +23,12 @@ Run from `frontend/`. On this Windows/PowerShell setup, use `npm.cmd` because `n
 ```powershell
 npm.cmd install
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
-npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx
+npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The task 006 build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits.
+The task 006 build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 007 focused tests were run; broad task-007 typecheck/build were not run during that task.
 
 ## Frontend areas
 
@@ -72,7 +73,7 @@ Refined beta frontend scope:
 Planned frontend validation focus:
 
 - Route guards and current-user loading.
-- Auth and account forms.
+- Auth forms and account forms.
 - API error states.
 - Permission UI.
 - Deck validation display.
@@ -81,8 +82,7 @@ Planned frontend validation focus:
 
 Not implemented yet:
 
-- Login/signup form behavior.
-- Verification-required route guard behavior.
-- Logout action.
-- Protected `/home` route guard behavior beyond the task 006 shell placeholder.
+- Password reset and password change UI.
+- Profile/account settings UI.
+- League, card, deck, match, standings, playoff, Admin, and notification UI.
 - A component library.

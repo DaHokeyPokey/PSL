@@ -64,6 +64,16 @@ a {
   color: #38473e;
 }
 
+.psl-auth-page {
+  max-width: 42rem;
+}
+
+.psl-auth-form {
+  border: 1px solid #d6ddd4;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
 .psl-eyebrow {
   color: #34654b;
   letter-spacing: 0;
@@ -72,6 +82,11 @@ a {
 
 .button {
   gap: 0.35rem;
+}
+
+.psl-form-actions {
+  flex-wrap: wrap;
+  gap: 0.75rem;
 }
 
 @media (max-width: 768px) {

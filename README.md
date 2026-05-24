@@ -13,14 +13,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Backend task 004 is complete: registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement exist with focused auth API tests.
 - Backend task 005 is complete: a backend-local Admin bootstrap command grants the global Admin role to an existing user by email or username, writes an audit event, and has focused service/CLI tests.
 - Frontend task 006 is complete: npm/Vite/React/TypeScript tooling, package lockfile, typed `/auth/me` API client, app shell, route placeholders, Bulma/app CSS, focused frontend tests, and frontend docs exist.
+- Frontend task 007 is complete: login, signup, verification-required, `/verify-email`, logout, protected `/home`, public/protected route guards, auth API mutations, and focused route/form tests exist.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No full frontend auth pages, route guards, logout UI behavior, production runtime config, deployment config, or non-auth business API behavior exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-007-auth-pages-route-guards/session.md`.
+- No password reset UI, profile/account UI, production runtime config, deployment config, or non-auth business API behavior exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-008-slice-one-validation-docs/session.md`.
 
 ## Project Layout
 
 - `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, task-003 internal auth/audit services, task-004 auth API/session enforcement, and task-005 local Admin bootstrap.
-- `frontend/` - React/Vite frontend boundary with task-006 tooling, app shell, typed API client, route placeholders, styles, and focused tests.
+- `frontend/` - React/Vite frontend boundary with task-006 tooling/app shell and task-007 auth pages, route guards, logout behavior, styles, and focused tests.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
@@ -36,7 +37,7 @@ There is no complete runnable app yet. Backend commands are documented in `backe
 
 Expected future local development direction is:
 
-- React/Vite frontend with `npm`; the task-006 frontend foundation now exists.
+- React/Vite frontend with `npm`; the task-006 frontend foundation and task-007 auth UI/route guards now exist.
 - FastAPI backend with Python 3.14 in a `.venv` managed by `uv`.
 - Local PostgreSQL development database running in Docker.
 
@@ -86,9 +87,9 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 - Software documentation: `docs/software/README.md`
 - Database documentation: `docs/database/README.md`
 - Backend scaffold notes: `backend/README.md`
-- Frontend tooling and app-shell notes: `frontend/README.md`
+- Frontend tooling and auth UI notes: `frontend/README.md`
 
 ## Known Unknowns
 
-- User approval of the next specific task session before additional implementation begins; the next recommended task is task 007 auth pages and route guards.
+- User approval of the next specific task session before additional implementation begins; the next recommended task is task 008 slice-one validation and docs.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
