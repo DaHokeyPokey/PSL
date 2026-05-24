@@ -10,14 +10,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Backend task 001 is complete: `backend/` has a Python 3.14 FastAPI skeleton, `pyproject.toml`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, and minimal skeleton tests.
 - Backend task 002 is complete: auth/audit SQLAlchemy models, Alembic revision `20260523_0001`, focused schema tests, and `backend/uv.lock` exist; the local development database was migrated through that revision after approval.
 - Backend task 003 is complete: internal password policy/hashing, account-action token, session, local email preview, and audit helper services exist with focused service tests.
+- Backend task 004 is complete: registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement exist with focused auth API tests.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No public auth API behavior, frontend implementation, production runtime config, or deployment config exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-004-auth-api-session-enforcement/session.md`.
+- No frontend implementation, production runtime config, deployment config, or non-auth business API behavior exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-005-admin-bootstrap-command/session.md`.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, and task-003 internal auth/audit services.
+- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, task-003 internal auth/audit services, and task-004 auth API/session enforcement.
 - `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
@@ -75,7 +76,7 @@ Not beta scope:
 
 ## Configuration
 
-No production runtime configuration files are approved or present. A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. Future production configuration is expected to include PostgreSQL connection settings, application secrets, Cloudflare Email Service settings, Scryfall integration settings, and production Redis settings, but exact names and formats are not approved yet.
+No production runtime configuration files are approved or present. A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. Verified backend settings use the `PSL_` prefix and include `PSL_DATABASE_URL`, `PSL_DEBUG`, `PSL_SQL_ECHO`, `PSL_ENVIRONMENT`, `PSL_API_V1_PREFIX`, `PSL_FRONTEND_BASE_URL`, and `PSL_SESSION_COOKIE_NAME`. Future production configuration is expected to include additional application secrets, Cloudflare Email Service settings, Scryfall integration settings, and production Redis settings, but exact names and formats for those later settings are not approved yet.
 
 Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall runtime configuration, or production data.
 
