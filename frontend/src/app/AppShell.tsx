@@ -1,13 +1,21 @@
-import { Home, LogIn, ShieldCheck, UserPlus } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link, Outlet } from "react-router-dom";
+import { Home, LogIn, LogOut, ShieldCheck, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, Outlet, useNavigate } from "react-router-dom";
 
-import { loadCurrentUser } from "../api/auth";
+import { loadCurrentUser, logoutUser } from "../api/auth";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const navigate = useNavigate();
+
+  const refreshSession = useCallback(async () => {
+    const nextSession = await loadCurrentUser();
+    setSession(nextSession);
+    return nextSession;
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -23,8 +31,24 @@ export function AppShell() {
     };
   }, []);
 
+  const authContext = useMemo(
+    () => ({ refreshSession, session, setSession }),
+    [refreshSession, session]
+  );
+
+  async function handleLogout() {
+    setIsLoggingOut(true);
+    try {
+      await logoutUser();
+    } finally {
+      setSession({ status: "unauthenticated" });
+      setIsLoggingOut(false);
+      navigate("/login", { replace: true });
+    }
+  }
+
   return (
-    <AuthSessionContext.Provider value={session}>
+    <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
         <header className="navbar psl-navbar" aria-label="main navigation">
           <div className="navbar-brand">
@@ -42,16 +66,11 @@ export function AppShell() {
             </div>
             <div className="navbar-end">
               <div className="navbar-item psl-session-label">{sessionLabel(session)}</div>
-              <div className="navbar-item psl-navbar-actions">
-                <Link className="button is-light is-small" to="/login">
-                  <LogIn aria-hidden="true" size={16} />
-                  <span>Log in</span>
-                </Link>
-                <Link className="button is-primary is-small" to="/signup">
-                  <UserPlus aria-hidden="true" size={16} />
-                  <span>Sign up</span>
-                </Link>
-              </div>
+              <NavActions
+                isLoggingOut={isLoggingOut}
+                onLogout={handleLogout}
+                session={session}
+              />
             </div>
           </nav>
         </header>
@@ -63,6 +82,45 @@ export function AppShell() {
         </main>
       </div>
     </AuthSessionContext.Provider>
+  );
+}
+
+function NavActions({
+  isLoggingOut,
+  onLogout,
+  session
+}: {
+  isLoggingOut: boolean;
+  onLogout: () => void;
+  session: AuthSessionState;
+}) {
+  if (session.status === "authenticated" || session.status === "unverified") {
+    return (
+      <div className="navbar-item psl-navbar-actions">
+        <button
+          className="button is-light is-small"
+          disabled={isLoggingOut}
+          onClick={onLogout}
+          type="button"
+        >
+          <LogOut aria-hidden="true" size={16} />
+          <span>{isLoggingOut ? "Logging out" : "Log out"}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="navbar-item psl-navbar-actions">
+      <Link className="button is-light is-small" to="/login">
+        <LogIn aria-hidden="true" size={16} />
+        <span>Log in</span>
+      </Link>
+      <Link className="button is-primary is-small" to="/signup">
+        <UserPlus aria-hidden="true" size={16} />
+        <span>Sign up</span>
+      </Link>
+    </div>
   );
 }
 
@@ -96,6 +154,10 @@ function SessionNotice({ session }: { session: AuthSessionState }) {
 
 function sessionLabel(session: AuthSessionState): string {
   if (session.status === "authenticated") {
+    return `Signed in as ${session.user.displayName ?? session.user.username}`;
+  }
+
+  if (session.status === "unverified" && session.user) {
     return `Signed in as ${session.user.displayName ?? session.user.username}`;
   }
 

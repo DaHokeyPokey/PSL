@@ -1,0 +1,154 @@
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { AppRoutes } from "../../src/routes/AppRoutes";
+
+const originalFetch = globalThis.fetch;
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+    ...init
+  });
+}
+
+function verifiedUserResponse(displayName = "Planeswalker"): Response {
+  return jsonResponse({
+    user: {
+      id: "user-1",
+      email: "player@example.test",
+      username: "planeswalker",
+      display_name: displayName,
+      email_verified: true,
+      disabled: false,
+      global_roles: ["user"]
+    }
+  });
+}
+
+function unverifiedUserResponse(): Response {
+  return jsonResponse({
+    user: {
+      id: "user-2",
+      email: "pending@example.test",
+      username: "pending_player",
+      display_name: "Pending Player",
+      email_verified: false,
+      disabled: false,
+      global_roles: []
+    }
+  });
+}
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AppRoutes />
+    </MemoryRouter>
+  );
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
+
+describe("auth route behavior", () => {
+  it("redirects unauthenticated users from /home to the login page", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/home");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+    });
+    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
+  });
+
+  it("redirects unverified users from /home to the verification-required page", async () => {
+    globalThis.fetch = vi.fn(async () => unverifiedUserResponse()) as unknown as typeof fetch;
+
+    renderAt("/home");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Verification required" })).toBeTruthy();
+    });
+    expect(screen.getByText(/pending@example\.test/i)).toBeTruthy();
+  });
+
+  it("submits the login form and navigates to protected home", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(verifiedUserResponse("League Player"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/login");
+
+    await user.type(await screen.findByLabelText("Email or username"), "player@example.test");
+    await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Home" })).toBeTruthy();
+    });
+    expect(screen.getByText("Signed in as League Player")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/auth/login",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("submits signup and shows the verification-required page without a token", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(unverifiedUserResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/signup");
+
+    await user.type(await screen.findByLabelText("Email"), "pending@example.test");
+    await user.type(screen.getByLabelText("Username"), "pending_player");
+    await user.type(screen.getByLabelText("Display name"), "Pending Player");
+    await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Verification required" })).toBeTruthy();
+    });
+    expect(screen.queryByText("raw-verification-token")).toBeNull();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/auth/register",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("logs out through the backend and returns to the login page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse("League Player"))
+      .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/home");
+
+    await screen.findByText("Signed in as League Player");
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/auth/logout",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+});

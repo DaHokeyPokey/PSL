@@ -16,3 +16,15 @@ export type CurrentUserSession =
   | { status: "error"; message: string };
 
 export type AuthSessionState = CurrentUserSession | { status: "loading" };
+
+export interface LoginPayload {
+  identifier: string;
+  password: string;
+}
+
+export interface RegisterPayload {
+  displayName: string;
+  email: string;
+  password: string;
+  username: string;
+}
