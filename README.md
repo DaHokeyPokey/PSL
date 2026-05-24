@@ -12,15 +12,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Backend task 003 is complete: internal password policy/hashing, account-action token, session, local email preview, and audit helper services exist with focused service tests.
 - Backend task 004 is complete: registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement exist with focused auth API tests.
 - Backend task 005 is complete: a backend-local Admin bootstrap command grants the global Admin role to an existing user by email or username, writes an audit event, and has focused service/CLI tests.
-- `frontend/` is an approved no-code React/Vite scaffold.
+- Frontend task 006 is complete: npm/Vite/React/TypeScript tooling, package lockfile, typed `/auth/me` API client, app shell, route placeholders, Bulma/app CSS, focused frontend tests, and frontend docs exist.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No frontend implementation, production runtime config, deployment config, or non-auth business API behavior exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-006-frontend-tooling-app-shell/session.md`.
+- No full frontend auth pages, route guards, logout UI behavior, production runtime config, deployment config, or non-auth business API behavior exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-007-auth-pages-route-guards/session.md`.
 
 ## Project Layout
 
 - `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, task-003 internal auth/audit services, task-004 auth API/session enforcement, and task-005 local Admin bootstrap.
-- `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
+- `frontend/` - React/Vite frontend boundary with task-006 tooling, app shell, typed API client, route placeholders, styles, and focused tests.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
@@ -32,11 +32,11 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 
 ## Quick Start
 
-There is no complete runnable app yet. Backend commands are documented in `backend/README.md`. Future dependency changes, broader validation, additional migrations, and database writes still require the relevant task approval.
+There is no complete runnable app yet. Backend commands are documented in `backend/README.md`; frontend commands are documented in `frontend/README.md`. Future dependency changes, broader validation, additional migrations, and database writes still require the relevant task approval.
 
 Expected future local development direction is:
 
-- React/Vite frontend with `npm`.
+- React/Vite frontend with `npm`; the task-006 frontend foundation now exists.
 - FastAPI backend with Python 3.14 in a `.venv` managed by `uv`.
 - Local PostgreSQL development database running in Docker.
 
@@ -86,9 +86,9 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 - Software documentation: `docs/software/README.md`
 - Database documentation: `docs/database/README.md`
 - Backend scaffold notes: `backend/README.md`
-- Frontend scaffold notes: `frontend/README.md`
+- Frontend tooling and app-shell notes: `frontend/README.md`
 
 ## Known Unknowns
 
-- User approval of the next specific task session before additional implementation begins.
+- User approval of the next specific task session before additional implementation begins; the next recommended task is task 007 auth pages and route guards.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

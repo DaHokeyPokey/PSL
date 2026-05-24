@@ -1,0 +1,107 @@
+import { Home, LogIn, ShieldCheck, UserPlus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, Outlet } from "react-router-dom";
+
+import { loadCurrentUser } from "../api/auth";
+import type { AuthSessionState } from "../types/auth";
+import { AuthSessionContext } from "./AuthSessionContext";
+
+export function AppShell() {
+  const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
+
+  useEffect(() => {
+    let isMounted = true;
+
+    void loadCurrentUser().then((nextSession) => {
+      if (isMounted) {
+        setSession(nextSession);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  return (
+    <AuthSessionContext.Provider value={session}>
+      <div className="psl-app">
+        <header className="navbar psl-navbar" aria-label="main navigation">
+          <div className="navbar-brand">
+            <Link className="navbar-item psl-brand" to="/home">
+              <ShieldCheck aria-hidden="true" size={22} />
+              <span>PSL</span>
+            </Link>
+          </div>
+          <nav className="navbar-menu is-active">
+            <div className="navbar-start">
+              <Link className="navbar-item" to="/home">
+                <Home aria-hidden="true" size={18} />
+                <span>Home</span>
+              </Link>
+            </div>
+            <div className="navbar-end">
+              <div className="navbar-item psl-session-label">{sessionLabel(session)}</div>
+              <div className="navbar-item psl-navbar-actions">
+                <Link className="button is-light is-small" to="/login">
+                  <LogIn aria-hidden="true" size={16} />
+                  <span>Log in</span>
+                </Link>
+                <Link className="button is-primary is-small" to="/signup">
+                  <UserPlus aria-hidden="true" size={16} />
+                  <span>Sign up</span>
+                </Link>
+              </div>
+            </div>
+          </nav>
+        </header>
+        <main className="psl-main">
+          <div className="container">
+            <SessionNotice session={session} />
+            <Outlet />
+          </div>
+        </main>
+      </div>
+    </AuthSessionContext.Provider>
+  );
+}
+
+function SessionNotice({ session }: { session: AuthSessionState }) {
+  if (session.status === "loading") {
+    return (
+      <div className="notification is-info is-light" role="status">
+        Loading your PSL session...
+      </div>
+    );
+  }
+
+  if (session.status === "error") {
+    return <div className="notification is-warning is-light">{session.message}</div>;
+  }
+
+  if (session.status === "unauthenticated") {
+    return <div className="notification is-link is-light">Sign in to continue.</div>;
+  }
+
+  if (session.status === "unverified") {
+    return <div className="notification is-warning is-light">Verify your email to continue.</div>;
+  }
+
+  if (session.status === "disabled") {
+    return <div className="notification is-danger is-light">This account cannot access PSL.</div>;
+  }
+
+  return null;
+}
+
+function sessionLabel(session: AuthSessionState): string {
+  if (session.status === "authenticated") {
+    return `Signed in as ${session.user.displayName ?? session.user.username}`;
+  }
+
+  if (session.status === "loading") {
+    return "Checking session";
+  }
+
+  return "Not signed in";
+}
