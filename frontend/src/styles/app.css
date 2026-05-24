@@ -1,0 +1,94 @@
+:root {
+  color: #1f2a24;
+  background: #f5f7f4;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: #f5f7f4;
+}
+
+button,
+a {
+  outline-offset: 3px;
+}
+
+.psl-app {
+  min-height: 100vh;
+}
+
+.psl-navbar {
+  border-bottom: 1px solid #d6ddd4;
+  background: #ffffff;
+}
+
+.psl-brand,
+.psl-navbar .navbar-item,
+.psl-navbar-actions {
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.psl-brand {
+  color: #173d2a;
+  font-weight: 700;
+}
+
+.psl-navbar-actions {
+  display: flex;
+}
+
+.psl-session-label {
+  color: #536158;
+  font-size: 0.9rem;
+}
+
+.psl-main {
+  padding: 1.5rem 1rem;
+}
+
+.psl-page-section {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.psl-page-section h1 {
+  color: #173d2a;
+}
+
+.psl-page-section p {
+  color: #38473e;
+}
+
+.psl-eyebrow {
+  color: #34654b;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.button {
+  gap: 0.35rem;
+}
+
+@media (max-width: 768px) {
+  .psl-navbar .navbar-menu {
+    display: block;
+    box-shadow: none;
+  }
+
+  .psl-navbar .navbar-start,
+  .psl-navbar .navbar-end,
+  .psl-navbar-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .psl-navbar-actions .button {
+    justify-content: center;
+    width: 100%;
+  }
+}

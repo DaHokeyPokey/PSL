@@ -27,6 +27,14 @@ AGENTS.md
 uv-cache/
 **/uv-cache/
 
+# Frontend local dependencies and generated output
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/.vite/
+frontend/*.tsbuildinfo
+frontend/**/*.tsbuildinfo
+
 # Logs and temporary files
 *.log
 logs/
