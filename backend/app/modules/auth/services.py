@@ -86,6 +86,12 @@ class LoginResult(AuthenticatedSessionContext):
     session_expires_at: datetime | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class AdminBootstrapResult:
+    user: User
+    granted: bool
+
+
 class AuthServiceError(Exception):
     def __init__(
         self,
@@ -146,6 +152,11 @@ class AccountDisabledError(AuthServiceError):
             code="account_disabled",
             message="Account disabled.",
         )
+
+
+class AdminBootstrapUserNotFoundError(Exception):
+    def __init__(self) -> None:
+        super().__init__("No user found for that identifier.")
 
 
 def normalize_email(value: str) -> str:
@@ -213,6 +224,21 @@ async def _load_user_by_id(db: AsyncSession, *, user_id: uuid.UUID) -> User | No
     return result.scalars().first()
 
 
+async def _load_global_role_assignment(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    role: GlobalRole,
+) -> UserGlobalRole | None:
+    result = await db.execute(
+        select(UserGlobalRole).where(
+            UserGlobalRole.user_id == user_id,
+            UserGlobalRole.role == role,
+        )
+    )
+    return result.scalars().first()
+
+
 async def _write_auth_audit(
     db: AsyncSession,
     *,
@@ -235,6 +261,95 @@ async def _write_auth_audit(
         user_agent=context.user_agent if context else None,
         metadata=metadata,
     )
+
+
+async def _write_admin_bootstrap_audit(
+    db: AsyncSession,
+    *,
+    outcome: AuditOutcome,
+    identifier_type: str,
+    user_id: uuid.UUID | None = None,
+    already_granted: bool | None = None,
+    reason: str | None = None,
+) -> None:
+    metadata: dict[str, object] = {
+        "identifier_type": identifier_type,
+        "role": GlobalRole.ADMIN.value,
+    }
+    if already_granted is not None:
+        metadata["already_granted"] = already_granted
+    if reason is not None:
+        metadata["reason"] = reason
+
+    await write_audit_event(
+        db,
+        action="admin.bootstrap_role_grant",
+        outcome=outcome,
+        resource_type="user" if user_id is not None else None,
+        resource_id=user_id,
+        metadata=metadata,
+    )
+
+
+async def grant_admin_role_by_identifier(
+    db: AsyncSession,
+    *,
+    identifier: str,
+) -> AdminBootstrapResult:
+    identifier_type = "email" if "@" in identifier.strip() else "username"
+
+    try:
+        user = await _load_user_by_identifier(db, identifier=identifier)
+        if user is None:
+            await _write_admin_bootstrap_audit(
+                db,
+                outcome=AuditOutcome.FAILED,
+                identifier_type=identifier_type,
+                reason="user_not_found",
+            )
+            await db.commit()
+            raise AdminBootstrapUserNotFoundError()
+
+        role_assignment = await _load_global_role_assignment(
+            db,
+            user_id=user.id,
+            role=GlobalRole.ADMIN,
+        )
+        already_granted = role_assignment is not None and role_assignment.revoked_at is None
+        granted = False
+
+        if role_assignment is None:
+            role_assignment = UserGlobalRole(
+                id=uuid.uuid4(),
+                user_id=user.id,
+                role=GlobalRole.ADMIN,
+                granted_at=utc_now(),
+            )
+            db.add(role_assignment)
+            await db.flush()
+            granted = True
+        elif role_assignment.revoked_at is not None:
+            role_assignment.revoked_at = None
+            role_assignment.granted_at = utc_now()
+            role_assignment.granted_by_user_id = None
+            await db.flush()
+            granted = True
+
+        await _write_admin_bootstrap_audit(
+            db,
+            outcome=AuditOutcome.SUCCEEDED,
+            identifier_type=identifier_type,
+            user_id=user.id,
+            already_granted=already_granted,
+        )
+        await db.commit()
+        return AdminBootstrapResult(user=user, granted=granted)
+    except AdminBootstrapUserNotFoundError:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
 
 async def register_user(
@@ -550,6 +665,8 @@ async def get_authenticated_user_for_session(
 
 __all__ = [
     "AccountDisabledError",
+    "AdminBootstrapResult",
+    "AdminBootstrapUserNotFoundError",
     "CreatedAccountActionToken",
     "CreatedUserSession",
     "EmailPreview",
@@ -578,6 +695,7 @@ __all__ = [
     "find_active_account_action_token",
     "find_active_user_session",
     "get_authenticated_user_for_session",
+    "grant_admin_role_by_identifier",
     "hash_password",
     "login_user",
     "mark_account_action_token_used",

@@ -11,14 +11,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Backend task 002 is complete: auth/audit SQLAlchemy models, Alembic revision `20260523_0001`, focused schema tests, and `backend/uv.lock` exist; the local development database was migrated through that revision after approval.
 - Backend task 003 is complete: internal password policy/hashing, account-action token, session, local email preview, and audit helper services exist with focused service tests.
 - Backend task 004 is complete: registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement exist with focused auth API tests.
+- Backend task 005 is complete: a backend-local Admin bootstrap command grants the global Admin role to an existing user by email or username, writes an audit event, and has focused service/CLI tests.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No frontend implementation, production runtime config, deployment config, or non-auth business API behavior exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-005-admin-bootstrap-command/session.md`.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-006-frontend-tooling-app-shell/session.md`.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, task-003 internal auth/audit services, and task-004 auth API/session enforcement.
+- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, task-003 internal auth/audit services, task-004 auth API/session enforcement, and task-005 local Admin bootstrap.
 - `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
