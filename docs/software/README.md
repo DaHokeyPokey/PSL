@@ -4,7 +4,7 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus completed backend tasks 001 through 005 and frontend task 006. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
+Current repo state is planning plus completed backend tasks 001 through 005 and frontend tasks 006 through 007. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
 
 ## Architecture
 
@@ -19,7 +19,7 @@ Cloudflare Email Service REST API is the planned beta outbound email provider fo
 
 Backend task 001 created `backend/pyproject.toml` for Python 3.14 with FastAPI, Uvicorn, SQLAlchemy 2.x, Alembic, asyncpg, pydantic-settings, argon2-cffi, httpx, APScheduler, pytest, ruff, and mypy. It also adds an explicit `httpcore>=1.0.8,<2.0` constraint for Python 3.14 readiness. Backend task 002 generated `backend/uv.lock` after approval. Frontend task 006 created `frontend/package.json`, `frontend/package-lock.json`, Vite/TypeScript/Vitest config, and the approved frontend dependency baseline: React, React DOM, Vite, TypeScript, @vitejs/plugin-react, React Router, Vitest, Testing Library, user-event, jsdom, Bulma, and lucide-react.
 
-Backend task 003 added internal service foundations for approved auth/security behavior: password policy and Argon2id hashing, high-entropy hash-only account action tokens, high-entropy hash-only sessions, local account email previews, audit metadata redaction, and audit write helpers. Backend task 004 exposed the first auth API surface for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement. Backend task 005 added a backend-local Admin bootstrap command for granting the global Admin role to an existing user by email or username. Frontend task 006 added the React app shell, in-memory current-user session state, typed `/auth/me` API client, route placeholders, protected-home placeholder, Bulma/app CSS, and focused frontend tests.
+Backend task 003 added internal service foundations for approved auth/security behavior: password policy and Argon2id hashing, high-entropy hash-only account action tokens, high-entropy hash-only sessions, local account email previews, audit metadata redaction, and audit write helpers. Backend task 004 exposed the first auth API surface for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement. Backend task 005 added a backend-local Admin bootstrap command for granting the global Admin role to an existing user by email or username. Frontend task 006 added the React app shell, in-memory current-user session state, typed `/auth/me` API client, route placeholders, protected-home placeholder, Bulma/app CSS, and focused frontend tests. Frontend task 007 added auth mutation API methods, login/signup/verification-required pages, `/verify-email` routing, public/protected route guards, logout behavior, protected `/home`, and focused route/form tests.
 
 Approved backend module boundaries:
 
@@ -74,7 +74,7 @@ Frontend scaffold:
 - `frontend/src/features/`
 - `frontend/tests/`
 
-Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. Backend task 002 added auth/audit SQLAlchemy models, Alembic revision `20260523_0001_auth_audit_schema.py`, and `backend/tests/test_auth_schema.py`. Backend task 003 added internal auth/audit service files and `backend/tests/test_auth_services.py`. Backend task 004 added `backend/app/modules/auth/routes.py`, `backend/app/modules/auth/schemas.py`, `backend/app/modules/auth/dependencies.py`, auth service extensions, API router wiring, and `backend/tests/test_auth_api.py`. Backend task 005 added `backend/app/cli/admin.py`, `backend/app/cli/__init__.py`, Admin bootstrap service behavior, and `backend/tests/test_admin_bootstrap.py`. Frontend task 006 added `frontend/package.json`, `frontend/package-lock.json`, Vite/TypeScript config, `frontend/src/main.tsx`, app-shell files under `frontend/src/app/`, typed API files under `frontend/src/api/`, route placeholders under `frontend/src/routes/`, feature placeholders under `frontend/src/features/`, app styling under `frontend/src/styles/`, auth types under `frontend/src/types/`, and focused tests under `frontend/tests/`.
+Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. Backend task 002 added auth/audit SQLAlchemy models, Alembic revision `20260523_0001_auth_audit_schema.py`, and `backend/tests/test_auth_schema.py`. Backend task 003 added internal auth/audit service files and `backend/tests/test_auth_services.py`. Backend task 004 added `backend/app/modules/auth/routes.py`, `backend/app/modules/auth/schemas.py`, `backend/app/modules/auth/dependencies.py`, auth service extensions, API router wiring, and `backend/tests/test_auth_api.py`. Backend task 005 added `backend/app/cli/admin.py`, `backend/app/cli/__init__.py`, Admin bootstrap service behavior, and `backend/tests/test_admin_bootstrap.py`. Frontend task 006 added `frontend/package.json`, `frontend/package-lock.json`, Vite/TypeScript config, `frontend/src/main.tsx`, app-shell files under `frontend/src/app/`, typed API files under `frontend/src/api/`, route placeholders under `frontend/src/routes/`, feature placeholders under `frontend/src/features/`, app styling under `frontend/src/styles/`, auth types under `frontend/src/types/`, and focused tests under `frontend/tests/`. Frontend task 007 replaced auth placeholders with `LoginPage.tsx`, `SignupPage.tsx`, and `VerificationRequiredPage.tsx`; added `RouteGuards.tsx`; updated app shell/session handling, routes, auth API methods, home behavior, styles, and auth tests.
 
 ## Key Flows
 
@@ -98,7 +98,7 @@ Planned user flows:
 - League member profiles show all-time league regular-season W-L with playoff W-L in parentheses. User profiles show overall regular-season W-L across leagues with playoff W-L in parentheses.
 - Admins manage system-level operations, including audit review and card sync controls.
 
-Most non-auth flows are approved planning direction only; no league, card, deck, match, standings, playoff, notification, or Admin UI components have been implemented. Auth/audit persistence, internal auth/audit services, the first public auth API routes, the local Admin bootstrap command, and the frontend app-shell foundation now exist. Concrete backend routes are the task-001 `/healthz` endpoint and task-004 auth endpoints under `/api/v1/auth`. Concrete frontend task-006 behavior is limited to loading `/auth/me`, rendering safe session states, and showing placeholder routes for login, signup, verification-required, and home.
+Most non-auth flows are approved planning direction only; no league, card, deck, match, standings, playoff, notification, or Admin UI components have been implemented. Auth/audit persistence, internal auth/audit services, the first public auth API routes, the local Admin bootstrap command, the frontend app-shell foundation, and frontend auth page/route-guard behavior now exist. Concrete backend routes are the task-001 `/healthz` endpoint and task-004 auth endpoints under `/api/v1/auth`. Concrete frontend task-006 and task-007 behavior includes loading `/auth/me`, rendering safe session states, login and signup forms, verification-required and `/verify-email` handling, logout, unauthenticated and unverified redirects, disabled-account messaging, and protected `/home`.
 
 ## Implementation Plan
 
@@ -107,7 +107,7 @@ Most non-auth flows are approved planning direction only; no league, card, deck,
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Tasks 001, 002, 003, 004, 005, and 006 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-007-auth-pages-route-guards/session.md`. Additional implementation must not start until that specific task session is approved.
+Tasks 001, 002, 003, 004, 005, 006, and 007 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-008-slice-one-validation-docs/session.md`. Additional implementation must not start until that specific task session is approved.
 
 ## APIs and Contracts
 
@@ -135,11 +135,14 @@ Concrete task-004 auth API routes:
 - `POST /api/v1/auth/logout` - revokes the current session when a session cookie is present and clears the session cookie.
 - `GET /api/v1/auth/me` - returns the current authenticated user envelope; pending-verification users are returned so frontend route guards can route them to the verification-required screen.
 
-Concrete task-006 frontend auth client and shell behavior:
+Concrete task-006 and task-007 frontend auth client and shell behavior:
 
 - `loadCurrentUser()` calls `/auth/me` through the typed API client with cookie credentials.
 - Current-user responses are normalized into in-memory session states: authenticated, unauthenticated, unverified, disabled, loading, or safe generic error.
-- Route definitions currently include `/home`, `/login`, `/signup`, and `/verification-required`, but login/signup forms, logout, and full route guards remain task-007 scope.
+- `loginUser()`, `registerUser()`, `verifyEmailToken()`, and `logoutUser()` call the concrete backend auth endpoints through the typed API client.
+- Route definitions include `/home`, `/login`, `/signup`, `/verification-required`, and `/verify-email`.
+- `RequireAuthenticated` redirects unauthenticated users to `/login`, redirects unverified users to `/verification-required`, shows safe disabled/error states, and protects `/home`.
+- `RedirectAuthenticated` keeps authenticated users out of login/signup and routes unverified users to verification.
 
 Concrete task-004 auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, and `email_verification_required`, with framework validation failures returned as `validation_error`.
 
@@ -172,7 +175,7 @@ Approved security direction:
 - Security-sensitive audit write failure fails the user action closed.
 - Public API errors should avoid stack traces, secrets, and internal implementation detail.
 
-Task 003 implements the internal backend service layer for several of these decisions: password validation/hashing, hash-only account action tokens, hash-only session records, local email previews, recursive audit metadata redaction, and audit write helpers. Task 004 implements route-level generic auth errors, `psl_session` HttpOnly cookie handling, `/auth/me`, disabled-account handling, and current-session dependencies. Task 005 implements local-only Admin role grant behavior with `admin.bootstrap_role_grant` audit writes and safe CLI output. Task 006 keeps frontend session state in React memory, uses cookie credentials for `/auth/me`, and does not store tokens in browser storage. `require_verified_user` exists for protected backend routes; full frontend route guards belong to task 007.
+Task 003 implements the internal backend service layer for several of these decisions: password validation/hashing, hash-only account action tokens, hash-only session records, local email previews, recursive audit metadata redaction, and audit write helpers. Task 004 implements route-level generic auth errors, `psl_session` HttpOnly cookie handling, `/auth/me`, disabled-account handling, and current-session dependencies. Task 005 implements local-only Admin role grant behavior with `admin.bootstrap_role_grant` audit writes and safe CLI output. Tasks 006 and 007 keep frontend session state in React memory, use cookie credentials for auth API calls, avoid token storage, show safe disabled/unverified/error messages, and rely on backend authorization responses rather than replacing backend checks. `require_verified_user` exists for protected backend routes.
 
 ## Configuration
 
@@ -194,7 +197,7 @@ Local development direction is a local PostgreSQL Docker container, `npm` for fr
 
 ## Validation
 
-Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. During task 002, dependency sync and local database migration commands were run after explicit approval. During task 003, focused pytest passed for `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 18 tests. During task 004, focused pytest passed for `tests/test_auth_api.py`, `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 29 tests and 1 Starlette/FastAPI deprecation warning about the deprecated 422 status constant. During task 005, focused pytest passed for `tests/test_admin_bootstrap.py`, then focused regression pytest passed for `tests/test_admin_bootstrap.py`, `tests/test_auth_services.py`, `tests/test_auth_schema.py`, `tests/test_auth_api.py`, and `tests/test_app.py` with 35 tests and the same known deprecation warning. During task 006, approved frontend focused tests passed for `tests/api/auth.test.ts` and `tests/app/app-shell.test.tsx` with 6 tests, `npm.cmd run typecheck` passed, `npm.cmd run build` passed, and a browser smoke check against local Vite passed. Broad backend lint/typecheck, unfiltered full backend pytest, Docker checks, live Admin bootstrap command execution, and production-credential checks were not run.
+Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. During task 002, dependency sync and local database migration commands were run after explicit approval. During task 003, focused pytest passed for `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 18 tests. During task 004, focused pytest passed for `tests/test_auth_api.py`, `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 29 tests and 1 Starlette/FastAPI deprecation warning about the deprecated 422 status constant. During task 005, focused pytest passed for `tests/test_admin_bootstrap.py`, then focused regression pytest passed for `tests/test_admin_bootstrap.py`, `tests/test_auth_services.py`, `tests/test_auth_schema.py`, `tests/test_auth_api.py`, and `tests/test_app.py` with 35 tests and the same known deprecation warning. During task 006, approved frontend focused tests passed for `tests/api/auth.test.ts` and `tests/app/app-shell.test.tsx` with 6 tests, `npm.cmd run typecheck` passed, `npm.cmd run build` passed, and a browser smoke check against local Vite passed. During task 007, focused frontend API/app/route tests passed for `tests/api/auth.test.ts`, `tests/app/app-shell.test.tsx`, and `tests/app/auth-routes.test.tsx` with 16 tests; browser smoke passed for `/login`, `/signup`, and `/verification-required`. Broad task-007 frontend typecheck/build, broad backend lint/typecheck, unfiltered full backend pytest, Docker checks, live Admin bootstrap command execution, and production-credential checks were not run.
 
 Current verified state:
 
@@ -204,6 +207,7 @@ Current verified state:
 - Backend task-004 auth API route, schema, dependency, service, router wiring, and focused API test files exist.
 - Backend task-005 local Admin bootstrap CLI, service behavior, command docs, and focused service/CLI test files exist.
 - Frontend task-006 package/tooling files, typed `/auth/me` API client, app shell, route placeholders, app CSS, focused tests, and frontend docs exist.
+- Frontend task-007 auth mutation API methods, route guards, login/signup/verification pages, `/verify-email` route handling, logout behavior, protected `/home`, focused route tests, and auth form CSS exist.
 - `backend/pyproject.toml`, `backend/uv.lock`, `frontend/package.json`, and `frontend/package-lock.json` exist.
 - Alembic environment files and revision `20260523_0001` exist; the local development database has been migrated through that revision.
 - A local-only `backend/.env` may exist; no production runtime or deployment config exists.
@@ -220,6 +224,6 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Approve task 007 before additional implementation begins.
+- Approve task 008 before additional implementation begins.
 - Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
