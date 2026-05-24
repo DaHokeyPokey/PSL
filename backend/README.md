@@ -6,12 +6,13 @@ Current status:
 
 - Task 001 created the backend tooling manifest, FastAPI skeleton, settings layer, structured API error foundation, SQLAlchemy async session/base foundation, Alembic foundation, and minimal skeleton tests.
 - Task 002 added users, global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`.
+- Task 003 added internal password, token, session, local email preview, and audit helper services plus focused service tests.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260523_0001`.
-- No business routes, services, production runtime config, or committed secrets exist yet.
+- No public business routes, auth API handlers, production runtime config, or committed secrets exist yet.
 
 ## Layout
 
@@ -19,7 +20,7 @@ Current status:
 - `app/api/` - API route composition.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries.
+- `app/modules/` - module-oriented domain boundaries, including current auth/audit models and internal services.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -42,6 +43,18 @@ uv run mypy app tests
 
 Run commands from the `backend/` directory.
 
+## Auth Service Foundation
+
+Task 003 introduced internal service modules for:
+
+- Password policy checks, Argon2id hashing, password verification, and rehash checks.
+- High-entropy account action token creation and hash-only lookup for email verification and password reset.
+- High-entropy session token creation and hash-only lookup/revocation with 14-day expiration.
+- Local account email preview helpers for verification and password reset.
+- Audit event writing, stable event-name validation, request context hashing, and recursive metadata redaction.
+
+These modules are not public API routes yet. Task 004 owns registration, verification, login/logout, `/auth/me`, cookie/session enforcement, and route-level generic auth errors.
+
 ## Configuration
 
 Settings are read from environment variables with the `PSL_` prefix. A local `backend/.env` may exist for development only and must not be committed.
@@ -51,10 +64,6 @@ Settings are read from environment variables with the `PSL_` prefix. A local `ba
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
 
 For local development, `backend/.env` may define `PSL_DATABASE_URL`. Keep real credential values local and out of docs.
-
-```text
-PSL_DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST:PORT/DATABASE
-```
 
 Load the local `.env` value into the shell before running Alembic if your shell or tooling does not load it automatically.
 
@@ -90,4 +99,4 @@ Not approved yet:
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
 - Schema outside the approved auth/audit migration slice.
-- Business API routes, services, jobs, or domain tests.
+- Public business API routes, jobs, or non-auth domain tests.

@@ -9,14 +9,15 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - `.codex-agent/execution-plan.md` exists and maps work into 9 planned story sessions and 43 planned task sessions.
 - Backend task 001 is complete: `backend/` has a Python 3.14 FastAPI skeleton, `pyproject.toml`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, and minimal skeleton tests.
 - Backend task 002 is complete: auth/audit SQLAlchemy models, Alembic revision `20260523_0001`, focused schema tests, and `backend/uv.lock` exist; the local development database was migrated through that revision after approval.
+- Backend task 003 is complete: internal password policy/hashing, account-action token, session, local email preview, and audit helper services exist with focused service tests.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No auth service/API behavior, frontend implementation, production runtime config, or deployment config exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-003-auth-services-email-audit/session.md`.
+- No public auth API behavior, frontend implementation, production runtime config, or deployment config exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-004-auth-api-session-enforcement/session.md`.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton and task-002 auth/audit persistence foundation.
+- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton, task-002 auth/audit persistence foundation, and task-003 internal auth/audit services.
 - `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
