@@ -7,20 +7,21 @@ Current status:
 - Task 001 created the backend tooling manifest, FastAPI skeleton, settings layer, structured API error foundation, SQLAlchemy async session/base foundation, Alembic foundation, and minimal skeleton tests.
 - Task 002 added users, global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`.
 - Task 003 added internal password, token, session, local email preview, and audit helper services plus focused service tests.
+- Task 004 added auth API routes for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, current-session dependencies, and focused auth API tests.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260523_0001`.
-- No public business routes, auth API handlers, production runtime config, or committed secrets exist yet.
+- No public non-auth business routes, Admin bootstrap command, production runtime config, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
-- `app/api/` - API route composition.
+- `app/api/` - API route composition, currently including the auth router.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current auth/audit models and internal services.
+- `app/modules/` - module-oriented domain boundaries, including current auth/audit models, internal services, and auth API handlers.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -53,7 +54,21 @@ Task 003 introduced internal service modules for:
 - Local account email preview helpers for verification and password reset.
 - Audit event writing, stable event-name validation, request context hashing, and recursive metadata redaction.
 
-These modules are not public API routes yet. Task 004 owns registration, verification, login/logout, `/auth/me`, cookie/session enforcement, and route-level generic auth errors.
+Task 004 exposed these foundations through the first public auth API routes.
+
+## Auth API
+
+Task 004 added these concrete routes under the configured API prefix, currently `/api/v1`:
+
+- `POST /api/v1/auth/register` - creates a pending-verification user, sends a local verification email preview, and returns a user envelope without the raw verification token.
+- `POST /api/v1/auth/verify-email` - verifies a valid account action token and returns a user envelope.
+- `POST /api/v1/auth/login` - logs in with email-or-username plus password, returns a user envelope, and sets the session cookie.
+- `POST /api/v1/auth/logout` - revokes the current session when present and clears the session cookie.
+- `GET /api/v1/auth/me` - returns the current authenticated user envelope, including pending-verification state for frontend routing.
+
+The session cookie name defaults to `psl_session`. It is HttpOnly, SameSite=Lax, scoped to `/`, non-Secure only in `local`, `development`, and `test` environments, and Secure outside those environments.
+
+Current auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, `email_verification_required`, and `validation_error`.
 
 ## Configuration
 
@@ -62,6 +77,10 @@ Settings are read from environment variables with the `PSL_` prefix. A local `ba
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
+- `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.
+- `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
+- `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
+- `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
 
 For local development, `backend/.env` may define `PSL_DATABASE_URL`. Keep real credential values local and out of docs.
 
@@ -99,4 +118,5 @@ Not approved yet:
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
 - Schema outside the approved auth/audit migration slice.
-- Public business API routes, jobs, or non-auth domain tests.
+- Public non-auth business API routes, jobs, or non-auth domain tests.
+- Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.

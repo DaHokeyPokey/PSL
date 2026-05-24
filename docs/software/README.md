@@ -4,7 +4,7 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus completed backend tasks 001 through 003. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
+Current repo state is planning plus completed backend tasks 001 through 004. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
 
 ## Architecture
 
@@ -15,11 +15,11 @@ The approved foundation architecture uses two application boundaries:
 
 The planned durable database is PostgreSQL. Redis is planned for production cache/session infrastructure, including hot card search/autocomplete caching, server-side sessions, rate limiting, sync coordination, and job coordination. Redis is not required for beta and is not the durable source of truth.
 
-Cloudflare Email Service REST API is the planned beta outbound email provider for verification, password reset, and league invite email. Local/development email may use logged-email fallback. No email implementation or configuration exists yet.
+Cloudflare Email Service REST API is the planned beta outbound email provider for verification, password reset, and league invite email. A local logged-email preview sender exists for account action emails; no Cloudflare provider implementation or configuration exists yet.
 
 Backend task 001 created `backend/pyproject.toml` for Python 3.14 with FastAPI, Uvicorn, SQLAlchemy 2.x, Alembic, asyncpg, pydantic-settings, argon2-cffi, httpx, APScheduler, pytest, ruff, and mypy. It also adds an explicit `httpcore>=1.0.8,<2.0` constraint for Python 3.14 readiness. Backend task 002 generated `backend/uv.lock` after approval. Frontend planning baseline remains React, React DOM, Vite, TypeScript, @vitejs/plugin-react, React Router, Vitest, Testing Library, user-event, jsdom, Bulma, and lucide-react. No frontend package files exist yet.
 
-Backend task 003 added internal service foundations for approved auth/security behavior: password policy and Argon2id hashing, high-entropy hash-only account action tokens, high-entropy hash-only sessions, local account email previews, audit metadata redaction, and audit write helpers. These are internal backend services only; public auth routes are still pending task 004.
+Backend task 003 added internal service foundations for approved auth/security behavior: password policy and Argon2id hashing, high-entropy hash-only account action tokens, high-entropy hash-only sessions, local account email previews, audit metadata redaction, and audit write helpers. Backend task 004 exposed the first auth API surface for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, and current-session enforcement.
 
 Approved backend module boundaries:
 
@@ -73,7 +73,7 @@ Frontend scaffold:
 - `frontend/src/features/`
 - `frontend/tests/`
 
-Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. Backend task 002 added auth/audit SQLAlchemy models, Alembic revision `20260523_0001_auth_audit_schema.py`, and `backend/tests/test_auth_schema.py`. Backend task 003 added internal auth/audit service files and `backend/tests/test_auth_services.py`. The frontend boundary still contains only README and AGENTS instruction files.
+Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. Backend task 002 added auth/audit SQLAlchemy models, Alembic revision `20260523_0001_auth_audit_schema.py`, and `backend/tests/test_auth_schema.py`. Backend task 003 added internal auth/audit service files and `backend/tests/test_auth_services.py`. Backend task 004 added `backend/app/modules/auth/routes.py`, `backend/app/modules/auth/schemas.py`, `backend/app/modules/auth/dependencies.py`, auth service extensions, API router wiring, and `backend/tests/test_auth_api.py`. The frontend boundary still contains only README and AGENTS instruction files.
 
 ## Key Flows
 
@@ -97,7 +97,7 @@ Planned user flows:
 - League member profiles show all-time league regular-season W-L with playoff W-L in parentheses. User profiles show overall regular-season W-L across leagues with playoff W-L in parentheses.
 - Admins manage system-level operations, including audit review and card sync controls.
 
-These flows are approved planning direction only; no business routes, components, or public APIs have been implemented. Auth/audit persistence and internal auth/audit services exist, and the only concrete backend route is the task-001 `/healthz` skeleton endpoint.
+Most non-auth flows are approved planning direction only; no league, card, deck, match, standings, playoff, notification, Admin, or frontend components have been implemented. Auth/audit persistence, internal auth/audit services, and the first public auth API routes now exist. Concrete backend routes are the task-001 `/healthz` endpoint and task-004 auth endpoints under `/api/v1/auth`.
 
 ## Implementation Plan
 
@@ -106,7 +106,7 @@ These flows are approved planning direction only; no business routes, components
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Tasks 001, 002, and 003 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-004-auth-api-session-enforcement/session.md`. Additional implementation must not start until that specific task session is approved.
+Tasks 001, 002, 003, and 004 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-005-admin-bootstrap-command/session.md`. Additional implementation must not start until that specific task session is approved.
 
 ## APIs and Contracts
 
@@ -126,7 +126,17 @@ Planned API boundaries from the approved architecture:
 - `history` - safe league history views.
 - `audit` - Admin-only system audit access.
 
-No concrete business API routes, request/response schemas, or backend handlers exist yet. The task-001 backend skeleton exposes `/healthz` for health checks.
+Concrete task-004 auth API routes:
+
+- `POST /api/v1/auth/register` - registers a pending-verification user, creates an email verification token, sends a local account email preview, returns the user envelope, and does not return the raw verification token.
+- `POST /api/v1/auth/verify-email` - accepts a verification token, marks the account verified when valid, and returns the user envelope.
+- `POST /api/v1/auth/login` - accepts email-or-username plus password, returns the user envelope, and sets the `psl_session` HttpOnly SameSite=Lax cookie on success.
+- `POST /api/v1/auth/logout` - revokes the current session when a session cookie is present and clears the session cookie.
+- `GET /api/v1/auth/me` - returns the current authenticated user envelope; pending-verification users are returned so frontend route guards can route them to the verification-required screen.
+
+Concrete task-004 auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, and `email_verification_required`, with framework validation failures returned as `validation_error`.
+
+Non-auth business API routes, request/response schemas, and backend handlers have not been implemented yet. The task-001 backend skeleton also exposes `/healthz` for health checks.
 
 ## Security Notes
 
@@ -151,11 +161,13 @@ Approved security direction:
 - Security-sensitive audit write failure fails the user action closed.
 - Public API errors should avoid stack traces, secrets, and internal implementation detail.
 
-Task 003 implements the internal backend service layer for several of these decisions: password validation/hashing, hash-only account action tokens, hash-only session records, local email previews, recursive audit metadata redaction, and audit write helpers. Route-level generic errors, cookies, `/auth/me`, and session enforcement remain pending task 004.
+Task 003 implements the internal backend service layer for several of these decisions: password validation/hashing, hash-only account action tokens, hash-only session records, local email previews, recursive audit metadata redaction, and audit write helpers. Task 004 implements route-level generic auth errors, `psl_session` HttpOnly cookie handling, `/auth/me`, disabled-account handling, and current-session dependencies. `require_verified_user` exists for protected backend routes; frontend route guards belong to later Story 001 tasks.
 
 ## Configuration
 
-A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. The backend settings layer reads environment variables with the `PSL_` prefix. Future production configuration details are still unknown for:
+A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. The backend settings layer reads environment variables with the `PSL_` prefix. Verified settings include `PSL_DATABASE_URL`, `PSL_DEBUG`, `PSL_SQL_ECHO`, `PSL_ENVIRONMENT`, `PSL_API_V1_PREFIX`, `PSL_FRONTEND_BASE_URL`, and `PSL_SESSION_COOKIE_NAME`.
+
+Future production configuration details are still unknown for:
 
 - Backend app settings.
 - PostgreSQL connection settings.
@@ -171,13 +183,14 @@ Local development direction is a local PostgreSQL Docker container, `npm` for fr
 
 ## Validation
 
-Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. During task 002, dependency sync and local database migration commands were run after explicit approval. During task 003, focused pytest passed for `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 18 tests. Broad lint, typecheck, build, Docker checks, and production-credential checks were not run.
+Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. During task 002, dependency sync and local database migration commands were run after explicit approval. During task 003, focused pytest passed for `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 18 tests. During task 004, focused pytest passed for `tests/test_auth_api.py`, `tests/test_auth_services.py`, `tests/test_auth_schema.py`, and `tests/test_app.py` with 29 tests and 1 Starlette/FastAPI deprecation warning about the deprecated 422 status constant. Broad lint, typecheck, build, Docker checks, and production-credential checks were not run.
 
 Current verified state:
 
 - Backend task-001 skeleton files exist.
 - Backend task-002 auth/audit model and migration files exist.
 - Backend task-003 internal auth/audit service files exist.
+- Backend task-004 auth API route, schema, dependency, service, router wiring, and focused API test files exist.
 - No frontend implementation files exist.
 - `backend/pyproject.toml` and `backend/uv.lock` exist; no frontend package files exist.
 - Alembic environment files and revision `20260523_0001` exist; the local development database has been migrated through that revision.
@@ -195,6 +208,6 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Approve task 004 before additional implementation begins.
+- Approve task 005 before additional implementation begins.
 - Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
