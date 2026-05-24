@@ -7,15 +7,16 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Foundation planning is approved.
 - `.codex-agent/implementation-plan.md` is approved.
 - `.codex-agent/execution-plan.md` exists and maps work into 9 planned story sessions and 43 planned task sessions.
-- Backend task 001 is complete: `backend/` now has a Python 3.14 FastAPI skeleton, `pyproject.toml`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, and minimal skeleton tests.
+- Backend task 001 is complete: `backend/` has a Python 3.14 FastAPI skeleton, `pyproject.toml`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, and minimal skeleton tests.
+- Backend task 002 is complete: auth/audit SQLAlchemy models, Alembic revision `20260523_0001`, focused schema tests, and `backend/uv.lock` exist; the local development database was migrated through that revision after approval.
 - `frontend/` is an approved no-code React/Vite scaffold.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No auth/domain behavior, frontend implementation, real migration revisions, lockfiles, runtime config, or deployment config exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-002-auth-schema-migrations/session.md`.
+- No auth service/API behavior, frontend implementation, production runtime config, or deployment config exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-003-auth-services-email-audit/session.md`.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with task-001 tooling and app skeleton.
+- `backend/` - FastAPI backend boundary with task-001 tooling/app skeleton and task-002 auth/audit persistence foundation.
 - `frontend/` - planned React/Vite frontend boundary and no-code feature scaffold.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
@@ -28,12 +29,12 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 
 ## Quick Start
 
-There is no complete runnable app yet. Backend skeleton commands are documented in `backend/README.md`, but dependency installation, lockfile generation, broader validation, migrations, and database writes still require explicit approval.
+There is no complete runnable app yet. Backend commands are documented in `backend/README.md`. Future dependency changes, broader validation, additional migrations, and database writes still require the relevant task approval.
 
 Expected future local development direction is:
 
 - React/Vite frontend with `npm`.
-- FastAPI backend with a Python `.venv` managed by `uv`.
+- FastAPI backend with Python 3.14 in a `.venv` managed by `uv`.
 - Local PostgreSQL development database running in Docker.
 
 ## Beta Scope
@@ -73,7 +74,7 @@ Not beta scope:
 
 ## Configuration
 
-No runtime configuration files are approved or present. Future configuration is expected to include PostgreSQL connection settings, application secrets, Cloudflare Email Service settings, Scryfall integration settings, and production Redis settings, but exact names and formats are not approved yet.
+No production runtime configuration files are approved or present. A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. Future production configuration is expected to include PostgreSQL connection settings, application secrets, Cloudflare Email Service settings, Scryfall integration settings, and production Redis settings, but exact names and formats are not approved yet.
 
 Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall runtime configuration, or production data.
 
