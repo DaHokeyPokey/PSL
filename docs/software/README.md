@@ -4,7 +4,7 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus completed backend tasks 001 through 005 and frontend tasks 006 through 007. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
+Current repo state is planning plus completed Story 001 auth foundation/app shell work. Backend tasks 001 through 005, frontend tasks 006 and 007, and task 008 closeout validation/docs are complete. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete product application.
 
 ## Architecture
 
@@ -107,7 +107,7 @@ Most non-auth flows are approved planning direction only; no league, card, deck,
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Tasks 001, 002, 003, 004, 005, 006, and 007 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-008-slice-one-validation-docs/session.md`. Additional implementation must not start until that specific task session is approved.
+Story 001 tasks 001 through 008 are complete. The next recommended task session is `.codex-agent/sessions/story-002-scryfall-sync-admin/tasks/task-001-card-schema-sync-models/session.md`. Additional implementation must not start until that specific task session is approved.
 
 ## APIs and Contracts
 
@@ -224,6 +224,6 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Approve task 008 before additional implementation begins.
+- Approve Story 002 task 001 before additional implementation begins.
 - Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

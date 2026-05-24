@@ -9,6 +9,7 @@ Current status:
 - `.codex-agent/execution-plan.md` exists and includes planned frontend task sessions.
 - Task 006 created the frontend package/tooling foundation, app shell, typed API client, router foundation, Bulma/app CSS, and focused tests.
 - Task 007 created login, signup, verification-required and `/verify-email` routes, protected/public route guards, logout behavior, auth API mutation methods, protected `/home`, and focused route/form tests.
+- Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -28,7 +29,19 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The task 006 build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 007 focused tests were run; broad task-007 typecheck/build were not run during that task.
+The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Broad typecheck/build were verified in task 006 but were not rerun during task 008.
+
+## Auth Routes
+
+Story 001 frontend routes currently include:
+
+- `/login` - email-or-username plus password login form.
+- `/signup` - self-registration form.
+- `/verification-required` - safe pending-verification state.
+- `/verify-email` - email action-link target that submits a verification token when present.
+- `/home` - protected authenticated home page.
+
+Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
 
 ## Frontend areas
 

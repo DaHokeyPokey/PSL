@@ -9,6 +9,7 @@ Current status:
 - Task 003 added internal password, token, session, local email preview, and audit helper services plus focused service tests.
 - Task 004 added auth API routes for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, current-session dependencies, and focused auth API tests.
 - Task 005 added a backend-local Admin bootstrap command with focused service/CLI tests.
+- Task 008 closeout reran the focused Story 001 backend regression checks.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
@@ -42,9 +43,12 @@ uv run uvicorn app.main:app --reload
 uv run pytest
 uv run ruff check .
 uv run mypy app tests
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 ```
 
 Run commands from the `backend/` directory.
+
+The focused Story 001 regression command above currently covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests.
 
 ## Auth Service Foundation
 
@@ -134,3 +138,15 @@ Not approved yet:
 - Schema outside the approved auth/audit migration slice.
 - Public non-auth business API routes, jobs, or non-auth domain tests.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
+
+## Story 001 Validation
+
+Task 008 reran the focused backend Story 001 regression set:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+```
+
+Result: 35 passed, with 1 known Starlette/FastAPI deprecation warning about the deprecated `HTTP_422_UNPROCESSABLE_ENTITY` status constant.
+
+Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, and live Admin bootstrap execution were not run during task 008.
