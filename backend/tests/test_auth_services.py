@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.core.security import secrets_match
+from app.modules.audit.models import AuditOutcome
+from app.modules.audit.service import (
+    REDACTED,
+    AuditEventNameError,
+    AuditWriteError,
+    redact_metadata,
+    write_audit_event,
+)
+from app.modules.auth.email import (
+    LocalEmailPreviewSender,
+    build_email_verification_preview,
+    build_password_reset_preview,
+)
+from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
+from app.modules.auth.passwords import (
+    PasswordValidationError,
+    check_password_strength,
+    hash_password,
+    validate_password,
+    verify_password,
+)
+from app.modules.auth.sessions import (
+    SESSION_HASH_PURPOSE,
+    SESSION_TTL,
+    build_user_session,
+    create_user_session,
+    is_user_session_active,
+)
+from app.modules.auth.tokens import (
+    EMAIL_VERIFICATION_TOKEN_TTL,
+    TOKEN_HASH_PURPOSE,
+    build_account_action_token,
+    create_account_action_token,
+    is_account_action_token_active,
+)
+
+
+class FakeScalarResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
+
+class FakeExecuteResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self._values)
+
+
+class FakeSession:
+    def __init__(
+        self,
+        execute_values: list[object] | None = None,
+        *,
+        fail_flush: bool = False,
+    ) -> None:
+        self.execute_values = execute_values or []
+        self.fail_flush = fail_flush
+        self.added: list[object] = []
+        self.flush_count = 0
+
+    def add(self, value: object) -> None:
+        self.added.append(value)
+
+    async def flush(self) -> None:
+        self.flush_count += 1
+        if self.fail_flush:
+            raise RuntimeError("flush failed")
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        return FakeExecuteResult(self.execute_values)
+
+
+def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
+    assert "password_too_short" in check_password_strength("short").errors
+    assert "password_blank" in check_password_strength("   ").errors
+    assert "password_common" in check_password_strength("Password@123").errors
+    assert "password_contains_account_context" in check_password_strength(
+        "alice-strong-passphrase",
+        email="alice@example.com",
+        username="alice",
+    ).errors
+
+
+def test_password_hashing_uses_argon2id_and_verifies() -> None:
+    raw_password = "correct stable passphrase"
+
+    password_hash = hash_password(raw_password)
+
+    assert raw_password not in password_hash
+    assert password_hash.startswith("$argon2id$")
+    assert verify_password(password_hash, raw_password) is True
+    assert verify_password(password_hash, "wrong stable passphrase") is False
+
+
+def test_validate_password_raises_generic_policy_error() -> None:
+    with pytest.raises(PasswordValidationError) as exc_info:
+        validate_password("Password@123")
+
+    assert str(exc_info.value) == "Password does not meet policy requirements."
+    assert "password_common" in exc_info.value.errors
+
+
+def test_account_action_token_is_high_entropy_hash_only_and_expiring() -> None:
+    now = datetime(2026, 5, 23, 12, 0, tzinfo=UTC)
+    user_id = uuid.uuid4()
+
+    created = build_account_action_token(
+        user_id=user_id,
+        token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        sent_to_email="user@example.com",
+        now=now,
+    )
+
+    assert len(created.raw_token) >= 32
+    assert created.raw_token not in created.token.token_hash
+    assert created.token.token_hash.startswith("sha256:")
+    assert created.token.expires_at == now + EMAIL_VERIFICATION_TOKEN_TTL
+    assert is_account_action_token_active(created.token, now=now)
+    assert secrets_match(
+        created.raw_token,
+        created.token.token_hash,
+        purpose=TOKEN_HASH_PURPOSE,
+    )
+
+
+def test_create_account_action_token_revokes_previous_active_tokens() -> None:
+    now = datetime(2026, 5, 23, 12, 0, tzinfo=UTC)
+    previous = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        token_hash="sha256:previous",
+        sent_to_email="old@example.com",
+        expires_at=now + timedelta(minutes=10),
+    )
+    db = FakeSession(execute_values=[previous])
+
+    created = asyncio.run(
+        create_account_action_token(
+            db,
+            user_id=previous.user_id,
+            token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+            sent_to_email="new@example.com",
+            now=now,
+        )
+    )
+
+    assert previous.revoked_at == now
+    assert previous.replaced_by_token_id == created.token.id
+    assert db.added == [created.token]
+    assert db.flush_count == 1
+
+
+def test_user_session_stores_hashes_only_and_uses_fourteen_day_ttl() -> None:
+    now = datetime(2026, 5, 23, 12, 0, tzinfo=UTC)
+    user_id = uuid.uuid4()
+
+    created = build_user_session(
+        user_id=user_id,
+        ip_address="127.0.0.1",
+        user_agent="pytest",
+        now=now,
+    )
+
+    assert len(created.raw_session_token) >= 32
+    assert created.raw_session_token not in created.session.session_token_hash
+    assert created.session.created_by_ip_hash != "127.0.0.1"
+    assert created.session.user_agent_hash != "pytest"
+    assert created.session.expires_at == now + SESSION_TTL
+    assert is_user_session_active(created.session, now=now)
+    assert secrets_match(
+        created.raw_session_token,
+        created.session.session_token_hash,
+        purpose=SESSION_HASH_PURPOSE,
+    )
+
+
+def test_create_user_session_adds_without_committing() -> None:
+    db = FakeSession()
+    user_id = uuid.uuid4()
+
+    created = asyncio.run(create_user_session(db, user_id=user_id))
+
+    assert isinstance(created.session, UserSession)
+    assert db.added == [created.session]
+    assert db.flush_count == 1
+
+
+def test_local_email_preview_logs_only_email_preview_fields(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    expires_at = datetime(2026, 5, 23, 13, 0, tzinfo=UTC)
+    preview = build_email_verification_preview(
+        recipient_email="user@example.com",
+        action_url="http://localhost:5173/verify?token=one-time-action-token",
+        expires_at=expires_at,
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.auth.email"):
+        asyncio.run(LocalEmailPreviewSender().send_account_action_email(preview))
+
+    assert "Local account email preview" in caplog.text
+    assert "user@example.com" in caplog.text
+    assert "one-time-action-token" in caplog.text
+    assert "session-cookie" not in caplog.text
+    assert "sha256:" not in caplog.text
+
+
+def test_password_reset_preview_uses_reset_purpose() -> None:
+    preview = build_password_reset_preview(
+        recipient_email="user@example.com",
+        action_url="http://localhost:5173/reset?token=one-time-action-token",
+        expires_at=datetime(2026, 5, 23, 13, 0, tzinfo=UTC),
+    )
+
+    assert preview.purpose is AccountActionTokenType.PASSWORD_RESET
+    assert preview.subject == "Reset your PSL password"
+
+
+def test_audit_metadata_redacts_sensitive_values_recursively() -> None:
+    redacted = redact_metadata(
+        {
+            "safe": "value",
+            "password": "raw-password",
+            "nested": {
+                "token_hash": "sha256:abc",
+                "session_cookie": "cookie",
+                "count": 1,
+            },
+        }
+    )
+
+    assert redacted == {
+        "safe": "value",
+        "password": REDACTED,
+        "nested": {
+            "token_hash": REDACTED,
+            "session_cookie": REDACTED,
+            "count": 1,
+        },
+    }
+
+
+def test_audit_event_requires_stable_prefixed_action_name() -> None:
+    with pytest.raises(AuditEventNameError):
+        asyncio.run(write_audit_event(FakeSession(), action="login", outcome=AuditOutcome.FAILED))
+
+
+def test_audit_write_redacts_metadata_and_hashes_request_context() -> None:
+    db = FakeSession()
+    actor_id = uuid.uuid4()
+
+    audit_log = asyncio.run(
+        write_audit_event(
+            db,
+            action="auth.login",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_id,
+            ip_address="127.0.0.1",
+            user_agent="pytest",
+            metadata={"password_hash": "sha256:secret", "safe": "value"},
+        )
+    )
+
+    assert audit_log is not None
+    assert audit_log in db.added
+    assert audit_log.actor_user_id == actor_id
+    assert audit_log.ip_hash != "127.0.0.1"
+    assert audit_log.user_agent_hash != "pytest"
+    assert audit_log.metadata_json == {"password_hash": REDACTED, "safe": "value"}
+
+
+def test_audit_write_fails_closed_by_default() -> None:
+    with pytest.raises(AuditWriteError):
+        asyncio.run(
+            write_audit_event(
+                FakeSession(fail_flush=True),
+                action="auth.login",
+                outcome=AuditOutcome.FAILED,
+            )
+        )
