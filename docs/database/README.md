@@ -14,18 +14,18 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created only the Alembic environment foundation; task 002 is the planned auth schema/model/migration task and still requires approval before work begins.
+The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision.
 
-No SQL DDL, real migration revisions, ORM models, or runtime database config exists yet.
+Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Other planned tables remain DBML-only until their approved execution tasks.
 
 ## Tables / Entities
 
 | Name | Purpose | Source |
 | --- | --- | --- |
-| `users` | Account identity, profile fields, password hash, and account status. | `.codex-agent/schema/psl.dbml` |
-| `user_global_roles` | Global role assignments, especially Admin. | `.codex-agent/schema/psl.dbml` |
-| `user_sessions` | PostgreSQL-backed session token hashes for beta. | `.codex-agent/schema/psl.dbml` |
-| `account_action_tokens` | Hashed email verification and password reset token state. | `.codex-agent/schema/psl.dbml` |
+| `users` | Account identity, profile fields, password hash, and account status. | DBML plus task-002 SQLAlchemy model and Alembic revision |
+| `user_global_roles` | Global role assignments, especially Admin. | DBML plus task-002 SQLAlchemy model and Alembic revision |
+| `user_sessions` | PostgreSQL-backed session token hashes for beta. | DBML plus task-002 SQLAlchemy model and Alembic revision |
+| `account_action_tokens` | Hashed email verification and password reset token state. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 | `scryfall_sets` | First-class Scryfall set metadata. | `.codex-agent/schema/psl.dbml` |
 | `card_printings` | Scryfall-backed card printing records with finish/version metadata. | `.codex-agent/schema/psl.dbml` |
 | `scryfall_sync_runs` | Scryfall sync status, counts, timing, one-sync-at-a-time coordination, and safe error summaries. | `.codex-agent/schema/psl.dbml` |
@@ -47,7 +47,7 @@ No SQL DDL, real migration revisions, ORM models, or runtime database config exi
 | `league_member_record_summaries` | League member regular-season and playoff W-L summaries. | `.codex-agent/schema/psl.dbml` |
 | `user_record_summaries` | Overall user regular-season and playoff W-L summaries. | `.codex-agent/schema/psl.dbml` |
 | `league_history_events` | League-safe history events. | `.codex-agent/schema/psl.dbml` |
-| `audit_logs` | System-wide audit trail with redacted metadata. | `.codex-agent/schema/psl.dbml` |
+| `audit_logs` | System-wide audit trail with redacted metadata. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 
 The current DBML planning artifact contains 26 tables, 23 enums, and 61 refs.
 
@@ -79,7 +79,15 @@ Key planned relationships:
 
 Alembic is configured under `backend/app/db/migrations/` and `backend/alembic.ini` as a foundation from task 001.
 
-No real migration revision or executable schema has been created. SQLAlchemy plus Alembic are the approved direction for PostgreSQL access and migrations; concrete models and migration revisions should be created only inside approved execution tasks.
+Task 002 added revision `backend/app/db/migrations/versions/20260523_0001_auth_audit_schema.py`. That revision creates only the approved auth/audit slice:
+
+- `users`
+- `user_global_roles`
+- `user_sessions`
+- `account_action_tokens`
+- `audit_logs`
+
+The local development database was migrated to `20260523_0001` after explicit approval. Future migration revisions should be created and run only inside approved execution tasks.
 
 ## Seed and Reference Data
 
@@ -120,6 +128,7 @@ Approved database security direction:
 - Never store plain-text passwords.
 - Never store raw session tokens, raw reset tokens, secrets, cookies, or private credentials.
 - Never store raw verification or invite tokens.
+- Task-002 persistence uses hash-only columns for passwords, session tokens, and account action tokens.
 - Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
 - Store only redacted audit metadata.
 - Do not store raw Cloudflare Email Service credentials or raw provider payloads containing secrets.
@@ -131,6 +140,6 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 ## Unknowns / TODOs
 
-- Convert reconciled DBML into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
-- Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during migration conversion.
+- Convert remaining reconciled DBML tables into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
+- Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during future migration conversion.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

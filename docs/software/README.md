@@ -4,7 +4,7 @@
 
 Progressive Sealed League (PSL) is a planned web application for running a Magic: The Gathering Progressive Sealed League. The beta product will support authenticated and email-verified users, league creation and membership, limited public league search, commissioner-sent invites, Scryfall-backed set/card search, league-scoped card pools, deck building, schedules, match result submissions, disputes, standings, leaderboards, league history, notifications, and system-wide audit logging.
 
-Current repo state is planning plus the completed backend task-001 skeleton. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
+Current repo state is planning plus completed backend tasks 001 and 002. `.codex-agent/implementation-plan.md` is approved, `.codex-agent/execution-plan.md` exists, and planned story/task sessions have been drafted. There is not yet a complete runnable application.
 
 ## Architecture
 
@@ -17,7 +17,7 @@ The planned durable database is PostgreSQL. Redis is planned for production cach
 
 Cloudflare Email Service REST API is the planned beta outbound email provider for verification, password reset, and league invite email. Local/development email may use logged-email fallback. No email implementation or configuration exists yet.
 
-Backend task 001 created `backend/pyproject.toml` for Python 3.14 with FastAPI, Uvicorn, SQLAlchemy 2.x, Alembic, asyncpg, pydantic-settings, argon2-cffi, httpx, APScheduler, pytest, ruff, and mypy. It also adds an explicit `httpcore>=1.0.8,<2.0` constraint for Python 3.14 readiness. Frontend planning baseline remains React, React DOM, Vite, TypeScript, @vitejs/plugin-react, React Router, Vitest, Testing Library, user-event, jsdom, Bulma, and lucide-react. No lockfiles or frontend package files exist yet.
+Backend task 001 created `backend/pyproject.toml` for Python 3.14 with FastAPI, Uvicorn, SQLAlchemy 2.x, Alembic, asyncpg, pydantic-settings, argon2-cffi, httpx, APScheduler, pytest, ruff, and mypy. It also adds an explicit `httpcore>=1.0.8,<2.0` constraint for Python 3.14 readiness. Backend task 002 generated `backend/uv.lock` after approval. Frontend planning baseline remains React, React DOM, Vite, TypeScript, @vitejs/plugin-react, React Router, Vitest, Testing Library, user-event, jsdom, Bulma, and lucide-react. No frontend package files exist yet.
 
 Approved backend module boundaries:
 
@@ -71,7 +71,7 @@ Frontend scaffold:
 - `frontend/src/features/`
 - `frontend/tests/`
 
-Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. The frontend boundary still contains only README and AGENTS instruction files.
+Backend task 001 added concrete backend skeleton files in `backend/app/`, an Alembic environment under `backend/app/db/migrations/`, and `backend/tests/test_app.py`. Backend task 002 added auth/audit SQLAlchemy models, Alembic revision `20260523_0001_auth_audit_schema.py`, and `backend/tests/test_auth_schema.py`. The frontend boundary still contains only README and AGENTS instruction files.
 
 ## Key Flows
 
@@ -95,7 +95,7 @@ Planned user flows:
 - League member profiles show all-time league regular-season W-L with playoff W-L in parentheses. User profiles show overall regular-season W-L across leagues with playoff W-L in parentheses.
 - Admins manage system-level operations, including audit review and card sync controls.
 
-These flows are approved planning direction only; no business routes, components, APIs, or services have been implemented. The only concrete backend route is the task-001 `/healthz` skeleton endpoint.
+These flows are approved planning direction only; no business routes, components, APIs, or services have been implemented. Auth/audit persistence exists, and the only concrete backend route is the task-001 `/healthz` skeleton endpoint.
 
 ## Implementation Plan
 
@@ -104,7 +104,7 @@ These flows are approved planning direction only; no business routes, components
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading `/auth/me`, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Task 001, backend tooling and app skeleton, is complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-002-auth-schema-migrations/session.md`. Additional implementation must not start until that specific task session is approved.
+Tasks 001 and 002 are complete. The next recommended task session is `.codex-agent/sessions/story-001-auth-foundation-app-shell/tasks/task-003-auth-services-email-audit/session.md`. Additional implementation must not start until that specific task session is approved.
 
 ## APIs and Contracts
 
@@ -151,7 +151,7 @@ Approved security direction:
 
 ## Configuration
 
-No runtime configuration files are present or approved. The backend settings layer reads environment variables with the `PSL_` prefix, but Codex has not created `.env*` files or real credential values. Future configuration details are still unknown for:
+A local-only `backend/.env` may exist for development database access and must not be committed or documented with real values. The backend settings layer reads environment variables with the `PSL_` prefix. Future production configuration details are still unknown for:
 
 - Backend app settings.
 - PostgreSQL connection settings.
@@ -161,21 +161,22 @@ No runtime configuration files are present or approved. The backend settings lay
 - Redis production cache/session settings.
 - Frontend environment values.
 
-Do not create `.env*`, dependency files, package files, runtime config, or deployment config without explicit approval.
+Do not create or change `.env*`, dependency files, package files, runtime config, or deployment config without explicit approval.
 
-Local development direction is a local PostgreSQL Docker container, `npm` for frontend tooling, and Python `.venv` managed by `uv` for backend tooling. Local `.env` files may eventually hold credentials and database URLs, but Codex must not create `.env*` without explicit approval.
+Local development direction is a local PostgreSQL Docker container, `npm` for frontend tooling, and Python 3.14 in a `.venv` managed by `uv` for backend tooling. Local `.env` files may hold credentials and database URLs, but real values must remain local.
 
 ## Validation
 
-Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. These commands have not been run because dependency installation, lockfile generation, installed dependencies, Python 3.14 runtime execution, and broader validation require explicit approval or setup.
+Backend task 001 introduced local backend command documentation for `uv sync --group dev`, `uv run uvicorn app.main:app --reload`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy app tests`. During task 002, dependency sync and local database migration commands were run after explicit approval. Focused pytest passed for `tests/test_auth_schema.py` and `tests/test_app.py`; broad lint, typecheck, build, Docker checks, and production-credential checks were not run.
 
 Current verified state:
 
 - Backend task-001 skeleton files exist.
+- Backend task-002 auth/audit model and migration files exist.
 - No frontend implementation files exist.
-- `backend/pyproject.toml` exists; no lockfiles or frontend package files exist.
-- Alembic environment files exist; no real migration revisions exist.
-- No runtime or deployment config exists.
+- `backend/pyproject.toml` and `backend/uv.lock` exist; no frontend package files exist.
+- Alembic environment files and revision `20260523_0001` exist; the local development database has been migrated through that revision.
+- A local-only `backend/.env` may exist; no production runtime or deployment config exists.
 
 Planned validation baseline:
 
@@ -189,6 +190,6 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Approve the next specific task session before additional implementation begins.
+- Approve task 003 before additional implementation begins.
 - Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
