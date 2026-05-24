@@ -8,17 +8,19 @@ Current status:
 - Task 002 added users, global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`.
 - Task 003 added internal password, token, session, local email preview, and audit helper services plus focused service tests.
 - Task 004 added auth API routes for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, current-session dependencies, and focused auth API tests.
+- Task 005 added a backend-local Admin bootstrap command with focused service/CLI tests.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260523_0001`.
-- No public non-auth business routes, Admin bootstrap command, production runtime config, or committed secrets exist yet.
+- No public non-auth business routes, production runtime config, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
 - `app/api/` - API route composition, currently including the auth router.
+- `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
 - `app/modules/` - module-oriented domain boundaries, including current auth/audit models, internal services, and auth API handlers.
@@ -69,6 +71,18 @@ Task 004 added these concrete routes under the configured API prefix, currently 
 The session cookie name defaults to `psl_session`. It is HttpOnly, SameSite=Lax, scoped to `/`, non-Secure only in `local`, `development`, and `test` environments, and Secure outside those environments.
 
 Current auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, `email_verification_required`, and `validation_error`.
+
+## Admin Bootstrap Command
+
+Task 005 added a local-only operator command to grant the global Admin role to an existing user by email address or username. This is not exposed through a public API route and does not create users, passwords, or secrets.
+
+Run from the `backend/` directory:
+
+```powershell
+uv run python -m app.cli.admin grant-admin --identifier <email-or-username>
+```
+
+The command requires `PSL_DATABASE_URL` to point at the intended local database and writes a `user_global_roles` assignment plus an `admin.bootstrap_role_grant` audit event. It prints only a safe success, already-present, or not-found message and does not echo the supplied identifier.
 
 ## Configuration
 
