@@ -1,0 +1,377 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any, Protocol, cast
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import utc_now
+from app.integrations.scryfall.client import ScryfallClientError
+from app.modules.cards.models import CardPrinting, ScryfallSet, ScryfallSyncRun, ScryfallSyncRunStatus
+
+
+type JsonMapping = Mapping[str, Any]
+
+DISALLOWED_SET_TYPES = frozenset({"alchemy", "funny", "memorabilia", "minigame", "token"})
+DISALLOWED_CARD_LAYOUTS = frozenset(
+    {
+        "art_series",
+        "double_faced_token",
+        "emblem",
+        "minigame",
+        "planar",
+        "scheme",
+        "token",
+        "vanguard",
+    }
+)
+SAFE_ERROR_MAX_LENGTH = 500
+_SYNC_LOCK = asyncio.Lock()
+
+
+class ScryfallSyncClient(Protocol):
+    async def fetch_sets(self) -> Sequence[JsonMapping]:
+        pass
+
+    async def fetch_default_cards(self) -> Sequence[JsonMapping]:
+        pass
+
+
+class ScryfallSyncAlreadyRunningError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("A Scryfall sync is already running.")
+
+
+def _normalize_code(value: object) -> str:
+    return str(value).strip().casefold()
+
+
+def _as_str(value: object) -> str | None:
+    if isinstance(value, str):
+        normalized = value.strip()
+        return normalized or None
+    return None
+
+
+def _as_bool(value: object) -> bool:
+    return value is True
+
+
+def _as_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def _as_decimal(value: object) -> Decimal | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return None
+
+
+def _as_str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _as_json_object(value: object) -> dict[str, object]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _parse_date(value: object) -> date | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _parse_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    normalized = value.removesuffix("Z")
+    if normalized != value:
+        normalized = f"{normalized}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _is_allowed_set(raw_set: JsonMapping) -> bool:
+    set_type = _normalize_code(raw_set.get("set_type"))
+    return not _as_bool(raw_set.get("digital")) and set_type not in DISALLOWED_SET_TYPES
+
+
+def _is_allowed_card(raw_card: JsonMapping, *, allowed_set_codes: set[str]) -> bool:
+    set_code = _normalize_code(raw_card.get("set"))
+    layout = _normalize_code(raw_card.get("layout"))
+    set_type = _normalize_code(raw_card.get("set_type"))
+    games = set(_as_str_list(raw_card.get("games")))
+    return (
+        set_code in allowed_set_codes
+        and "paper" in games
+        and not _as_bool(raw_card.get("digital"))
+        and not _as_bool(raw_card.get("oversized"))
+        and layout not in DISALLOWED_CARD_LAYOUTS
+        and set_type not in DISALLOWED_SET_TYPES
+    )
+
+
+def _map_set_fields(raw_set: JsonMapping) -> dict[str, object] | None:
+    scryfall_id = _parse_uuid(raw_set.get("id"))
+    code = _as_str(raw_set.get("code"))
+    name = _as_str(raw_set.get("name"))
+    set_type = _as_str(raw_set.get("set_type"))
+    if scryfall_id is None or code is None or name is None or set_type is None:
+        return None
+
+    return {
+        "scryfall_id": scryfall_id,
+        "code": _normalize_code(code),
+        "mtgo_code": _as_str(raw_set.get("mtgo_code")),
+        "arena_code": _as_str(raw_set.get("arena_code")),
+        "name": name,
+        "set_type": set_type,
+        "released_at": _parse_date(raw_set.get("released_at")),
+        "card_count": _as_int(raw_set.get("card_count")),
+        "digital": _as_bool(raw_set.get("digital")),
+        "icon_svg_uri": _as_str(raw_set.get("icon_svg_uri")),
+        "scryfall_uri": _as_str(raw_set.get("scryfall_uri")),
+        "search_uri": _as_str(raw_set.get("search_uri")),
+        "is_allowed_for_beta": True,
+    }
+
+
+def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
+    value = _as_str(raw_card.get(field_name))
+    if value is not None:
+        return value
+
+    faces = raw_card.get("card_faces")
+    if not isinstance(faces, list) or not faces:
+        return None
+    first_face = faces[0]
+    if not isinstance(first_face, Mapping):
+        return None
+    return _as_str(first_face.get(field_name))
+
+
+def _map_card_fields(
+    raw_card: JsonMapping,
+    *,
+    set_by_code: Mapping[str, ScryfallSet],
+) -> dict[str, object] | None:
+    scryfall_id = _parse_uuid(raw_card.get("id"))
+    set_record = set_by_code.get(_normalize_code(raw_card.get("set")))
+    name = _as_str(raw_card.get("name"))
+    collector_number = _as_str(raw_card.get("collector_number"))
+    if scryfall_id is None or set_record is None or name is None or collector_number is None:
+        return None
+
+    return {
+        "scryfall_id": scryfall_id,
+        "oracle_id": _parse_uuid(raw_card.get("oracle_id")),
+        "set_id": set_record.id,
+        "name": name,
+        "search_name": name.casefold(),
+        "lang": _as_str(raw_card.get("lang")) or "en",
+        "collector_number": collector_number,
+        "rarity": _as_str(raw_card.get("rarity")),
+        "mana_cost": _card_text_field(raw_card, "mana_cost"),
+        "cmc": _as_decimal(raw_card.get("cmc")),
+        "type_line": _card_text_field(raw_card, "type_line"),
+        "oracle_text": _card_text_field(raw_card, "oracle_text"),
+        "power": _card_text_field(raw_card, "power"),
+        "toughness": _card_text_field(raw_card, "toughness"),
+        "colors": _as_str_list(raw_card.get("colors")),
+        "color_identity": _as_str_list(raw_card.get("color_identity")),
+        "keywords": _as_str_list(raw_card.get("keywords")),
+        "layout": _as_str(raw_card.get("layout")),
+        "image_uris": _as_json_object(raw_card.get("image_uris")),
+        "legalities": _as_json_object(raw_card.get("legalities")),
+        "games": _as_str_list(raw_card.get("games")),
+        "finishes": _as_str_list(raw_card.get("finishes")),
+        "digital": _as_bool(raw_card.get("digital")),
+        "oversized": _as_bool(raw_card.get("oversized")),
+        "promo": _as_bool(raw_card.get("promo")),
+        "is_allowed_for_beta": True,
+        "scryfall_updated_at": _parse_datetime(raw_card.get("updated_at")),
+    }
+
+
+async def _load_sets_by_scryfall_id(
+    db: AsyncSession,
+    scryfall_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, ScryfallSet]:
+    if not scryfall_ids:
+        return {}
+
+    result = await db.execute(select(ScryfallSet).where(ScryfallSet.scryfall_id.in_(scryfall_ids)))
+    return {item.scryfall_id: item for item in result.scalars().all()}
+
+
+async def _load_cards_by_scryfall_id(
+    db: AsyncSession,
+    scryfall_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, CardPrinting]:
+    if not scryfall_ids:
+        return {}
+
+    result = await db.execute(
+        select(CardPrinting).where(CardPrinting.scryfall_id.in_(scryfall_ids))
+    )
+    return {item.scryfall_id: item for item in result.scalars().all()}
+
+
+def _apply_model_fields(model: object, fields: Mapping[str, object]) -> None:
+    for field_name, value in fields.items():
+        setattr(model, field_name, value)
+
+
+def _safe_error_summary(exc: BaseException) -> str:
+    if not isinstance(exc, ScryfallClientError):
+        return "Scryfall sync failed."
+
+    message = str(exc).strip() or exc.__class__.__name__
+    message = " ".join(message.split())
+    if len(message) > SAFE_ERROR_MAX_LENGTH:
+        return f"{message[: SAFE_ERROR_MAX_LENGTH - 3]}..."
+    return message
+
+
+async def sync_scryfall_cards(
+    db: AsyncSession,
+    *,
+    client: ScryfallSyncClient,
+    started_by_user_id: uuid.UUID | None = None,
+) -> ScryfallSyncRun:
+    if _SYNC_LOCK.locked():
+        raise ScryfallSyncAlreadyRunningError()
+
+    async with _SYNC_LOCK:
+        sync_run = ScryfallSyncRun(
+            id=uuid.uuid4(),
+            status=ScryfallSyncRunStatus.RUNNING,
+            started_by_user_id=started_by_user_id,
+            started_at=utc_now(),
+            sets_seen_count=0,
+            sets_upserted_count=0,
+            sets_failed_count=0,
+            cards_seen_count=0,
+            cards_upserted_count=0,
+            cards_failed_count=0,
+            metadata_json={"source": "scryfall", "card_bulk_type": "default_cards"},
+        )
+        db.add(sync_run)
+        await db.flush()
+
+        try:
+            raw_sets = list(await client.fetch_sets())
+            raw_cards = list(await client.fetch_default_cards())
+
+            sync_run.sets_seen_count = len(raw_sets)
+            sync_run.cards_seen_count = len(raw_cards)
+
+            mapped_sets: list[dict[str, object]] = []
+            for raw_set in raw_sets:
+                if not _is_allowed_set(raw_set):
+                    continue
+                mapped_set = _map_set_fields(raw_set)
+                if mapped_set is None:
+                    sync_run.sets_failed_count += 1
+                    continue
+                mapped_sets.append(mapped_set)
+
+            set_ids = [cast(uuid.UUID, fields["scryfall_id"]) for fields in mapped_sets]
+            existing_sets = await _load_sets_by_scryfall_id(db, set_ids)
+            set_by_code: dict[str, ScryfallSet] = {}
+            for fields in mapped_sets:
+                scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
+                set_record = existing_sets.get(scryfall_id)
+                if set_record is None:
+                    set_record = ScryfallSet(id=uuid.uuid4(), **fields)
+                    db.add(set_record)
+                else:
+                    _apply_model_fields(set_record, fields)
+                sync_run.sets_upserted_count += 1
+                set_by_code[set_record.code] = set_record
+
+            await db.flush()
+
+            allowed_set_codes = set(set_by_code)
+            mapped_cards: list[dict[str, object]] = []
+            for raw_card in raw_cards:
+                if not _is_allowed_card(raw_card, allowed_set_codes=allowed_set_codes):
+                    continue
+                mapped_card = _map_card_fields(raw_card, set_by_code=set_by_code)
+                if mapped_card is None:
+                    sync_run.cards_failed_count += 1
+                    continue
+                mapped_cards.append(mapped_card)
+
+            card_ids = [cast(uuid.UUID, fields["scryfall_id"]) for fields in mapped_cards]
+            existing_cards = await _load_cards_by_scryfall_id(db, card_ids)
+            for fields in mapped_cards:
+                scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
+                card_record = existing_cards.get(scryfall_id)
+                if card_record is None:
+                    card_record = CardPrinting(id=uuid.uuid4(), **fields)
+                    db.add(card_record)
+                else:
+                    _apply_model_fields(card_record, fields)
+                sync_run.cards_upserted_count += 1
+
+            sync_run.finished_at = utc_now()
+            if sync_run.sets_failed_count or sync_run.cards_failed_count:
+                sync_run.status = ScryfallSyncRunStatus.FAILED
+                sync_run.safe_error_summary = "Some Scryfall records could not be imported."
+            else:
+                sync_run.status = ScryfallSyncRunStatus.SUCCEEDED
+                sync_run.safe_error_summary = None
+
+            await db.flush()
+            await db.commit()
+        except Exception as exc:
+            sync_run.status = ScryfallSyncRunStatus.FAILED
+            sync_run.finished_at = utc_now()
+            sync_run.safe_error_summary = _safe_error_summary(exc)
+            await db.rollback()
+            db.add(sync_run)
+            await db.flush()
+            await db.commit()
+
+        return sync_run
+
+
+__all__ = [
+    "ScryfallSyncAlreadyRunningError",
+    "ScryfallSyncClient",
+    "sync_scryfall_cards",
+]
