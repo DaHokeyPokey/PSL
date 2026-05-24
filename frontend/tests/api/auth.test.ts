@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadCurrentUser } from "../../src/api/auth";
+import {
+  loadCurrentUser,
+  loginUser,
+  logoutUser,
+  registerUser,
+  verifyEmailToken
+} from "../../src/api/auth";
 
 const originalFetch = globalThis.fetch;
 
@@ -56,6 +62,27 @@ describe("loadCurrentUser", () => {
     });
   });
 
+  it("normalizes backend global roles from /auth/me", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "player@example.test",
+          username: "planeswalker",
+          display_name: "Planeswalker",
+          email_verified: true,
+          disabled: false,
+          global_roles: ["admin"]
+        }
+      })
+    ) as unknown as typeof fetch;
+
+    await expect(loadCurrentUser()).resolves.toMatchObject({
+      status: "authenticated",
+      user: { roles: ["admin"] }
+    });
+  });
+
   it("maps missing sessions to unauthenticated state", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ code: "auth.unauthenticated" }, { status: 401 })
@@ -73,5 +100,147 @@ describe("loadCurrentUser", () => {
       message: "We could not load your session. Please try again.",
       status: "error"
     });
+  });
+});
+
+describe("auth mutations", () => {
+  it("submits login credentials and normalizes the authenticated user", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "player@example.test",
+          username: "planeswalker",
+          display_name: "Planeswalker",
+          email_verified: true,
+          disabled: false,
+          global_roles: ["user"]
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      loginUser({
+        identifier: "player@example.test",
+        password: "correct stable passphrase"
+      })
+    ).resolves.toEqual({
+      status: "authenticated",
+      user: {
+        id: "user-1",
+        email: "player@example.test",
+        username: "planeswalker",
+        displayName: "Planeswalker",
+        emailVerified: true,
+        disabled: false,
+        roles: ["user"]
+      }
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/login",
+      expect.objectContaining({
+        body: JSON.stringify({
+          identifier: "player@example.test",
+          password: "correct stable passphrase"
+        }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("submits signup values using the backend register contract", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          user: {
+            id: "user-2",
+            email: "new@example.test",
+            username: "new_player",
+            display_name: "New Player",
+            email_verified: false,
+            disabled: false,
+            global_roles: []
+          },
+          verification_required: true
+        },
+        { status: 201 }
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      registerUser({
+        displayName: "New Player",
+        email: "new@example.test",
+        password: "correct stable passphrase",
+        username: "new_player"
+      })
+    ).resolves.toMatchObject({
+      status: "unverified",
+      user: { email: "new@example.test", username: "new_player" }
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/register",
+      expect.objectContaining({
+        body: JSON.stringify({
+          display_name: "New Player",
+          email: "new@example.test",
+          password: "correct stable passphrase",
+          username: "new_player"
+        }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("submits verification tokens in the request body", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-2",
+          email: "new@example.test",
+          username: "new_player",
+          display_name: "New Player",
+          email_verified: true,
+          disabled: false,
+          global_roles: []
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(verifyEmailToken("verification-token-value")).resolves.toMatchObject({
+      emailVerified: true,
+      username: "new_player"
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/verify-email",
+      expect.objectContaining({
+        body: JSON.stringify({ token: "verification-token-value" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("logs out through the backend session endpoint", async () => {
+    const fetchMock = vi.fn(async () => new Response(undefined, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await logoutUser();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/logout",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
+    );
   });
 });

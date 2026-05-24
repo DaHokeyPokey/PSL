@@ -14,12 +14,15 @@ export class ApiClientError extends Error {
   readonly userMessage: string;
 
   constructor(status: number, body: unknown) {
-    super(DEFAULT_ERROR_MESSAGE);
+    const code = readStringField(body, "code");
+    const userMessage = safeErrorMessage(status, code);
+
+    super(userMessage);
     this.name = "ApiClientError";
     this.body = body;
-    this.code = readStringField(body, "code");
+    this.code = code;
     this.status = status;
-    this.userMessage = safeErrorMessageForStatus(status);
+    this.userMessage = userMessage;
   }
 }
 
@@ -88,7 +91,23 @@ async function readResponseBody(response: Response): Promise<unknown> {
   return undefined;
 }
 
-function safeErrorMessageForStatus(status: number): string {
+function safeErrorMessage(status: number, code: string | null): string {
+  if (code === "invalid_credentials") {
+    return "Invalid email/username or password.";
+  }
+
+  if (code === "validation_error") {
+    return "Check the highlighted fields and try again.";
+  }
+
+  if (code === "account_disabled") {
+    return "This account cannot access PSL.";
+  }
+
+  if (code === "email_verification_required") {
+    return "Verify your email to continue.";
+  }
+
   if (status === 401) {
     return "Please sign in to continue.";
   }
@@ -110,5 +129,15 @@ function readStringField(value: unknown, field: string): string | null {
   }
 
   const fieldValue = value[field];
-  return typeof fieldValue === "string" ? fieldValue : null;
+  if (typeof fieldValue === "string") {
+    return fieldValue;
+  }
+
+  const nestedError = value.error;
+  if (!isRecord(nestedError)) {
+    return null;
+  }
+
+  const nestedFieldValue = nestedError[field];
+  return typeof nestedFieldValue === "string" ? nestedFieldValue : null;
 }
