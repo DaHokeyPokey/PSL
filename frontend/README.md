@@ -18,6 +18,8 @@ Current status:
 - Story 003A task 002 made the shared API client default to the same-origin `/api/v1` backend contract, added a local Vite dev proxy for `/api/v1`, and rejected absolute `VITE_API_BASE_URL` values before credentialed requests are sent.
 - Story 003A task 005 closeout reran full frontend Vitest and frontend typecheck.
 - Story 004 task 002 added a member/Admin selected-set browser on league detail pages, backed by the league selected-set API.
+- Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on league detail pages, backed by the league card-pool APIs.
+- Story 004 task 004 closeout reran focused Story 004 frontend card/league/vault validation.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -36,12 +38,13 @@ npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/au
 npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx tests/app/admin-card-routes.test.tsx
 npm.cmd test -- tests/api/leagues.test.ts tests/app/league-routes.test.tsx
 npm.cmd test -- tests/api/cards.test.ts tests/api/leagues.test.ts tests/app/league-routes.test.tsx
+npm.cmd test -- tests/api/cards.test.ts tests/api/leagues.test.ts tests/api/vault.test.ts tests/app/league-routes.test.tsx
 npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build.
+The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004 task 004 closeout reran the focused card/league/vault regression with 18 tests passing.
 
 ## API Base Contract
 
@@ -62,7 +65,7 @@ Implemented frontend routes currently include:
 - `/admin/scryfall-sync` - protected Admin sync status/control page.
 - `/leagues` - protected limited public league search page.
 - `/leagues/new` - protected league creation page with stored-set selection.
-- `/leagues/:leagueId` - protected member/Admin league detail page with selected-set browser plus commissioner/Admin settings, member, and invite controls where permitted.
+- `/leagues/:leagueId` - protected member/Admin league detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, and commissioner/Admin settings, member, and invite controls where permitted.
 - `/league-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
@@ -98,6 +101,8 @@ Story 003 task 004 added league and invite UI backed by the PSL backend only:
 - League creation at `/leagues/new` uses stored set search plus `POST /api/v1/leagues`.
 - League detail at `/leagues/:leagueId` calls member/Admin league detail and member endpoints, then shows settings, member removal, and invite controls only when the current user is a commissioner or Admin.
 - League detail also lets members/Admins browse and search the selected set through `GET /api/v1/leagues/{league_id}/selected-set/cards`; blank queries are omitted from the request.
+- League detail lets active members save their own selected-set card quantities through `PUT /api/v1/leagues/{league_id}/card-pool/entries`, with finish and non-negative integer controls.
+- League detail lets active members view member-visible pool data through `GET /api/v1/leagues/{league_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
 - Invite accept/decline at `/league-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
 - Home loads unread current-user notifications and supports mark-read/archive actions.
 
@@ -159,6 +164,6 @@ Not implemented yet:
 
 - Password reset and password change UI.
 - Profile/account settings UI.
-- Card-pool quantity, deck, match, standings, playoff, and audit UI.
+- Deck, match, standings, playoff, and audit UI.
 - Backend-backed user search and full invite-list management UI.
 - A component library.
