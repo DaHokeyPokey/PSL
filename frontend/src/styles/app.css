@@ -74,6 +74,38 @@ a {
   box-shadow: none;
 }
 
+.psl-tool-panel,
+.psl-result-item {
+  border: 1px solid #d6ddd4;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.psl-result-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-result-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-result-item .title,
+.psl-result-item .subtitle {
+  margin-bottom: 0.35rem;
+}
+
+.psl-sync-metrics {
+  display: grid;
+  min-width: 12rem;
+  gap: 0.35rem;
+  color: #536158;
+  font-size: 0.9rem;
+}
+
 .psl-eyebrow {
   color: #34654b;
   letter-spacing: 0;
@@ -105,5 +137,13 @@ a {
   .psl-navbar-actions .button {
     justify-content: center;
     width: 100%;
+  }
+
+  .psl-result-item {
+    display: block;
+  }
+
+  .psl-sync-metrics {
+    margin-top: 1rem;
   }
 }

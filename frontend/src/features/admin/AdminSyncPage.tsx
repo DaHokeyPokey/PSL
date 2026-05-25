@@ -1,0 +1,151 @@
+import { RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import {
+  ScryfallSyncRunSummary,
+  ScryfallSyncStatus,
+  loadScryfallSyncStatus,
+  triggerScryfallSync
+} from "../../api/admin";
+import { ApiClientError } from "../../api/client";
+import { useAuthSession } from "../../app/AuthSessionContext";
+
+export function AdminSyncPage() {
+  const session = useAuthSession();
+  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const [status, setStatus] = useState<ScryfallSyncStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRunningSync, setIsRunningSync] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    void loadScryfallSyncStatus()
+      .then((nextStatus) => {
+        if (isMounted) {
+          setStatus(nextStatus);
+          setError(null);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeAdminError(caught));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isAdmin]);
+
+  async function handleRunSync() {
+    setIsRunningSync(true);
+    setError(null);
+    try {
+      const result = await triggerScryfallSync();
+      setStatus({ isRunning: false, latestRun: result.run });
+    } catch (caught) {
+      setError(safeAdminError(caught));
+    } finally {
+      setIsRunningSync(false);
+    }
+  }
+
+  if (!isAdmin) {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-warning is-light">Admin access required.</div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="section psl-page-section">
+      <div className="content">
+        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>
+        <h1>Scryfall sync</h1>
+      </div>
+
+      <div className="box psl-tool-panel">
+        <div className="level">
+          <div className="level-left">
+            <div>
+              <p className="heading">Current state</p>
+              <p className="title is-5">
+                {isLoading ? "Loading" : status?.isRunning ? "running" : "Ready"}
+              </p>
+            </div>
+          </div>
+          <div className="level-right">
+            <button
+              className="button is-primary"
+              disabled={isLoading || isRunningSync || status?.isRunning === true}
+              onClick={handleRunSync}
+              type="button"
+            >
+              <RefreshCw aria-hidden="true" size={18} />
+              <span>{isRunningSync ? "Running sync" : "Run sync"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      <SyncRunDetails run={status?.latestRun ?? null} />
+    </section>
+  );
+}
+
+function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
+  if (run === null) {
+    return <p className="has-text-grey">No Scryfall sync runs have been recorded.</p>;
+  }
+
+  return (
+    <article className="box psl-result-item">
+      <div>
+        <h2 className="title is-5">{run.status}</h2>
+        <p className="subtitle is-6">
+          Started {formatSyncTime(run.startedAt)}
+          {run.finishedAt ? ` · Finished ${formatSyncTime(run.finishedAt)}` : ""}
+        </p>
+        {run.safeErrorSummary ? (
+          <div className="notification is-warning is-light">{run.safeErrorSummary}</div>
+        ) : null}
+      </div>
+      <div className="psl-sync-metrics">
+        <span>{run.setsSeenCount} sets seen</span>
+        <span>{run.setsUpsertedCount} sets upserted</span>
+        <span>{run.setsFailedCount} sets failed</span>
+        <span>{run.cardsSeenCount} cards seen</span>
+        <span>{run.cardsUpsertedCount} cards upserted</span>
+        <span>{run.cardsFailedCount} cards failed</span>
+      </div>
+    </article>
+  );
+}
+
+function formatSyncTime(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleString();
+}
+
+function safeAdminError(error: unknown): string {
+  if (error instanceof ApiClientError) {
+    return error.userMessage;
+  }
+  return "We could not load Scryfall sync status.";
+}

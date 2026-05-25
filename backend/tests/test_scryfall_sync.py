@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, date, datetime
+
+import httpx
+import pytest
+
+from app.integrations.scryfall.client import ScryfallClient, ScryfallClientError
+from app.jobs.scryfall_sync import add_daily_scryfall_sync_job
+from app.modules.cards.models import CardPrinting, ScryfallSet, ScryfallSyncRunStatus
+from app.modules.cards.scryfall_sync import (
+    ScryfallSyncAlreadyRunningError,
+    sync_scryfall_cards,
+)
+
+
+class FakeScalarResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
+
+class FakeExecuteResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self._values)
+
+
+class FakeSession:
+    def __init__(
+        self,
+        *,
+        existing_sets: list[ScryfallSet] | None = None,
+        existing_cards: list[CardPrinting] | None = None,
+    ) -> None:
+        self.existing_sets = existing_sets or []
+        self.existing_cards = existing_cards or []
+        self.added: list[object] = []
+        self.deleted: list[object] = []
+        self.commit_count = 0
+        self.rollback_count = 0
+        self.flush_count = 0
+        self.execute_count = 0
+
+    def add(self, value: object) -> None:
+        self.added.append(value)
+
+    def delete(self, value: object) -> None:
+        self.deleted.append(value)
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        del statement
+        self.execute_count += 1
+        if self.execute_count == 1:
+            return FakeExecuteResult(self.existing_sets)
+        if self.execute_count == 2:
+            return FakeExecuteResult(self.existing_cards)
+        return FakeExecuteResult([])
+
+    async def flush(self) -> None:
+        self.flush_count += 1
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
+
+
+class FakeScryfallClient:
+    def __init__(self, *, sets: list[dict[str, object]], cards: list[dict[str, object]]) -> None:
+        self.sets = sets
+        self.cards = cards
+
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        return self.sets
+
+    async def fetch_default_cards(self) -> list[dict[str, object]]:
+        return self.cards
+
+
+class FailingScryfallClient:
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        raise ScryfallClientError()
+
+    async def fetch_default_cards(self) -> list[dict[str, object]]:
+        raise AssertionError("cards should not be fetched after set fetch failure")
+
+
+class UnsafeFailingScryfallClient:
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        raise RuntimeError("raw provider payload with internal filtering detail")
+
+    async def fetch_default_cards(self) -> list[dict[str, object]]:
+        raise AssertionError("cards should not be fetched after set fetch failure")
+
+
+def _set_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "id": str(uuid.uuid4()),
+        "code": "tst",
+        "mtgo_code": "tst",
+        "arena_code": "tst",
+        "name": "Test Set",
+        "set_type": "expansion",
+        "released_at": "2026-05-24",
+        "card_count": 1,
+        "digital": False,
+        "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
+        "scryfall_uri": "https://scryfall.com/sets/tst",
+        "search_uri": "https://api.scryfall.com/cards/search?order=set&q=e%3Atst",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _card_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "id": str(uuid.uuid4()),
+        "oracle_id": str(uuid.uuid4()),
+        "set": "tst",
+        "name": "Test Card",
+        "lang": "en",
+        "collector_number": "1",
+        "rarity": "common",
+        "mana_cost": "{1}{G}",
+        "cmc": 2,
+        "type_line": "Creature - Test",
+        "oracle_text": "A safe test card.",
+        "power": "2",
+        "toughness": "2",
+        "colors": ["G"],
+        "color_identity": ["G"],
+        "keywords": [],
+        "layout": "normal",
+        "image_uris": {"normal": "https://cards.scryfall.io/normal/test.jpg"},
+        "legalities": {"standard": "legal"},
+        "games": ["paper"],
+        "finishes": ["nonfoil", "foil"],
+        "digital": False,
+        "oversized": False,
+        "promo": False,
+        "set_type": "expansion",
+        "released_at": "2026-05-24",
+        "updated_at": "2026-05-24T12:00:00.000+00:00",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_sync_upserts_allowed_paper_records_without_deleting_existing_data() -> None:
+    existing_set = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="old",
+        name="Existing Set",
+        set_type="expansion",
+        released_at=date(2026, 1, 1),
+        digital=False,
+        is_allowed_for_beta=True,
+    )
+    existing_card = CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=existing_set.id,
+        name="Existing Card",
+        search_name="existing card",
+        collector_number="1",
+        games=["paper"],
+        finishes=["nonfoil"],
+        digital=False,
+        oversized=False,
+        promo=False,
+        is_allowed_for_beta=True,
+    )
+    db = FakeSession(existing_sets=[existing_set], existing_cards=[existing_card])
+    client = FakeScryfallClient(
+        sets=[
+            _set_payload(),
+            _set_payload(code="ydig", digital=True),
+        ],
+        cards=[
+            _card_payload(),
+            _card_payload(name="Arena Only", set="ydig", digital=True, games=["arena"]),
+            _card_payload(name="Token", layout="token", type_line="Token Creature - Test"),
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+
+    added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.sets_seen_count == 2
+    assert sync_run.sets_upserted_count == 1
+    assert sync_run.cards_seen_count == 3
+    assert sync_run.cards_upserted_count == 1
+    assert sync_run.safe_error_summary is None
+    assert len(added_sets) == 1
+    assert added_sets[0].code == "tst"
+    assert len(added_cards) == 1
+    assert added_cards[0].name == "Test Card"
+    assert added_cards[0].search_name == "test card"
+    assert db.deleted == []
+    assert existing_card.name == "Existing Card"
+    assert db.commit_count >= 1
+    assert db.rollback_count == 0
+
+
+def test_scryfall_client_retries_transient_failures_with_safe_headers() -> None:
+    attempts = 0
+    delays: list[float] = []
+
+    async def sleep(delay: float) -> None:
+        delays.append(delay)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        assert request.headers["user-agent"].startswith("PSL/")
+        assert "application/json" in request.headers["accept"]
+        if attempts < 3:
+            return httpx.Response(503, json={"details": "temporary provider internals"})
+        return httpx.Response(200, json={"object": "list", "data": [_set_payload()]})
+
+    async def run_client() -> list[dict[str, object]]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=sleep)
+            return await client.fetch_sets()
+
+    sets = asyncio.run(run_client())
+
+    assert attempts == 3
+    assert delays == [1.0, 2.0]
+    assert sets == [_set_payload(id=sets[0]["id"])]
+
+
+def test_scryfall_client_downloads_default_cards_bulk_file() -> None:
+    seen_paths: list[str] = []
+
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(
+                200,
+                json={
+                    "object": "bulk_data",
+                    "type": "default_cards",
+                    "download_uri": "https://data.scryfall.test/default-cards.json",
+                },
+            )
+        if request.url.path == "/default-cards.json":
+            return httpx.Response(200, json=[_card_payload()])
+        return httpx.Response(404, json={"details": "not found"})
+
+    async def run_client() -> list[dict[str, object]]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            return await client.fetch_default_cards()
+
+    cards = asyncio.run(run_client())
+
+    assert seen_paths == ["/bulk-data/default-cards", "/default-cards.json"]
+    assert cards == [_card_payload(id=cards[0]["id"], oracle_id=cards[0]["oracle_id"])]
+
+
+def test_scryfall_client_errors_hide_raw_provider_payloads() -> None:
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"details": "raw provider payload with internal filtering detail"},
+        )
+
+    async def run_client() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            await client.fetch_sets()
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        asyncio.run(run_client())
+
+    assert "Scryfall request failed." in str(exc_info.value)
+    assert "raw provider payload" not in str(exc_info.value)
+
+
+def test_sync_records_safe_failed_status_when_provider_fetch_fails() -> None:
+    db = FakeSession()
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=FailingScryfallClient()))
+
+    assert sync_run.status is ScryfallSyncRunStatus.FAILED
+    assert sync_run.safe_error_summary == "Scryfall request failed."
+    assert sync_run.sets_seen_count == 0
+    assert sync_run.cards_seen_count == 0
+    assert not any(isinstance(item, ScryfallSet | CardPrinting) for item in db.added)
+    assert db.deleted == []
+    assert db.rollback_count == 1
+    assert db.commit_count >= 1
+
+
+def test_sync_hides_unexpected_exception_details_from_safe_status() -> None:
+    db = FakeSession()
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=UnsafeFailingScryfallClient()))
+
+    assert sync_run.status is ScryfallSyncRunStatus.FAILED
+    assert sync_run.safe_error_summary == "Scryfall sync failed."
+    assert "raw provider payload" not in str(sync_run.safe_error_summary)
+
+
+def test_sync_commits_valid_records_and_marks_run_failed_for_malformed_records() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[
+            _set_payload(),
+            _set_payload(id="not-a-uuid", code="bad"),
+        ],
+        cards=[
+            _card_payload(),
+            _card_payload(id="not-a-uuid", name="Malformed Card"),
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+
+    added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.FAILED
+    assert sync_run.sets_seen_count == 2
+    assert sync_run.sets_upserted_count == 1
+    assert sync_run.sets_failed_count == 1
+    assert sync_run.cards_seen_count == 2
+    assert sync_run.cards_upserted_count == 1
+    assert sync_run.cards_failed_count == 1
+    assert sync_run.safe_error_summary == "Some Scryfall records could not be imported."
+    assert len(added_sets) == 1
+    assert len(added_cards) == 1
+    assert db.deleted == []
+    assert db.rollback_count == 0
+
+
+def test_sync_rejects_concurrent_runs_in_process() -> None:
+    async def run_concurrent_syncs() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class BlockingClient:
+            async def fetch_sets(self) -> list[dict[str, object]]:
+                started.set()
+                await release.wait()
+                return []
+
+            async def fetch_default_cards(self) -> list[dict[str, object]]:
+                return []
+
+        first_task = asyncio.create_task(
+            sync_scryfall_cards(FakeSession(), client=BlockingClient())
+        )
+        await started.wait()
+        with pytest.raises(ScryfallSyncAlreadyRunningError):
+            await sync_scryfall_cards(
+                FakeSession(),
+                client=FakeScryfallClient(sets=[], cards=[]),
+            )
+        release.set()
+        await first_task
+
+    asyncio.run(run_concurrent_syncs())
+
+
+def test_daily_scryfall_sync_job_registers_once_per_day() -> None:
+    class FakeScheduler:
+        def __init__(self) -> None:
+            self.jobs: list[dict[str, object]] = []
+
+        def add_job(self, func: object, trigger: str, **kwargs: object) -> None:
+            self.jobs.append({"func": func, "trigger": trigger, **kwargs})
+
+    scheduler = FakeScheduler()
+
+    add_daily_scryfall_sync_job(scheduler, hour=3, minute=15)
+
+    assert len(scheduler.jobs) == 1
+    job = scheduler.jobs[0]
+    assert job["trigger"] == "cron"
+    assert job["id"] == "scryfall_daily_sync"
+    assert job["hour"] == 3
+    assert job["minute"] == 15
+    assert job["replace_existing"] is True
