@@ -19,9 +19,13 @@ Current status:
 - Story 003 task 002 added verified-user league create/search/detail/settings APIs with member/Admin privacy and commissioner/Admin settings permissions.
 - Story 003 task 003 added member management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, league invite email preview integration, and focused tests.
 - Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
+- Story 003A task 001 redacted account-action token query values in local email preview logs and added a local-preview sender guard outside local/development/test environments.
+- Story 003A task 003 added bounded request ID handling, post-normalization username length validation, lock-guarded local-process auth throttling, missing-user login timing mitigation, password-policy-before-duplicate registration ordering, and keyed correlation hashing for IP/user-agent values.
+- Story 003A task 004 rebaselined backend Ruff/mypy quality gates.
+- Story 003A task 005 closeout reran full backend pytest, Ruff, and mypy.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
-- Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
+- Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260525_0003`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
@@ -61,7 +65,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. Story 003A task 005 reran full backend pytest, Ruff, and mypy during remediation closeout.
 
 ## Auth Service Foundation
 
@@ -88,6 +92,8 @@ Task 004 added these concrete routes under the configured API prefix, currently 
 The session cookie name defaults to `psl_session`. It is HttpOnly, SameSite=Lax, scoped to `/`, non-Secure only in `local`, `development`, and `test` environments, and Secure outside those environments.
 
 Current auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, `email_verification_required`, and `validation_error`.
+
+Story 003A task 003 adds a lock-guarded local-process throttle for validated `register`, `verify-email`, and `login` requests, with opportunistic stale-key cleanup once the in-process key map reaches its configured bound. This is a beta abuse-control guard only; it is not a distributed production rate limiter and does not replace the planned Redis-backed production infrastructure. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage. Usernames are checked for declared length after trim/casefold normalization.
 
 ## Admin Bootstrap Command
 
@@ -177,7 +183,9 @@ Story 003 tasks 002 and 003 added concrete league routes under the configured AP
 
 League search intentionally omits member-only details such as descriptions, deck settings, selected set IDs, member lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full league detail and member lists are restricted to active league members and Admins. Settings and invite/member-management writes require a league commissioner or global Admin.
 
-Invite tokens are generated as high-entropy raw tokens, stored only as `sha256:` hashes, and accepted for invitee actions in request bodies rather than backend URLs. Raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local league invite email preview logging redacts the `token=` query value.
+Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and league-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
+
+Low-entropy audit/session correlation values such as IP addresses and user agents are now stored as `hmac-sha256:` values using a process-local key. This hardens stored values against simple offline enumeration without adding a new secret/config requirement in this task. Cross-process or cross-restart correlation remains a future production decision if needed.
 
 Invite send and accept paths lock the league row before capacity-sensitive counts. New invites are blocked when active members plus pending invites reach the league size limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
@@ -339,3 +347,22 @@ $env:PYTHONPATH='.'; uv run pytest
 Results: focused Story 003 backend tests passed with 20 tests. Full backend pytest passed with 79 tests and 1 known Starlette/FastAPI 422 deprecation warning.
 
 Frontend typecheck/build, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, live Admin bootstrap/manual Scryfall sync execution, and additional Alembic/database checks were not run during Story 003 task 005.
+
+Story 003A task 003 auth/request hardening validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_auth_schema.py tests/test_auth_services.py tests/test_auth_api.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: focused auth/request hardening tests passed with 45 tests and 1 known Starlette/FastAPI 422 deprecation warning. Full backend pytest passed with 95 tests and the same known warning. Backend Ruff, mypy, Alembic/database checks, frontend checks, Docker checks, production-credential checks, networked checks, and Git commands were not run for task 003.
+
+Story 003A task 005 remediation closeout validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: full backend pytest passed with 95 tests and 1 known Starlette/FastAPI 422 deprecation warning. Ruff passed. Mypy passed with no issues in 55 source files. Alembic/database checks, Docker checks, production-credential checks, networked checks, and Git commands were not run.

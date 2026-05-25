@@ -4,10 +4,12 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import secrets_match
+from app.core.security import hash_correlation_value, hash_secret, secrets_match
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import (
     REDACTED,
@@ -16,13 +18,16 @@ from app.modules.audit.service import (
     redact_metadata,
     write_audit_event,
 )
+from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
     LocalEmailPreviewSender,
     build_email_verification_preview,
+    build_league_invite_preview,
     build_password_reset_preview,
 )
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
 from app.modules.auth.passwords import (
+    MISSING_USER_PASSWORD_HASH,
     PasswordValidationError,
     check_password_strength,
     hash_password,
@@ -75,6 +80,8 @@ class FakeSession:
         self.fail_flush = fail_flush
         self.added: list[object] = []
         self.flush_count = 0
+        self.commit_count = 0
+        self.rollback_count = 0
 
     def add(self, value: object) -> None:
         self.added.append(value)
@@ -86,6 +93,12 @@ class FakeSession:
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         return FakeExecuteResult(self.execute_values)
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
 
 
 def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
@@ -204,6 +217,64 @@ def test_create_user_session_adds_without_committing() -> None:
     assert db.flush_count == 1
 
 
+def test_correlation_hashes_use_keyed_hmac_separate_from_token_hashes() -> None:
+    raw_value = "127.0.0.1"
+
+    first = hash_correlation_value(raw_value, purpose="audit-ip")
+    second = hash_correlation_value(raw_value, purpose="audit-ip")
+    different_purpose = hash_correlation_value(raw_value, purpose="session-ip")
+
+    assert first is not None
+    assert first.startswith("hmac-sha256:")
+    assert first == second
+    assert first != different_purpose
+    assert first != hash_secret(raw_value, purpose="audit-ip")
+
+
+def test_login_missing_user_runs_password_verification_for_timing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_verify_password(password_hash: str, password: str) -> bool:
+        calls.append((password_hash, password))
+        return False
+
+    monkeypatch.setattr(auth_services, "verify_password", fake_verify_password)
+
+    with pytest.raises(auth_services.InvalidCredentialsError):
+        asyncio.run(
+            auth_services.login_user(
+                cast(AsyncSession, FakeSession()),
+                identifier="missing@example.com",
+                password="wrong stable passphrase",
+            )
+        )
+
+    assert calls == [(MISSING_USER_PASSWORD_HASH, "wrong stable passphrase")]
+
+
+def test_register_user_validates_password_policy_before_duplicate_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_if_checked(*args: object, **kwargs: object) -> bool:
+        raise AssertionError("duplicate lookup should not run for invalid passwords")
+
+    monkeypatch.setattr(auth_services, "_registration_conflicts", fail_if_checked)
+
+    with pytest.raises(auth_services.PasswordPolicyFailedError):
+        asyncio.run(
+            auth_services.register_user(
+                cast(AsyncSession, FakeSession()),
+                email="existing@example.com",
+                username="existing",
+                display_name=None,
+                password="short",
+                verification_base_url="http://localhost:5173",
+            )
+        )
+
+
 def test_local_email_preview_logs_only_email_preview_fields(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -219,9 +290,30 @@ def test_local_email_preview_logs_only_email_preview_fields(
 
     assert "Local account email preview" in caplog.text
     assert "user@example.com" in caplog.text
-    assert "one-time-action-token" in caplog.text
+    assert "token=[REDACTED]" in caplog.text
+    assert "one-time-action-token" not in caplog.text
     assert "session-cookie" not in caplog.text
     assert "sha256:" not in caplog.text
+
+
+def test_local_league_invite_preview_redacts_invite_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    expires_at = datetime(2026, 5, 30, 13, 0, tzinfo=UTC)
+    preview = build_league_invite_preview(
+        recipient_email="invitee@example.com",
+        action_url="http://localhost:5173/league-invites?token=raw-invite-token",
+        expires_at=expires_at,
+        league_name="Friday Sealed",
+        invited_by_username="commish",
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.auth.email"):
+        asyncio.run(LocalEmailPreviewSender().send_league_invite_email(preview))
+
+    assert "Local league invite email preview" in caplog.text
+    assert "token=[REDACTED]" in caplog.text
+    assert "raw-invite-token" not in caplog.text
 
 
 def test_password_reset_preview_uses_reset_purpose() -> None:
@@ -286,6 +378,24 @@ def test_audit_write_redacts_metadata_and_hashes_request_context() -> None:
     assert audit_log.ip_hash != "127.0.0.1"
     assert audit_log.user_agent_hash != "pytest"
     assert audit_log.metadata_json == {"password_hash": REDACTED, "safe": "value"}
+
+
+def test_audit_write_bounds_malformed_request_id_before_storage() -> None:
+    raw_request_id = "bad request id " + ("x" * 300)
+
+    audit_log = asyncio.run(
+        write_audit_event(
+            FakeSession(),
+            action="auth.login",
+            outcome=AuditOutcome.FAILED,
+            request_id=raw_request_id,
+        )
+    )
+
+    assert audit_log is not None
+    assert audit_log.request_id is not None
+    assert audit_log.request_id != raw_request_id
+    assert len(audit_log.request_id) <= 120
 
 
 def test_audit_write_fails_closed_by_default() -> None:

@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, Protocol, cast
 
-from app.core.security import hash_correlation_value
+from app.core.security import hash_correlation_value, normalize_request_id
 from app.modules.audit.models import AuditLog, AuditOutcome
 
 ALLOWED_AUDIT_PREFIXES = frozenset(
@@ -113,7 +113,7 @@ async def write_audit_event(
         resource_type=resource_type,
         resource_id=resource_id,
         league_id=league_id,
-        request_id=request_id,
+        request_id=normalize_request_id(request_id),
         ip_hash=hash_correlation_value(ip_address, purpose="audit-ip"),
         user_agent_hash=hash_correlation_value(user_agent, purpose="audit-user-agent"),
         metadata_json=redact_metadata_mapping(metadata or {}),

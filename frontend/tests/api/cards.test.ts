@@ -54,7 +54,7 @@ describe("card search API", () => {
     const result = await searchCards({ limit: 10, offset: 0, query: "Lightning Bolt" });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/cards/search?q=Lightning+Bolt&limit=10&offset=0",
+      "/api/v1/cards/search?q=Lightning+Bolt&limit=10&offset=0",
       expect.objectContaining({
         credentials: "include",
         headers: expect.objectContaining({ Accept: "application/json" })
@@ -86,7 +86,7 @@ describe("card search API", () => {
     const result = await searchSets({ query: "Magic 2011" });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/cards/sets/search?q=Magic+2011&limit=25&offset=0",
+      "/api/v1/cards/sets/search?q=Magic+2011&limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
     expect(result.items[0]).toMatchObject({ code: "m11", name: "Magic 2011" });

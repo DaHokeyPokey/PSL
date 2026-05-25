@@ -1,4 +1,8 @@
+import pytest
+from pydantic import ValidationError
+
 from app.db.base import Base
+from app.modules.auth.schemas import RegisterRequest
 
 
 def test_auth_and_audit_tables_are_registered() -> None:
@@ -32,3 +36,32 @@ def test_audit_log_metadata_is_redaction_friendly_json() -> None:
     assert "request_id" in audit_logs.c
     assert "ip_hash" in audit_logs.c
     assert "user_agent_hash" in audit_logs.c
+
+
+def test_register_request_rejects_short_username_after_normalization() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            email="user@example.com",
+            username="  a  ",
+            password="correct stable passphrase",
+        )
+
+
+def test_register_request_rejects_long_username_after_casefold() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            email="user@example.com",
+            username="ß" * 33,
+            password="correct stable passphrase",
+        )
+
+
+def test_register_request_keeps_valid_normalized_username() -> None:
+    payload = RegisterRequest(
+        email="USER@Example.com",
+        username="  Player_One  ",
+        password="correct stable passphrase",
+    )
+
+    assert payload.email == "user@example.com"
+    assert payload.username == "player_one"

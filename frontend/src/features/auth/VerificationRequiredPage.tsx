@@ -1,5 +1,5 @@
 import { MailCheck } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { verifyEmailToken } from "../../api/auth";
@@ -22,6 +22,12 @@ export function VerificationRequiredPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const state = location.state as VerificationLocationState | null;
   const email = session.status === "unverified" ? session.user?.email : state?.email;
+
+  useEffect(() => {
+    if (searchParams.has("token")) {
+      navigate(location.pathname, { replace: true });
+    }
+  }, [location.pathname, navigate, searchParams]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

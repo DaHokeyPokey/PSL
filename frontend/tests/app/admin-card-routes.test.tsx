@@ -129,7 +129,7 @@ describe("Admin sync and card search routes", () => {
     });
     expect(screen.getByText("Magic 2011")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/cards/search?q=Lightning+Bolt&limit=25&offset=0",
+      "/api/v1/cards/search?q=Lightning+Bolt&limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });
@@ -154,7 +154,7 @@ describe("Admin sync and card search routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/admin/scryfall-sync",
+        "/api/v1/admin/scryfall-sync",
         expect.objectContaining({ method: "POST" })
       );
     });

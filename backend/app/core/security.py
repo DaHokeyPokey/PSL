@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import UTC, datetime
 
 TOKEN_BYTES = 32
+REQUEST_ID_MAX_LENGTH = 120
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
+_CORRELATION_HASH_KEY = secrets.token_bytes(32)
 
 
 def utc_now() -> datetime:
@@ -21,6 +25,21 @@ def hash_secret(raw_secret: str, *, purpose: str) -> str:
     return f"sha256:{digest}"
 
 
+def generate_request_id() -> str:
+    return f"req-{secrets.token_hex(16)}"
+
+
+def normalize_request_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+
+    normalized = value.strip()
+    if _REQUEST_ID_RE.fullmatch(normalized):
+        return normalized
+
+    return generate_request_id()
+
+
 def hash_correlation_value(value: str | None, *, purpose: str) -> str | None:
     if value is None:
         return None
@@ -29,7 +48,14 @@ def hash_correlation_value(value: str | None, *, purpose: str) -> str | None:
     if not normalized:
         return None
 
-    return hash_secret(normalized, purpose=purpose)
+    # Correlation values such as IPs and user agents are low entropy, so use a
+    # process-local HMAC key instead of a deterministic unkeyed digest.
+    digest = hmac.new(
+        _CORRELATION_HASH_KEY,
+        f"{purpose}:{normalized}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"hmac-sha256:{digest}"
 
 
 def secrets_match(raw_secret: str, stored_hash: str, *, purpose: str) -> bool:
