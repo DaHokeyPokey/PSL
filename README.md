@@ -10,12 +10,12 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Story 001 is complete: backend tasks 001-005, frontend tasks 006-007, and task 008 closeout validation/docs are complete.
 - Story 002 is complete: Scryfall set/card/sync-run persistence, the backend Scryfall client/sync service foundation, authenticated card/set search APIs, Admin sync APIs, frontend card search, Admin sync UI, validation, and docs closeout are complete.
 - Story 003 is complete: league/membership/invite/notification persistence, league create/search/detail/settings APIs, member/invite/notification APIs, frontend league and invite flows, validation, and docs closeout are complete.
-- Story 003A is in progress: task 001 token/email safety is complete; API base contract, auth/request hardening, quality/docs hygiene, and remediation validation remain before Story 004.
+- Story 003A is in progress: tasks 001 token/email safety and 002 API base contract are complete; auth/request hardening, quality/docs hygiene, and remediation validation remain before Story 004.
 - Backend auth, card-data, and league foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, league models, migrations `20260523_0001`, `20260524_0002`, and `20260525_0003`, internal auth/audit services, account-action email preview token redaction, local email preview environment guardrails, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, authenticated card/set search APIs, Admin sync APIs, league/member/invite/notification APIs, and tests.
-- Frontend auth/app-shell/card-search/league foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/league API clients, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout, protected `/home`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/leagues`, protected `/leagues/new`, protected `/leagues/:leagueId`, protected `/league-invites`, public/protected route guards, Bulma/app CSS, and frontend tests.
+- Frontend auth/app-shell/card-search/league foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/league API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout, protected `/home`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/leagues`, protected `/leagues/new`, protected `/leagues/:leagueId`, protected `/league-invites`, public/protected route guards, Bulma/app CSS, and frontend tests.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No password reset UI, profile/account UI, selected-set card-pool/deck/match/standing/playoff UI, backend user-search endpoint, backend invite-list endpoint, scheduler startup wiring, production runtime config, or deployment config exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-003a-repo-audit-remediation/tasks/task-002-api-base-contract/session.md`.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-003a-repo-audit-remediation/tasks/task-003-auth-request-hardening/session.md`.
 
 ## Project Layout
 
@@ -33,7 +33,7 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 
 ## Quick Start
 
-There is no complete product yet. Story 001 provides the auth/app-shell slice, Story 002 provides Scryfall persistence, sync service foundations, authenticated global card/set search, and Admin sync controls, and Story 003 provides league creation/search/settings, member management, commissioner-sent invites, and current-user notifications. Story 003A task 001 has remediated token/email safety findings; remaining Story 003A tasks continue the remediation checkpoint before Story 004 card pools. Backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency changes, broader lint/typecheck/build validation, additional migrations, database writes beyond approved checks, and additional implementation still require the relevant task approval.
+There is no complete product yet. Story 001 provides the auth/app-shell slice, Story 002 provides Scryfall persistence, sync service foundations, authenticated global card/set search, and Admin sync controls, and Story 003 provides league creation/search/settings, member management, commissioner-sent invites, and current-user notifications. Story 003A tasks 001 and 002 have remediated token/email safety and frontend/backend API base contract findings; remaining Story 003A tasks continue the remediation checkpoint before Story 004 card pools. Backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency changes, broader lint/typecheck/build validation, additional migrations, database writes beyond approved checks, and additional implementation still require the relevant task approval.
 
 Expected future local development direction is:
 
@@ -91,5 +91,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific task session before additional implementation begins; the next recommended task is Story 003A task 002, API base contract.
+- User approval of the next specific task session before additional implementation begins; the next recommended task is Story 003A task 003, auth/request hardening.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

@@ -42,7 +42,7 @@ describe("loadCurrentUser", () => {
     const session = await loadCurrentUser();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/me",
+      "/api/v1/auth/me",
       expect.objectContaining({
         credentials: "include",
         headers: expect.objectContaining({ Accept: "application/json" })
@@ -139,7 +139,7 @@ describe("auth mutations", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/login",
+      "/api/v1/auth/login",
       expect.objectContaining({
         body: JSON.stringify({
           identifier: "player@example.test",
@@ -184,7 +184,7 @@ describe("auth mutations", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/register",
+      "/api/v1/auth/register",
       expect.objectContaining({
         body: JSON.stringify({
           display_name: "New Player",
@@ -220,7 +220,7 @@ describe("auth mutations", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/verify-email",
+      "/api/v1/auth/verify-email",
       expect.objectContaining({
         body: JSON.stringify({ token: "verification-token-value" }),
         credentials: "include",
@@ -236,7 +236,7 @@ describe("auth mutations", () => {
     await logoutUser();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/logout",
+      "/api/v1/auth/logout",
       expect.objectContaining({
         credentials: "include",
         method: "POST"

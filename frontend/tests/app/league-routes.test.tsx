@@ -148,7 +148,7 @@ describe("league routes", () => {
     expect(screen.queryByText(/Deck minimum/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "View Friday Sealed" })).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/leagues/search?q=Friday&limit=25&offset=0",
+      "/api/v1/leagues/search?q=Friday&limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });
@@ -191,7 +191,7 @@ describe("league routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/leagues",
+        "/api/v1/leagues",
         expect.objectContaining({
           body: expect.stringContaining('"selected_set_id":"set-1"'),
           method: "POST"
@@ -232,7 +232,7 @@ describe("league routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/leagues/league-1/members/user-2",
+        "/api/v1/leagues/league-1/members/user-2",
         expect.objectContaining({ method: "DELETE" })
       );
     });
@@ -252,7 +252,7 @@ describe("league routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/leagues/invites/accept",
+        "/api/v1/leagues/invites/accept",
         expect.objectContaining({
           body: JSON.stringify({ token: "raw-token" }),
           method: "POST"
@@ -318,7 +318,7 @@ describe("league routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/leagues/notifications/notification-1/read",
+        "/api/v1/leagues/notifications/notification-1/read",
         expect.objectContaining({ method: "POST" })
       );
     });

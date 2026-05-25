@@ -41,7 +41,7 @@ describe("Admin sync API", () => {
     const status = await loadScryfallSyncStatus();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/admin/scryfall-sync",
+      "/api/v1/admin/scryfall-sync",
       expect.objectContaining({ credentials: "include" })
     );
     expect(status.latestRun?.status).toBe("succeeded");
@@ -71,7 +71,7 @@ describe("Admin sync API", () => {
     const result = await triggerScryfallSync();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/admin/scryfall-sync",
+      "/api/v1/admin/scryfall-sync",
       expect.objectContaining({
         credentials: "include",
         method: "POST"

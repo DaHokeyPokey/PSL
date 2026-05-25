@@ -98,7 +98,7 @@ describe("league API", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/leagues",
+      "/api/v1/leagues",
       expect.objectContaining({
         body: JSON.stringify({
           name: "Friday Sealed",
@@ -149,7 +149,7 @@ describe("league API", () => {
     const result = await searchLeagues({ limit: 10, offset: 0, query: "Friday Sealed" });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/leagues/search?q=Friday+Sealed&limit=10&offset=0",
+      "/api/v1/leagues/search?q=Friday+Sealed&limit=10&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
     expect(result.items[0]).toMatchObject({
@@ -208,17 +208,17 @@ describe("league API", () => {
     expect(members.items[0].user.username).toBe("member");
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      "/leagues/league-1",
+      "/api/v1/leagues/league-1",
       expect.objectContaining({ credentials: "include" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/leagues/league-1/members?limit=50&offset=0",
+      "/api/v1/leagues/league-1/members?limit=50&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       4,
-      "/leagues/league-1/invites",
+      "/api/v1/leagues/league-1/invites",
       expect.objectContaining({
         body: JSON.stringify({ invitee_user_id: "user-2" }),
         method: "POST"
@@ -226,17 +226,17 @@ describe("league API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,
-      "/leagues/league-1/invites/invite-1/resend",
+      "/api/v1/leagues/league-1/invites/invite-1/resend",
       expect.objectContaining({ method: "POST" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
-      "/leagues/league-1/invites/invite-1/cancel",
+      "/api/v1/leagues/league-1/invites/invite-1/cancel",
       expect.objectContaining({ method: "POST" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       7,
-      "/leagues/league-1/members/user-2",
+      "/api/v1/leagues/league-1/members/user-2",
       expect.objectContaining({ method: "DELETE" })
     );
   });
@@ -253,7 +253,7 @@ describe("league API", () => {
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      "/leagues/invites/accept",
+      "/api/v1/leagues/invites/accept",
       expect.objectContaining({
         body: JSON.stringify({ token: "raw-token" }),
         credentials: "include",
@@ -262,7 +262,7 @@ describe("league API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/leagues/invites/decline",
+      "/api/v1/leagues/invites/decline",
       expect.objectContaining({
         body: JSON.stringify({ token: "raw-token" }),
         method: "POST"
@@ -306,17 +306,17 @@ describe("league API", () => {
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      "/leagues/notifications?status=unread&limit=25&offset=0",
+      "/api/v1/leagues/notifications?status=unread&limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/leagues/notifications/notification-1/read",
+      "/api/v1/leagues/notifications/notification-1/read",
       expect.objectContaining({ method: "POST" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
-      "/leagues/notifications/notification-1/archive",
+      "/api/v1/leagues/notifications/notification-1/archive",
       expect.objectContaining({ method: "POST" })
     );
     expect(result.items[0].title).toBe("League invite: Friday Sealed");

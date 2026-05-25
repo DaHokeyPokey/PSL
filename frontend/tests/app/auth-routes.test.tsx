@@ -119,7 +119,7 @@ describe("auth route behavior", () => {
     });
     expect(screen.getByText("Signed in as League Player")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/login",
+      "/api/v1/auth/login",
       expect.objectContaining({ method: "POST" })
     );
   });
@@ -145,7 +145,7 @@ describe("auth route behavior", () => {
     });
     expect(screen.queryByText("raw-verification-token")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/auth/register",
+      "/api/v1/auth/register",
       expect.objectContaining({ method: "POST" })
     );
   });
@@ -182,7 +182,7 @@ describe("auth route behavior", () => {
       expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/auth/logout",
+      "/api/v1/auth/logout",
       expect.objectContaining({ method: "POST" })
     );
   });

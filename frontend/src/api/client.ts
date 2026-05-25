@@ -1,4 +1,5 @@
 const DEFAULT_ERROR_MESSAGE = "We could not load your session. Please try again.";
+const DEFAULT_API_BASE_PATH = "/api/v1";
 
 type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null;
 
@@ -47,13 +48,23 @@ export async function apiFetch<TResponse>(
 }
 
 function buildApiUrl(path: string): string {
-  const baseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
-
-  if (!baseUrl) {
-    return path;
-  }
+  const baseUrl = readApiBasePath();
 
   return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+}
+
+function readApiBasePath(): string {
+  const configuredBasePath = import.meta.env.VITE_API_BASE_URL?.trim();
+
+  if (!configuredBasePath) {
+    return DEFAULT_API_BASE_PATH;
+  }
+
+  if (!configuredBasePath.startsWith("/") || configuredBasePath.startsWith("//")) {
+    throw new Error("VITE_API_BASE_URL must be a same-origin path.");
+  }
+
+  return configuredBasePath;
 }
 
 function buildHeaders(options: ApiFetchOptions): Record<string, string> {
