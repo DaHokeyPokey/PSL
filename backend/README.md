@@ -10,12 +10,14 @@ Current status:
 - Task 004 added auth API routes for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, current-session dependencies, and focused auth API tests.
 - Task 005 added a backend-local Admin bootstrap command with focused service/CLI tests.
 - Task 008 closeout reran the focused Story 001 backend regression checks.
+- Story 002 task 001 added Scryfall set, card printing, and sync-run SQLAlchemy models plus Alembic revision `20260524_0002`.
+- Story 002 task 002 added the Scryfall HTTP client, mapping/upsert sync service, safe sync-run status/count/error handling, in-process sync coordination, daily sync job helper, and focused sync tests.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- The local development database has been migrated through `20260523_0001`.
-- No public non-auth business routes, production runtime config, or committed secrets exist yet.
+- The local development database has been migrated through `20260524_0002`.
+- No public card search API, Admin sync API, production runtime config, or committed secrets exist yet.
 
 ## Layout
 
@@ -44,11 +46,12 @@ uv run pytest
 uv run ruff check .
 uv run mypy app tests
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 ```
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above currently covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression command adds Scryfall card schema and Scryfall sync-service coverage.
 
 ## Auth Service Foundation
 
@@ -87,6 +90,26 @@ uv run python -m app.cli.admin grant-admin --identifier <email-or-username>
 ```
 
 The command requires `PSL_DATABASE_URL` to point at the intended local database and writes a `user_global_roles` assignment plus an `admin.bootstrap_role_grant` audit event. It prints only a safe success, already-present, or not-found message and does not echo the supplied identifier.
+
+## Scryfall Persistence and Sync
+
+Story 002 task 001 added these PostgreSQL-backed SQLAlchemy models:
+
+- `ScryfallSet` for stored Scryfall set metadata.
+- `CardPrinting` for exact Scryfall card printings and finish/version metadata.
+- `ScryfallSyncRun` for sync status, counts, timing, started-by user, metadata, and safe error summaries.
+
+Alembic revision `20260524_0002` creates `scryfall_sets`, `card_printings`, `scryfall_sync_runs`, and enum `sync_run_status`. It includes Scryfall ID uniqueness, set-code uniqueness, card-to-set foreign keys, search/linking indexes, sync-run indexes, and non-negative count checks.
+
+Story 002 task 002 added the backend-owned Scryfall sync service:
+
+- `ScryfallClient.fetch_sets()` requests `/sets`.
+- `ScryfallClient.fetch_default_cards()` follows the `default_cards` bulk descriptor download flow.
+- HTTP requests retry transient failures for up to three total attempts.
+- `sync_scryfall_cards()` filters allowed paper/playable records, maps Scryfall fields, upserts sets/cards, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
+- `run_scryfall_sync_job()` and `add_daily_scryfall_sync_job()` provide the future scheduler integration boundary.
+
+No public card search route, Admin sync control route, scheduler startup wiring, multi-process sync coordination, cache invalidation implementation, or frontend UI exists yet.
 
 ## Configuration
 
@@ -135,11 +158,11 @@ Not approved yet:
 - Additional backend implementation outside an approved task session.
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
-- Schema outside the approved auth/audit migration slice.
-- Public non-auth business API routes, jobs, or non-auth domain tests.
+- Schema outside the approved auth/audit and Scryfall persistence migration slices.
+- Public non-auth business API routes, scheduler wiring, Admin sync controls, or additional non-auth domain tests.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
 
-## Story 001 Validation
+## Recent Validation
 
 Task 008 reran the focused backend Story 001 regression set:
 
@@ -149,4 +172,22 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth
 
 Result: 35 passed, with 1 known Starlette/FastAPI deprecation warning about the deprecated `HTTP_422_UNPROCESSABLE_ENTITY` status constant.
 
-Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, and live Admin bootstrap execution were not run during task 008.
+Story 002 task 001 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_schema.py
+```
+
+Result: 4 passed. The local development database was upgraded to `20260524_0002`; `alembic current` reported `20260524_0002 (head)`, and `alembic check` found no new upgrade operations.
+
+Story 002 task 002 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+```
+
+Results: 9 passed, 13 passed, then 48 passed with the known Starlette/FastAPI 422 deprecation warning. An approved live Scryfall metadata check confirmed `/sets` and `/bulk-data/default-cards` descriptor shape without downloading the large bulk card file.
+
+Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap execution were not run during Story 001 task 008 through Story 002 task 002.

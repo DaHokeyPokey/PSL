@@ -14,9 +14,9 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision.
+The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision.
 
-Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Other planned tables remain DBML-only until their approved execution tasks.
+Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Other planned tables remain DBML-only until their approved execution tasks.
 
 ## Tables / Entities
 
@@ -26,9 +26,9 @@ Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_sche
 | `user_global_roles` | Global role assignments, especially Admin. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 | `user_sessions` | PostgreSQL-backed session token hashes for beta. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 | `account_action_tokens` | Hashed email verification and password reset token state. | DBML plus task-002 SQLAlchemy model and Alembic revision |
-| `scryfall_sets` | First-class Scryfall set metadata. | `.codex-agent/schema/psl.dbml` |
-| `card_printings` | Scryfall-backed card printing records with finish/version metadata. | `.codex-agent/schema/psl.dbml` |
-| `scryfall_sync_runs` | Scryfall sync status, counts, timing, one-sync-at-a-time coordination, and safe error summaries. | `.codex-agent/schema/psl.dbml` |
+| `scryfall_sets` | First-class Scryfall set metadata. | DBML plus Story 002 task 001 SQLAlchemy model and Alembic revision |
+| `card_printings` | Scryfall-backed card printing records with finish/version metadata. | DBML plus Story 002 task 001 SQLAlchemy model and Alembic revision |
+| `scryfall_sync_runs` | Scryfall sync status, counts, timing, started-by user, metadata, and safe error summaries. | DBML plus Story 002 task 001 SQLAlchemy model and Alembic revision |
 | `leagues` | League records, selected set, season dates, week start day, playoff settings, size/deck settings, and finalization fields. | `.codex-agent/schema/psl.dbml` |
 | `league_memberships` | Users in leagues, including league-scoped member or commissioner roles. | `.codex-agent/schema/psl.dbml` |
 | `league_invites` | Commissioner-sent invites to existing users, with hashed invite tokens and lifecycle status. | `.codex-agent/schema/psl.dbml` |
@@ -87,13 +87,22 @@ Task 002 added revision `backend/app/db/migrations/versions/20260523_0001_auth_a
 - `account_action_tokens`
 - `audit_logs`
 
-The local development database was migrated to `20260523_0001` after explicit approval. Future migration revisions should be created and run only inside approved execution tasks.
+Story 002 task 001 added revision `backend/app/db/migrations/versions/20260524_0002_scryfall_card_schema.py`. That revision creates the approved Scryfall persistence slice:
+
+- `scryfall_sets`
+- `card_printings`
+- `scryfall_sync_runs`
+- PostgreSQL enum `sync_run_status`
+
+It also adds unique constraints for Scryfall IDs and set codes, the `card_printings` to `scryfall_sets` foreign key, non-negative sync count checks, Scryfall set/card search and linking indexes, and sync-run status/time/started-by indexes.
+
+The local development database was migrated to `20260524_0002` after explicit approval. Future migration revisions should be created and run only inside approved execution tasks.
 
 ## Seed and Reference Data
 
 No seed files, fixtures, or reference data files exist yet.
 
-Scryfall is the planned external source for set and card data. The PSL backend will populate PostgreSQL with Scryfall sets and official paper card data, then serve set/card search from the local database. No Scryfall import or sync implementation exists yet.
+Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. No public card search API, Admin sync controls, scheduler wiring, production worker, or full bulk-import performance validation exists yet.
 
 No deck imports or set imports are planned for now.
 
@@ -101,12 +110,12 @@ No deck imports or set imports are planned for now.
 
 Planned data movement and reporting:
 
-- Scryfall API populates local set/card data. Beta sync includes Admin manual sync, once-daily scheduled sync, one-sync-at-a-time coordination, upsert behavior, preservation of existing data on partial failure, safe status/error storage, and cache namespace invalidation after successful sync if caching exists.
+- Scryfall API populates local set/card data. The current backend sync service fetches Scryfall sets and the `default_cards` bulk descriptor flow, filters allowed records, upserts sets/cards, preserves existing data on partial failure, records safe status/count/error metadata, and rejects concurrent in-process syncs. Admin manual controls, public status routes, scheduler startup wiring, multi-process coordination, and cache namespace invalidation remain future work.
 - Cloudflare Email Service sends beta email for verification, password reset, and league invites. Email provider payloads and secrets must not be stored as durable business data.
 - Standings and leaderboards are derived from matching confirmed result submissions or commissioner-resolved disputes for beta.
 - League history is captured from match results, league lifecycle, and safe history/audit events.
 
-No import jobs, export jobs, reports, background workers, or replication paths exist yet.
+No export jobs, reports, background workers, scheduler startup integration, or replication paths exist yet. A backend Scryfall sync job helper exists, but it is not wired into a running scheduler or Admin API.
 
 ## Security and Compliance Notes
 
@@ -131,6 +140,7 @@ Approved database security direction:
 - Task-002 persistence uses hash-only columns for passwords, session tokens, and account action tokens.
 - Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
 - Store only redacted audit metadata.
+- Store only safe Scryfall sync-run status, counts, metadata, and sanitized error summaries for future Admin display.
 - Do not store raw Cloudflare Email Service credentials or raw provider payloads containing secrets.
 - Avoid raw IP and raw user-agent storage by default; hash them if captured unless raw storage is explicitly approved.
 - Use least-privilege application database credentials when runtime configuration is created.
@@ -142,4 +152,5 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 - Convert remaining reconciled DBML tables into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
 - Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during future migration conversion.
+- Add authenticated card/set search API behavior in the next approved Story 002 task without changing schema unless the task discovers a verified need.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

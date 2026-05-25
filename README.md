@@ -8,15 +8,16 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - `.codex-agent/implementation-plan.md` is approved.
 - `.codex-agent/execution-plan.md` exists and maps work into 9 planned story sessions and 43 planned task sessions.
 - Story 001 is complete: backend tasks 001-005, frontend tasks 006-007, and task 008 closeout validation/docs are complete.
-- Backend auth foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, migration `20260523_0001`, internal auth/audit services, public auth APIs, and local Admin bootstrap command.
+- Story 002 tasks 001 and 002 are complete: Scryfall set/card/sync-run persistence and the backend Scryfall client/sync service foundation are complete.
+- Backend auth and card-data foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, migrations `20260523_0001` and `20260524_0002`, internal auth/audit services, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, and focused tests.
 - Frontend auth/app-shell foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth API client, app shell, login/signup/verification-required pages, `/verify-email`, logout, protected `/home`, public/protected route guards, Bulma/app CSS, and focused frontend tests.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No password reset UI, profile/account UI, production runtime config, deployment config, or non-auth business API behavior exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-002-scryfall-sync-admin/tasks/task-001-card-schema-sync-models/session.md`.
+- No password reset UI, profile/account UI, public card search API, Admin sync UI, scheduler wiring, production runtime config, deployment config, or public non-auth business API behavior exists yet.
+- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-002-scryfall-sync-admin/tasks/task-003-card-search-api/session.md`.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with Story 001 auth persistence, services, API/session enforcement, local Admin bootstrap, and focused tests.
+- `backend/` - FastAPI backend boundary with Story 001 auth persistence/API/session enforcement, local Admin bootstrap, Story 002 Scryfall persistence/sync service foundation, and focused tests.
 - `frontend/` - React/Vite frontend boundary with Story 001 app shell, auth pages, route guards, logout behavior, styles, and focused tests.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
@@ -29,7 +30,7 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 
 ## Quick Start
 
-There is no complete product yet. Story 001 provides the auth/app-shell slice; backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency changes, broader validation, additional migrations, database writes, and non-auth implementation still require the relevant task approval.
+There is no complete product yet. Story 001 provides the auth/app-shell slice, and Story 002 has added backend Scryfall persistence plus sync-service foundations. Backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency changes, broader validation, additional migrations, database writes, and additional public non-auth implementation still require the relevant task approval.
 
 Expected future local development direction is:
 
@@ -87,5 +88,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific task session before additional implementation begins; the next recommended task is Story 002 task 001, card schema and sync models.
+- User approval of the next specific task session before additional implementation begins; the next recommended task is Story 002 task 003, authenticated card search API.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.
