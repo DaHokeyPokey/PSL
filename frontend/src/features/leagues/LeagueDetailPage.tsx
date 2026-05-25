@@ -17,6 +17,7 @@ import {
   updateLeagueSettings
 } from "../../api/leagues";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { CardPoolPanel, SelectedSetQuantityControls } from "../vault/CardPoolPanel";
 import {
   LeagueCreateForm,
   LeagueSettingsFields,
@@ -33,6 +34,7 @@ export function LeagueDetailPage() {
   const [members, setMembers] = useState<LeagueMembersResponse | null>(null);
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
   const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [poolReloadKey, setPoolReloadKey] = useState(0);
   const [inviteeUserId, setInviteeUserId] = useState("");
   const [sentInvites, setSentInvites] = useState<LeagueInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,9 @@ export function LeagueDetailPage() {
   const [isSendingInvite, setIsSendingInvite] = useState(false);
 
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || league?.currentUserRole === "commissioner";
+  const canEditOwnPool = Boolean(currentUserId && league?.userIsMember);
 
   useEffect(() => {
     if (!leagueId) {
@@ -154,6 +158,17 @@ export function LeagueDetailPage() {
     }
   }
 
+  function handlePoolQuantitySaved() {
+    setError(null);
+    setSuccess("Quantity saved.");
+    setPoolReloadKey((current) => current + 1);
+  }
+
+  function handlePoolQuantityError(message: string) {
+    setSuccess(null);
+    setError(message);
+  }
+
   async function handleResendInvite(inviteId: string) {
     if (!leagueId) {
       return;
@@ -242,13 +257,23 @@ export function LeagueDetailPage() {
       <LeagueSummary league={league} />
 
       <SelectedSetBrowser
+        canEditPool={canEditOwnPool}
         isSearching={isSearchingSelectedSet}
         league={league}
+        onPoolQuantityError={handlePoolQuantityError}
+        onPoolQuantitySaved={handlePoolQuantitySaved}
         onBrowse={handleBrowseSelectedSet}
         onQueryChange={setSelectedSetQuery}
         onSearch={handleSelectedSetSearch}
         query={selectedSetQuery}
         results={selectedSetResults}
+      />
+
+      <CardPoolPanel
+        currentUserId={currentUserId}
+        leagueId={league.id}
+        members={members?.items ?? []}
+        reloadKey={poolReloadKey}
       />
 
       {canManage ? (
@@ -327,17 +352,23 @@ function LeagueSummary({ league }: { league: LeagueDetail }) {
 }
 
 function SelectedSetBrowser({
+  canEditPool,
   isSearching,
   league,
   onBrowse,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
   onQueryChange,
   onSearch,
   query,
   results
 }: {
+  canEditPool: boolean;
   isSearching: boolean;
   league: LeagueDetail;
   onBrowse: () => void;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
   onQueryChange: (query: string) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
   query: string;
@@ -388,12 +419,30 @@ function SelectedSetBrowser({
         </div>
       </form>
 
-      <SelectedSetResults results={results} />
+      <SelectedSetResults
+        canEditPool={canEditPool}
+        leagueId={league.id}
+        onPoolQuantityError={onPoolQuantityError}
+        onPoolQuantitySaved={onPoolQuantitySaved}
+        results={results}
+      />
     </section>
   );
 }
 
-function SelectedSetResults({ results }: { results: CardSearchResponse | null }) {
+function SelectedSetResults({
+  canEditPool,
+  leagueId,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
+  results
+}: {
+  canEditPool: boolean;
+  leagueId: string;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
+  results: CardSearchResponse | null;
+}) {
   if (results === null) {
     return <p className="has-text-grey">Browse or search the selected set.</p>;
   }
@@ -423,6 +472,14 @@ function SelectedSetResults({ results }: { results: CardSearchResponse | null })
                 </span>
               ))}
             </div>
+            {canEditPool ? (
+              <SelectedSetQuantityControls
+                card={card}
+                leagueId={leagueId}
+                onError={onPoolQuantityError}
+                onSaved={onPoolQuantitySaved}
+              />
+            ) : null}
           </div>
         </article>
       ))}

@@ -156,6 +156,26 @@ a {
   margin-bottom: 0.35rem;
 }
 
+.psl-card-pool-controls {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(6rem, 8rem) auto;
+  align-items: end;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #e6ebe4;
+}
+
+.psl-card-pool-controls .help {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+.psl-card-pool-list {
+  display: grid;
+  gap: 1rem;
+}
+
 .psl-card-thumb {
   width: 5rem;
   aspect-ratio: 63 / 88;
@@ -222,5 +242,14 @@ a {
 
   .psl-inline-search-action {
     margin-top: 0.75rem;
+  }
+
+  .psl-card-pool-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-card-pool-controls .button {
+    justify-content: center;
+    width: 100%;
   }
 }
