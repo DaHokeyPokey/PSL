@@ -4,8 +4,10 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_correlation_value, hash_secret, secrets_match
 from app.modules.audit.models import AuditOutcome
@@ -25,6 +27,7 @@ from app.modules.auth.email import (
 )
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
 from app.modules.auth.passwords import (
+    MISSING_USER_PASSWORD_HASH,
     PasswordValidationError,
     check_password_strength,
     hash_password,
@@ -242,13 +245,13 @@ def test_login_missing_user_runs_password_verification_for_timing(
     with pytest.raises(auth_services.InvalidCredentialsError):
         asyncio.run(
             auth_services.login_user(
-                FakeSession(),
+                cast(AsyncSession, FakeSession()),
                 identifier="missing@example.com",
                 password="wrong stable passphrase",
             )
         )
 
-    assert calls == [(auth_services.MISSING_USER_PASSWORD_HASH, "wrong stable passphrase")]
+    assert calls == [(MISSING_USER_PASSWORD_HASH, "wrong stable passphrase")]
 
 
 def test_register_user_validates_password_policy_before_duplicate_check(
@@ -262,7 +265,7 @@ def test_register_user_validates_password_policy_before_duplicate_check(
     with pytest.raises(auth_services.PasswordPolicyFailedError):
         asyncio.run(
             auth_services.register_user(
-                FakeSession(),
+                cast(AsyncSession, FakeSession()),
                 email="existing@example.com",
                 username="existing",
                 display_name=None,

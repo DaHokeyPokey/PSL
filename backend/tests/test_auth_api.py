@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
+from typing import Any, TypeVar, cast, overload
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,8 +15,8 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.main import app
-from app.modules.auth import services as auth_services
 from app.modules.auth import dependencies as auth_dependencies
+from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
     get_current_auth_context,
     get_email_sender,
@@ -30,6 +32,8 @@ from app.modules.auth.services import (
     RegistrationResult,
 )
 from app.modules.users.models import User, UserStatus
+
+_T = TypeVar("_T")
 
 
 class FakeDb:
@@ -395,11 +399,24 @@ def test_auth_rate_limit_serializes_same_key_updates(
             self.get_calls = 0
             self.second_get_started = threading.Event()
 
+        @overload
+        def get(self, key: tuple[str, str], default: None = None, /) -> list[float] | None:
+            ...
+
+        @overload
+        def get(self, key: tuple[str, str], default: list[float], /) -> list[float]:
+            ...
+
+        @overload
+        def get(self, key: tuple[str, str], default: _T, /) -> list[float] | _T:
+            ...
+
         def get(
             self,
             key: tuple[str, str],
-            default: list[float] | None = None,
-        ) -> list[float] | None:
+            default: object = None,
+            /,
+        ) -> object:
             value = super().get(key, default)
             if key not in self:
                 self.get_calls += 1
@@ -417,7 +434,7 @@ def test_auth_rate_limit_serializes_same_key_updates(
 
     def enforce_limit() -> None:
         try:
-            auth_dependencies._enforce_auth_rate_limit(FakeAuthRequest())
+            auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()))
         except ApiError as exc:
             errors.append(exc.code)
 
@@ -442,9 +459,9 @@ def test_auth_rate_limit_prunes_stale_keys_when_bounded(
 
     monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
     monkeypatch.setattr(auth_dependencies, "AUTH_RATE_LIMIT_MAX_KEYS", 2)
-    monkeypatch.setattr(auth_dependencies.time, "monotonic", lambda: 300.0)
+    monkeypatch.setattr(time, "monotonic", lambda: 300.0)
 
-    auth_dependencies._enforce_auth_rate_limit(FakeAuthRequest())
+    auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()))
 
     assert stale_key not in attempts
     assert attempts[fresh_key] == [250.0]
@@ -459,7 +476,8 @@ def test_auth_error_response_uses_same_sanitized_request_id_as_context(
     context_request_ids: list[str | None] = []
 
     async def fake_login_user(*args: object, **kwargs: object) -> LoginResult:
-        context_request_ids.append(kwargs["request_context"].request_id)
+        request_context = cast(auth_services.AuthRequestContext, kwargs["request_context"])
+        context_request_ids.append(request_context.request_id)
         raise InvalidCredentialsError()
 
     monkeypatch.setattr(auth_services, "login_user", fake_login_user)

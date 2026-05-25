@@ -3,8 +3,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from urllib.parse import quote
 from typing import Any, Protocol, cast
+from urllib.parse import quote
 
 from sqlalchemy import or_, select
 

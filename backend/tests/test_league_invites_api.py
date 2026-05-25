@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Generator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -14,6 +14,7 @@ from app.db.session import get_db_session
 from app.main import app
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
+from app.modules.auth.email import LeagueInviteEmailPreview
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSet
@@ -247,7 +248,14 @@ def test_send_invite_route_sends_email_and_never_returns_token(
         invitee_user_id=invitee.id,
         invited_by_user_id=commissioner.id,
     )
-    preview = object()
+    preview = LeagueInviteEmailPreview(
+        recipient_email=invitee.email,
+        subject="League invite",
+        action_url="http://localhost:5173/league-invites?token=raw-token",
+        expires_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
+        league_name=league.name,
+        invited_by_username=commissioner.username,
+    )
     calls: list[dict[str, object]] = []
 
     async def fake_send_league_invite(*args: object, **kwargs: object) -> object:

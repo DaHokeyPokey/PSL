@@ -12,6 +12,7 @@ from app.modules.leagues.models import (
     LeagueMembershipStatus,
     LeagueStatus,
     LeagueVisibility,
+    Notification,
     NotificationStatus,
     NotificationType,
     WeekDay,
@@ -21,9 +22,9 @@ from app.modules.leagues.services import (
     LeagueInviteMutationResult,
     LeagueMemberResult,
     LeagueMembersPage,
-    NotificationPage,
     LeagueSearchPage,
     LeagueSearchResult,
+    NotificationPage,
 )
 
 
@@ -342,7 +343,7 @@ class NotificationResponse(BaseModel):
     created_at: datetime | None
 
     @classmethod
-    def from_notification(cls, notification: object) -> Self:
+    def from_notification(cls, notification: Notification) -> Self:
         return cls(
             id=notification.id,
             league_id=notification.league_id,
@@ -383,7 +384,7 @@ class NotificationEnvelope(BaseModel):
     notification: NotificationResponse
 
     @classmethod
-    def from_notification(cls, notification: object) -> Self:
+    def from_notification(cls, notification: Notification) -> Self:
         return cls(notification=NotificationResponse.from_notification(notification))
 
 
