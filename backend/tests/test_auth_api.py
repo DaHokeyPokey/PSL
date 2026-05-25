@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, datetime, timedelta
+from collections.abc import Generator
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.main import app
-from app.modules.auth import routes as auth_routes
+from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
     get_current_auth_context,
     get_email_sender,
@@ -42,7 +43,7 @@ class CapturingEmailSender:
 
 
 @pytest.fixture(autouse=True)
-def clear_dependency_overrides() -> None:
+def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
     yield
     app.dependency_overrides.clear()
@@ -93,7 +94,7 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
         assert kwargs["username"] == "player"
         return RegistrationResult(user=user, global_roles=(), email_preview=preview)
 
-    monkeypatch.setattr(auth_routes.auth_services, "register_user", fake_register_user)
+    monkeypatch.setattr(auth_services, "register_user", fake_register_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[get_email_sender] = lambda: sender
     client = TestClient(app)
@@ -134,7 +135,7 @@ def test_verify_email_returns_verified_user(monkeypatch: pytest.MonkeyPatch) -> 
         assert kwargs["raw_token"] == "verification-token-value"
         return AuthenticatedUserContext(user=user, global_roles=())
 
-    monkeypatch.setattr(auth_routes.auth_services, "verify_email", fake_verify_email)
+    monkeypatch.setattr(auth_services, "verify_email", fake_verify_email)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     client = TestClient(app)
 
@@ -167,7 +168,7 @@ def test_login_sets_httponly_lax_cookie_without_secure_in_local(
             session_expires_at=session.expires_at,
         )
 
-    monkeypatch.setattr(auth_routes.auth_services, "login_user", fake_login_user)
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     client = TestClient(app)
 
@@ -205,7 +206,7 @@ def test_login_uses_secure_cookie_outside_local_environment(
             session_expires_at=session.expires_at,
         )
 
-    monkeypatch.setattr(auth_routes.auth_services, "login_user", fake_login_user)
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[get_settings] = lambda: Settings(environment="production")
     client = TestClient(app)
@@ -230,7 +231,7 @@ def test_login_failure_is_generic_and_does_not_set_cookie(
     async def fake_login_user(*args: object, **kwargs: object) -> LoginResult:
         raise InvalidCredentialsError()
 
-    monkeypatch.setattr(auth_routes.auth_services, "login_user", fake_login_user)
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     client = TestClient(app)
 
@@ -280,7 +281,7 @@ def test_logout_revokes_session_when_cookie_exists_and_clears_cookie(
         return True
 
     monkeypatch.setattr(
-        auth_routes.auth_services,
+        auth_services,
         "logout_user_session",
         fake_logout_user_session,
     )

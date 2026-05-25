@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any, Protocol, cast
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import (
     generate_urlsafe_token,
@@ -16,7 +16,6 @@ from app.core.security import (
 )
 from app.modules.auth.models import UserSession
 
-
 SESSION_HASH_PURPOSE = "user-session-token"
 SESSION_TTL = timedelta(days=14)
 
@@ -25,6 +24,17 @@ SESSION_TTL = timedelta(days=14)
 class CreatedUserSession:
     raw_session_token: str = field(repr=False)
     session: UserSession
+
+
+class SessionDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def execute(self, statement: Any) -> Any:
+        pass
+
+    async def flush(self) -> None:
+        pass
 
 
 def session_token_hash(raw_session_token: str) -> str:
@@ -52,7 +62,7 @@ def build_user_session(
 
 
 async def create_user_session(
-    db: AsyncSession,
+    db: SessionDbSession,
     *,
     user_id: uuid.UUID,
     ip_address: str | None = None,
@@ -76,7 +86,7 @@ def is_user_session_active(session: UserSession, *, now: datetime | None = None)
 
 
 async def find_active_user_session(
-    db: AsyncSession,
+    db: SessionDbSession,
     *,
     raw_session_token: str,
     now: datetime | None = None,
@@ -88,7 +98,7 @@ async def find_active_user_session(
             UserSession.revoked_at.is_(None),
         )
     )
-    session = result.scalars().first()
+    session = cast(UserSession | None, result.scalars().first())
     if session is None or not is_user_session_active(session, now=now):
         return None
     if not secrets_match(
@@ -101,7 +111,7 @@ async def find_active_user_session(
 
 
 async def revoke_user_session(
-    db: AsyncSession,
+    db: SessionDbSession,
     session: UserSession,
     *,
     now: datetime | None = None,
@@ -111,7 +121,7 @@ async def revoke_user_session(
 
 
 async def revoke_all_user_sessions(
-    db: AsyncSession,
+    db: SessionDbSession,
     *,
     user_id: uuid.UUID,
     now: datetime | None = None,

@@ -6,7 +6,6 @@ from typing import Any
 
 import httpx
 
-
 type JsonMapping = Mapping[str, Any]
 type SleepCallable = Callable[[float], Awaitable[None]]
 

@@ -3,13 +3,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any, Protocol, cast
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
-
 
 TOKEN_HASH_PURPOSE = "account-action-token"
 EMAIL_VERIFICATION_TOKEN_TTL = timedelta(hours=1)
@@ -25,6 +24,17 @@ ACCOUNT_ACTION_TOKEN_TTLS = {
 class CreatedAccountActionToken:
     raw_token: str = field(repr=False)
     token: AccountActionToken
+
+
+class TokenDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def execute(self, statement: Any) -> Any:
+        pass
+
+    async def flush(self) -> None:
+        pass
 
 
 def account_action_token_hash(raw_token: str) -> str:
@@ -52,7 +62,7 @@ def build_account_action_token(
 
 
 async def create_account_action_token(
-    db: AsyncSession,
+    db: TokenDbSession,
     *,
     user_id: uuid.UUID,
     token_type: AccountActionTokenType,
@@ -98,7 +108,7 @@ def is_account_action_token_active(
 
 
 async def find_active_account_action_token(
-    db: AsyncSession,
+    db: TokenDbSession,
     *,
     raw_token: str,
     token_type: AccountActionTokenType,
@@ -113,7 +123,7 @@ async def find_active_account_action_token(
             AccountActionToken.revoked_at.is_(None),
         )
     )
-    token = result.scalars().first()
+    token = cast(AccountActionToken | None, result.scalars().first())
     if token is None or not is_account_action_token_active(token, now=now):
         return None
     if not secrets_match(raw_token, token.token_hash, purpose=TOKEN_HASH_PURPOSE):
@@ -122,7 +132,7 @@ async def find_active_account_action_token(
 
 
 async def mark_account_action_token_used(
-    db: AsyncSession,
+    db: TokenDbSession,
     token: AccountActionToken,
     *,
     now: datetime | None = None,

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from collections.abc import Mapping, Sequence
+from datetime import date
+from typing import Any
 
 import httpx
 import pytest
@@ -17,18 +19,18 @@ from app.modules.cards.scryfall_sync import (
 
 
 class FakeScalarResult:
-    def __init__(self, values: list[object]) -> None:
+    def __init__(self, values: Sequence[object]) -> None:
         self._values = values
 
     def all(self) -> list[object]:
-        return self._values
+        return list(self._values)
 
     def first(self) -> object | None:
         return self._values[0] if self._values else None
 
 
 class FakeExecuteResult:
-    def __init__(self, values: list[object]) -> None:
+    def __init__(self, values: Sequence[object]) -> None:
         self._values = values
 
     def scalars(self) -> FakeScalarResult:
@@ -232,7 +234,7 @@ def test_scryfall_client_retries_transient_failures_with_safe_headers() -> None:
             return httpx.Response(503, json={"details": "temporary provider internals"})
         return httpx.Response(200, json={"object": "list", "data": [_set_payload()]})
 
-    async def run_client() -> list[dict[str, object]]:
+    async def run_client() -> list[Mapping[str, Any]]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=sleep)
@@ -266,7 +268,7 @@ def test_scryfall_client_downloads_default_cards_bulk_file() -> None:
             return httpx.Response(200, json=[_card_payload()])
         return httpx.Response(404, json={"details": "not found"})
 
-    async def run_client() -> list[dict[str, object]]:
+    async def run_client() -> list[Mapping[str, Any]]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)

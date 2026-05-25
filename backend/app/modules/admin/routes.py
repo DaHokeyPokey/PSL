@@ -15,7 +15,6 @@ from app.modules.auth.dependencies import require_admin_user
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError
 
-
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 

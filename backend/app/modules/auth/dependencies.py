@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
@@ -10,7 +11,6 @@ from app.modules.auth.email import EmailSender, LocalEmailPreviewSender
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
-
 
 LOCAL_COOKIE_ENVIRONMENTS = frozenset({"local", "development", "test"})
 
@@ -68,7 +68,7 @@ def get_optional_session_token(request: Request, settings: Settings) -> str | No
 async def get_current_auth_context(
     request: Request,
     response: Response,
-    db=Depends(get_db_session),
+    db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> auth_services.AuthenticatedSessionContext:
     raw_session_token = get_optional_session_token(request, settings)

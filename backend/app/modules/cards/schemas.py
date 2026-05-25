@@ -7,7 +7,7 @@ from typing import Self
 
 from pydantic import BaseModel
 
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import ScryfallSet
 from app.modules.cards.services import CardSearchPage, CardSearchResult, SetSearchPage
 
 

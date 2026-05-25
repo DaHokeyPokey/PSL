@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import admin as admin_cli
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -100,7 +102,7 @@ def test_grant_admin_role_by_identifier_creates_role_and_audit_event() -> None:
     db = FakeSession(execute_results=[[user], []])
 
     result = asyncio.run(
-        grant_admin_role_by_identifier(db, identifier="Admin@Example.com")
+        grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="Admin@Example.com")
     )
 
     created_roles = [item for item in db.added if isinstance(item, UserGlobalRole)]
@@ -135,7 +137,7 @@ def test_grant_admin_role_by_identifier_is_idempotent_for_active_admin() -> None
     )
     db = FakeSession(execute_results=[[user], [existing_role]])
 
-    result = asyncio.run(grant_admin_role_by_identifier(db, identifier="admin"))
+    result = asyncio.run(grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="admin"))
 
     created_roles = [item for item in db.added if isinstance(item, UserGlobalRole)]
     assert created_roles == []
@@ -158,7 +160,7 @@ def test_grant_admin_role_by_identifier_reactivates_revoked_admin_role() -> None
     )
     db = FakeSession(execute_results=[[user], [existing_role]])
 
-    result = asyncio.run(grant_admin_role_by_identifier(db, identifier="admin"))
+    result = asyncio.run(grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="admin"))
 
     assert existing_role.revoked_at is None
     assert result == AdminBootstrapResult(user=user, granted=True)
@@ -170,7 +172,10 @@ def test_grant_admin_role_by_identifier_audits_missing_user_without_identifier()
 
     with pytest.raises(AdminBootstrapUserNotFoundError):
         asyncio.run(
-            grant_admin_role_by_identifier(db, identifier="missing@example.com")
+            grant_admin_role_by_identifier(
+                cast(AsyncSession, db),
+                identifier="missing@example.com",
+            )
         )
 
     assert db.commit_count == 1

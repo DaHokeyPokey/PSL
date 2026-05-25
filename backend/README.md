@@ -270,4 +270,13 @@ $env:PYTHONPATH='.'; uv run pytest
 
 Results: 7 passed, then 16 passed, then 66 passed with the known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic to `20260525_0003`, `alembic current` reported `20260525_0003 (head)`, and `alembic check` found no new upgrade operations.
 
-Broad backend lint, typecheck, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 003 task 001.
+Backend ruff and mypy were run after Story 003 task 001 at the user's request:
+
+```powershell
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: ruff failed with 29 issues, mostly import sorting, plus unused imports and line-length issues; mypy failed before full type checking because duplicate `models` module discovery needs package/module discovery follow-up.
+
+Frontend typecheck/build, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 003 task 001.

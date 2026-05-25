@@ -12,11 +12,11 @@ from app.modules.leagues.models import (
 
 
 def _constraint_names(table_name: str) -> set[str]:
-    return {
-        constraint.name
-        for constraint in Base.metadata.tables[table_name].constraints
-        if constraint.name is not None
-    }
+    names: set[str] = set()
+    for constraint in Base.metadata.tables[table_name].constraints:
+        if isinstance(constraint.name, str):
+            names.add(constraint.name)
+    return names
 
 
 def test_league_tables_are_registered() -> None:

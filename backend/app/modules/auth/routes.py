@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
@@ -25,7 +26,6 @@ from app.modules.auth.schemas import (
     RegisterResponse,
     VerifyEmailRequest,
 )
-
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -58,7 +58,7 @@ def _raise_api_error(exc: auth_services.AuthServiceError) -> NoReturn:
 async def register(
     payload: RegisterRequest,
     request: Request,
-    db=Depends(get_db_session),
+    db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
     email_sender: EmailSender = Depends(get_email_sender),
 ) -> RegisterResponse:
@@ -88,7 +88,7 @@ async def register(
 async def verify_email(
     payload: VerifyEmailRequest,
     request: Request,
-    db=Depends(get_db_session),
+    db: AsyncSession = Depends(get_db_session),
 ) -> AuthUserEnvelope:
     try:
         result = await auth_services.verify_email(
@@ -107,7 +107,7 @@ async def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
-    db=Depends(get_db_session),
+    db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthUserEnvelope:
     try:
@@ -132,7 +132,7 @@ async def login(
 async def logout(
     request: Request,
     response: Response,
-    db=Depends(get_db_session),
+    db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> None:
     raw_session_token = get_optional_session_token(request, settings)

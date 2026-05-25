@@ -7,7 +7,6 @@ from typing import Protocol
 
 from app.modules.auth.models import AccountActionTokenType
 
-
 logger = logging.getLogger("app.auth.email")
 
 

@@ -53,7 +53,6 @@ from app.modules.auth.tokens import (
 )
 from app.modules.users.models import User, UserStatus
 
-
 type AuthErrorDetails = dict[str, object] | list[dict[str, object]] | None
 
 
