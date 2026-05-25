@@ -1,4 +1,4 @@
-import { Home, LogIn, LogOut, ShieldCheck, UserPlus } from "lucide-react";
+import { Database, Home, LogIn, LogOut, Search, ShieldCheck, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useNavigate } from "react-router-dom";
 
@@ -63,6 +63,18 @@ export function AppShell() {
                 <Home aria-hidden="true" size={18} />
                 <span>Home</span>
               </Link>
+              {session.status === "authenticated" ? (
+                <Link className="navbar-item" to="/cards">
+                  <Search aria-hidden="true" size={18} />
+                  <span>Cards</span>
+                </Link>
+              ) : null}
+              {session.status === "authenticated" && session.user.roles.includes("admin") ? (
+                <Link className="navbar-item" to="/admin/scryfall-sync">
+                  <Database aria-hidden="true" size={18} />
+                  <span>Scryfall sync</span>
+                </Link>
+              ) : null}
             </div>
             <div className="navbar-end">
               <div className="navbar-item psl-session-label">{sessionLabel(session)}</div>

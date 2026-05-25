@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.admin import routes as admin_routes
+from app.modules.admin.services import load_latest_scryfall_sync_run
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole, UserSession
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
+from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError
+from app.modules.users.models import User, UserStatus
+
+
+class FakeDb:
+    pass
+
+
+class FakeScalarResult:
+    def __init__(self, value: object | None) -> None:
+        self.value = value
+
+    def first(self) -> object | None:
+        return self.value
+
+
+class FakeExecuteResult:
+    def __init__(self, value: object | None) -> None:
+        self.value = value
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self.value)
+
+
+class FakeAdminSession:
+    def __init__(self, value: object | None) -> None:
+        self.value = value
+        self.statements: list[object] = []
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        self.statements.append(statement)
+        return FakeExecuteResult(self.value)
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> None:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_admin_scryfall_sync_status_requires_authentication() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "Authentication required.",
+        }
+    }
+
+
+def _verified_context(*, roles: tuple[GlobalRole, ...] = ()) -> AuthenticatedSessionContext:
+    user = User(
+        id=uuid.uuid4(),
+        email="admin@example.com",
+        username="admin",
+        display_name="Admin",
+        password_hash="$argon2id$hash",
+        status=UserStatus.ACTIVE,
+        email_verified_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    session = UserSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        session_token_hash="sha256:session",
+        expires_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+    )
+    return AuthenticatedSessionContext(user=user, global_roles=roles, session=session)
+
+
+def _sync_run(**overrides: object) -> ScryfallSyncRun:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "status": ScryfallSyncRunStatus.SUCCEEDED,
+        "started_by_user_id": uuid.uuid4(),
+        "started_at": datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        "finished_at": datetime(2026, 5, 25, 12, 2, tzinfo=UTC),
+        "sets_seen_count": 2,
+        "sets_upserted_count": 2,
+        "sets_failed_count": 0,
+        "cards_seen_count": 5,
+        "cards_upserted_count": 4,
+        "cards_failed_count": 1,
+        "safe_error_summary": "Some Scryfall records could not be imported.",
+        "metadata_json": {"source": "scryfall", "unsafe_provider_payload": "hidden"},
+    }
+    values.update(overrides)
+    return ScryfallSyncRun(**values)
+
+
+def test_admin_scryfall_sync_status_requires_admin_role() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "error": {
+            "code": "admin_required",
+            "message": "Admin access required.",
+        }
+    }
+
+
+def test_admin_scryfall_sync_status_returns_latest_safe_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    latest_run = _sync_run()
+
+    async def fake_load_latest_scryfall_sync_run(db: object) -> ScryfallSyncRun:
+        assert db is fake_db
+        return latest_run
+
+    monkeypatch.setattr(
+        admin_routes.admin_services,
+        "load_latest_scryfall_sync_run",
+        fake_load_latest_scryfall_sync_run,
+    )
+    monkeypatch.setattr(admin_routes.admin_services, "scryfall_sync_is_running", lambda: False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["is_running"] is False
+    assert body["latest_run"]["id"] == str(latest_run.id)
+    assert body["latest_run"]["status"] == "succeeded"
+    assert body["latest_run"]["sets_seen_count"] == 2
+    assert body["latest_run"]["cards_failed_count"] == 1
+    assert body["latest_run"]["safe_error_summary"] == (
+        "Some Scryfall records could not be imported."
+    )
+    assert "unsafe_provider_payload" not in response.text
+    assert "metadata_json" not in response.text
+
+
+def test_admin_scryfall_sync_manual_trigger_returns_safe_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin_context = _verified_context(roles=(GlobalRole.ADMIN,))
+    sync_run = _sync_run(started_by_user_id=admin_context.user.id)
+    calls: list[uuid.UUID | None] = []
+
+    async def fake_run_scryfall_sync_job(
+        *,
+        started_by_user_id: uuid.UUID | None = None,
+    ) -> ScryfallSyncRun:
+        calls.append(started_by_user_id)
+        return sync_run
+
+    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: admin_context
+    client = TestClient(app)
+
+    response = client.post("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 200
+    assert calls == [admin_context.user.id]
+    assert response.json()["run"]["id"] == str(sync_run.id)
+    assert response.json()["run"]["status"] == "succeeded"
+    assert "unsafe_provider_payload" not in response.text
+
+
+def test_admin_scryfall_sync_manual_trigger_reports_conflict_when_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_run_scryfall_sync_job(
+        *,
+        started_by_user_id: uuid.UUID | None = None,
+    ) -> ScryfallSyncRun:
+        raise ScryfallSyncAlreadyRunningError()
+
+    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    response = client.post("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "error": {
+            "code": "scryfall_sync_already_running",
+            "message": "A Scryfall sync is already running.",
+        }
+    }
+
+
+def test_load_latest_scryfall_sync_run_returns_first_result() -> None:
+    sync_run = _sync_run()
+    db = FakeAdminSession(sync_run)
+
+    result = asyncio.run(load_latest_scryfall_sync_run(db))
+
+    assert result is sync_run
+    assert len(db.statements) == 1

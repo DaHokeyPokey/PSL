@@ -1,0 +1,211 @@
+import { apiFetch } from "./client";
+
+export interface SearchPagination {
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+export interface CardSetSummary {
+  id: string;
+  code: string;
+  name: string;
+  releasedAt: string | null;
+}
+
+export interface CardSearchItem {
+  id: string;
+  name: string;
+  set: CardSetSummary;
+  collectorNumber: string;
+  rarity: string | null;
+  manaCost: string | null;
+  cmc: string | null;
+  typeLine: string | null;
+  oracleText: string | null;
+  power: string | null;
+  toughness: string | null;
+  colors: string[];
+  colorIdentity: string[];
+  keywords: string[];
+  layout: string | null;
+  imageUris: Record<string, unknown>;
+  finishes: string[];
+}
+
+export interface CardSearchResponse {
+  items: CardSearchItem[];
+  pagination: SearchPagination;
+}
+
+export interface SetSearchItem {
+  id: string;
+  code: string;
+  name: string;
+  setType: string;
+  releasedAt: string | null;
+  cardCount: number | null;
+  iconSvgUri: string | null;
+}
+
+export interface SetSearchResponse {
+  items: SetSearchItem[];
+  pagination: SearchPagination;
+}
+
+export interface SearchRequest {
+  query: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function searchCards({
+  query,
+  limit = 25,
+  offset = 0
+}: SearchRequest): Promise<CardSearchResponse> {
+  const response = await apiFetch<unknown>(searchPath("/cards/search", query, limit, offset));
+  return normalizeCardSearchResponse(response);
+}
+
+export async function searchSets({
+  query,
+  limit = 25,
+  offset = 0
+}: SearchRequest): Promise<SetSearchResponse> {
+  const response = await apiFetch<unknown>(searchPath("/cards/sets/search", query, limit, offset));
+  return normalizeSetSearchResponse(response);
+}
+
+function searchPath(path: string, query: string, limit: number, offset: number): string {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+    offset: String(offset)
+  });
+  return `${path}?${params.toString()}`;
+}
+
+function normalizeCardSearchResponse(response: unknown): CardSearchResponse {
+  const body = requireRecord(response);
+  return {
+    items: readArray(body, "items").map(normalizeCardSearchItem),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+function normalizeCardSearchItem(value: unknown): CardSearchItem {
+  const item = requireRecord(value);
+  const set = requireRecord(item.set);
+  return {
+    id: readString(item, "id"),
+    name: readString(item, "name"),
+    set: {
+      id: readString(set, "id"),
+      code: readString(set, "code"),
+      name: readString(set, "name"),
+      releasedAt: readNullableString(set, "released_at")
+    },
+    collectorNumber: readString(item, "collector_number"),
+    rarity: readNullableString(item, "rarity"),
+    manaCost: readNullableString(item, "mana_cost"),
+    cmc: readNullableString(item, "cmc"),
+    typeLine: readNullableString(item, "type_line"),
+    oracleText: readNullableString(item, "oracle_text"),
+    power: readNullableString(item, "power"),
+    toughness: readNullableString(item, "toughness"),
+    colors: readStringArray(item, "colors"),
+    colorIdentity: readStringArray(item, "color_identity"),
+    keywords: readStringArray(item, "keywords"),
+    layout: readNullableString(item, "layout"),
+    imageUris: readRecord(item, "image_uris"),
+    finishes: readStringArray(item, "finishes")
+  };
+}
+
+function normalizeSetSearchResponse(response: unknown): SetSearchResponse {
+  const body = requireRecord(response);
+  return {
+    items: readArray(body, "items").map(normalizeSetSearchItem),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+function normalizeSetSearchItem(value: unknown): SetSearchItem {
+  const item = requireRecord(value);
+  return {
+    id: readString(item, "id"),
+    code: readString(item, "code"),
+    name: readString(item, "name"),
+    setType: readString(item, "set_type"),
+    releasedAt: readNullableString(item, "released_at"),
+    cardCount: readNullableNumber(item, "card_count"),
+    iconSvgUri: readNullableString(item, "icon_svg_uri")
+  };
+}
+
+function normalizePagination(value: unknown): SearchPagination {
+  const pagination = requireRecord(value);
+  return {
+    limit: readNumber(pagination, "limit"),
+    offset: readNumber(pagination, "offset"),
+    hasMore: readBoolean(pagination, "has_more")
+  };
+}
+
+function requireRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Invalid card search response.");
+  }
+  return value;
+}
+
+function readRecord(value: Record<string, unknown>, field: string): Record<string, unknown> {
+  const fieldValue = value[field];
+  if (typeof fieldValue === "object" && fieldValue !== null && !Array.isArray(fieldValue)) {
+    return fieldValue as Record<string, unknown>;
+  }
+  return {};
+}
+
+function readArray(value: Record<string, unknown>, field: string): unknown[] {
+  const fieldValue = value[field];
+  return Array.isArray(fieldValue) ? fieldValue : [];
+}
+
+function readString(value: Record<string, unknown>, field: string): string {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "string") {
+    throw new Error("Invalid card search response.");
+  }
+  return fieldValue;
+}
+
+function readNullableString(value: Record<string, unknown>, field: string): string | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "string" ? fieldValue : null;
+}
+
+function readNullableNumber(value: Record<string, unknown>, field: string): number | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "number" ? fieldValue : null;
+}
+
+function readNumber(value: Record<string, unknown>, field: string): number {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "number") {
+    throw new Error("Invalid card search response.");
+  }
+  return fieldValue;
+}
+
+function readBoolean(value: Record<string, unknown>, field: string): boolean {
+  return value[field] === true;
+}
+
+function readStringArray(value: Record<string, unknown>, field: string): string[] {
+  const fieldValue = value[field];
+  return Array.isArray(fieldValue)
+    ? fieldValue.filter((item): item is string => typeof item === "string")
+    : [];
+}

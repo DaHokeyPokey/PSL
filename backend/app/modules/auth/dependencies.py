@@ -7,6 +7,7 @@ from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import EmailSender, LocalEmailPreviewSender
+from app.modules.auth.models import GlobalRole
 from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
 
@@ -114,5 +115,17 @@ async def require_verified_user(
             status_code=status.HTTP_403_FORBIDDEN,
             code="email_verification_required",
             message="Email verification required.",
+        )
+    return context
+
+
+async def require_admin_user(
+    context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
+) -> auth_services.AuthenticatedSessionContext:
+    if GlobalRole.ADMIN not in context.global_roles:
+        raise ApiError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="admin_required",
+            message="Admin access required.",
         )
     return context

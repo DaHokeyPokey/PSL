@@ -47,6 +47,10 @@ class ScryfallSyncAlreadyRunningError(RuntimeError):
         super().__init__("A Scryfall sync is already running.")
 
 
+def scryfall_sync_is_running() -> bool:
+    return _SYNC_LOCK.locked()
+
+
 def _normalize_code(value: object) -> str:
     return str(value).strip().casefold()
 
@@ -373,5 +377,6 @@ async def sync_scryfall_cards(
 __all__ = [
     "ScryfallSyncAlreadyRunningError",
     "ScryfallSyncClient",
+    "scryfall_sync_is_running",
     "sync_scryfall_cards",
 ]

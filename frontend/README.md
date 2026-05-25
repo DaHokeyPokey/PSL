@@ -10,6 +10,7 @@ Current status:
 - Task 006 created the frontend package/tooling foundation, app shell, typed API client, router foundation, Bulma/app CSS, and focused tests.
 - Task 007 created login, signup, verification-required and `/verify-email` routes, protected/public route guards, logout behavior, auth API mutation methods, protected `/home`, and focused route/form tests.
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
+- Story 002 task 004 added authenticated global card/set search UI, Admin-only Scryfall sync status/control UI, typed card/Admin API clients, route wiring, and focused API/route tests.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -25,23 +26,48 @@ Run from `frontend/`. On this Windows/PowerShell setup, use `npm.cmd` because `n
 npm.cmd install
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx
+npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx tests/app/admin-card-routes.test.tsx
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Broad typecheck/build were verified in task 006 but were not rerun during task 008.
+The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Broad typecheck/build were verified in task 006 but were not rerun during task 008 or Story 002 task 004.
 
-## Auth Routes
+## Routes
 
-Story 001 frontend routes currently include:
+Implemented frontend routes currently include:
 
 - `/login` - email-or-username plus password login form.
 - `/signup` - self-registration form.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that submits a verification token when present.
 - `/home` - protected authenticated home page.
+- `/cards` - protected global card/set search over locally stored backend data.
+- `/admin/scryfall-sync` - protected Admin sync status/control page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
+
+## Card Search
+
+Story 002 task 004 added a global authenticated card/set search page at `/cards`.
+
+The frontend calls only PSL backend APIs:
+
+- `GET /api/v1/cards/search`
+- `GET /api/v1/cards/sets/search`
+
+The browser does not call Scryfall directly and does not receive Scryfall credentials. Search errors are displayed with safe user-facing messages from the typed API client.
+
+## Admin Scryfall Sync
+
+Story 002 task 004 added an Admin-only Scryfall sync page at `/admin/scryfall-sync`.
+
+The frontend calls only PSL backend Admin APIs:
+
+- `GET /api/v1/admin/scryfall-sync`
+- `POST /api/v1/admin/scryfall-sync`
+
+The app shell shows the Scryfall sync navigation item only for users whose current session includes the global `admin` role. The page also hides sync controls from non-Admin users, but backend authorization remains authoritative.
 
 ## Frontend areas
 
@@ -97,5 +123,5 @@ Not implemented yet:
 
 - Password reset and password change UI.
 - Profile/account settings UI.
-- League, card, deck, match, standings, playoff, Admin, and notification UI.
+- League, selected-set/card-pool, deck, match, standings, playoff, audit, and notification UI.
 - A component library.

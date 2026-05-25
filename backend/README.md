@@ -12,21 +12,23 @@ Current status:
 - Task 008 closeout reran the focused Story 001 backend regression checks.
 - Story 002 task 001 added Scryfall set, card printing, and sync-run SQLAlchemy models plus Alembic revision `20260524_0002`.
 - Story 002 task 002 added the Scryfall HTTP client, mapping/upsert sync service, safe sync-run status/count/error handling, in-process sync coordination, daily sync job helper, and focused sync tests.
+- Story 002 task 003 added authenticated card and set search APIs.
+- Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260524_0002`.
-- No public card search API, Admin sync API, production runtime config, or committed secrets exist yet.
+- No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
-- `app/api/` - API route composition, currently including the auth router.
+- `app/api/` - API route composition, currently including auth, cards, and Admin routers.
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current auth/audit models, internal services, and auth API handlers.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, and cards handlers/services.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -47,11 +49,12 @@ uv run ruff check .
 uv run mypy app tests
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 ```
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression command adds Scryfall card schema and Scryfall sync-service coverage.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage.
 
 ## Auth Service Foundation
 
@@ -109,7 +112,29 @@ Story 002 task 002 added the backend-owned Scryfall sync service:
 - `sync_scryfall_cards()` filters allowed paper/playable records, maps Scryfall fields, upserts sets/cards, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
 - `run_scryfall_sync_job()` and `add_daily_scryfall_sync_job()` provide the future scheduler integration boundary.
 
-No public card search route, Admin sync control route, scheduler startup wiring, multi-process sync coordination, cache invalidation implementation, or frontend UI exists yet.
+Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation do not exist yet. The frontend Admin sync screen exists as of Story 002 task 004.
+
+## Card Search API
+
+Story 002 task 003 added authenticated verified-user card and set search routes under the configured API prefix, currently `/api/v1`:
+
+- `GET /api/v1/cards/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings.
+- `GET /api/v1/cards/sets/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall sets.
+
+Both routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
+
+## Admin Scryfall Sync API
+
+Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control routes under the configured API prefix, currently `/api/v1`:
+
+- `GET /api/v1/admin/scryfall-sync` - returns whether an in-process sync is running and the latest safe sync-run status/count/error summary when one exists.
+- `POST /api/v1/admin/scryfall-sync` - triggers the approved manual Scryfall sync path and returns the resulting safe sync-run summary.
+
+These routes require a verified authenticated user with the global `admin` role. Non-Admin users receive `admin_required`; unauthenticated users receive `unauthenticated`. If a sync is already running, the manual trigger returns `scryfall_sync_already_running` with HTTP 409.
+
+The response intentionally omits raw provider payloads, sync metadata JSON, Scryfall credentials, session data, and internal error details. The manual trigger uses the backend-owned Scryfall client; the browser never receives Scryfall credentials.
+
+Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation are still separate pending work.
 
 ## Configuration
 
@@ -159,7 +184,7 @@ Not approved yet:
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
 - Schema outside the approved auth/audit and Scryfall persistence migration slices.
-- Public non-auth business API routes, scheduler wiring, Admin sync controls, or additional non-auth domain tests.
+- Scheduler wiring or additional non-auth domain tests outside approved task scope.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
 
 ## Recent Validation
@@ -190,4 +215,23 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_s
 
 Results: 9 passed, 13 passed, then 48 passed with the known Starlette/FastAPI 422 deprecation warning. An approved live Scryfall metadata check confirmed `/sets` and `/bulk-data/default-cards` descriptor shape without downloading the large bulk card file.
 
-Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap execution were not run during Story 001 task 008 through Story 002 task 002.
+Story 002 task 003 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+```
+
+Results: 5 passed, 18 passed, then 53 passed with the known Starlette/FastAPI 422 deprecation warning.
+
+Story 002 task 004 Admin sync API validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+```
+
+Results: 6 passed, then 59 passed with the known Starlette/FastAPI 422 deprecation warning.
+
+Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 002 task 004.
