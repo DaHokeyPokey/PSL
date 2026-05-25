@@ -21,6 +21,8 @@ Current status:
 - Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
 - Story 003A task 001 redacted account-action token query values in local email preview logs and added a local-preview sender guard outside local/development/test environments.
 - Story 003A task 003 added bounded request ID handling, post-normalization username length validation, lock-guarded local-process auth throttling, missing-user login timing mitigation, password-policy-before-duplicate registration ordering, and keyed correlation hashing for IP/user-agent values.
+- Story 003A task 004 rebaselined backend Ruff/mypy quality gates.
+- Story 003A task 005 closeout reran full backend pytest, Ruff, and mypy.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
@@ -63,7 +65,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. Story 003A task 003 reran the auth/request hardening regression set and full backend pytest with 95 tests passing and 1 known Starlette/FastAPI 422 deprecation warning.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. Story 003A task 005 reran full backend pytest, Ruff, and mypy during remediation closeout.
 
 ## Auth Service Foundation
 
@@ -354,3 +356,13 @@ $env:PYTHONPATH='.'; uv run pytest
 ```
 
 Results: focused auth/request hardening tests passed with 45 tests and 1 known Starlette/FastAPI 422 deprecation warning. Full backend pytest passed with 95 tests and the same known warning. Backend Ruff, mypy, Alembic/database checks, frontend checks, Docker checks, production-credential checks, networked checks, and Git commands were not run for task 003.
+
+Story 003A task 005 remediation closeout validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: full backend pytest passed with 95 tests and 1 known Starlette/FastAPI 422 deprecation warning. Ruff passed. Mypy passed with no issues in 55 source files. Alembic/database checks, Docker checks, production-credential checks, networked checks, and Git commands were not run.

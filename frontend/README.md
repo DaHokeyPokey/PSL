@@ -16,6 +16,7 @@ Current status:
 - Story 003 task 005 closeout reran focused league frontend tests and full frontend Vitest.
 - Story 003A task 001 added `/verify-email` query-token scrubbing after token capture.
 - Story 003A task 002 made the shared API client default to the same-origin `/api/v1` backend contract, added a local Vite dev proxy for `/api/v1`, and rejected absolute `VITE_API_BASE_URL` values before credentialed requests are sent.
+- Story 003A task 005 closeout reran full frontend Vitest and frontend typecheck.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -38,7 +39,7 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Broad build was verified in task 006 and later after a task-004 API typing fix, but was not rerun during Story 003A tasks 001 or 002.
+The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Broad build was verified in task 006 and later after a task-004 API typing fix, but was not rerun during Story 003A closeout.
 
 ## API Base Contract
 
