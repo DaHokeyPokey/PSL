@@ -42,6 +42,13 @@ function unverifiedUserResponse(): Response {
   });
 }
 
+function emptyNotificationsResponse(): Response {
+  return jsonResponse({
+    items: [],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -84,7 +91,8 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(verifiedUserResponse("League Player"));
+      .mockResolvedValueOnce(verifiedUserResponse("League Player"))
+      .mockResolvedValueOnce(emptyNotificationsResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -98,7 +106,7 @@ describe("auth route behavior", () => {
       expect(screen.getByRole("heading", { name: "Home" })).toBeTruthy();
     });
     expect(screen.getByText("Signed in as League Player")).toBeTruthy();
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       "/auth/login",
       expect.objectContaining({ method: "POST" })
     );
@@ -134,6 +142,7 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse("League Player"))
+      .mockResolvedValueOnce(emptyNotificationsResponse())
       .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -146,7 +155,7 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
     });
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       "/auth/logout",
       expect.objectContaining({ method: "POST" })
     );

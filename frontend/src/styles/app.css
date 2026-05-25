@@ -106,6 +106,19 @@ a {
   font-size: 0.9rem;
 }
 
+.psl-action-column {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.psl-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+
 .psl-eyebrow {
   color: #34654b;
   letter-spacing: 0;
@@ -144,6 +157,11 @@ a {
   }
 
   .psl-sync-metrics {
+    margin-top: 1rem;
+  }
+
+  .psl-action-column {
+    align-items: stretch;
     margin-top: 1rem;
   }
 }

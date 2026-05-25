@@ -1,4 +1,13 @@
-import { Database, Home, LogIn, LogOut, Search, ShieldCheck, UserPlus } from "lucide-react";
+import {
+  Database,
+  Home,
+  LogIn,
+  LogOut,
+  Search,
+  ShieldCheck,
+  Trophy,
+  UserPlus
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useNavigate } from "react-router-dom";
 
@@ -67,6 +76,12 @@ export function AppShell() {
                 <Link className="navbar-item" to="/cards">
                   <Search aria-hidden="true" size={18} />
                   <span>Cards</span>
+                </Link>
+              ) : null}
+              {session.status === "authenticated" ? (
+                <Link className="navbar-item" to="/leagues">
+                  <Trophy aria-hidden="true" size={18} />
+                  <span>Leagues</span>
                 </Link>
               ) : null}
               {session.status === "authenticated" && session.user.roles.includes("admin") ? (

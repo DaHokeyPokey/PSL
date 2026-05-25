@@ -154,7 +154,7 @@ function normalizePagination(value: unknown): SearchPagination {
 }
 
 function requireRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error("Invalid card search response.");
   }
   return value;
@@ -162,10 +162,14 @@ function requireRecord(value: unknown): Record<string, unknown> {
 
 function readRecord(value: Record<string, unknown>, field: string): Record<string, unknown> {
   const fieldValue = value[field];
-  if (typeof fieldValue === "object" && fieldValue !== null && !Array.isArray(fieldValue)) {
-    return fieldValue as Record<string, unknown>;
+  if (isRecord(fieldValue)) {
+    return fieldValue;
   }
   return {};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readArray(value: Record<string, unknown>, field: string): unknown[] {
