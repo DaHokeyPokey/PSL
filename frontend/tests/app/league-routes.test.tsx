@@ -79,6 +79,38 @@ function membersResponse(): unknown {
   };
 }
 
+function selectedSetCardsResponse(): unknown {
+  return {
+    items: [
+      {
+        id: "card-1",
+        name: "Helpful Hunter",
+        set: {
+          id: "set-1",
+          code: "fdn",
+          name: "Foundations",
+          released_at: "2024-11-15"
+        },
+        collector_number: "16",
+        rarity: "common",
+        mana_cost: "{1}{W}",
+        cmc: "2",
+        type_line: "Creature - Cat",
+        oracle_text: "When Helpful Hunter enters, gain 1 life.",
+        power: "1",
+        toughness: "1",
+        colors: ["W"],
+        color_identity: ["W"],
+        keywords: [],
+        layout: "normal",
+        image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" },
+        finishes: ["nonfoil", "foil"]
+      }
+    ],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  };
+}
+
 function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
@@ -236,6 +268,30 @@ describe("league routes", () => {
         expect.objectContaining({ method: "DELETE" })
       );
     });
+  });
+
+  it("lets league members browse selected-set cards from the league detail page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(leagueEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(membersResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/leagues/league-1");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    expect(screen.getByText(/Foundations \(FDN\) #16/)).toBeTruthy();
+    expect(screen.getByText("nonfoil")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("lets invitees accept invite links without putting the token in backend URLs", async () => {

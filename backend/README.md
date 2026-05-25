@@ -24,6 +24,7 @@ Current status:
 - Story 003A task 004 rebaselined backend Ruff/mypy quality gates.
 - Story 003A task 005 closeout reran full backend pytest, Ruff, and mypy.
 - Story 004 task 001 added league card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests.
+- Story 004 task 002 added the member/Admin selected-set browse API under league routes, reusing safe card search DTOs and selected-set/member authorization checks.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
@@ -63,11 +64,12 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/t
 $env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_league_api.py tests/test_card_pool_api.py
 ```
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. The Story 004 task 001 focused command covers league card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior. Story 003A task 005 and Story 004 task 001 reran full backend pytest, Ruff, and mypy during closeout validation.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. The Story 004 task 001 focused command covers league card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior. The Story 004 task 002 focused command covers selected-set browse authorization, safe card search data, league API regression, and card-pool API regression. Story 003A task 005, Story 004 task 001, and Story 004 task 002 reran full backend pytest, Ruff, and mypy during validation.
 
 ## Auth Service Foundation
 
@@ -138,6 +140,12 @@ Story 002 task 003 added authenticated verified-user card and set search routes 
 
 Both routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
 
+Story 004 task 002 added a league-scoped selected-set browse route that reuses the same safe card DTO shape:
+
+- `GET /api/v1/leagues/{league_id}/selected-set/cards?q=<optional-query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings restricted to the league's selected set.
+
+This route requires a verified authenticated active league member or global Admin. Non-members receive the same not-found style response used for member-only league data. It never calls Scryfall directly and does not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, invite data, or unrelated account data.
+
 ## Admin Scryfall Sync API
 
 Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control routes under the configured API prefix, currently `/api/v1`:
@@ -200,7 +208,7 @@ Story 004 task 001 added league-scoped card-pool persistence and backend routes 
 
 Card-pool entries are keyed by league, owner user, card printing, and finish. Updates reject cards outside the league's selected set, inactive/non-member owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
-Admin correction tooling, frontend quantity controls, selected-set browser UI, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope.
+Admin correction tooling, frontend quantity controls, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope.
 
 ## Configuration
 
@@ -235,7 +243,7 @@ Refined beta backend scope:
 - League creation, limited public league search, member-only league pages, commissioner settings, and commissioner-sent invites.
 - In-app notifications for invites, invite outcomes, disputes, and reminders.
 - First-class Scryfall set/card storage with Admin manual sync and once-daily scheduled sync, one-sync-at-a-time coordination, transient retry/backoff up to 3 attempts, safe status/errors, partial-failure preservation of existing data, and successful-sync cache namespace invalidation if caching exists.
-- League-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities through the Story 004 task 001 API, and members/Admins can view safe pool data.
+- League-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities through the Story 004 task 001 API, members/Admins can browse the league selected set through the Story 004 task 002 API, and members/Admins can view safe pool data.
 - League-scoped decks, up to 5 non-archived decks per user per league, with deck minimum and optional max-copies-per-card validation by card identity/oracle ID.
 - Commissioner manual scheduling and randomized round-robin generation into weekly round windows after `season_start_date`, with `week_start_day` defaulting to Saturday and optional agreed `scheduled_at`.
 - Two-stage player match result submissions, auto-confirmation when submissions match, and commissioner dispute resolution.
@@ -391,3 +399,15 @@ $env:PYTHONPATH='.'; uv run pytest
 ```
 
 Results: focused card-pool tests passed with 11 tests; focused card/league/app regression passed with 43 tests; Ruff passed; mypy passed with no issues in 62 source files; full backend pytest passed with 106 tests and 1 known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic from `20260525_0003` to `20260525_0004`; `alembic current` reported `20260525_0004 (head)`, and `alembic check` found no new upgrade operations.
+
+Story 004 task 002 selected-set browser API validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_league_api.py tests/test_card_pool_api.py
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: focused selected-set/card search API tests passed with 10 tests; focused card/league/card-pool regression passed with 23 tests; Ruff passed; mypy passed with no issues in 62 source files; full backend pytest passed with 111 tests and 1 known Starlette/FastAPI 422 deprecation warning. No schema changed, so Alembic/database migration checks were not run for task 002.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { searchCards, searchSets } from "../../src/api/cards";
+import { searchCards, searchSelectedSetCards, searchSets } from "../../src/api/cards";
 
 const originalFetch = globalThis.fetch;
 
@@ -90,5 +90,71 @@ describe("card search API", () => {
       expect.objectContaining({ credentials: "include" })
     );
     expect(result.items[0]).toMatchObject({ code: "m11", name: "Magic 2011" });
+  });
+
+  it("browses league selected-set cards through the scoped backend endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [
+          {
+            id: "card-1",
+            name: "Helpful Hunter",
+            set: {
+              id: "set-1",
+              code: "fdn",
+              name: "Foundations",
+              released_at: "2024-11-15"
+            },
+            collector_number: "16",
+            rarity: "common",
+            mana_cost: "{1}{W}",
+            cmc: "2",
+            type_line: "Creature - Cat",
+            oracle_text: "When this creature enters, gain 1 life.",
+            power: "1",
+            toughness: "1",
+            colors: ["W"],
+            color_identity: ["W"],
+            keywords: [],
+            layout: "normal",
+            image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" },
+            finishes: ["nonfoil"]
+          }
+        ],
+        pagination: { limit: 10, offset: 5, has_more: true }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await searchSelectedSetCards({
+      leagueId: "league-1",
+      limit: 10,
+      offset: 5,
+      query: "Helpful Hunter"
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/leagues/league-1/selected-set/cards?q=Helpful+Hunter&limit=10&offset=5",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(result.items[0].name).toBe("Helpful Hunter");
+    expect(result.pagination.hasMore).toBe(true);
+  });
+
+  it("omits blank selected-set queries when browsing a league set", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await searchSelectedSetCards({ leagueId: "league-1", query: "   " });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 });

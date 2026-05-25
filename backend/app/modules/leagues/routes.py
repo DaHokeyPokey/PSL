@@ -16,6 +16,8 @@ from app.modules.auth.dependencies import (
 from app.modules.auth.email import EmailSender
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.cards import services as card_services
+from app.modules.cards.schemas import CardSearchResponse
 from app.modules.leagues import services as league_services
 from app.modules.leagues.models import NotificationStatus
 from app.modules.leagues.schemas import (
@@ -53,6 +55,14 @@ def _raise_api_error(exc: league_services.LeagueServiceError) -> NoReturn:
     ) from exc
 
 
+def _raise_card_api_error(exc: card_services.SelectedSetBrowseServiceError) -> NoReturn:
+    raise ApiError(
+        status_code=exc.status_code,
+        code=exc.code,
+        message=exc.message,
+    ) from exc
+
+
 def _invite_base_url(settings: Settings) -> str:
     return f"{settings.frontend_base_url.rstrip('/')}/league-invites"
 
@@ -69,6 +79,13 @@ def _notification_status_filter(raw_status: str) -> NotificationStatus | None:
             code="validation_error",
             message="Request validation failed.",
         ) from exc
+
+
+def _normalize_optional_query(query: str | None) -> str | None:
+    if query is None:
+        return None
+    normalized = query.strip()
+    return normalized or None
 
 
 @router.post("", response_model=LeagueEnvelope, status_code=status.HTTP_201_CREATED)
@@ -119,6 +136,30 @@ async def search_leagues(
         offset=offset,
     )
     return LeagueSearchResponse.from_page(page)
+
+
+@router.get("/{league_id}/selected-set/cards", response_model=CardSearchResponse)
+async def search_selected_set_cards(
+    league_id: uuid.UUID,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: card_services.SearchDbSession = Depends(get_db_session),
+) -> CardSearchResponse:
+    try:
+        page = await card_services.search_selected_set_cards(
+            db,
+            league_id=league_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            query=_normalize_optional_query(q),
+            limit=limit,
+            offset=offset,
+        )
+    except card_services.SelectedSetBrowseServiceError as exc:
+        _raise_card_api_error(exc)
+    return CardSearchResponse.from_page(page)
 
 
 @router.post("/invites/accept", response_model=LeagueInviteEnvelope)
