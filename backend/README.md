@@ -15,11 +15,15 @@ Current status:
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
+- Story 003 task 001 added league, membership, invite, and notification SQLAlchemy models plus Alembic revision `20260525_0003`.
+- Story 003 task 002 added verified-user league create/search/detail/settings APIs with member/Admin privacy and commissioner/Admin settings permissions.
+- Story 003 task 003 added member management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, league invite email preview integration, and focused tests.
+- Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- The local development database has been migrated through `20260524_0002`.
+- The local development database has been migrated through `20260525_0003`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -29,7 +33,7 @@ Current status:
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, and cards handlers/services.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, and league handlers/services.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -51,11 +55,13 @@ uv run mypy app tests
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py
 ```
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks.
 
 ## Auth Service Foundation
 
@@ -137,6 +143,44 @@ The response intentionally omits raw provider payloads, sync metadata JSON, Scry
 
 Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation are still separate pending work.
 
+## League Persistence
+
+Story 003 task 001 added these PostgreSQL-backed SQLAlchemy models:
+
+- `League` for league settings, selected Scryfall set, season/playoff dates, capacity, deck settings, regular-season finalization fields, and archive state.
+- `LeagueMembership` for league-scoped member and commissioner roles.
+- `LeagueInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per league/invitee.
+- `Notification` for per-user in-app notifications with safe JSON metadata and optional league, actor, and resource references.
+
+Alembic revision `20260525_0003` creates `leagues`, `league_memberships`, `league_invites`, and `notifications`. It also adds a foreign key from `audit_logs.league_id` to `leagues.id`. The migration includes date, playoff-slot, capacity, deck-minimum, and copy-limit checks plus indexes for league search/filtering, membership lookup, invite status/expiration, and notification inbox queries.
+
+This task does not add league APIs, invite email sending, frontend UI, public invite links, request-to-join behavior, card pools, decks, schedules, or match behavior.
+
+## League APIs, Invites, and Notifications
+
+Story 003 tasks 002 and 003 added concrete league routes under the configured API prefix, currently `/api/v1`:
+
+- `POST /api/v1/leagues` - creates a league for a verified authenticated user and makes the creator a commissioner.
+- `GET /api/v1/leagues/search` - returns limited public league search fields only.
+- `GET /api/v1/leagues/{league_id}` - returns member/Admin league detail.
+- `PUT /api/v1/leagues/{league_id}/settings` - updates league settings for commissioners/Admins.
+- `GET /api/v1/leagues/{league_id}/members` - returns league members to members/Admins.
+- `DELETE /api/v1/leagues/{league_id}/members/{member_user_id}` - removes a non-commissioner member for commissioners/Admins.
+- `POST /api/v1/leagues/{league_id}/invites` - sends an existing-user invite for commissioners/Admins.
+- `POST /api/v1/leagues/{league_id}/invites/{invite_id}/resend` - rotates and resends a pending invite for commissioners/Admins.
+- `POST /api/v1/leagues/{league_id}/invites/{invite_id}/cancel` - cancels a pending invite for commissioners/Admins.
+- `POST /api/v1/leagues/invites/accept` - accepts an authenticated invitee request-body token.
+- `POST /api/v1/leagues/invites/decline` - declines an authenticated invitee request-body token.
+- `GET /api/v1/leagues/notifications` - returns the current user's notifications.
+- `POST /api/v1/leagues/notifications/{notification_id}/read` - marks one current-user notification read.
+- `POST /api/v1/leagues/notifications/{notification_id}/archive` - archives one current-user notification.
+
+League search intentionally omits member-only details such as descriptions, deck settings, selected set IDs, member lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full league detail and member lists are restricted to active league members and Admins. Settings and invite/member-management writes require a league commissioner or global Admin.
+
+Invite tokens are generated as high-entropy raw tokens, stored only as `sha256:` hashes, and accepted for invitee actions in request bodies rather than backend URLs. Raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local league invite email preview logging redacts the `token=` query value.
+
+Invite send and accept paths lock the league row before capacity-sensitive counts. New invites are blocked when active members plus pending invites reach the league size limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
+
 ## Configuration
 
 Settings are read from environment variables with the `PSL_` prefix. A local `backend/.env` may exist for development only and must not be committed.
@@ -184,7 +228,7 @@ Not approved yet:
 - Additional backend implementation outside an approved task session.
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
-- Schema outside the approved auth/audit and Scryfall persistence migration slices.
+- Schema outside the approved auth/audit, Scryfall persistence, and league persistence migration slices.
 - Scheduler wiring or additional non-auth domain tests outside approved task scope.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
 
@@ -245,4 +289,53 @@ Result: 59 passed, with the known Starlette/FastAPI 422 deprecation warning.
 
 The approved live Scryfall metadata check confirmed `/sets` returns a `list` object with 1041 set records and `/bulk-data/default-cards` returns a `default_cards` descriptor with a `download_uri`; the large bulk card file was not downloaded. The approved local DB check reported Alembic `current` as `20260524_0002 (head)`, and `alembic check` found no new upgrade operations.
 
-Broad backend lint, typecheck, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 002 task 005.
+Story 003 task 001 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_card_schema.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: 7 passed, then 16 passed, then 66 passed with the known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic to `20260525_0003`, `alembic current` reported `20260525_0003 (head)`, and `alembic check` found no new upgrade operations.
+
+Backend ruff and mypy were run after Story 003 task 001 at the user's request:
+
+```powershell
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: ruff failed with 29 issues, mostly import sorting, plus unused imports and line-length issues; mypy failed before full type checking because duplicate `models` module discovery needs package/module discovery follow-up.
+
+Story 003 task 002 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_api.py tests/test_league_schema.py
+$env:PYTHONPATH='.'; uv run pytest
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused league API/schema tests passed with 12 tests; full backend pytest passed with 71 tests and 1 known Starlette/FastAPI 422 deprecation warning; ruff passed; mypy passed.
+
+Story 003 task 003 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_invites_api.py tests/test_league_api.py tests/test_league_schema.py
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: focused invite/notification API tests passed with 8 tests; focused league regression passed with 20 tests; full backend pytest passed with 79 tests and 1 known Starlette/FastAPI 422 deprecation warning.
+
+Story 003 task 005 closeout validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: focused Story 003 backend tests passed with 20 tests. Full backend pytest passed with 79 tests and 1 known Starlette/FastAPI 422 deprecation warning.
+
+Frontend typecheck/build, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, live Admin bootstrap/manual Scryfall sync execution, and additional Alembic/database checks were not run during Story 003 task 005.

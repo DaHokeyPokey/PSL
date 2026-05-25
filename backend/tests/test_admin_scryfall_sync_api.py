@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Generator
 from datetime import UTC, datetime
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.admin import routes as admin_routes
+from app.modules.admin import services as admin_services
 from app.modules.admin.services import load_latest_scryfall_sync_run
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
@@ -50,7 +52,7 @@ class FakeAdminSession:
 
 
 @pytest.fixture(autouse=True)
-def clear_dependency_overrides() -> None:
+def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
     yield
     app.dependency_overrides.clear()
@@ -137,11 +139,11 @@ def test_admin_scryfall_sync_status_returns_latest_safe_run(
         return latest_run
 
     monkeypatch.setattr(
-        admin_routes.admin_services,
+        admin_services,
         "load_latest_scryfall_sync_run",
         fake_load_latest_scryfall_sync_run,
     )
-    monkeypatch.setattr(admin_routes.admin_services, "scryfall_sync_is_running", lambda: False)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", lambda: False)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,)

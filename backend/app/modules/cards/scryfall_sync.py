@@ -8,12 +8,15 @@ from decimal import Decimal
 from typing import Any, Protocol, cast
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import utc_now
 from app.integrations.scryfall.client import ScryfallClientError
-from app.modules.cards.models import CardPrinting, ScryfallSet, ScryfallSyncRun, ScryfallSyncRunStatus
-
+from app.modules.cards.models import (
+    CardPrinting,
+    ScryfallSet,
+    ScryfallSyncRun,
+    ScryfallSyncRunStatus,
+)
 
 type JsonMapping = Mapping[str, Any]
 
@@ -39,6 +42,23 @@ class ScryfallSyncClient(Protocol):
         pass
 
     async def fetch_default_cards(self) -> Sequence[JsonMapping]:
+        pass
+
+
+class ScryfallSyncDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def execute(self, statement: Any) -> Any:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
+
+    async def rollback(self) -> None:
         pass
 
 
@@ -231,18 +251,19 @@ def _map_card_fields(
 
 
 async def _load_sets_by_scryfall_id(
-    db: AsyncSession,
+    db: ScryfallSyncDbSession,
     scryfall_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, ScryfallSet]:
     if not scryfall_ids:
         return {}
 
     result = await db.execute(select(ScryfallSet).where(ScryfallSet.scryfall_id.in_(scryfall_ids)))
-    return {item.scryfall_id: item for item in result.scalars().all()}
+    sets = cast(list[ScryfallSet], result.scalars().all())
+    return {item.scryfall_id: item for item in sets}
 
 
 async def _load_cards_by_scryfall_id(
-    db: AsyncSession,
+    db: ScryfallSyncDbSession,
     scryfall_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, CardPrinting]:
     if not scryfall_ids:
@@ -251,7 +272,8 @@ async def _load_cards_by_scryfall_id(
     result = await db.execute(
         select(CardPrinting).where(CardPrinting.scryfall_id.in_(scryfall_ids))
     )
-    return {item.scryfall_id: item for item in result.scalars().all()}
+    cards = cast(list[CardPrinting], result.scalars().all())
+    return {item.scryfall_id: item for item in cards}
 
 
 def _apply_model_fields(model: object, fields: Mapping[str, object]) -> None:
@@ -271,7 +293,7 @@ def _safe_error_summary(exc: BaseException) -> str:
 
 
 async def sync_scryfall_cards(
-    db: AsyncSession,
+    db: ScryfallSyncDbSession,
     *,
     client: ScryfallSyncClient,
     started_by_user_id: uuid.UUID | None = None,
@@ -377,6 +399,7 @@ async def sync_scryfall_cards(
 __all__ = [
     "ScryfallSyncAlreadyRunningError",
     "ScryfallSyncClient",
+    "ScryfallSyncDbSession",
     "scryfall_sync_is_running",
     "sync_scryfall_cards",
 ]

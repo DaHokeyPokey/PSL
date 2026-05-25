@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,8 +46,11 @@ class AuditLog(Base):
     )
     resource_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    # The leagues table is created in a later task; keep this as an indexed correlation ID for now.
-    league_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    league_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("leagues.id"),
+        nullable=True,
+    )
     request_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     ip_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_agent_hash: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -13,7 +14,7 @@ from app.main import app
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
-from app.modules.cards import routes as card_routes
+from app.modules.cards import services as card_services
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchPage, CardSearchResult, SetSearchPage, search_cards
 from app.modules.users.models import User, UserStatus
@@ -53,7 +54,7 @@ class FakeSearchSession:
 
 
 @pytest.fixture(autouse=True)
-def clear_dependency_overrides() -> None:
+def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
     yield
     app.dependency_overrides.clear()
@@ -161,7 +162,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
             has_more=False,
         )
 
-    monkeypatch.setattr(card_routes.card_services, "search_cards", fake_search_cards)
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = _verified_context
     client = TestClient(app)
@@ -239,7 +240,7 @@ def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> No
             has_more=False,
         )
 
-    monkeypatch.setattr(card_routes.card_services, "search_sets", fake_search_sets)
+    monkeypatch.setattr(card_services, "search_sets", fake_search_sets)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = _verified_context
     client = TestClient(app)

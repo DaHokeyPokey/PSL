@@ -5,7 +5,6 @@ import hmac
 import secrets
 from datetime import UTC, datetime
 
-
 TOKEN_BYTES = 32
 
 
@@ -18,7 +17,7 @@ def generate_urlsafe_token(*, nbytes: int = TOKEN_BYTES) -> str:
 
 
 def hash_secret(raw_secret: str, *, purpose: str) -> str:
-    digest = hashlib.sha256(f"{purpose}:{raw_secret}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{purpose}:{raw_secret}".encode()).hexdigest()
     return f"sha256:{digest}"
 
 

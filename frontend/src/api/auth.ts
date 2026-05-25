@@ -18,7 +18,10 @@ export async function loadCurrentUser(): Promise<CurrentUserSession> {
 
 export async function loginUser(payload: LoginPayload): Promise<CurrentUserSession> {
   const response = await apiFetch<unknown>("/auth/login", {
-    body: payload,
+    body: {
+      identifier: payload.identifier,
+      password: payload.password
+    },
     method: "POST"
   });
   return sessionFromResponse(response);

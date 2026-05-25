@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from typing import Any, cast
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Protocol, cast
 
 from app.core.security import hash_correlation_value
 from app.modules.audit.models import AuditLog, AuditOutcome
-
 
 ALLOWED_AUDIT_PREFIXES = frozenset(
     {
@@ -50,6 +47,14 @@ class AuditWriteError(RuntimeError):
     pass
 
 
+class AuditDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+
 def validate_audit_action(action: str) -> None:
     prefix, separator, event_name = action.partition(".")
     if not separator or not prefix or not event_name or prefix not in ALLOWED_AUDIT_PREFIXES:
@@ -85,7 +90,7 @@ def redact_metadata_mapping(metadata: Mapping[str, Any]) -> dict[str, object]:
 
 
 async def write_audit_event(
-    db: AsyncSession,
+    db: AuditDbSession,
     *,
     action: str,
     outcome: AuditOutcome,

@@ -11,7 +11,6 @@ from app.modules.auth.services import (
     grant_admin_role_by_identifier,
 )
 
-
 SAFE_FAILURE_MESSAGE = "Admin bootstrap failed. Check database configuration and connectivity."
 
 

@@ -11,7 +11,6 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.schemas import CardSearchResponse, SetSearchResponse
 
-
 router = APIRouter(prefix="/cards", tags=["cards"])
 
 

@@ -62,10 +62,14 @@ function normalizeRun(value: unknown): ScryfallSyncRunSummary {
 }
 
 function requireRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error("Invalid Scryfall sync response.");
   }
   return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readString(value: Record<string, unknown>, field: string): string {
