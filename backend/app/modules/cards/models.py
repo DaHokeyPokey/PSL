@@ -36,6 +36,12 @@ class ScryfallSyncRunStatus(StrEnum):
     FAILED = "failed"
 
 
+class CardFinish(StrEnum):
+    NONFOIL = "nonfoil"
+    FOIL = "foil"
+    ETCHED = "etched"
+
+
 def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_cls]
 
@@ -289,6 +295,7 @@ class ScryfallSyncRun(Base):
 
 
 __all__ = [
+    "CardFinish",
     "CardPrinting",
     "ScryfallSet",
     "ScryfallSyncRun",
