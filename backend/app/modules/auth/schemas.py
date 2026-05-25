@@ -31,6 +31,8 @@ class RegisterRequest(BaseModel):
     @classmethod
     def normalize_username(cls, value: str) -> str:
         normalized = value.strip().casefold()
+        if len(normalized) < 3 or len(normalized) > 64:
+            raise ValueError("Username must be between 3 and 64 characters.")
         if not USERNAME_PATTERN.fullmatch(normalized):
             raise ValueError(
                 "Use lowercase letters, numbers, underscores, and hyphens."

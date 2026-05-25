@@ -26,6 +26,7 @@ from app.modules.auth.models import (
     UserSession,
 )
 from app.modules.auth.passwords import (
+    MISSING_USER_PASSWORD_HASH,
     PasswordValidationError,
     PasswordValidationResult,
     check_password_strength,
@@ -366,23 +367,8 @@ async def register_user(
     normalized_display_name = normalize_display_name(display_name)
 
     try:
-        if await _registration_conflicts(
-            db,
-            email=normalized_email,
-            username=normalized_username,
-        ):
-            await _write_auth_audit(
-                db,
-                action="auth.register",
-                outcome=AuditOutcome.FAILED,
-                context=request_context,
-                metadata={"reason": "duplicate_credentials"},
-            )
-            await db.commit()
-            raise RegistrationFailedError()
-
         try:
-            password_hash = hash_password(
+            validate_password(
                 password,
                 email=normalized_email,
                 username=normalized_username,
@@ -401,6 +387,28 @@ async def register_user(
             )
             await db.commit()
             raise PasswordPolicyFailedError(exc.errors) from exc
+
+        if await _registration_conflicts(
+            db,
+            email=normalized_email,
+            username=normalized_username,
+        ):
+            await _write_auth_audit(
+                db,
+                action="auth.register",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "duplicate_credentials"},
+            )
+            await db.commit()
+            raise RegistrationFailedError()
+
+        password_hash = hash_password(
+            password,
+            email=normalized_email,
+            username=normalized_username,
+            display_name=normalized_display_name,
+        )
 
         user = User(
             id=uuid.uuid4(),
@@ -541,7 +549,19 @@ async def login_user(
 ) -> LoginResult:
     try:
         user = await _load_user_by_identifier(db, identifier=identifier)
-        if user is None or not verify_password(user.password_hash, password):
+        if user is None:
+            verify_password(MISSING_USER_PASSWORD_HASH, password)
+            await _write_auth_audit(
+                db,
+                action="auth.login",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "invalid_credentials"},
+            )
+            await db.commit()
+            raise InvalidCredentialsError()
+
+        if not verify_password(user.password_hash, password):
             await _write_auth_audit(
                 db,
                 action="auth.login",

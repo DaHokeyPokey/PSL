@@ -5,8 +5,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.security import normalize_request_id
+
 type ErrorDetail = dict[str, Any]
 type ErrorDetails = ErrorDetail | list[ErrorDetail] | None
+REQUEST_ID_STATE_ATTR = "psl_request_id"
 
 
 class ApiError(Exception):
@@ -25,8 +28,15 @@ class ApiError(Exception):
         self.details = details
 
 
-def _request_id(request: Request) -> str | None:
-    return request.headers.get("x-request-id")
+def request_id_from_request(request: Request) -> str | None:
+    cached_request_id = getattr(request.state, REQUEST_ID_STATE_ATTR, None)
+    if isinstance(cached_request_id, str):
+        return cached_request_id
+
+    request_id = normalize_request_id(request.headers.get("x-request-id"))
+    if request_id is not None:
+        setattr(request.state, REQUEST_ID_STATE_ATTR, request_id)
+    return request_id
 
 
 def _error_response(
@@ -41,7 +51,7 @@ def _error_response(
         "code": code,
         "message": message,
     }
-    request_id = _request_id(request)
+    request_id = request_id_from_request(request)
     if request_id:
         error["request_id"] = request_id
     if details is not None:

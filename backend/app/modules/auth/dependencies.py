@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import time
+from threading import Lock
+
 from fastapi import Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.errors import ApiError
+from app.core.errors import ApiError, request_id_from_request
+from app.core.security import hash_correlation_value
 from app.db.session import get_db_session
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import EmailSender, LocalEmailPreviewSender
@@ -13,6 +17,16 @@ from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
 
 LOCAL_COOKIE_ENVIRONMENTS = frozenset({"local", "development", "test"})
+AUTH_RATE_LIMIT_MAX_ATTEMPTS = 10
+AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
+AUTH_RATE_LIMIT_MAX_KEYS = 2048
+_AUTH_RATE_LIMIT_ATTEMPTS: dict[tuple[str, str], list[float]] = {}
+_AUTH_RATE_LIMIT_LOCK = Lock()
+_AUTH_RATE_LIMIT_SCOPES = {
+    "/auth/login": "auth.login",
+    "/auth/register": "auth.register",
+    "/auth/verify-email": "auth.email_verification",
+}
 
 
 def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
@@ -25,9 +39,68 @@ def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
     return LocalEmailPreviewSender()
 
 
+def _rate_limit_scope(path: str) -> str | None:
+    for suffix, scope in _AUTH_RATE_LIMIT_SCOPES.items():
+        if path.endswith(suffix):
+            return scope
+    return None
+
+
+def _auth_rate_limit_key(request: Request, *, scope: str) -> tuple[str, str]:
+    client_ip = request.client.host if request.client else None
+    client_hash = hash_correlation_value(
+        client_ip,
+        purpose=f"{scope}-rate-limit-ip",
+    )
+    return (scope, client_hash or "unknown-client")
+
+
+def _prune_stale_auth_rate_limit_attempts(*, cutoff: float) -> None:
+    for key, attempts in list(_AUTH_RATE_LIMIT_ATTEMPTS.items()):
+        fresh_attempts = [attempt for attempt in attempts if attempt >= cutoff]
+        if fresh_attempts:
+            _AUTH_RATE_LIMIT_ATTEMPTS[key] = fresh_attempts
+        else:
+            del _AUTH_RATE_LIMIT_ATTEMPTS[key]
+
+
+def _enforce_auth_rate_limit(request: Request) -> None:
+    scope = _rate_limit_scope(request.url.path)
+    if scope is None:
+        return
+
+    now = time.monotonic()
+    cutoff = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
+    key = _auth_rate_limit_key(request, scope=scope)
+
+    with _AUTH_RATE_LIMIT_LOCK:
+        if len(_AUTH_RATE_LIMIT_ATTEMPTS) >= AUTH_RATE_LIMIT_MAX_KEYS:
+            _prune_stale_auth_rate_limit_attempts(cutoff=cutoff)
+
+        attempts = [
+            attempt
+            for attempt in _AUTH_RATE_LIMIT_ATTEMPTS.get(key, [])
+            if attempt >= cutoff
+        ]
+
+        if len(attempts) < AUTH_RATE_LIMIT_MAX_ATTEMPTS:
+            attempts.append(now)
+            _AUTH_RATE_LIMIT_ATTEMPTS[key] = attempts
+            return
+
+        _AUTH_RATE_LIMIT_ATTEMPTS[key] = attempts
+
+    raise ApiError(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        code="rate_limit_exceeded",
+        message="Too many requests. Please try again later.",
+    )
+
+
 def request_context_from_request(request: Request) -> auth_services.AuthRequestContext:
+    _enforce_auth_rate_limit(request)
     return auth_services.AuthRequestContext(
-        request_id=request.headers.get("x-request-id"),
+        request_id=request_id_from_request(request),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )

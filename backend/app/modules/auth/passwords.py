@@ -9,6 +9,10 @@ from argon2.low_level import Type
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
+MISSING_USER_PASSWORD_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$fuXOZiV9PUIf+qwmFVWZjw"
+    "$2ynZ3YVJFQeUEJHPieppBRaiADLliUbT2yEUOLJBxps"
+)
 
 COMMON_PASSWORDS = frozenset(
     {
