@@ -102,7 +102,7 @@ The local development database was migrated to `20260524_0002` after explicit ap
 
 No seed files, fixtures, or reference data files exist yet.
 
-Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. No public card search API, Admin sync controls, scheduler wiring, production worker, or full bulk-import performance validation exists yet.
+Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. Story 002 task 003 added authenticated card/set search APIs over the stored PostgreSQL data. Story 002 task 004 added Admin-only sync status/control APIs. Scheduler startup wiring, production worker wiring, live manual sync execution, and full bulk-import performance validation do not exist yet.
 
 No deck imports or set imports are planned for now.
 
@@ -110,12 +110,12 @@ No deck imports or set imports are planned for now.
 
 Planned data movement and reporting:
 
-- Scryfall API populates local set/card data. The current backend sync service fetches Scryfall sets and the `default_cards` bulk descriptor flow, filters allowed records, upserts sets/cards, preserves existing data on partial failure, records safe status/count/error metadata, and rejects concurrent in-process syncs. Admin manual controls, public status routes, scheduler startup wiring, multi-process coordination, and cache namespace invalidation remain future work.
+- Scryfall API populates local set/card data. The current backend sync service fetches Scryfall sets and the `default_cards` bulk descriptor flow, filters allowed records, upserts sets/cards, preserves existing data on partial failure, records safe status/count/error metadata, and rejects concurrent in-process syncs. Authenticated card/set search reads locally stored data only. Admin-only manual status/control APIs exist, but scheduler startup wiring, production worker wiring, multi-process coordination, live manual sync validation, and cache namespace invalidation remain future work.
 - Cloudflare Email Service sends beta email for verification, password reset, and league invites. Email provider payloads and secrets must not be stored as durable business data.
 - Standings and leaderboards are derived from matching confirmed result submissions or commissioner-resolved disputes for beta.
 - League history is captured from match results, league lifecycle, and safe history/audit events.
 
-No export jobs, reports, background workers, scheduler startup integration, or replication paths exist yet. A backend Scryfall sync job helper exists, but it is not wired into a running scheduler or Admin API.
+No export jobs, reports, background workers, scheduler startup integration, or replication paths exist yet. A backend Scryfall sync job helper exists and is reachable through the Admin-only manual sync API, but it is not wired into a running scheduler or production worker.
 
 ## Security and Compliance Notes
 
@@ -152,5 +152,5 @@ No formal compliance requirement is currently identified. No PHI is planned.
 
 - Convert remaining reconciled DBML tables into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
 - Add SQL-level checks for quantities, playoff slot values, date ranges, result score values, and non-negative record counts during future migration conversion.
-- Add authenticated card/set search API behavior in the next approved Story 002 task without changing schema unless the task discovers a verified need.
+- Convert league, invite, notification, card-pool, deck, match, standings, playoff, and history tables into approved SQLAlchemy models and Alembic revisions during future approved execution tasks.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

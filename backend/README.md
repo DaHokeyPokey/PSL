@@ -14,6 +14,7 @@ Current status:
 - Story 002 task 002 added the Scryfall HTTP client, mapping/upsert sync service, safe sync-run status/count/error handling, in-process sync coordination, daily sync job helper, and focused sync tests.
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
+- Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
@@ -39,7 +40,7 @@ Backend tooling uses Python 3.14, `uv`, `pyproject.toml`, and `uv.lock`.
 
 Dependency lower bounds are set for Python 3.14 compatibility. HTTPX is paired with an explicit `httpcore>=1.0.8` floor because that version fixes a Python 3.14 import issue in HTTP Core.
 
-Commands below are the intended local backend commands. Dependency sync, migration execution, and broad validation still require approval when they are outside an approved task/session scope.
+Commands below are the intended local backend commands. The user has approved Codex to run backend pytest when relevant for the rest of the PSL project. Dependency sync, migration execution/database writes, lint/typecheck, networked checks, production-credential checks, Docker checks, and destructive commands still require the relevant task/session approval.
 
 ```powershell
 uv sync --group dev
@@ -234,4 +235,14 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/t
 
 Results: 6 passed, then 59 passed with the known Starlette/FastAPI 422 deprecation warning.
 
-Broad backend lint, typecheck, unfiltered pytest, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 002 task 004.
+Story 002 task 005 closeout validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Result: 59 passed, with the known Starlette/FastAPI 422 deprecation warning.
+
+The approved live Scryfall metadata check confirmed `/sets` returns a `list` object with 1041 set records and `/bulk-data/default-cards` returns a `default_cards` descriptor with a `download_uri`; the large bulk card file was not downloaded. The approved local DB check reported Alembic `current` as `20260524_0002 (head)`, and `alembic check` found no new upgrade operations.
+
+Broad backend lint, typecheck, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 002 task 005.

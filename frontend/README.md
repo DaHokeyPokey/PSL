@@ -11,6 +11,7 @@ Current status:
 - Task 007 created login, signup, verification-required and `/verify-email` routes, protected/public route guards, logout behavior, auth API mutation methods, protected `/home`, and focused route/form tests.
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
 - Story 002 task 004 added authenticated global card/set search UI, Admin-only Scryfall sync status/control UI, typed card/Admin API clients, route wiring, and focused API/route tests.
+- Story 002 task 005 closeout reran full frontend Vitest.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -31,7 +32,7 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Broad typecheck/build were verified in task 006 but were not rerun during task 008 or Story 002 task 004.
+The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Broad typecheck/build were verified in task 006 but were not rerun during task 008 or Story 002 tasks 004-005.
 
 ## Routes
 
