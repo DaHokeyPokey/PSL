@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.leagues.models import (
+    LeagueInviteStatus,
     LeagueMembershipRole,
+    LeagueMembershipStatus,
     LeagueStatus,
     LeagueVisibility,
+    NotificationStatus,
+    NotificationType,
     WeekDay,
 )
 from app.modules.leagues.services import (
     LeagueDetailResult,
+    LeagueInviteMutationResult,
+    LeagueMemberResult,
+    LeagueMembersPage,
+    NotificationPage,
     LeagueSearchPage,
     LeagueSearchResult,
 )
@@ -37,6 +45,12 @@ class PublicLeagueSelectedSetResponse(BaseModel):
 
 
 class LeagueCommissionerSummary(BaseModel):
+    username: str
+    display_name: str | None
+
+
+class LeagueUserSummary(BaseModel):
+    id: uuid.UUID
     username: str
     display_name: str | None
 
@@ -204,11 +218,186 @@ class LeagueSearchResponse(BaseModel):
         )
 
 
+class LeagueInviteCreateRequest(BaseModel):
+    invitee_user_id: uuid.UUID
+
+
+class LeagueInviteTokenRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+    @field_validator("token")
+    @classmethod
+    def normalize_token(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Invite token is required.")
+        return normalized
+
+
+class LeagueMemberResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    user: LeagueUserSummary
+    role: LeagueMembershipRole
+    status: LeagueMembershipStatus
+    joined_at: datetime | None
+    removed_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: LeagueMemberResult) -> Self:
+        return cls(
+            id=result.membership.id,
+            user=LeagueUserSummary(
+                id=result.user.id,
+                username=result.user.username,
+                display_name=result.user.display_name,
+            ),
+            role=result.membership.role,
+            status=result.membership.status,
+            joined_at=result.membership.joined_at,
+            removed_at=result.membership.removed_at,
+        )
+
+
+class LeagueMembersResponse(BaseModel):
+    items: list[LeagueMemberResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: LeagueMembersPage) -> Self:
+        return cls(
+            items=[LeagueMemberResponse.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class LeagueInviteResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    league_id: uuid.UUID
+    invitee: LeagueUserSummary
+    invited_by: LeagueUserSummary
+    status: LeagueInviteStatus
+    expires_at: datetime
+    sent_at: datetime | None
+    resent_at: datetime | None
+    accepted_at: datetime | None
+    declined_at: datetime | None
+    canceled_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: LeagueInviteMutationResult) -> Self:
+        return cls(
+            id=result.invite.id,
+            league_id=result.invite.league_id,
+            invitee=LeagueUserSummary(
+                id=result.invitee.id,
+                username=result.invitee.username,
+                display_name=result.invitee.display_name,
+            ),
+            invited_by=LeagueUserSummary(
+                id=result.actor.id,
+                username=result.actor.username,
+                display_name=result.actor.display_name,
+            ),
+            status=result.invite.status,
+            expires_at=result.invite.expires_at,
+            sent_at=result.invite.sent_at,
+            resent_at=result.invite.resent_at,
+            accepted_at=result.invite.accepted_at,
+            declined_at=result.invite.declined_at,
+            canceled_at=result.invite.canceled_at,
+        )
+
+
+class LeagueInviteEnvelope(BaseModel):
+    invite: LeagueInviteResponse
+
+    @classmethod
+    def from_result(cls, result: LeagueInviteMutationResult) -> Self:
+        return cls(invite=LeagueInviteResponse.from_result(result))
+
+
+class NotificationResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    league_id: uuid.UUID | None
+    actor_user_id: uuid.UUID | None
+    type: NotificationType
+    status: NotificationStatus
+    title: str
+    body: str | None
+    resource_type: str | None
+    resource_id: uuid.UUID | None
+    metadata: dict[str, object]
+    read_at: datetime | None
+    archived_at: datetime | None
+    created_at: datetime | None
+
+    @classmethod
+    def from_notification(cls, notification: object) -> Self:
+        return cls(
+            id=notification.id,
+            league_id=notification.league_id,
+            actor_user_id=notification.actor_user_id,
+            type=notification.type,
+            status=notification.status,
+            title=notification.title,
+            body=notification.body,
+            resource_type=notification.resource_type,
+            resource_id=notification.resource_id,
+            metadata=dict(notification.metadata_json),
+            read_at=notification.read_at,
+            archived_at=notification.archived_at,
+            created_at=notification.created_at,
+        )
+
+
+class NotificationsResponse(BaseModel):
+    items: list[NotificationResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: NotificationPage) -> Self:
+        return cls(
+            items=[
+                NotificationResponse.from_notification(notification)
+                for notification in page.notifications
+            ],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class NotificationEnvelope(BaseModel):
+    notification: NotificationResponse
+
+    @classmethod
+    def from_notification(cls, notification: object) -> Self:
+        return cls(notification=NotificationResponse.from_notification(notification))
+
+
 __all__ = [
     "LeagueCreateRequest",
     "LeagueDetailResponse",
     "LeagueEnvelope",
+    "LeagueInviteCreateRequest",
+    "LeagueInviteEnvelope",
+    "LeagueInviteTokenRequest",
+    "LeagueMembersResponse",
     "LeagueSearchItem",
     "LeagueSearchResponse",
     "LeagueSettingsRequest",
+    "NotificationEnvelope",
+    "NotificationsResponse",
 ]

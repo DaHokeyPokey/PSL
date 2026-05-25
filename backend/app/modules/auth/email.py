@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -19,8 +20,21 @@ class EmailPreview:
     expires_at: datetime
 
 
+@dataclass(frozen=True)
+class LeagueInviteEmailPreview:
+    recipient_email: str
+    subject: str
+    action_url: str
+    expires_at: datetime
+    league_name: str
+    invited_by_username: str
+
+
 class EmailSender(Protocol):
     async def send_account_action_email(self, preview: EmailPreview) -> None:
+        raise NotImplementedError
+
+    async def send_league_invite_email(self, preview: LeagueInviteEmailPreview) -> None:
         raise NotImplementedError
 
 
@@ -35,6 +49,22 @@ class LocalEmailPreviewSender:
             preview.action_url,
             preview.expires_at.isoformat(),
         )
+
+    async def send_league_invite_email(self, preview: LeagueInviteEmailPreview) -> None:
+        logger.info(
+            "Local league invite email preview: recipient=%s league=%s "
+            "invited_by=%s subject=%s action_url=%s expires_at=%s",
+            preview.recipient_email,
+            preview.league_name,
+            preview.invited_by_username,
+            preview.subject,
+            _redact_token_query_value(preview.action_url),
+            preview.expires_at.isoformat(),
+        )
+
+
+def _redact_token_query_value(action_url: str) -> str:
+    return re.sub(r"([?&]token=)[^&]+", r"\1[REDACTED]", action_url)
 
 
 def build_email_verification_preview(
@@ -64,4 +94,22 @@ def build_password_reset_preview(
         subject="Reset your PSL password",
         action_url=action_url,
         expires_at=expires_at,
+    )
+
+
+def build_league_invite_preview(
+    *,
+    recipient_email: str,
+    action_url: str,
+    expires_at: datetime,
+    league_name: str,
+    invited_by_username: str,
+) -> LeagueInviteEmailPreview:
+    return LeagueInviteEmailPreview(
+        recipient_email=recipient_email,
+        subject=f"You were invited to {league_name}",
+        action_url=action_url,
+        expires_at=expires_at,
+        league_name=league_name,
+        invited_by_username=invited_by_username,
     )
