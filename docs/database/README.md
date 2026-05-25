@@ -106,6 +106,8 @@ Story 003 task 001 added revision `backend/app/db/migrations/versions/20260525_0
 
 It also adds a foreign key from `audit_logs.league_id` to `leagues.id`, date and settings checks for league rows, a unique pending-invite index per league/invitee, hash-only invite token uniqueness, and indexes for league filtering, membership lookup, invite status/expiration, and notification inbox/resource queries.
 
+Story 003 tasks 002 through 005 exercised these league tables through approved APIs and validation without adding additional migrations. Focused Story 003 backend validation passed for `tests/test_league_schema.py`, `tests/test_league_api.py`, and `tests/test_league_invites_api.py`; full backend pytest passed with the local model/migration state unchanged. Future card-pool, deck, schedule, result, playoff, history, and record-summary tables remain DBML-only until their approved execution tasks.
+
 The local development database was migrated to `20260525_0003` after explicit approval. Future migration revisions should be created and run only inside approved execution tasks.
 
 ## Seed and Reference Data

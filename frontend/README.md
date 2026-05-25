@@ -12,6 +12,8 @@ Current status:
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
 - Story 002 task 004 added authenticated global card/set search UI, Admin-only Scryfall sync status/control UI, typed card/Admin API clients, route wiring, and focused API/route tests.
 - Story 002 task 005 closeout reran full frontend Vitest.
+- Story 003 task 004 added league search/create/detail/settings pages, commissioner member/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed league API methods, route wiring, and focused tests.
+- Story 003 task 005 closeout reran focused league frontend tests and full frontend Vitest.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -28,11 +30,13 @@ npm.cmd install
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx
 npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx tests/app/admin-card-routes.test.tsx
+npm.cmd test -- tests/api/leagues.test.ts tests/app/league-routes.test.tsx
+npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Broad typecheck/build were verified in task 006 but were not rerun during task 008 or Story 002 tasks 004-005.
+The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Broad typecheck/build were verified in task 006 and later after a task-004 API typing fix, but were not rerun during Story 003 task 005.
 
 ## Routes
 
@@ -45,6 +49,10 @@ Implemented frontend routes currently include:
 - `/home` - protected authenticated home page.
 - `/cards` - protected global card/set search over locally stored backend data.
 - `/admin/scryfall-sync` - protected Admin sync status/control page.
+- `/leagues` - protected limited public league search page.
+- `/leagues/new` - protected league creation page with stored-set selection.
+- `/leagues/:leagueId` - protected member/Admin league detail page with commissioner/Admin settings, member, and invite controls where permitted.
+- `/league-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
 
@@ -69,6 +77,20 @@ The frontend calls only PSL backend Admin APIs:
 - `POST /api/v1/admin/scryfall-sync`
 
 The app shell shows the Scryfall sync navigation item only for users whose current session includes the global `admin` role. The page also hides sync controls from non-Admin users, but backend authorization remains authoritative.
+
+## Leagues, Invites, and Notifications
+
+Story 003 task 004 added league and invite UI backed by the PSL backend only:
+
+- League search at `/leagues` calls `GET /api/v1/leagues/search` and shows limited public fields.
+- League creation at `/leagues/new` uses stored set search plus `POST /api/v1/leagues`.
+- League detail at `/leagues/:leagueId` calls member/Admin league detail and member endpoints, then shows settings, member removal, and invite controls only when the current user is a commissioner or Admin.
+- Invite accept/decline at `/league-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
+- Home loads unread current-user notifications and supports mark-read/archive actions.
+
+Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
+
+Known limitation: backend user-search and invite-list endpoints are not implemented yet. The commissioner invite UI currently asks for the invitee user ID and can only resend/cancel invites returned by the current send interaction.
 
 ## Frontend areas
 
@@ -124,5 +146,6 @@ Not implemented yet:
 
 - Password reset and password change UI.
 - Profile/account settings UI.
-- League, selected-set/card-pool, deck, match, standings, playoff, audit, and notification UI.
+- Selected-set/card-pool, deck, match, standings, playoff, and audit UI.
+- Backend-backed user search and full invite-list management UI.
 - A component library.
