@@ -15,11 +15,12 @@ Current status:
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
+- Story 003 task 001 added league, membership, invite, and notification SQLAlchemy models plus Alembic revision `20260525_0003`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- The local development database has been migrated through `20260524_0002`.
+- The local development database has been migrated through `20260525_0003`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -29,7 +30,7 @@ Current status:
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, and cards handlers/services.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, and league persistence handlers/services.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -51,6 +52,7 @@ uv run mypy app tests
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
 ```
 
 Run commands from the `backend/` directory.
@@ -136,6 +138,19 @@ These routes require a verified authenticated user with the global `admin` role.
 The response intentionally omits raw provider payloads, sync metadata JSON, Scryfall credentials, session data, and internal error details. The manual trigger uses the backend-owned Scryfall client; the browser never receives Scryfall credentials.
 
 Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation are still separate pending work.
+
+## League Persistence
+
+Story 003 task 001 added these PostgreSQL-backed SQLAlchemy models:
+
+- `League` for league settings, selected Scryfall set, season/playoff dates, capacity, deck settings, regular-season finalization fields, and archive state.
+- `LeagueMembership` for league-scoped member and commissioner roles.
+- `LeagueInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per league/invitee.
+- `Notification` for per-user in-app notifications with safe JSON metadata and optional league, actor, and resource references.
+
+Alembic revision `20260525_0003` creates `leagues`, `league_memberships`, `league_invites`, and `notifications`. It also adds a foreign key from `audit_logs.league_id` to `leagues.id`. The migration includes date, playoff-slot, capacity, deck-minimum, and copy-limit checks plus indexes for league search/filtering, membership lookup, invite status/expiration, and notification inbox queries.
+
+This task does not add league APIs, invite email sending, frontend UI, public invite links, request-to-join behavior, card pools, decks, schedules, or match behavior.
 
 ## Configuration
 
@@ -245,4 +260,14 @@ Result: 59 passed, with the known Starlette/FastAPI 422 deprecation warning.
 
 The approved live Scryfall metadata check confirmed `/sets` returns a `list` object with 1041 set records and `/bulk-data/default-cards` returns a `default_cards` descriptor with a `download_uri`; the large bulk card file was not downloaded. The approved local DB check reported Alembic `current` as `20260524_0002 (head)`, and `alembic check` found no new upgrade operations.
 
-Broad backend lint, typecheck, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 002 task 005.
+Story 003 task 001 validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_card_schema.py tests/test_auth_schema.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: 7 passed, then 16 passed, then 66 passed with the known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic to `20260525_0003`, `alembic current` reported `20260525_0003 (head)`, and `alembic check` found no new upgrade operations.
+
+Broad backend lint, typecheck, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, and live Admin bootstrap/manual Scryfall sync execution were not run during Story 001 task 008 through Story 003 task 001.
