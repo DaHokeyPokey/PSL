@@ -12,11 +12,27 @@ from fastapi.testclient import TestClient
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import require_verified_user
-from app.modules.auth.models import UserSession
+from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.cards.services import CardSearchPage, CardSearchResult, SetSearchPage, search_cards
+from app.modules.cards.services import (
+    CardSearchPage,
+    CardSearchResult,
+    SelectedSetBrowseNotFoundError,
+    SetSearchPage,
+    search_cards,
+    search_selected_set_cards,
+)
+from app.modules.leagues.models import (
+    League,
+    LeagueMembership,
+    LeagueMembershipRole,
+    LeagueMembershipStatus,
+    LeagueStatus,
+    LeagueVisibility,
+    WeekDay,
+)
 from app.modules.users.models import User, UserStatus
 
 
@@ -30,6 +46,9 @@ class FakeScalarResult:
 
     def all(self) -> list[object]:
         return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
 
 
 class FakeExecuteResult:
@@ -53,6 +72,16 @@ class FakeSearchSession:
         return FakeExecuteResult(self.values)
 
 
+class FakeSequenceSearchSession:
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        self.execute_results = execute_results
+        self.statements: list[object] = []
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        self.statements.append(statement)
+        return FakeExecuteResult(self.execute_results.pop(0))
+
+
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
@@ -60,8 +89,12 @@ def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
 
 
-def _verified_context() -> AuthenticatedSessionContext:
-    user = User(
+def _verified_context(
+    *,
+    roles: tuple[GlobalRole, ...] = (),
+    user: User | None = None,
+) -> AuthenticatedSessionContext:
+    context_user = user or User(
         id=uuid.uuid4(),
         email="player@example.com",
         username="player",
@@ -72,11 +105,11 @@ def _verified_context() -> AuthenticatedSessionContext:
     )
     session = UserSession(
         id=uuid.uuid4(),
-        user_id=user.id,
+        user_id=context_user.id,
         session_token_hash="sha256:session",
         expires_at=datetime(2026, 6, 7, 12, 0, tzinfo=UTC),
     )
-    return AuthenticatedSessionContext(user=user, global_roles=(), session=session)
+    return AuthenticatedSessionContext(user=context_user, global_roles=roles, session=session)
 
 
 def _set_record(**overrides: object) -> ScryfallSet:
@@ -132,6 +165,39 @@ def _card_record(set_id: uuid.UUID, **overrides: object) -> CardPrinting:
     return CardPrinting(**values)
 
 
+def _league(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> League:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "name": "Friday Night Sealed",
+        "description": "A private description for members.",
+        "status": LeagueStatus.DRAFT,
+        "visibility": LeagueVisibility.PRIVATE,
+        "created_by_user_id": creator_id,
+        "selected_set_id": set_id,
+        "season_start_date": date(2026, 6, 1),
+        "week_start_day": WeekDay.SATURDAY,
+        "season_end_date": date(2026, 8, 31),
+        "playoff_start_date": date(2026, 9, 7),
+        "playoff_end_date": date(2026, 9, 14),
+        "playoff_slots": 4,
+        "league_size_limit": 8,
+        "deck_minimum_size": 40,
+        "max_copies_per_card": None,
+    }
+    values.update(overrides)
+    return League(**values)
+
+
+def _membership(*, league_id: uuid.UUID, user_id: uuid.UUID) -> LeagueMembership:
+    return LeagueMembership(
+        id=uuid.uuid4(),
+        league_id=league_id,
+        user_id=user_id,
+        role=LeagueMembershipRole.MEMBER,
+        status=LeagueMembershipStatus.ACTIVE,
+    )
+
+
 def test_card_search_requires_authentication() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     client = TestClient(app)
@@ -164,7 +230,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = _verified_context
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
     response = client.get(
@@ -217,7 +283,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_card_search_rejects_blank_query() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
-    app.dependency_overrides[require_verified_user] = _verified_context
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
     response = client.get("/api/v1/cards/search", params={"q": "   "})
@@ -242,7 +308,7 @@ def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(card_services, "search_sets", fake_search_sets)
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = _verified_context
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
     response = client.get("/api/v1/cards/sets/search", params={"q": "Test"})
@@ -264,6 +330,155 @@ def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> No
     }
     assert "scryfall_id" not in response.text
     assert "search_uri" not in response.text
+
+
+def test_selected_set_card_search_requires_authentication() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/leagues/{uuid.uuid4()}/selected-set/cards")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "Authentication required.",
+        }
+    }
+
+
+def test_selected_set_card_search_returns_member_visible_safe_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _verified_context()
+    set_record = _set_record(code="fdn", name="Foundations")
+    league = _league(set_record.id, actor.user.id)
+    card_record = _card_record(set_record.id, name="Helpful Hunter", search_name="helpful hunter")
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_selected_set_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(
+            results=[CardSearchResult(card=card_record, set_record=set_record)],
+            limit=10,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        card_services,
+        "search_selected_set_cards",
+        fake_search_selected_set_cards,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/leagues/{league.id}/selected-set/cards",
+        params={"q": " Helpful ", "limit": "10", "offset": "0"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "league_id": league.id,
+            "actor_user_id": actor.user.id,
+            "actor_global_roles": (),
+            "query": "Helpful",
+            "limit": 10,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["name"] == "Helpful Hunter"
+    assert response.json()["items"][0]["set"] == {
+        "id": str(set_record.id),
+        "code": "fdn",
+        "name": "Foundations",
+        "released_at": "2026-05-24",
+    }
+    assert "scryfall_id" not in response.text
+    assert "legalities" not in response.text
+    assert "is_allowed_for_beta" not in response.text
+
+
+def test_selected_set_card_search_treats_non_member_as_not_found() -> None:
+    actor = _verified_context()
+    set_record = _set_record()
+    league = _league(set_record.id, actor.user.id)
+    db = FakeSequenceSearchSession(execute_results=[[league], []])
+
+    with pytest.raises(SelectedSetBrowseNotFoundError):
+        asyncio.run(
+            search_selected_set_cards(
+                db,
+                league_id=league.id,
+                actor_user_id=actor.user.id,
+                actor_global_roles=(),
+                query=None,
+                limit=25,
+                offset=0,
+            )
+        )
+
+
+def test_selected_set_card_search_allows_admin_without_membership() -> None:
+    actor = _verified_context(roles=(GlobalRole.ADMIN,))
+    set_record = _set_record()
+    league = _league(set_record.id, actor.user.id)
+    card_record = _card_record(set_record.id)
+    db = FakeSequenceSearchSession(execute_results=[[league], [(card_record, set_record)]])
+
+    page = asyncio.run(
+        search_selected_set_cards(
+            db,
+            league_id=league.id,
+            actor_user_id=actor.user.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            query="Test",
+            limit=25,
+            offset=0,
+        )
+    )
+
+    assert page.results == [CardSearchResult(card=card_record, set_record=set_record)]
+    assert page.has_more is False
+    assert len(db.statements) == 2
+
+
+def test_selected_set_card_search_trims_limit_plus_one_for_has_more() -> None:
+    actor = _verified_context()
+    set_record = _set_record()
+    league = _league(set_record.id, actor.user.id)
+    membership = _membership(league_id=league.id, user_id=actor.user.id)
+    card_one = _card_record(set_record.id, name="Alpha Card", search_name="alpha card")
+    card_two = _card_record(set_record.id, name="Beta Card", search_name="beta card")
+    db = FakeSequenceSearchSession(
+        execute_results=[
+            [league],
+            [membership],
+            [(card_one, set_record), (card_two, set_record)],
+        ]
+    )
+
+    page = asyncio.run(
+        search_selected_set_cards(
+            db,
+            league_id=league.id,
+            actor_user_id=actor.user.id,
+            actor_global_roles=(),
+            query=None,
+            limit=1,
+            offset=5,
+        )
+    )
+
+    assert page.results == [CardSearchResult(card=card_one, set_record=set_record)]
+    assert page.limit == 1
+    assert page.offset == 5
+    assert page.has_more is True
 
 
 def test_search_cards_trims_limit_plus_one_for_has_more() -> None:

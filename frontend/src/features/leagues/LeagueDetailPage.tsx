@@ -1,7 +1,8 @@
-import { MailPlus, RotateCcw, Trash2 } from "lucide-react";
+import { MailPlus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 
+import { CardSearchItem, CardSearchResponse, searchSelectedSetCards } from "../../api/cards";
 import {
   LeagueDetail,
   LeagueInvite,
@@ -16,6 +17,7 @@ import {
   updateLeagueSettings
 } from "../../api/leagues";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { CardPoolPanel, SelectedSetQuantityControls } from "../vault/CardPoolPanel";
 import {
   LeagueCreateForm,
   LeagueSettingsFields,
@@ -30,16 +32,22 @@ export function LeagueDetailPage() {
   const [league, setLeague] = useState<LeagueDetail | null>(null);
   const [settingsForm, setSettingsForm] = useState<LeagueCreateForm | null>(null);
   const [members, setMembers] = useState<LeagueMembersResponse | null>(null);
+  const [selectedSetQuery, setSelectedSetQuery] = useState("");
+  const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [poolReloadKey, setPoolReloadKey] = useState(0);
   const [inviteeUserId, setInviteeUserId] = useState("");
   const [sentInvites, setSentInvites] = useState<LeagueInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isSearchingSelectedSet, setIsSearchingSelectedSet] = useState(false);
   const [isSendingInvite, setIsSendingInvite] = useState(false);
 
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || league?.currentUserRole === "commissioner";
+  const canEditOwnPool = Boolean(currentUserId && league?.userIsMember);
 
   useEffect(() => {
     if (!leagueId) {
@@ -55,6 +63,7 @@ export function LeagueDetailPage() {
           setLeague(loadedLeague);
           setSettingsForm(leagueFormFromDetail(loadedLeague));
           setMembers(loadedMembers);
+          setSelectedSetResults(null);
           setError(null);
         }
       })
@@ -117,6 +126,47 @@ export function LeagueDetailPage() {
     } finally {
       setIsSendingInvite(false);
     }
+  }
+
+  async function handleSelectedSetSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await loadSelectedSetCards(selectedSetQuery);
+  }
+
+  async function handleBrowseSelectedSet() {
+    await loadSelectedSetCards("");
+  }
+
+  async function loadSelectedSetCards(query: string) {
+    if (!leagueId) {
+      return;
+    }
+
+    setError(null);
+    setIsSearchingSelectedSet(true);
+    try {
+      setSelectedSetResults(
+        await searchSelectedSetCards({
+          leagueId,
+          query
+        })
+      );
+    } catch (caught) {
+      setError(safeLeagueError(caught, "We could not load selected-set cards."));
+    } finally {
+      setIsSearchingSelectedSet(false);
+    }
+  }
+
+  function handlePoolQuantitySaved() {
+    setError(null);
+    setSuccess("Quantity saved.");
+    setPoolReloadKey((current) => current + 1);
+  }
+
+  function handlePoolQuantityError(message: string) {
+    setSuccess(null);
+    setError(message);
   }
 
   async function handleResendInvite(inviteId: string) {
@@ -206,6 +256,26 @@ export function LeagueDetailPage() {
 
       <LeagueSummary league={league} />
 
+      <SelectedSetBrowser
+        canEditPool={canEditOwnPool}
+        isSearching={isSearchingSelectedSet}
+        league={league}
+        onPoolQuantityError={handlePoolQuantityError}
+        onPoolQuantitySaved={handlePoolQuantitySaved}
+        onBrowse={handleBrowseSelectedSet}
+        onQueryChange={setSelectedSetQuery}
+        onSearch={handleSelectedSetSearch}
+        query={selectedSetQuery}
+        results={selectedSetResults}
+      />
+
+      <CardPoolPanel
+        currentUserId={currentUserId}
+        leagueId={league.id}
+        members={members?.items ?? []}
+        reloadKey={poolReloadKey}
+      />
+
       {canManage ? (
         <>
           <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
@@ -279,6 +349,156 @@ function LeagueSummary({ league }: { league: LeagueDetail }) {
       </div>
     </article>
   );
+}
+
+function SelectedSetBrowser({
+  canEditPool,
+  isSearching,
+  league,
+  onBrowse,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
+  onQueryChange,
+  onSearch,
+  query,
+  results
+}: {
+  canEditPool: boolean;
+  isSearching: boolean;
+  league: LeagueDetail;
+  onBrowse: () => void;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
+  onQueryChange: (query: string) => void;
+  onSearch: (event: FormEvent<HTMLFormElement>) => void;
+  query: string;
+  results: CardSearchResponse | null;
+}) {
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="selected-set-browser-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="selected-set-browser-heading">
+            Selected set
+          </h2>
+          <p className="subtitle is-6">
+            {league.selectedSet.name} ({league.selectedSet.code.toUpperCase()})
+          </p>
+        </div>
+        <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
+          <Search aria-hidden="true" size={18} />
+          <span>{isSearching ? "Loading set" : "Browse set"}</span>
+        </button>
+      </div>
+
+      <form className="psl-inline-search" onSubmit={onSearch}>
+        <div className="field is-flex-grow-1">
+          <label className="label" htmlFor="selected-set-card-search">
+            Search selected set
+          </label>
+          <div className="control has-icons-left">
+            <input
+              className="input"
+              id="selected-set-card-search"
+              maxLength={120}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="Card name or collector number"
+              type="search"
+              value={query}
+            />
+            <span className="icon is-left">
+              <Search aria-hidden="true" size={18} />
+            </span>
+          </div>
+        </div>
+        <div className="field psl-inline-search-action">
+          <button className="button is-primary" disabled={isSearching} type="submit">
+            <Search aria-hidden="true" size={18} />
+            <span>{isSearching ? "Searching" : "Search selected set"}</span>
+          </button>
+        </div>
+      </form>
+
+      <SelectedSetResults
+        canEditPool={canEditPool}
+        leagueId={league.id}
+        onPoolQuantityError={onPoolQuantityError}
+        onPoolQuantitySaved={onPoolQuantitySaved}
+        results={results}
+      />
+    </section>
+  );
+}
+
+function SelectedSetResults({
+  canEditPool,
+  leagueId,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
+  results
+}: {
+  canEditPool: boolean;
+  leagueId: string;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
+  results: CardSearchResponse | null;
+}) {
+  if (results === null) {
+    return <p className="has-text-grey">Browse or search the selected set.</p>;
+  }
+
+  if (results.items.length === 0) {
+    return <div className="notification is-light">No selected-set cards found.</div>;
+  }
+
+  return (
+    <div className="psl-card-grid">
+      {results.items.map((card) => (
+        <article className="psl-card-result" key={card.id}>
+          <CardImage card={card} />
+          <div>
+            <h3 className="title is-6">{card.name}</h3>
+            <p className="subtitle is-7">
+              {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
+            </p>
+            {card.typeLine ? <p>{card.typeLine}</p> : null}
+            {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
+            <div className="tags mt-2">
+              {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
+              {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}
+              {card.finishes.map((finish) => (
+                <span className="tag is-success is-light" key={finish}>
+                  {finish}
+                </span>
+              ))}
+            </div>
+            {canEditPool ? (
+              <SelectedSetQuantityControls
+                card={card}
+                leagueId={leagueId}
+                onError={onPoolQuantityError}
+                onSaved={onPoolQuantitySaved}
+              />
+            ) : null}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function CardImage({ card }: { card: CardSearchItem }) {
+  const imageUrl = imageUri(card, "small") ?? imageUri(card, "normal");
+  if (!imageUrl) {
+    return <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />;
+  }
+
+  return <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />;
+}
+
+function imageUri(card: CardSearchItem, key: string): string | null {
+  const value = card.imageUris[key];
+  return typeof value === "string" ? value : null;
 }
 
 function SentInvites({

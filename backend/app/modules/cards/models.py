@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.modules.cards.enums import CardFinish
 
 
 class ScryfallSyncRunStatus(StrEnum):
@@ -289,6 +290,7 @@ class ScryfallSyncRun(Base):
 
 
 __all__ = [
+    "CardFinish",
     "CardPrinting",
     "ScryfallSet",
     "ScryfallSyncRun",

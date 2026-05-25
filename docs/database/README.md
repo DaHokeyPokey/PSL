@@ -14,9 +14,9 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects approved beta decisions through implementation-planning question 100, including first-class Scryfall sets, selected-set leagues, league-scoped card pools, commissioner-sent invites, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, and profile record summaries.
 
-The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision. Story 003 task 001 created the concrete league, membership, invite, and notification models and Alembic revision.
+The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision. Story 003 task 001 created the concrete league, membership, invite, and notification models and Alembic revision. Story 004 task 001 created the concrete league card-pool model and Alembic revision. Story 004 task 002 selected-set browsing reused existing league/card schema and did not add a migration.
 
-Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260525_0003_league_schema.py` exist for leagues, league memberships, league invites, and notifications. Other planned tables remain DBML-only until their approved execution tasks.
+Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260525_0003_league_schema.py` exist for leagues, league memberships, league invites, and notifications. Concrete SQLAlchemy model and migration revision `20260525_0004_card_pool_schema.py` exist for league card-pool entries and enum `card_finish`. Other planned tables remain DBML-only until their approved execution tasks.
 
 ## Tables / Entities
 
@@ -33,7 +33,7 @@ Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_sche
 | `league_memberships` | Users in leagues, including league-scoped member or commissioner roles. | DBML plus Story 003 task 001 SQLAlchemy model and Alembic revision |
 | `league_invites` | Commissioner-sent invites to existing users, with hashed invite tokens and lifecycle status. | DBML plus Story 003 task 001 SQLAlchemy model and Alembic revision |
 | `notifications` | Per-user in-app notifications with safe metadata. | DBML plus Story 003 task 001 SQLAlchemy model and Alembic revision |
-| `league_card_pool_entries` | League-scoped player card quantities by printing and finish. | `.codex-agent/schema/psl.dbml` |
+| `league_card_pool_entries` | League-scoped player card quantities by printing and finish. | DBML plus Story 004 task 001 SQLAlchemy model and Alembic revision |
 | `decks` | League-scoped user deck metadata and validation summary. | `.codex-agent/schema/psl.dbml` |
 | `deck_cards` | Cards and quantities in a deck. | `.codex-agent/schema/psl.dbml` |
 | `league_rounds` | Regular-season weekly round windows. | `.codex-agent/schema/psl.dbml` |
@@ -65,6 +65,7 @@ Key planned relationships:
 - League invites connect leagues, invitees, and inviting commissioners.
 - Notifications can reference users, leagues, actors, and related resources.
 - League card pool entries belong to a league, user, card printing, and finish.
+- League card pool entries are unique by league, owner user, card printing, and finish, and reference active league/card/user records through foreign keys.
 - Decks belong to a league and owner user.
 - Deck cards belong to decks and reference `card_printings`.
 - League rounds belong to leagues.
@@ -106,9 +107,16 @@ Story 003 task 001 added revision `backend/app/db/migrations/versions/20260525_0
 
 It also adds a foreign key from `audit_logs.league_id` to `leagues.id`, date and settings checks for league rows, a unique pending-invite index per league/invitee, hash-only invite token uniqueness, and indexes for league filtering, membership lookup, invite status/expiration, and notification inbox/resource queries.
 
-Story 003 tasks 002 through 005 exercised these league tables through approved APIs and validation without adding additional migrations. Focused Story 003 backend validation passed for `tests/test_league_schema.py`, `tests/test_league_api.py`, and `tests/test_league_invites_api.py`; full backend pytest passed with the local model/migration state unchanged. Future card-pool, deck, schedule, result, playoff, history, and record-summary tables remain DBML-only until their approved execution tasks.
+Story 003 tasks 002 through 005 exercised these league tables through approved APIs and validation without adding additional migrations. Focused Story 003 backend validation passed for `tests/test_league_schema.py`, `tests/test_league_api.py`, and `tests/test_league_invites_api.py`; full backend pytest passed with the local model/migration state unchanged.
 
-The local development database was migrated to `20260525_0003` after explicit approval. Future migration revisions should be created and run only inside approved execution tasks.
+Story 004 task 001 added revision `backend/app/db/migrations/versions/20260525_0004_card_pool_schema.py`. That revision creates the approved league card-pool persistence slice:
+
+- `league_card_pool_entries`
+- PostgreSQL enum `card_finish`
+
+It also adds foreign keys to `leagues`, `users`, and `card_printings`, a non-negative `quantity` check, uniqueness across league/user/card printing/finish, and lookup indexes for league-owner pool views and card-printing references.
+
+Story 004 task 001 backend validation passed for `tests/test_card_pool_schema.py` and `tests/test_card_pool_api.py`; full backend pytest passed with 106 tests and 1 known Starlette/FastAPI 422 deprecation warning. The local development database was migrated to `20260525_0004` after approval; `alembic current` reported `20260525_0004 (head)`, and `alembic check` found no new upgrade operations. Story 004 task 002 selected-set browser validation passed without schema changes, so no Alembic/database migration checks were run for that task. Story 004 task 003 frontend card-pool UI and task 004 closeout did not change schema; task 004 reran focused Story 004 backend selected-set/card-pool regression with 23 tests passing. Future deck, schedule, result, playoff, history, and record-summary tables remain DBML-only until their approved execution tasks.
 
 ## Seed and Reference Data
 
@@ -151,19 +159,20 @@ Approved database security direction:
 - Never store raw verification or invite tokens.
 - Task-002 persistence uses hash-only columns for passwords, session tokens, and account action tokens.
 - Story 003 task 001 persistence uses hash-only invite token storage in `league_invites.token_hash`.
+- Story 004 task 001 persistence enforces non-negative card-pool quantities and card-pool uniqueness by league, owner, card printing, and finish.
 - Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
 - Store only redacted audit metadata.
 - Store only safe Scryfall sync-run status, counts, metadata, and sanitized error summaries for future Admin display.
 - Do not store raw Cloudflare Email Service credentials or raw provider payloads containing secrets.
 - Avoid raw IP and raw user-agent storage by default; hash them if captured unless raw storage is explicitly approved.
 - Use least-privilege application database credentials when runtime configuration is created.
-- Enforce non-negative league card-pool quantities and positive deck-card quantities when DB checks are converted into SQL migrations.
+- Enforce positive deck-card quantities when those DB checks are converted into SQL migrations. Non-negative league card-pool quantity enforcement exists in revision `20260525_0004`.
 
 No formal compliance requirement is currently identified. No PHI is planned.
 
 ## Unknowns / TODOs
 
 - Convert remaining reconciled DBML tables into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
-- Add remaining SQL-level checks for card/deck quantities, result score values, and non-negative record counts during future migration conversion. League date, playoff-slot, capacity, deck-minimum, and max-copy checks exist in revision `20260525_0003`.
-- Convert card-pool, deck, match, standings, playoff, and history tables into approved SQLAlchemy models and Alembic revisions during future approved execution tasks.
+- Add remaining SQL-level checks for deck quantities, result score values, and non-negative record counts during future migration conversion. League date, playoff-slot, capacity, deck-minimum, and max-copy checks exist in revision `20260525_0003`; card-pool non-negative quantity checks exist in revision `20260525_0004`.
+- Convert deck, match, standings, playoff, and history tables into approved SQLAlchemy models and Alembic revisions during future approved execution tasks.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

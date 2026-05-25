@@ -59,6 +59,13 @@ export interface SearchRequest {
   offset?: number;
 }
 
+export interface SelectedSetSearchRequest {
+  leagueId: string;
+  query?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export async function searchCards({
   query,
   limit = 25,
@@ -77,6 +84,18 @@ export async function searchSets({
   return normalizeSetSearchResponse(response);
 }
 
+export async function searchSelectedSetCards({
+  leagueId,
+  query,
+  limit = 25,
+  offset = 0
+}: SelectedSetSearchRequest): Promise<CardSearchResponse> {
+  const response = await apiFetch<unknown>(
+    selectedSetSearchPath(leagueId, query, limit, offset)
+  );
+  return normalizeCardSearchResponse(response);
+}
+
 function searchPath(path: string, query: string, limit: number, offset: number): string {
   const params = new URLSearchParams({
     q: query,
@@ -84,6 +103,22 @@ function searchPath(path: string, query: string, limit: number, offset: number):
     offset: String(offset)
   });
   return `${path}?${params.toString()}`;
+}
+
+function selectedSetSearchPath(
+  leagueId: string,
+  query: string | undefined,
+  limit: number,
+  offset: number
+): string {
+  const params = new URLSearchParams();
+  const normalizedQuery = query?.trim();
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  return `/leagues/${encodeURIComponent(leagueId)}/selected-set/cards?${params.toString()}`;
 }
 
 function normalizeCardSearchResponse(response: unknown): CardSearchResponse {

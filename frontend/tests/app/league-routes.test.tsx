@@ -79,6 +79,88 @@ function membersResponse(): unknown {
   };
 }
 
+function selectedSetCardsResponse(): unknown {
+  return {
+    items: [
+      {
+        id: "card-1",
+        name: "Helpful Hunter",
+        set: {
+          id: "set-1",
+          code: "fdn",
+          name: "Foundations",
+          released_at: "2024-11-15"
+        },
+        collector_number: "16",
+        rarity: "common",
+        mana_cost: "{1}{W}",
+        cmc: "2",
+        type_line: "Creature - Cat",
+        oracle_text: "When Helpful Hunter enters, gain 1 life.",
+        power: "1",
+        toughness: "1",
+        colors: ["W"],
+        color_identity: ["W"],
+        keywords: [],
+        layout: "normal",
+        image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" },
+        finishes: ["nonfoil", "foil"]
+      }
+    ],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  };
+}
+
+function cardPoolEnvelope(ownerId = "user-1", ownerName = "Planeswalker", quantity = 3): unknown {
+  return {
+    pool: {
+      league_id: "league-1",
+      owner: {
+        id: ownerId,
+        username: ownerName.toLowerCase(),
+        display_name: ownerName
+      },
+      items: [
+        {
+          id: `entry-${ownerId}`,
+          league_id: "league-1",
+          owner_user_id: ownerId,
+          card: {
+            id: "card-1",
+            name: "Helpful Hunter",
+            set: {
+              id: "set-1",
+              code: "fdn",
+              name: "Foundations",
+              released_at: "2024-11-15"
+            },
+            collector_number: "16",
+            rarity: "common",
+            mana_cost: "{1}{W}",
+            cmc: "2",
+            type_line: "Creature - Cat",
+            oracle_text: "When Helpful Hunter enters, gain 1 life.",
+            image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
+          },
+          finish: "foil",
+          quantity,
+          updated_at: "2026-05-25T12:00:00Z"
+        }
+      ],
+      pagination: { limit: 25, offset: 0, has_more: false }
+    }
+  };
+}
+
+function cardPoolEntryEnvelope(quantity = 3): unknown {
+  const pool = cardPoolEnvelope("user-1", "Planeswalker", quantity) as {
+    pool: {
+      items: unknown[];
+    };
+  };
+  return { entry: pool.pool.items[0] };
+}
+
 function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
@@ -236,6 +318,83 @@ describe("league routes", () => {
         expect.objectContaining({ method: "DELETE" })
       );
     });
+  });
+
+  it("lets league members browse selected-set cards from the league detail page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(leagueEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(membersResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/leagues/league-1");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    expect(screen.getByText(/Foundations \(FDN\) #16/)).toBeTruthy();
+    expect(screen.getByText("nonfoil")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("lets league members update their own pool quantity and view another member pool", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(leagueEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(membersResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/leagues/league-1");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/leagues/league-1/card-pool/entries",
+        expect.objectContaining({
+          body: JSON.stringify({
+            card_printing_id: "card-1",
+            finish: "foil",
+            quantity: 3
+          }),
+          method: "PUT"
+        })
+      );
+    });
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Planeswalker pool" })).toBeTruthy();
+    expect(screen.getByText("foil x3")).toBeTruthy();
+
+    await user.selectOptions(screen.getByLabelText("Pool owner"), "user-2");
+    await user.click(screen.getByRole("button", { name: "View pool" }));
+
+    expect(await screen.findByRole("heading", { name: "Member pool" })).toBeTruthy();
+    expect(screen.getByText("foil x4")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/leagues/league-1/card-pools/user-2?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("lets invitees accept invite links without putting the token in backend URLs", async () => {

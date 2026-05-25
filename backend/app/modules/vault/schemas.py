@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.modules.cards.models import CardFinish
+from app.modules.cards.schemas import CardSetSummary, SearchPagination
+from app.modules.vault.services import CardPoolEntryResult, CardPoolPage
+
+
+class CardPoolEntryUpdateRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=False)
+
+    card_printing_id: uuid.UUID
+    finish: CardFinish = CardFinish.NONFOIL
+    quantity: int = Field(ge=0)
+
+
+class CardPoolCardSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    set: CardSetSummary
+    collector_number: str
+    rarity: str | None
+    mana_cost: str | None
+    cmc: Decimal | None
+    type_line: str | None
+    oracle_text: str | None
+    image_uris: dict[str, object]
+
+    @classmethod
+    def from_result(cls, result: CardPoolEntryResult) -> Self:
+        card = result.card
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(result.set_record),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            mana_cost=card.mana_cost,
+            cmc=card.cmc,
+            type_line=card.type_line,
+            oracle_text=card.oracle_text,
+            image_uris=card.image_uris,
+        )
+
+
+class CardPoolEntryResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    league_id: uuid.UUID
+    owner_user_id: uuid.UUID
+    card: CardPoolCardSummary
+    finish: CardFinish
+    quantity: int
+    updated_at: datetime
+
+    @classmethod
+    def from_result(cls, result: CardPoolEntryResult) -> Self:
+        entry = result.entry
+        return cls(
+            id=entry.id,
+            league_id=entry.league_id,
+            owner_user_id=entry.user_id,
+            card=CardPoolCardSummary.from_result(result),
+            finish=entry.finish,
+            quantity=entry.quantity,
+            updated_at=entry.updated_at,
+        )
+
+
+class CardPoolOwnerResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class CardPoolDetailResponse(BaseModel):
+    league_id: uuid.UUID
+    owner: CardPoolOwnerResponse
+    items: list[CardPoolEntryResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: CardPoolPage) -> Self:
+        return cls(
+            league_id=page.league.id,
+            owner=CardPoolOwnerResponse(
+                id=page.owner.id,
+                username=page.owner.username,
+                display_name=page.owner.display_name,
+            ),
+            items=[CardPoolEntryResponse.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class CardPoolEntryEnvelope(BaseModel):
+    entry: CardPoolEntryResponse
+
+    @classmethod
+    def from_result(cls, result: CardPoolEntryResult) -> Self:
+        return cls(entry=CardPoolEntryResponse.from_result(result))
+
+
+class CardPoolResponse(BaseModel):
+    pool: CardPoolDetailResponse
+
+    @classmethod
+    def from_page(cls, page: CardPoolPage) -> Self:
+        return cls(pool=CardPoolDetailResponse.from_page(page))
+
+
+__all__ = [
+    "CardPoolCardSummary",
+    "CardPoolDetailResponse",
+    "CardPoolEntryEnvelope",
+    "CardPoolEntryResponse",
+    "CardPoolEntryUpdateRequest",
+    "CardPoolOwnerResponse",
+    "CardPoolResponse",
+]

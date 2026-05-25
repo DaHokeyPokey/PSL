@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, NoReturn
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.core.errors import ApiError
+from app.db.session import get_db_session
+from app.modules.auth.dependencies import request_context_from_request, require_verified_user
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.vault import services as card_pool_services
+from app.modules.vault.schemas import (
+    CardPoolEntryEnvelope,
+    CardPoolEntryUpdateRequest,
+    CardPoolResponse,
+)
+
+router = APIRouter(prefix="/leagues", tags=["card-pools"])
+
+
+def _raise_api_error(exc: card_pool_services.CardPoolServiceError) -> NoReturn:
+    raise ApiError(
+        status_code=exc.status_code,
+        code=exc.code,
+        message=exc.message,
+    ) from exc
+
+
+@router.put("/{league_id}/card-pool/entries", response_model=CardPoolEntryEnvelope)
+async def update_card_pool_entry(
+    league_id: uuid.UUID,
+    payload: CardPoolEntryUpdateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> CardPoolEntryEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.update_card_pool_entry(
+            db,
+            league_id=league_id,
+            actor_user_id=context.user.id,
+            card_printing_id=payload.card_printing_id,
+            finish=payload.finish,
+            quantity=payload.quantity,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return CardPoolEntryEnvelope.from_result(result)
+
+
+@router.get("/{league_id}/card-pools/{owner_user_id}", response_model=CardPoolResponse)
+async def list_card_pool(
+    league_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> CardPoolResponse:
+    try:
+        page = await card_pool_services.list_card_pool(
+            db,
+            league_id=league_id,
+            owner_user_id=owner_user_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            limit=limit,
+            offset=offset,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return CardPoolResponse.from_page(page)
+
+
+__all__ = ["router"]
