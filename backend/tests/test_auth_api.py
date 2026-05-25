@@ -126,6 +126,14 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
     assert "raw-token" not in response.text
 
 
+def test_local_email_sender_dependency_rejects_production_environment() -> None:
+    with pytest.raises(ApiError) as exc_info:
+        get_email_sender(Settings(environment="production"))
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.code == "email_sender_unavailable"
+
+
 def test_verify_email_returns_verified_user(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     user = make_user()

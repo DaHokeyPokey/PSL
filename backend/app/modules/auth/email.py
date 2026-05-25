@@ -46,7 +46,7 @@ class LocalEmailPreviewSender:
             preview.recipient_email,
             preview.purpose.value,
             preview.subject,
-            preview.action_url,
+            _redact_token_query_value(preview.action_url),
             preview.expires_at.isoformat(),
         )
 

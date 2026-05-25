@@ -19,6 +19,7 @@ from app.modules.audit.service import (
 from app.modules.auth.email import (
     LocalEmailPreviewSender,
     build_email_verification_preview,
+    build_league_invite_preview,
     build_password_reset_preview,
 )
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
@@ -219,9 +220,30 @@ def test_local_email_preview_logs_only_email_preview_fields(
 
     assert "Local account email preview" in caplog.text
     assert "user@example.com" in caplog.text
-    assert "one-time-action-token" in caplog.text
+    assert "token=[REDACTED]" in caplog.text
+    assert "one-time-action-token" not in caplog.text
     assert "session-cookie" not in caplog.text
     assert "sha256:" not in caplog.text
+
+
+def test_local_league_invite_preview_redacts_invite_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    expires_at = datetime(2026, 5, 30, 13, 0, tzinfo=UTC)
+    preview = build_league_invite_preview(
+        recipient_email="invitee@example.com",
+        action_url="http://localhost:5173/league-invites?token=raw-invite-token",
+        expires_at=expires_at,
+        league_name="Friday Sealed",
+        invited_by_username="commish",
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.auth.email"):
+        asyncio.run(LocalEmailPreviewSender().send_league_invite_email(preview))
+
+    assert "Local league invite email preview" in caplog.text
+    assert "token=[REDACTED]" in caplog.text
+    assert "raw-invite-token" not in caplog.text
 
 
 def test_password_reset_preview_uses_reset_purpose() -> None:

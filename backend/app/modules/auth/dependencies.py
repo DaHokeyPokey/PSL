@@ -15,7 +15,13 @@ from app.modules.users.models import UserStatus
 LOCAL_COOKIE_ENVIRONMENTS = frozenset({"local", "development", "test"})
 
 
-def get_email_sender() -> EmailSender:
+def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
+    if settings.environment.casefold() not in LOCAL_COOKIE_ENVIRONMENTS:
+        raise ApiError(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            code="email_sender_unavailable",
+            message="Email delivery is not configured.",
+        )
     return LocalEmailPreviewSender()
 
 

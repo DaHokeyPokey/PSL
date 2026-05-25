@@ -14,6 +14,7 @@ Current status:
 - Story 002 task 005 closeout reran full frontend Vitest.
 - Story 003 task 004 added league search/create/detail/settings pages, commissioner member/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed league API methods, route wiring, and focused tests.
 - Story 003 task 005 closeout reran focused league frontend tests and full frontend Vitest.
+- Story 003A task 001 added `/verify-email` query-token scrubbing after token capture.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -36,7 +37,7 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Broad typecheck/build were verified in task 006 and later after a task-004 API typing fix, but were not rerun during Story 003 task 005.
+The user has approved Codex to run `npm.cmd test` when relevant for the rest of the PSL project. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Broad typecheck/build were verified in task 006 and later after a task-004 API typing fix, but were not rerun during Story 003A task 001.
 
 ## Routes
 
@@ -45,7 +46,7 @@ Implemented frontend routes currently include:
 - `/login` - email-or-username plus password login form.
 - `/signup` - self-registration form.
 - `/verification-required` - safe pending-verification state.
-- `/verify-email` - email action-link target that submits a verification token when present.
+- `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
 - `/home` - protected authenticated home page.
 - `/cards` - protected global card/set search over locally stored backend data.
 - `/admin/scryfall-sync` - protected Admin sync status/control page.

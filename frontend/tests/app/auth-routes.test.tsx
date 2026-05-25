@@ -1,4 +1,5 @@
-import { MemoryRouter } from "react-router-dom";
+import { useEffect } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,12 +50,23 @@ function emptyNotificationsResponse(): Response {
   });
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
+      {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
     </MemoryRouter>
   );
+}
+
+function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
+  const location = useLocation();
+
+  useEffect(() => {
+    onPathChange(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search, onPathChange]);
+
+  return null;
 }
 
 afterEach(() => {
@@ -136,6 +148,20 @@ describe("auth route behavior", () => {
       "/auth/register",
       expect.objectContaining({ method: "POST" })
     );
+  });
+
+  it("scrubs verification token URLs after capturing the token", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/verify-email?token=raw-verification-token", (path) => paths.push(path));
+
+    expect(await screen.findByDisplayValue("raw-verification-token")).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/verify-email");
+    });
   });
 
   it("logs out through the backend and returns to the login page", async () => {

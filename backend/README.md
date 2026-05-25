@@ -19,9 +19,10 @@ Current status:
 - Story 003 task 002 added verified-user league create/search/detail/settings APIs with member/Admin privacy and commissioner/Admin settings permissions.
 - Story 003 task 003 added member management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, league invite email preview integration, and focused tests.
 - Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
+- Story 003A task 001 redacted account-action token query values in local email preview logs and added a local-preview sender guard outside local/development/test environments.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
-- Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback.
+- Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
 - The local development database has been migrated through `20260525_0003`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
@@ -61,7 +62,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. Story 003A task 001 reran focused auth service/API tests with 26 tests passing and 1 known Starlette/FastAPI 422 deprecation warning.
 
 ## Auth Service Foundation
 
@@ -177,7 +178,7 @@ Story 003 tasks 002 and 003 added concrete league routes under the configured AP
 
 League search intentionally omits member-only details such as descriptions, deck settings, selected set IDs, member lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full league detail and member lists are restricted to active league members and Admins. Settings and invite/member-management writes require a league commissioner or global Admin.
 
-Invite tokens are generated as high-entropy raw tokens, stored only as `sha256:` hashes, and accepted for invitee actions in request bodies rather than backend URLs. Raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local league invite email preview logging redacts the `token=` query value.
+Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and league-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
 Invite send and accept paths lock the league row before capacity-sensitive counts. New invites are blocked when active members plus pending invites reach the league size limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
