@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.modules.cards.enums import CardFinish
 
 
 class ScryfallSyncRunStatus(StrEnum):
@@ -34,12 +35,6 @@ class ScryfallSyncRunStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
-
-
-class CardFinish(StrEnum):
-    NONFOIL = "nonfoil"
-    FOIL = "foil"
-    ETCHED = "etched"
 
 
 def _enum_values(enum_cls: type[StrEnum]) -> list[str]:

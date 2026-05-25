@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.modules.cards.models import CardFinish
+from app.modules.cards.enums import CardFinish
 
 
 def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
