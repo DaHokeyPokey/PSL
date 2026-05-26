@@ -122,7 +122,7 @@ Story 004 task 001 backend validation passed for `tests/test_card_pool_schema.py
 
 No seed files, fixtures, or reference data files exist yet.
 
-Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. Story 002 task 003 added authenticated card/set search APIs over the stored PostgreSQL data. Story 002 task 004 added Admin-only sync status/control APIs. Scheduler startup wiring, production worker wiring, live manual sync execution, and full bulk-import performance validation do not exist yet.
+Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. Story 004A task 002 updates that sync path to stream the `default_cards` bulk payload and upsert card records in bounded batches without a schema migration. Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs. Story 002 task 003 added authenticated card/set search APIs over the stored PostgreSQL data. Story 002 task 004 added Admin-only sync status/control APIs. Scheduler startup wiring, production worker wiring, and cross-process sync coordination do not exist yet.
 
 No deck imports or set imports are planned for now.
 
@@ -130,12 +130,12 @@ No deck imports or set imports are planned for now.
 
 Planned data movement and reporting:
 
-- Scryfall API populates local set/card data. The current backend sync service fetches Scryfall sets and the `default_cards` bulk descriptor flow, filters allowed records, upserts sets/cards, preserves existing data on partial failure, records safe status/count/error metadata, and rejects concurrent in-process syncs. Authenticated card/set search reads locally stored data only. Admin-only manual status/control APIs exist, but scheduler startup wiring, production worker wiring, multi-process coordination, live manual sync validation, and cache namespace invalidation remain future work.
+- Scryfall API populates local set/card data. The current backend sync service fetches Scryfall sets and the `default_cards` bulk descriptor flow, streams card records from the bulk payload, filters allowed records, excludes `promo` and `draft_innovation` set types, upserts sets/cards in bounded batches, preserves existing data on partial failure, records safe status/count/error metadata, and rejects concurrent in-process syncs. Authenticated card/set search reads locally stored data only. Admin-only manual status/control APIs exist, but scheduler startup wiring, production worker wiring, multi-process coordination, and cache namespace invalidation remain future work.
 - Cloudflare Email Service sends beta email for verification, password reset, and league invites. Email provider payloads and secrets must not be stored as durable business data.
 - Standings and leaderboards are derived from matching confirmed result submissions or commissioner-resolved disputes for beta.
 - League history is captured from match results, league lifecycle, and safe history/audit events.
 
-No export jobs, reports, background workers, scheduler startup integration, or replication paths exist yet. A backend Scryfall sync job helper exists and is reachable through the Admin-only manual sync API, but it is not wired into a running scheduler or production worker.
+No export jobs, reports, background workers, scheduler startup integration, or replication paths exist yet. A backend Scryfall sync job helper exists and is reachable through the Admin-only manual sync API, but it is not wired into a running scheduler or production worker. Story 004A task 002 live local import validation populated the local database with 637 allowed Scryfall sets and 93,404 allowed card printings without a schema change. Story 004A task 003 cleanup verification reported zero remaining `promo` or `draft_innovation` sets/cards in the local database, 324 total Scryfall sets, and 77,294 total card printings.
 
 ## Security and Compliance Notes
 

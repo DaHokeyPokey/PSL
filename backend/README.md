@@ -26,6 +26,8 @@ Current status:
 - Story 004 task 001 added league card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests.
 - Story 004 task 002 added the member/Admin selected-set browse API under league routes, reusing safe card search DTOs and selected-set/member authorization checks.
 - Story 004 task 004 closeout reran focused Story 004 backend selected-set/card-pool regression validation.
+- Story 004A task 002 updates the Scryfall sync path to stream the `default_cards` bulk payload and upsert cards in bounded batches for local data prep.
+- Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs, verifies zero remaining local records for those set types, and stores a local-only playtest password key in ignored `backend/.env`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
@@ -125,9 +127,9 @@ Alembic revision `20260524_0002` creates `scryfall_sets`, `card_printings`, `scr
 Story 002 task 002 added the backend-owned Scryfall sync service:
 
 - `ScryfallClient.fetch_sets()` requests `/sets`.
-- `ScryfallClient.fetch_default_cards()` follows the `default_cards` bulk descriptor download flow.
+- `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload. `ScryfallClient.fetch_default_cards()` remains a list-returning helper for callers that explicitly need materialized card data.
 - HTTP requests retry transient failures for up to three total attempts.
-- `sync_scryfall_cards()` filters allowed paper/playable records, maps Scryfall fields, upserts sets/cards, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
+- `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
 - `run_scryfall_sync_job()` and `add_daily_scryfall_sync_job()` provide the future scheduler integration boundary.
 
 Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation do not exist yet. The frontend Admin sync screen exists as of Story 002 task 004.
@@ -222,8 +224,9 @@ Settings are read from environment variables with the `PSL_` prefix. A local `ba
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
 - `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
+- `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
 
-For local development, `backend/.env` may define `PSL_DATABASE_URL`. Keep real credential values local and out of docs.
+For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs.
 
 Load the local `.env` value into the shell before running Alembic if your shell or tooling does not load it automatically.
 
@@ -420,3 +423,25 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_leag
 ```
 
 Result: focused Story 004 backend selected-set/card-pool regression passed with 23 tests. No backend source or schema changed, so Ruff, mypy, full backend pytest, and Alembic/database checks were not rerun for task 004.
+
+Story 004A task 002 Scryfall sync local data prep validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused sync tests passed with 11 tests; focused Scryfall/Admin/card regression passed with 31 tests; Ruff passed; mypy passed with no issues in 63 source files. The approved live local Scryfall import succeeded with 1,041 sets seen, 637 sets upserted, 114,239 cards seen, 93,404 cards upserted, and no failed records. Local database verification reported 637 sets, 93,404 card printings, and 2 sync-run records. Eight verified local fake users were created for user walkthrough testing.
+
+Story 004A task 003 playtest env and Scryfall set cleanup validation:
+
+```powershell
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_scryfall_sync.py
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused sync tests passed with 12 tests; focused Scryfall/Admin/card regression passed with 32 tests; Ruff passed; mypy passed with no issues in 63 source files. Local database verification reported zero remaining `promo` or `draft_innovation` sets/cards, 324 total Scryfall sets, and 77,294 total card printings.
