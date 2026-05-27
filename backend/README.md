@@ -215,7 +215,7 @@ Admin correction tooling, profile-wide vault behavior, deck validation, pack rew
 
 ## Configuration
 
-Settings are read from environment variables with the `PSL_` prefix. A local `backend/.env` may exist for development only and must not be committed.
+Settings are read from environment variables with the `PSL_` prefix. In `local`, `development`, and `test` environments, the backend also loads the ignored local `backend/.env` file automatically. Process environment variables take precedence over `backend/.env`. Production-like environments must provide configuration through the process environment and do not load the local `.env` file.
 
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
@@ -226,15 +226,7 @@ Settings are read from environment variables with the `PSL_` prefix. A local `ba
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
 - `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
 
-For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs.
-
-Load the local `.env` value into the shell before running Alembic if your shell or tooling does not load it automatically.
-
-```powershell
-$line = Get-Content .env | Where-Object { $_ -like 'PSL_DATABASE_URL=*' } | Select-Object -First 1
-$env:PSL_DATABASE_URL = $line.Substring('PSL_DATABASE_URL='.Length)
-uv run alembic upgrade head
-```
+For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
 
 Refined beta backend scope:
 

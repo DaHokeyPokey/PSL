@@ -1,0 +1,64 @@
+from pathlib import Path
+
+import pytest
+
+from app.core import config
+from app.core.config import get_settings
+
+
+@pytest.fixture(autouse=True)
+def clear_settings_cache() -> None:
+    get_settings.cache_clear()
+
+
+def _write_env_file(path: Path, database_url: str) -> None:
+    path.write_text(f"PSL_DATABASE_URL={database_url}\n", encoding="utf-8")
+
+
+def test_local_environment_loads_backend_env_file_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    local_database_url = "postgresql+asyncpg://local-db/psl"
+    _write_env_file(env_file, local_database_url)
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.delenv("PSL_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("PSL_DATABASE_URL", raising=False)
+
+    settings = get_settings()
+
+    assert settings.environment == "local"
+    assert settings.database_url == local_database_url
+
+
+def test_os_environment_overrides_local_env_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    _write_env_file(env_file, "postgresql+asyncpg://local-db/psl")
+    process_database_url = "postgresql+asyncpg://process-env/psl"
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.delenv("PSL_ENVIRONMENT", raising=False)
+    monkeypatch.setenv("PSL_DATABASE_URL", process_database_url)
+
+    settings = get_settings()
+
+    assert settings.database_url == process_database_url
+
+
+def test_production_environment_does_not_load_local_env_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    _write_env_file(env_file, "postgresql+asyncpg://local-db/psl")
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.setenv("PSL_ENVIRONMENT", "production")
+    monkeypatch.delenv("PSL_DATABASE_URL", raising=False)
+
+    settings = get_settings()
+
+    assert settings.environment == "production"
+    assert settings.database_url is None
