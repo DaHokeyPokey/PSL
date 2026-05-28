@@ -26,6 +26,9 @@ def test_season_tables_are_registered_without_league_tables() -> None:
         "season_invites",
         "season_join_requests",
         "season_participants",
+        "season_final_snapshots",
+        "season_history_events",
+        "season_weekly_snapshots",
         "seasons",
     }.issubset(Base.metadata.tables)
     assert "leagues" not in Base.metadata.tables
@@ -196,3 +199,48 @@ def test_notifications_and_audit_logs_use_season_scope() -> None:
     assert audit_logs.c.season_id.nullable is True
     assert "league_id" not in audit_logs.c
     assert "audit_logs_season_id_idx" in {index.name for index in audit_logs.indexes}
+
+
+def test_history_and_snapshot_tables_preserve_season_scope_and_safe_json() -> None:
+    history_events = Base.metadata.tables["season_history_events"]
+    weekly_snapshots = Base.metadata.tables["season_weekly_snapshots"]
+    final_snapshots = Base.metadata.tables["season_final_snapshots"]
+
+    assert history_events.c.season_id.nullable is False
+    assert history_events.c.actor_user_id.nullable is True
+    assert history_events.c.event_type.nullable is False
+    assert history_events.c.summary.nullable is False
+    assert history_events.c.metadata_json.nullable is False
+    assert "season_history_events_season_occurred_idx" in {
+        index.name for index in history_events.indexes
+    }
+    assert "season_history_events_type_idx" in {index.name for index in history_events.indexes}
+    assert "season_history_events_actor_idx" in {index.name for index in history_events.indexes}
+
+    assert weekly_snapshots.c.season_id.nullable is False
+    assert weekly_snapshots.c.week_number.nullable is False
+    assert weekly_snapshots.c.window_start_at.nullable is False
+    assert weekly_snapshots.c.window_end_at.nullable is False
+    assert weekly_snapshots.c.boundary_timezone.nullable is False
+    assert weekly_snapshots.c.boundary_week_start_day.nullable is False
+    assert weekly_snapshots.c.captured_at.nullable is False
+    assert weekly_snapshots.c.captured_by_user_id.nullable is True
+    assert weekly_snapshots.c.snapshot_json.nullable is False
+    assert "season_weekly_snapshots_season_week_uq" in _constraint_names(
+        "season_weekly_snapshots"
+    )
+    assert "season_weekly_snapshots_season_captured_idx" in {
+        index.name for index in weekly_snapshots.indexes
+    }
+
+    assert final_snapshots.c.season_id.nullable is False
+    assert final_snapshots.c.regular_season_finalized_at.nullable is True
+    assert final_snapshots.c.playoffs_finalized_at.nullable is True
+    assert final_snapshots.c.captured_at.nullable is False
+    assert final_snapshots.c.captured_by_user_id.nullable is True
+    assert final_snapshots.c.boundary_timezone.nullable is False
+    assert final_snapshots.c.snapshot_json.nullable is False
+    assert "season_final_snapshots_season_uq" in _constraint_names("season_final_snapshots")
+    assert "season_final_snapshots_captured_idx" in {
+        index.name for index in final_snapshots.indexes
+    }

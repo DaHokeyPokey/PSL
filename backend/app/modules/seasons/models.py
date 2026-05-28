@@ -441,11 +441,151 @@ class Notification(Base):
     )
 
 
+class SeasonHistoryEvent(Base):
+    __tablename__ = "season_history_events"
+    __table_args__ = (
+        Index("season_history_events_season_occurred_idx", "season_id", "occurred_at"),
+        Index("season_history_events_type_idx", "event_type"),
+        Index("season_history_events_actor_idx", "actor_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    resource_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonWeeklySnapshot(Base):
+    __tablename__ = "season_weekly_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "season_id",
+            "week_number",
+            name="season_weekly_snapshots_season_week_uq",
+        ),
+        Index("season_weekly_snapshots_season_captured_idx", "season_id", "captured_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    week_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    boundary_timezone: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="America/New_York",
+        server_default="America/New_York",
+    )
+    boundary_week_start_day: Mapped[WeekDay] = mapped_column(
+        SqlEnum(WeekDay, name="week_day", values_callable=_enum_values),
+        nullable=False,
+        default=WeekDay.SATURDAY,
+        server_default=WeekDay.SATURDAY.value,
+    )
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    captured_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    snapshot_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonFinalSnapshot(Base):
+    __tablename__ = "season_final_snapshots"
+    __table_args__ = (
+        UniqueConstraint("season_id", name="season_final_snapshots_season_uq"),
+        Index("season_final_snapshots_captured_idx", "captured_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    regular_season_finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    playoffs_finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    captured_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    boundary_timezone: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="America/New_York",
+        server_default="America/New_York",
+    )
+    snapshot_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 __all__ = [
     "Notification",
     "NotificationStatus",
     "NotificationType",
     "Season",
+    "SeasonFinalSnapshot",
+    "SeasonHistoryEvent",
     "SeasonInvite",
     "SeasonInviteStatus",
     "SeasonJoinRequest",
@@ -455,5 +595,6 @@ __all__ = [
     "SeasonParticipantStatus",
     "SeasonStatus",
     "SeasonVisibility",
+    "SeasonWeeklySnapshot",
     "WeekDay",
 ]
