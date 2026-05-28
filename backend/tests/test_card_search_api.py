@@ -410,6 +410,30 @@ def test_card_search_allows_200_card_page_size(monkeypatch: pytest.MonkeyPatch) 
     }
 
 
+def test_card_search_allows_deep_result_offsets(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=77275, has_more=False, total_count=77300)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"limit": "25", "offset": "77275"})
+
+    assert response.status_code == 200
+    assert calls[0]["offset"] == 77275
+    assert response.json()["pagination"] == {
+        "limit": 25,
+        "offset": 77275,
+        "has_more": False,
+        "total_count": 77300,
+    }
+
+
 def test_card_search_allows_filter_only_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     calls: list[dict[str, object]] = []
@@ -733,6 +757,37 @@ def test_search_cards_applies_requested_order() -> None:
     statement_text = str(db.statements[0])
     assert "card_printings.cmc DESC" in statement_text
     assert "card_printings.search_name ASC" in statement_text
+
+
+def test_search_cards_orders_collector_numbers_by_numeric_prefix() -> None:
+    ascending_db = FakeSearchSession(values=[])
+    descending_db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            ascending_db,
+            query=None,
+            limit=25,
+            offset=0,
+            order=card_services.CardSearchOrder.COLLECTOR_NUMBER_ASC,
+        )
+    )
+    asyncio.run(
+        search_cards(
+            descending_db,
+            query=None,
+            limit=25,
+            offset=0,
+            order=card_services.CardSearchOrder.COLLECTOR_NUMBER_DESC,
+        )
+    )
+
+    ascending_statement_text = str(ascending_db.statements[0])
+    descending_statement_text = str(descending_db.statements[0])
+    assert "regexp_replace(card_printings.collector_number" in ascending_statement_text
+    assert "AS INTEGER) ASC" in ascending_statement_text
+    assert "regexp_replace(card_printings.collector_number" in descending_statement_text
+    assert "AS INTEGER) DESC" in descending_statement_text
 
 
 def test_search_cards_query_filters_card_name_only_not_set_metadata() -> None:

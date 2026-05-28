@@ -15,6 +15,7 @@ from app.modules.cards.schemas import GlobalCardSearchResponse, SetSearchRespons
 router = APIRouter(prefix="/cards", tags=["cards"])
 
 _ALLOWED_COLOR_FILTERS = frozenset({"W", "U", "B", "R", "G"})
+_MAX_CARD_SEARCH_OFFSET = 100_000
 
 
 def _validation_error() -> ApiError:
@@ -120,7 +121,7 @@ async def search_cards(
         Query(),
     ] = card_services.CardSearchOrder.NAME_ASC,
     limit: Annotated[int, Query(ge=1, le=200)] = 25,
-    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    offset: Annotated[int, Query(ge=0, le=_MAX_CARD_SEARCH_OFFSET)] = 0,
     _context: AuthenticatedSessionContext = Depends(require_verified_user),
     db: card_services.SearchDbSession = Depends(get_db_session),
 ) -> GlobalCardSearchResponse:

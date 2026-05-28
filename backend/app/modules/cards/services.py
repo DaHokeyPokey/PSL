@@ -6,7 +6,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol, cast
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Integer, case, func, or_, select
 
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -93,18 +93,32 @@ def _rarity_rank() -> Any:
     )
 
 
+def _collector_number_rank() -> Any:
+    return func.nullif(
+        func.regexp_replace(CardPrinting.collector_number, r"\D.*$", ""),
+        "",
+    ).cast(Integer)
+
+
 def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
     release_tiebreaker = ScryfallSet.released_at.desc().nullslast()
     number_tiebreaker = CardPrinting.collector_number.asc()
     name_tiebreaker = CardPrinting.search_name.asc()
+    collector_number_rank = _collector_number_rank()
 
     match order:
         case CardSearchOrder.NAME_DESC:
             return (CardPrinting.search_name.desc(), release_tiebreaker, number_tiebreaker)
         case CardSearchOrder.COLLECTOR_NUMBER_ASC:
-            return (number_tiebreaker, name_tiebreaker, release_tiebreaker)
+            return (
+                collector_number_rank.asc().nullslast(),
+                number_tiebreaker,
+                name_tiebreaker,
+                release_tiebreaker,
+            )
         case CardSearchOrder.COLLECTOR_NUMBER_DESC:
             return (
+                collector_number_rank.desc().nullslast(),
                 CardPrinting.collector_number.desc(),
                 name_tiebreaker,
                 release_tiebreaker,

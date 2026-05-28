@@ -298,18 +298,31 @@ describe("Admin sync and card search routes", () => {
     expect((screen.getAllByLabelText("Cards per page")[0] as HTMLSelectElement).value).toBe("25");
     expect(screen.getAllByLabelText("Cards per page")[0].className).toContain("psl-page-size-select");
     expect(screen.getAllByLabelText("Cards per page")[0].getAttribute("style")).toContain(
-      "width: 3.15rem"
+      "width: 4.2rem"
     );
-    expect((screen.getByLabelText("Order cards") as HTMLSelectElement).value).toBe("name_asc");
+    const orderSelect = screen.getByLabelText("Order cards") as HTMLSelectElement;
+    expect(orderSelect.value).toBe("name_asc");
+    expect(Array.from(orderSelect.options).map((option) => option.textContent)).toEqual([
+      "Name ↑",
+      "Name ↓",
+      "Card # ↑",
+      "Card # ↓",
+      "Mana ↑",
+      "Mana ↓",
+      "Rarity ↑",
+      "Rarity ↓"
+    ]);
     expect(screen.getAllByRole("navigation", { name: "Card result pages" })).toHaveLength(1);
     expect(
       screen.getByRole("navigation", { name: "Card result pages" }).closest(".psl-card-result-toolbar")
         ?.className
     ).toContain("psl-card-result-toolbar-bottom");
     await waitFor(() => {
-      expect((screen.getByLabelText("Page") as HTMLSelectElement).value).toBe("1");
+      expect(screen.getByRole("combobox", { name: "Page" }).textContent).toContain("1");
     });
-    expect(screen.getByLabelText("Page").getAttribute("style")).toContain("width: 2.9rem");
+    expect(screen.getByRole("combobox", { name: "Page" }).getAttribute("style")).toContain(
+      "width: 4.2rem"
+    );
     expect(screen.getAllByText("out of 14")).toHaveLength(1);
     const cardResult = screen.getByRole("button", { name: "View details for Lightning Bolt" });
     expect(within(cardResult).queryByText("Lightning Bolt")).toBeNull();
@@ -356,42 +369,110 @@ describe("Admin sync and card search routes", () => {
       return Promise.resolve(cardSearchResponse({ limit: 25, offset: 0 }));
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const originalScrollTo = window.scrollTo;
+    const scrollToMock = vi.fn();
+    const user = userEvent.setup();
+
+    window.scrollTo = scrollToMock as typeof window.scrollTo;
+
+    try {
+      renderAt("/cards");
+
+      await screen.findByLabelText("Card name");
+      await screen.findByRole("button", { name: "Set" });
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      await screen.findByRole("img", { name: "Lightning Bolt" });
+
+      await user.selectOptions(screen.getAllByLabelText("Cards per page")[0], "50");
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/v1/cards/search?limit=50&offset=0",
+          expect.objectContaining({ credentials: "include" })
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByRole("combobox", { name: "Page" }).textContent).toContain("1");
+      });
+      expect(screen.getAllByText("out of 7")).toHaveLength(1);
+
+      const pageSelect = screen.getByRole("combobox", { name: "Page" });
+      await user.click(pageSelect);
+      await user.click(
+        within(screen.getByRole("listbox", { name: "Page" })).getByRole("option", { name: "2" })
+      );
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/v1/cards/search?limit=50&offset=50",
+          expect.objectContaining({ credentials: "include" })
+        );
+      });
+      await waitFor(() => {
+        expect(scrollToMock).toHaveBeenCalledWith({ top: 0 });
+      });
+
+      await user.click(screen.getByRole("button", { name: "Last page" }));
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/v1/cards/search?limit=50&offset=300",
+          expect.objectContaining({ credentials: "include" })
+        );
+      });
+    } finally {
+      window.scrollTo = originalScrollTo;
+    }
+  });
+
+  it("lets authenticated users jump to deep global card result pages", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse());
+      }
+      if (url.includes("/cards/sets/search")) {
+        return Promise.resolve(setSearchResponse());
+      }
+      if (url.includes("limit=25&offset=77275")) {
+        return Promise.resolve(
+          cardSearchResponse({ limit: 25, offset: 77275, hasMore: false, totalCount: 77300 })
+        );
+      }
+      return Promise.resolve(cardSearchResponse({ limit: 25, offset: 0, totalCount: 77300 }));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
     const user = userEvent.setup();
 
     renderAt("/cards");
 
-    await screen.findByLabelText("Card name");
     await screen.findByRole("button", { name: "Set" });
     await user.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByRole("img", { name: "Lightning Bolt" });
+    expect(screen.getByText("out of 3092")).toBeTruthy();
 
-    await user.selectOptions(screen.getAllByLabelText("Cards per page")[0], "50");
+    const pageSelect = screen.getByRole("combobox", { name: "Page" });
+    expect(pageSelect.getAttribute("aria-expanded")).toBe("false");
+    expect(pageSelect.getAttribute("style")).toContain("width: 4.85rem");
+    await user.click(pageSelect);
+    const pageList = screen.getByRole("listbox", { name: "Page" });
+    expect(pageSelect.getAttribute("aria-expanded")).toBe("true");
+    expect(pageList.className).toContain("psl-page-option-list");
+    expect(normalizedAppStyles).toContain("max-height: calc(15 * 2rem);");
+    expect(normalizedAppStyles).toContain("overflow-y: auto;");
+    expect(pageList.children[0]?.textContent).toBe("1");
+    expect(pageList.children[14]?.textContent).toBe("15");
+    const lastPageOption = pageList.children[pageList.children.length - 1] as HTMLElement;
+    expect(lastPageOption.textContent).toBe("3092");
+    await user.click(lastPageOption);
+
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/cards/search?limit=50&offset=0",
+        "/api/v1/cards/search?limit=25&offset=77275",
         expect.objectContaining({ credentials: "include" })
       );
     });
     await waitFor(() => {
-      expect((screen.getByLabelText("Page") as HTMLSelectElement).value).toBe("1");
+      expect(pageSelect.textContent).toContain("3092");
     });
-    expect(screen.getAllByText("out of 7")).toHaveLength(1);
-
-    await user.selectOptions(screen.getByLabelText("Page"), "2");
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/cards/search?limit=50&offset=50",
-        expect.objectContaining({ credentials: "include" })
-      );
-    });
-
-    await user.click(screen.getByRole("button", { name: "Last page" }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/cards/search?limit=50&offset=300",
-        expect.objectContaining({ credentials: "include" })
-      );
-    });
+    expect(screen.queryByRole("listbox", { name: "Page" })).toBeNull();
   });
 
   it("lets authenticated users order global card results", async () => {
@@ -448,17 +529,17 @@ describe("Admin sync and card search routes", () => {
       await screen.findByRole("button", { name: "Set" });
       await user.click(screen.getByRole("button", { name: "Search" }));
       await screen.findByRole("img", { name: "Lightning Bolt" });
-      expect(screen.queryByRole("button", { name: "Go to top" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Back to top" })).toBeNull();
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Go to bottom" }).className).toContain(
+        expect(screen.getByRole("button", { name: "To bottom" }).className).toContain(
           "psl-card-result-scroll-button"
         );
       });
       expect(
-        screen.getByRole("button", { name: "Go to bottom" }).closest(".psl-card-result-scroll-lane")
+        screen.getByRole("button", { name: "To bottom" }).closest(".psl-card-result-scroll-lane")
       ).toBeTruthy();
       expect(
-        screen.getByRole("button", { name: "Go to bottom" }).closest(".psl-card-result-toolbar-bottom")
+        screen.getByRole("button", { name: "To bottom" }).closest(".psl-card-result-toolbar-bottom")
       ).toBeNull();
 
       act(() => {
@@ -466,29 +547,32 @@ describe("Admin sync and card search routes", () => {
         window.dispatchEvent(new Event("scroll"));
       });
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Go to top" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Back to top" })).toBeTruthy();
       });
-      expect(screen.getByRole("button", { name: "Go to bottom" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "To bottom" })).toBeTruthy();
 
-      await user.click(screen.getByRole("button", { name: "Go to bottom" }));
+      await user.click(screen.getByRole("button", { name: "To bottom" }));
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Go to top" }).className).toContain("psl-scroll-shortcut");
+        expect(screen.getByRole("button", { name: "Back to top" }).className).toContain("psl-scroll-shortcut");
       });
-      expect(screen.getByRole("button", { name: "Go to top" }).className).toContain(
+      expect(screen.getByRole("button", { name: "Back to top" }).className).toContain(
         "psl-card-result-scroll-button"
       );
       expect(
-        within(screen.getByRole("navigation", { name: "Card result pages" })).queryByRole("button", {
-          name: "Go to top"
-        })
+        screen.getByRole("button", { name: "Back to top" }).closest(".psl-card-result-scroll-lane")
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Back to top" }).closest(".psl-card-pagination-cluster")
       ).toBeNull();
-      expect(screen.queryByRole("button", { name: "Go to bottom" })).toBeNull();
+      expect(scrollToMock).toHaveBeenLastCalledWith({ top: 2000 });
+      expect(screen.queryByRole("button", { name: "To bottom" })).toBeNull();
 
-      await user.click(screen.getByRole("button", { name: "Go to top" }));
+      await user.click(screen.getByRole("button", { name: "Back to top" }));
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Go to bottom" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "To bottom" })).toBeTruthy();
       });
-      expect(screen.queryByRole("button", { name: "Go to top" })).toBeNull();
+      expect(scrollToMock).toHaveBeenLastCalledWith({ top: 0 });
+      expect(screen.queryByRole("button", { name: "Back to top" })).toBeNull();
     } finally {
       window.scrollTo = originalScrollTo;
     }
@@ -514,13 +598,13 @@ describe("Admin sync and card search routes", () => {
       ".psl-card-pagination {\n  justify-content: flex-end;\n  gap: 0.15rem;"
     );
     expect(normalizedAppStyles).toContain(
+      ".psl-card-pagination-cluster {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 0.45rem;\n  margin-left: auto;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
       ".psl-card-result-toolbar-bottom {\n  position: relative;\n  padding-right: 3.75rem;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-card-result-scroll-lane {\n  position: fixed;\n  right: 1rem;\n  bottom: var(--psl-card-scroll-bottom, 1rem);\n  z-index: 30;\n  display: grid;\n  grid-template-rows: repeat(2, 2.75rem);\n  gap: 0.5rem;"
-    );
-    expect(normalizedAppStyles).toContain(
-      ".psl-card-result-scroll-placeholder {\n  width: 2.75rem;\n  height: 2.75rem;"
+      ".psl-card-result-scroll-lane {\n  position: fixed;\n  right: 1rem;\n  bottom: var(--psl-card-scroll-bottom, 1rem);\n  z-index: 30;\n  display: grid;\n  gap: 0.5rem;"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-pagination-button {\n  min-width: 1.45rem;\n  min-height: 2rem;\n  justify-content: center;\n  padding: 0.2rem 0.2rem;\n  border: 0;\n  background: transparent;\n  color: var(--psl-text-muted);\n  cursor: pointer;\n  font: inherit;\n}"
@@ -529,15 +613,27 @@ describe("Admin sync and card search routes", () => {
       ".psl-card-result-count .psl-inline-select-label {\n  gap: 0.35rem;\n  white-space: nowrap;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-page-select {\n  width: auto;\n  min-width: 2.9rem;\n  text-align: center;\n  text-align-last: center;"
+      ".psl-page-select {\n  width: auto;\n  min-width: 4.2rem;\n  padding-right: 1.35rem;\n  text-align: center;"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-page-size-select {\n  width: auto;\n  min-width: 2.9rem;\n  text-align: center;\n  text-align-last: center;"
+      ".psl-page-size-select {\n  width: auto;\n  min-width: 4.2rem;\n  padding-right: 1.35rem;\n  text-align: center;"
+    );
+    expect(normalizedAppStyles).toContain(".psl-order-select {\n  min-width: 5.75rem;\n}");
+    expect(normalizedAppStyles).toContain(
+      ':root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button {\n  border-color: #0e62bd;\n  background: #0e62bd;\n  color: #fffdf8;\n}'
+    );
+    expect(normalizedAppStyles).toContain(
+      ':root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button:hover,\n:root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button:focus-visible {\n  border-color: #151515;\n  background: #1256a0;\n  color: #fffdf8;\n}'
+    );
+    expect(normalizedAppStyles).toContain(
+      ':root[data-psl-theme="light"] .psl-card-tile:hover,\n:root[data-psl-theme="light"] .psl-card-tile:focus-visible {\n  border-color: #0e62bd;\n  box-shadow: 0 0 0 3px rgba(14, 98, 189, 0.42);\n}'
     );
     expect(normalizedAppStyles).not.toContain(".psl-pagination-top-slot");
     expect(normalizedAppStyles).not.toContain(".psl-pagination-top-button");
     expect(normalizedAppStyles).not.toContain(".psl-card-result-top-shortcut");
+    expect(normalizedAppStyles).not.toContain(".psl-card-result-inline-top-button");
     expect(normalizedAppStyles).not.toContain(".psl-scroll-shortcuts");
+    expect(normalizedAppStyles).not.toContain(".psl-card-result-scroll-placeholder");
     expect(normalizedAppStyles).toContain(
       ".psl-scroll-shortcut {\n  width: 2.75rem;\n  height: 2.75rem;\n  justify-content: center;"
     );

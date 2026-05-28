@@ -37,14 +37,14 @@ const RARITY_OPTIONS = [
 const MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10+"] as const;
 const CARD_PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
 const CARD_ORDER_OPTIONS: { label: string; value: CardSearchOrder }[] = [
-  { label: "A-Z", value: "name_asc" },
-  { label: "Z-A", value: "name_desc" },
-  { label: "Lowest Card Number", value: "collector_number_asc" },
-  { label: "Highest Card Number", value: "collector_number_desc" },
-  { label: "Lowest mana", value: "mana_asc" },
-  { label: "Highest mana", value: "mana_desc" },
-  { label: "Lowest rarity", value: "rarity_asc" },
-  { label: "Highest rarity", value: "rarity_desc" }
+  { label: "Name ↑", value: "name_asc" },
+  { label: "Name ↓", value: "name_desc" },
+  { label: "Card # ↑", value: "collector_number_asc" },
+  { label: "Card # ↓", value: "collector_number_desc" },
+  { label: "Mana ↑", value: "mana_asc" },
+  { label: "Mana ↓", value: "mana_desc" },
+  { label: "Rarity ↑", value: "rarity_asc" },
+  { label: "Rarity ↓", value: "rarity_desc" }
 ];
 const FILTER_DROPDOWN_CLOSE_DELAY_MS = 120;
 const PAGE_SCROLL_EDGE_OFFSET = 12;
@@ -219,7 +219,9 @@ export function CardSearchPage() {
     if (!lastSearchCriteria) {
       return;
     }
-    void loadCardResults(lastSearchCriteria, pageSize, (nextPage - 1) * pageSize, cardOrder);
+    void loadCardResults(lastSearchCriteria, pageSize, (nextPage - 1) * pageSize, cardOrder).then(() => {
+      scrollToPageTop();
+    });
   }
 
   function handleOrderChange(nextOrder: CardSearchOrder) {
@@ -769,10 +771,6 @@ function CardResultControls({
     onPageSizeChange(Number(event.target.value));
   }
 
-  function handlePageSelect(event: ChangeEvent<HTMLSelectElement>) {
-    onPageChange(Number(event.target.value));
-  }
-
   return (
     <div className="psl-card-result-toolbar psl-card-result-toolbar-bottom">
       <CardResultCount
@@ -781,61 +779,153 @@ function CardResultControls({
         pageSize={pageSize}
         rangeText={pagination.rangeText}
       />
-      <nav aria-label="Card result pages" className="psl-card-pagination">
-        <button
-          aria-label="First page"
-          className="psl-pagination-button"
-          disabled={disabled || pagination.currentPage <= 1}
-          onClick={() => onPageChange(1)}
-          type="button"
-        >
-          &lt;&lt;
-        </button>
-        <button
-          aria-label="Previous page"
-          className="psl-pagination-button"
-          disabled={disabled || pagination.currentPage <= 1}
-          onClick={() => onPageChange(pagination.currentPage - 1)}
-          type="button"
-        >
-          &lt;
-        </button>
-        <label className="psl-inline-select-label">
-          <select
-            aria-label="Page"
-            className="select psl-inline-select psl-page-select"
-            disabled={disabled}
-            onChange={handlePageSelect}
-            style={{ width: numericSelectWidth(pagination.totalPages) }}
-            value={pagination.currentPage}
+      <div className="psl-card-pagination-cluster">
+        <nav aria-label="Card result pages" className="psl-card-pagination">
+          <button
+            aria-label="First page"
+            className="psl-pagination-button"
+            disabled={disabled || pagination.currentPage <= 1}
+            onClick={() => onPageChange(1)}
+            type="button"
           >
-            {Array.from({ length: pagination.totalPages }, (_, index) => index + 1).map((page) => (
-              <option key={page} value={page}>
-                {page}
-              </option>
-            ))}
-          </select>
-          <span>out of {pagination.totalPages}</span>
-        </label>
-        <button
-          aria-label="Next page"
-          className="psl-pagination-button"
-          disabled={disabled || pagination.currentPage >= pagination.totalPages}
-          onClick={() => onPageChange(pagination.currentPage + 1)}
-          type="button"
+            &lt;&lt;
+          </button>
+          <button
+            aria-label="Previous page"
+            className="psl-pagination-button"
+            disabled={disabled || pagination.currentPage <= 1}
+            onClick={() => onPageChange(pagination.currentPage - 1)}
+            type="button"
+          >
+            &lt;
+          </button>
+          <div className="psl-inline-select-label">
+            <PageSelectDropdown
+              currentPage={pagination.currentPage}
+              disabled={disabled}
+              onPageChange={onPageChange}
+              totalPages={pagination.totalPages}
+            />
+            <span>out of {pagination.totalPages}</span>
+          </div>
+          <button
+            aria-label="Next page"
+            className="psl-pagination-button"
+            disabled={disabled || pagination.currentPage >= pagination.totalPages}
+            onClick={() => onPageChange(pagination.currentPage + 1)}
+            type="button"
+          >
+            &gt;
+          </button>
+          <button
+            aria-label="Last page"
+            className="psl-pagination-button"
+            disabled={disabled || pagination.currentPage >= pagination.totalPages}
+            onClick={() => onPageChange(pagination.totalPages)}
+            type="button"
+          >
+            &gt;&gt;
+          </button>
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+function PageSelectDropdown({
+  currentPage,
+  disabled,
+  onPageChange,
+  totalPages
+}: {
+  currentPage: number;
+  disabled: boolean;
+  onPageChange: (page: number) => void;
+  totalPages: number;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    function closeOnOutsideClick(event: MouseEvent) {
+      if (wrapperRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (disabled) {
+      setIsOpen(false);
+    }
+  }, [disabled]);
+
+  function selectPage(page: number) {
+    setIsOpen(false);
+    if (page !== currentPage) {
+      onPageChange(page);
+    }
+  }
+
+  const selectWidth = numericSelectWidth(totalPages);
+
+  return (
+    <div className="psl-page-select-wrapper" ref={wrapperRef}>
+      <button
+        aria-controls={isOpen ? "card-page-select-list" : undefined}
+        aria-expanded={isOpen}
+        aria-haspopup="listbox"
+        aria-label="Page"
+        className="psl-inline-select psl-page-select psl-page-select-trigger"
+        disabled={disabled}
+        onClick={() => setIsOpen((open) => !open)}
+        role="combobox"
+        style={{ width: selectWidth }}
+        type="button"
+      >
+        <span>{currentPage}</span>
+        <ChevronDown aria-hidden="true" size={14} />
+      </button>
+      {isOpen ? (
+        <div
+          aria-label="Page"
+          className="psl-page-option-list"
+          id="card-page-select-list"
+          role="listbox"
         >
-          &gt;
-        </button>
-        <button
-          aria-label="Last page"
-          className="psl-pagination-button"
-          disabled={disabled || pagination.currentPage >= pagination.totalPages}
-          onClick={() => onPageChange(pagination.totalPages)}
-          type="button"
-        >
-          &gt;&gt;
-        </button>
-      </nav>
+          {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+            <button
+              aria-selected={page === currentPage}
+              className="psl-page-option"
+              key={page}
+              onClick={() => selectPage(page)}
+              role="option"
+              type="button"
+            >
+              {page}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -864,32 +954,28 @@ function CardResultScrollShortcuts({
     >
       {scrollShortcuts.canScrollUp ? (
         <button
-          aria-label="Go to top"
+          aria-label="Back to top"
           className="button is-light psl-scroll-shortcut psl-card-result-scroll-button"
           disabled={disabled}
           onClick={onGoToTop}
-          title="Go to top"
+          title="Back to top"
           type="button"
         >
           <ArrowUp aria-hidden="true" size={18} />
         </button>
-      ) : (
-        <span aria-hidden="true" className="psl-card-result-scroll-placeholder" />
-      )}
+      ) : null}
       {scrollShortcuts.canScrollDown ? (
         <button
-          aria-label="Go to bottom"
+          aria-label="To bottom"
           className="button is-light psl-scroll-shortcut psl-card-result-scroll-button"
           disabled={disabled}
           onClick={onGoToBottom}
-          title="Go to bottom"
+          title="To bottom"
           type="button"
         >
           <ArrowDown aria-hidden="true" size={18} />
         </button>
-      ) : (
-        <span aria-hidden="true" className="psl-card-result-scroll-placeholder" />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -1131,7 +1217,7 @@ function cardPagination(results: CardSearchResponse): {
 
 function numericSelectWidth(maxValue: number) {
   const digitCount = String(maxValue).length;
-  return `${Math.max(2.9, digitCount * 0.45 + 1.8).toFixed(2)}rem`;
+  return `${Math.max(4.2, digitCount * 0.65 + 2.25).toFixed(2)}rem`;
 }
 
 function currentScrollShortcutState(): ScrollShortcutState {
@@ -1174,9 +1260,9 @@ function safeSearchError(error: unknown): string {
 }
 
 function scrollToPageBottom() {
-  window.scrollTo({ behavior: "smooth", top: document.documentElement.scrollHeight });
+  window.scrollTo({ top: document.documentElement.scrollHeight });
 }
 
 function scrollToPageTop() {
-  window.scrollTo({ behavior: "smooth", top: 0 });
+  window.scrollTo({ top: 0 });
 }
