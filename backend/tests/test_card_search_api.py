@@ -245,6 +245,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
         {
             "args": (fake_db,),
             "query": "Test Card",
+            "filters": card_services.CardSearchFilters(),
             "limit": 10,
             "offset": 0,
         }
@@ -281,6 +282,88 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text
     assert "is_allowed_for_beta" not in response.text
+
+
+def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    set_record = _set_record()
+    card_record = _card_record(set_record.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(
+            results=[CardSearchResult(card=card_record, set_record=set_record)],
+            limit=10,
+            offset=5,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get(
+        "/api/v1/cards/search",
+        params={
+            "q": " Test Card ",
+            "set": " Test Set ",
+            "colors": " g, W ",
+            "rarity": " Rare ",
+            "mana_value": "2",
+            "limit": "10",
+            "offset": "5",
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["query"] == "Test Card"
+    filters = calls[0].get("filters")
+    assert filters is not None
+    assert getattr(filters, "set_query") == "Test Set"
+    assert getattr(filters, "colors") == ("G", "W")
+    assert getattr(filters, "rarity") == "rare"
+    assert getattr(filters, "mana_value") == Decimal("2")
+
+
+def test_card_search_allows_filter_only_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"set": "fdn"})
+
+    assert response.status_code == 200
+    assert calls[0]["query"] is None
+    filters = calls[0].get("filters")
+    assert filters is not None
+    assert getattr(filters, "set_query") == "fdn"
+
+
+def test_card_search_rejects_unsupported_color_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_search_cards(*_args: object, **_kwargs: object) -> CardSearchPage:
+        pytest.fail("Search service should not run for unsupported color filters.")
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"q": "test", "colors": "Z"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 def test_card_search_rejects_blank_query() -> None:

@@ -64,6 +64,31 @@ describe("card search API", () => {
     expect(result.items[0].set.name).toBe("Magic 2011");
   });
 
+  it("serializes global card search filters and omits blank queries", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [],
+        pagination: { limit: 10, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await searchCards({
+      colors: ["r", "W", "R"],
+      limit: 10,
+      manaValue: " 2 ",
+      offset: 0,
+      query: "   ",
+      rarity: " Rare ",
+      setQuery: " Magic 2011 "
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/search?set=Magic+2011&colors=R%2CW&rarity=rare&mana_value=2&limit=10&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
   it("searches global sets through the backend set search endpoint", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({

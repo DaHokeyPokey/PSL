@@ -298,6 +298,53 @@ def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
     assert client.fetch_default_cards_called is False
 
 
+def test_sync_uses_first_face_image_for_transform_cards() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[_set_payload(code="tla", name="Avatar: The Last Airbender")],
+        cards=[
+            _card_payload(
+                name="Aang, at the Crossroads // Aang, Destined Savior",
+                set="tla",
+                layout="transform",
+                image_uris=None,
+                card_faces=[
+                    {
+                        "name": "Aang, at the Crossroads",
+                        "mana_cost": "{2}{G}{W}{U}",
+                        "type_line": "Legendary Creature - Human Avatar",
+                        "oracle_text": "Front face text.",
+                        "image_uris": {
+                            "small": "https://cards.scryfall.io/small/front/aang.jpg",
+                            "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+                        },
+                    },
+                    {
+                        "name": "Aang, Destined Savior",
+                        "mana_cost": "",
+                        "type_line": "Legendary Creature - Avatar",
+                        "oracle_text": "Back face text.",
+                        "image_uris": {
+                            "small": "https://cards.scryfall.io/small/back/aang.jpg",
+                            "normal": "https://cards.scryfall.io/normal/back/aang.jpg",
+                        },
+                    },
+                ],
+            )
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert len(added_cards) == 1
+    assert added_cards[0].image_uris == {
+        "small": "https://cards.scryfall.io/small/front/aang.jpg",
+        "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+    }
+
+
 def test_sync_commits_card_batches_while_importing_stream() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(

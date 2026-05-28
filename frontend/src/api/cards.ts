@@ -54,6 +54,16 @@ export interface SetSearchResponse {
 }
 
 export interface SearchRequest {
+  query?: string;
+  setQuery?: string;
+  colors?: string[];
+  rarity?: string;
+  manaValue?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SetSearchRequest {
   query: string;
   limit?: number;
   offset?: number;
@@ -68,11 +78,17 @@ export interface SelectedSetSearchRequest {
 }
 
 export async function searchCards({
+  colors,
+  manaValue,
   query,
+  rarity,
+  setQuery,
   limit = 25,
   offset = 0
 }: SearchRequest): Promise<CardSearchResponse> {
-  const response = await apiFetch<unknown>(searchPath("/cards/search", query, limit, offset));
+  const response = await apiFetch<unknown>(
+    cardSearchPath({ colors, manaValue, query, rarity, setQuery, limit, offset })
+  );
   return normalizeCardSearchResponse(response);
 }
 
@@ -80,7 +96,7 @@ export async function searchSets({
   query,
   limit = 25,
   offset = 0
-}: SearchRequest): Promise<SetSearchResponse> {
+}: SetSearchRequest): Promise<SetSearchResponse> {
   const response = await apiFetch<unknown>(searchPath("/cards/sets/search", query, limit, offset));
   return normalizeSetSearchResponse(response);
 }
@@ -105,6 +121,53 @@ function searchPath(path: string, query: string, limit: number, offset: number):
     offset: String(offset)
   });
   return `${path}?${params.toString()}`;
+}
+
+function cardSearchPath({
+  colors,
+  manaValue,
+  query,
+  rarity,
+  setQuery,
+  limit = 25,
+  offset = 0
+}: SearchRequest): string {
+  const params = new URLSearchParams();
+  const normalizedQuery = query?.trim();
+  const normalizedSet = setQuery?.trim();
+  const normalizedColors = normalizeColorFilters(colors ?? []);
+  const normalizedRarity = rarity?.trim().toLowerCase();
+  const normalizedManaValue = manaValue?.trim();
+
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  if (normalizedSet) {
+    params.set("set", normalizedSet);
+  }
+  if (normalizedColors.length > 0) {
+    params.set("colors", normalizedColors.join(","));
+  }
+  if (normalizedRarity) {
+    params.set("rarity", normalizedRarity);
+  }
+  if (normalizedManaValue) {
+    params.set("mana_value", normalizedManaValue);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  return `/cards/search?${params.toString()}`;
+}
+
+function normalizeColorFilters(colors: string[]): string[] {
+  const normalized: string[] = [];
+  for (const color of colors) {
+    const colorSymbol = color.trim().toUpperCase();
+    if (colorSymbol && !normalized.includes(colorSymbol)) {
+      normalized.push(colorSymbol);
+    }
+  }
+  return normalized;
 }
 
 function selectedSetSearchPath(

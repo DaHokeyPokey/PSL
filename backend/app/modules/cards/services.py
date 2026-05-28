@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Protocol, cast
 
 from sqlalchemy import or_, select
@@ -28,6 +29,14 @@ class CardSearchPage:
     limit: int
     offset: int
     has_more: bool
+
+
+@dataclass(frozen=True)
+class CardSearchFilters:
+    set_query: str | None = None
+    colors: tuple[str, ...] = ()
+    rarity: str | None = None
+    mana_value: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -83,11 +92,13 @@ async def _load_active_membership(
 async def search_cards(
     db: SearchDbSession,
     *,
-    query: str,
+    query: str | None,
+    filters: CardSearchFilters | None = None,
     limit: int,
     offset: int,
 ) -> CardSearchPage:
-    normalized = _normalized_query(query)
+    normalized = _normalized_query(query) if query is not None else None
+    active_filters = filters or CardSearchFilters()
     fetch_limit = limit + 1
     statement = (
         select(CardPrinting, ScryfallSet)
@@ -95,12 +106,6 @@ async def search_cards(
         .where(
             CardPrinting.is_allowed_for_beta.is_(True),
             ScryfallSet.is_allowed_for_beta.is_(True),
-            or_(
-                CardPrinting.search_name.contains(normalized, autoescape=True),
-                CardPrinting.collector_number.icontains(normalized, autoescape=True),
-                ScryfallSet.code.icontains(normalized, autoescape=True),
-                ScryfallSet.name.icontains(normalized, autoescape=True),
-            ),
         )
         .order_by(
             CardPrinting.search_name.asc(),
@@ -110,6 +115,31 @@ async def search_cards(
         .limit(fetch_limit)
         .offset(offset)
     )
+    if normalized is not None:
+        statement = statement.where(
+            or_(
+                CardPrinting.search_name.contains(normalized, autoescape=True),
+                CardPrinting.collector_number.icontains(normalized, autoescape=True),
+                ScryfallSet.code.icontains(normalized, autoescape=True),
+                ScryfallSet.name.icontains(normalized, autoescape=True),
+            )
+        )
+    if active_filters.set_query is not None:
+        normalized_set = _normalized_query(active_filters.set_query)
+        statement = statement.where(
+            or_(
+                ScryfallSet.code.icontains(normalized_set, autoescape=True),
+                ScryfallSet.name.icontains(normalized_set, autoescape=True),
+            )
+        )
+    if active_filters.colors:
+        statement = statement.where(
+            or_(*(CardPrinting.colors.contains([color]) for color in active_filters.colors))
+        )
+    if active_filters.rarity is not None:
+        statement = statement.where(CardPrinting.rarity == active_filters.rarity)
+    if active_filters.mana_value is not None:
+        statement = statement.where(CardPrinting.cmc == active_filters.mana_value)
     result = await db.execute(statement)
     rows = result.all()
     return CardSearchPage(
@@ -217,6 +247,7 @@ async def search_sets(
 
 
 __all__ = [
+    "CardSearchFilters",
     "CardSearchPage",
     "CardSearchResult",
     "SelectedSetBrowseNotFoundError",

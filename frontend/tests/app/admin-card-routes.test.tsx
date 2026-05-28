@@ -52,7 +52,7 @@ function cardSearchResponse(): Response {
         color_identity: ["R"],
         keywords: [],
         layout: "normal",
-        image_uris: {},
+        image_uris: { normal: "https://cards.scryfall.io/normal/front/test.jpg" },
         finishes: ["nonfoil"]
       }
     ],
@@ -121,15 +121,22 @@ describe("Admin sync and card search routes", () => {
 
     renderAt("/cards");
 
-    await user.type(await screen.findByLabelText("Search cards and sets"), "Lightning Bolt");
+    await user.type(await screen.findByLabelText("Card name"), "Lightning Bolt");
+    await user.type(screen.getByLabelText("Set"), "m11");
+    await user.click(screen.getByRole("checkbox", { name: "Red" }));
+    await user.selectOptions(screen.getByLabelText("Rarity"), "common");
+    await user.type(screen.getByLabelText("Total mana value"), "1");
     await user.click(screen.getByRole("button", { name: "Search cards" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Lightning Bolt")).toBeTruthy();
+      expect(screen.getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     });
-    expect(screen.getByText("Magic 2011")).toBeTruthy();
+    expect(screen.queryByText("Lightning Bolt deals 3 damage to any target.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "View details for Lightning Bolt" }));
+    expect(screen.getByRole("dialog", { name: "Lightning Bolt details" })).toBeTruthy();
+    expect(screen.getByText("Lightning Bolt deals 3 damage to any target.")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/cards/search?q=Lightning+Bolt&limit=25&offset=0",
+      "/api/v1/cards/search?q=Lightning+Bolt&set=m11&colors=R&rarity=common&mana_value=1&limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });
