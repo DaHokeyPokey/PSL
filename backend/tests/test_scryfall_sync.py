@@ -248,13 +248,14 @@ def test_sync_upserts_allowed_paper_records_without_deleting_existing_data() -> 
     assert db.rollback_count == 0
 
 
-def test_sync_excludes_promo_and_draft_innovation_sets_and_cards() -> None:
+def test_sync_excludes_non_beta_sets_and_cards() -> None:
     db = FakeSession()
     client = FakeScryfallClient(
         sets=[
             _set_payload(),
             _set_payload(code="pabc", set_type="promo", name="Promo Set"),
             _set_payload(code="dabc", set_type="draft_innovation", name="Draft Innovation Set"),
+            _set_payload(code="ddx", set_type="duel_deck", name="Duel Deck Set"),
         ],
         cards=[
             _card_payload(),
@@ -264,6 +265,7 @@ def test_sync_excludes_promo_and_draft_innovation_sets_and_cards() -> None:
                 set="dabc",
                 set_type="draft_innovation",
             ),
+            _card_payload(name="Duel Deck Card", set="ddx", set_type="duel_deck"),
         ],
     )
 
@@ -272,9 +274,9 @@ def test_sync_excludes_promo_and_draft_innovation_sets_and_cards() -> None:
     added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
     assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
-    assert sync_run.sets_seen_count == 3
+    assert sync_run.sets_seen_count == 4
     assert sync_run.sets_upserted_count == 1
-    assert sync_run.cards_seen_count == 3
+    assert sync_run.cards_seen_count == 4
     assert sync_run.cards_upserted_count == 1
     assert [item.code for item in added_sets] == ["tst"]
     assert [item.name for item in added_cards] == ["Test Card"]

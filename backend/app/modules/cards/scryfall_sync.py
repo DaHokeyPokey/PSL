@@ -24,6 +24,7 @@ DISALLOWED_SET_TYPES = frozenset(
     {
         "alchemy",
         "draft_innovation",
+        "duel_deck",
         "funny",
         "memorabilia",
         "minigame",
