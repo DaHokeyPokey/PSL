@@ -23,6 +23,8 @@ Current status:
 - Story 004A task 006 replaced the active frontend league flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as an authenticated redirect to `/profile`.
 - Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
 - Story 004A task 009 reconciled frontend documentation with the active season-first routes.
+- The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/profile`, replaced the logout nav button with an avatar menu, moved notifications into that menu, and reset the profile body to a skeleton placeholder.
+- Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -47,7 +49,7 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build.
+The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build.
 
 ## API Base Contract
 
@@ -59,12 +61,12 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 Implemented frontend routes currently include:
 
-- `/login` - email-or-username plus password login form.
-- `/signup` - self-registration form.
+- `/login` - `Username/Email` plus password login form.
+- `/signup` - existing self-registration form from Story 001; not linked from the landing page while the account creation workflow is being redesigned.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
 - `/home` - protected compatibility redirect to `/profile`.
-- `/profile` - protected user profile/dashboard placeholder with current-user and notification surfaces.
+- `/profile` - protected empty profile/dashboard skeleton; notification surfaces now live in the authenticated avatar menu.
 - `/cards` - protected global image-first card search over locally stored backend data.
 - `/admin/scryfall-sync` - protected Admin sync status/control page.
 - `/seasons` - protected season search and join-request page.
@@ -106,11 +108,11 @@ Story 004A task 006 moved the active competitive frontend to season-first routes
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
 - Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
 - Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
-- `/profile` loads unread current-user notifications and supports mark-read/archive actions.
+- The authenticated avatar menu lazily loads unread current-user notifications from `GET /api/v1/seasons/notifications`, shows an unread badge, groups notifications into season, Commissioner, and Admin sections where current backend data allows, and supports mark-read/archive plus join-request approval actions.
 
 Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
 
-Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed.
+Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed.
 
 ## Frontend areas
 
@@ -165,7 +167,9 @@ Planned frontend validation focus:
 Not implemented yet:
 
 - Password reset and password change UI.
+- Full profile dashboard content.
 - Profile/account settings UI.
 - Deck, match, standings, playoff, and audit UI.
 - Backend-backed user search and full invite-list management UI.
+- Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.

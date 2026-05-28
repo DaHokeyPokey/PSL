@@ -83,8 +83,12 @@ describe("auth route behavior", () => {
     renderAt("/");
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
+    expect(screen.queryByText("Account access")).toBeNull();
+    expect(screen.queryByText("Use your PSL email or username to continue.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
     expect(screen.queryByRole("link", { name: /home/i })).toBeNull();
   });
 
@@ -96,7 +100,7 @@ describe("auth route behavior", () => {
     renderAt("/profile");
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
     expect(screen.queryByRole("heading", { name: "Profile" })).toBeNull();
   });
@@ -123,7 +127,7 @@ describe("auth route behavior", () => {
 
     renderAt("/login");
 
-    await user.type(await screen.findByLabelText("Email or username"), "player@example.test");
+    await user.type(await screen.findByLabelText("Username/Email"), "player@example.test");
     await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
@@ -131,6 +135,7 @@ describe("auth route behavior", () => {
       expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
     });
     expect(screen.queryByText("Signed in as League Player")).toBeNull();
+    expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -191,10 +196,11 @@ describe("auth route behavior", () => {
     renderAt("/profile");
 
     await screen.findByRole("heading", { name: "Profile" });
-    await user.click(screen.getByRole("button", { name: "Log out" }));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/logout",

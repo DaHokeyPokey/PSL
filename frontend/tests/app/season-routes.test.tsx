@@ -377,7 +377,7 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
-  it("shows profile notifications and lets commissioners approve join requests", async () => {
+  it("shows dropdown notifications and lets commissioners approve join requests", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -429,6 +429,10 @@ describe("season routes", () => {
     renderAt("/profile");
 
     expect(await screen.findByRole("heading", { name: "Profile" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Commissioner notifications" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Admin notifications" })).toBeNull();
     expect(await screen.findByText("Season join request: Friday Sealed")).toBeTruthy();
     const notification = screen.getByRole("region", {
       name: "Season join request: Friday Sealed"
