@@ -24,13 +24,13 @@ from app.modules.cards.services import (
     search_cards,
     search_selected_set_cards,
 )
-from app.modules.leagues.models import (
-    League,
-    LeagueMembership,
-    LeagueMembershipRole,
-    LeagueMembershipStatus,
-    LeagueStatus,
-    LeagueVisibility,
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+    SeasonVisibility,
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
@@ -165,36 +165,38 @@ def _card_record(set_id: uuid.UUID, **overrides: object) -> CardPrinting:
     return CardPrinting(**values)
 
 
-def _league(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> League:
+def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Season:
     values: dict[str, object] = {
         "id": uuid.uuid4(),
-        "name": "Friday Night Sealed",
-        "description": "A private description for members.",
-        "status": LeagueStatus.DRAFT,
-        "visibility": LeagueVisibility.PRIVATE,
+        "name": "Season One",
+        "description": "A private description for participants.",
+        "status": SeasonStatus.DRAFT,
+        "visibility": SeasonVisibility.PRIVATE,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
         "season_start_date": date(2026, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
+        "business_timezone": "America/New_York",
         "season_end_date": date(2026, 8, 31),
         "playoff_start_date": date(2026, 9, 7),
         "playoff_end_date": date(2026, 9, 14),
         "playoff_slots": 4,
-        "league_size_limit": 8,
+        "participant_limit": 8,
         "deck_minimum_size": 40,
         "max_copies_per_card": None,
     }
     values.update(overrides)
-    return League(**values)
+    return Season(**values)
 
 
-def _membership(*, league_id: uuid.UUID, user_id: uuid.UUID) -> LeagueMembership:
-    return LeagueMembership(
+def _participant(*, season_id: uuid.UUID, user_id: uuid.UUID) -> SeasonParticipant:
+    return SeasonParticipant(
         id=uuid.uuid4(),
-        league_id=league_id,
+        season_id=season_id,
         user_id=user_id,
-        role=LeagueMembershipRole.MEMBER,
-        status=LeagueMembershipStatus.ACTIVE,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
     )
 
 
@@ -336,7 +338,7 @@ def test_selected_set_card_search_requires_authentication() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     client = TestClient(app)
 
-    response = client.get(f"/api/v1/leagues/{uuid.uuid4()}/selected-set/cards")
+    response = client.get(f"/api/v1/seasons/{uuid.uuid4()}/selected-set/cards")
 
     assert response.status_code == 401
     assert response.json() == {
@@ -353,7 +355,7 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
     fake_db = FakeDb()
     actor = _verified_context()
     set_record = _set_record(code="fdn", name="Foundations")
-    league = _league(set_record.id, actor.user.id)
+    season = _season(set_record.id, actor.user.id)
     card_record = _card_record(set_record.id, name="Helpful Hunter", search_name="helpful hunter")
     calls: list[dict[str, object]] = []
 
@@ -376,7 +378,7 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
     client = TestClient(app)
 
     response = client.get(
-        f"/api/v1/leagues/{league.id}/selected-set/cards",
+        f"/api/v1/seasons/{season.id}/selected-set/cards",
         params={"q": " Helpful ", "limit": "10", "offset": "0"},
     )
 
@@ -384,7 +386,7 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
     assert calls == [
         {
             "args": (fake_db,),
-            "league_id": league.id,
+            "season_id": season.id,
             "actor_user_id": actor.user.id,
             "actor_global_roles": (),
             "query": "Helpful",
@@ -407,14 +409,14 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
 def test_selected_set_card_search_treats_non_member_as_not_found() -> None:
     actor = _verified_context()
     set_record = _set_record()
-    league = _league(set_record.id, actor.user.id)
-    db = FakeSequenceSearchSession(execute_results=[[league], []])
+    season = _season(set_record.id, actor.user.id)
+    db = FakeSequenceSearchSession(execute_results=[[season], []])
 
     with pytest.raises(SelectedSetBrowseNotFoundError):
         asyncio.run(
             search_selected_set_cards(
                 db,
-                league_id=league.id,
+                season_id=season.id,
                 actor_user_id=actor.user.id,
                 actor_global_roles=(),
                 query=None,
@@ -427,14 +429,14 @@ def test_selected_set_card_search_treats_non_member_as_not_found() -> None:
 def test_selected_set_card_search_allows_admin_without_membership() -> None:
     actor = _verified_context(roles=(GlobalRole.ADMIN,))
     set_record = _set_record()
-    league = _league(set_record.id, actor.user.id)
+    season = _season(set_record.id, actor.user.id)
     card_record = _card_record(set_record.id)
-    db = FakeSequenceSearchSession(execute_results=[[league], [(card_record, set_record)]])
+    db = FakeSequenceSearchSession(execute_results=[[season], [(card_record, set_record)]])
 
     page = asyncio.run(
         search_selected_set_cards(
             db,
-            league_id=league.id,
+            season_id=season.id,
             actor_user_id=actor.user.id,
             actor_global_roles=(GlobalRole.ADMIN,),
             query="Test",
@@ -451,14 +453,14 @@ def test_selected_set_card_search_allows_admin_without_membership() -> None:
 def test_selected_set_card_search_trims_limit_plus_one_for_has_more() -> None:
     actor = _verified_context()
     set_record = _set_record()
-    league = _league(set_record.id, actor.user.id)
-    membership = _membership(league_id=league.id, user_id=actor.user.id)
+    season = _season(set_record.id, actor.user.id)
+    participant = _participant(season_id=season.id, user_id=actor.user.id)
     card_one = _card_record(set_record.id, name="Alpha Card", search_name="alpha card")
     card_two = _card_record(set_record.id, name="Beta Card", search_name="beta card")
     db = FakeSequenceSearchSession(
         execute_results=[
-            [league],
-            [membership],
+            [season],
+            [participant],
             [(card_one, set_record), (card_two, set_record)],
         ]
     )
@@ -466,7 +468,7 @@ def test_selected_set_card_search_trims_limit_plus_one_for_has_more() -> None:
     page = asyncio.run(
         search_selected_set_cards(
             db,
-            league_id=league.id,
+            season_id=season.id,
             actor_user_id=actor.user.id,
             actor_global_roles=(),
             query=None,

@@ -1,0 +1,459 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from enum import StrEnum
+
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy import Enum as SqlEnum
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+class WeekDay(StrEnum):
+    SUNDAY = "sunday"
+    MONDAY = "monday"
+    TUESDAY = "tuesday"
+    WEDNESDAY = "wednesday"
+    THURSDAY = "thursday"
+    FRIDAY = "friday"
+    SATURDAY = "saturday"
+
+
+class SeasonStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    ARCHIVED = "archived"
+
+
+class SeasonVisibility(StrEnum):
+    PUBLIC = "public"
+    UNLISTED = "unlisted"
+    PRIVATE = "private"
+
+
+class SeasonParticipantRole(StrEnum):
+    MEMBER = "member"
+    COMMISSIONER = "commissioner"
+
+
+class SeasonParticipantStatus(StrEnum):
+    ACTIVE = "active"
+    REMOVED = "removed"
+    BANNED = "banned"
+
+
+class SeasonInviteStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    CANCELED = "canceled"
+    EXPIRED = "expired"
+
+
+class SeasonJoinRequestStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DECLINED = "declined"
+    CANCELED = "canceled"
+
+
+class NotificationType(StrEnum):
+    SEASON_INVITE = "season_invite"
+    SEASON_JOIN_REQUEST = "season_join_request"
+    JOIN_REQUEST_APPROVED = "join_request_approved"
+    JOIN_REQUEST_DECLINED = "join_request_declined"
+    INVITE_DECLINED = "invite_declined"
+    INVITE_CAPACITY_FAILED = "invite_capacity_failed"
+    MATCH_DISPUTE = "match_dispute"
+    RESULT_REMINDER = "result_reminder"
+    SYSTEM = "system"
+
+
+class NotificationStatus(StrEnum):
+    UNREAD = "unread"
+    READ = "read"
+    ARCHIVED = "archived"
+
+
+def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
+    return [member.value for member in enum_cls]
+
+
+class Season(Base):
+    __tablename__ = "seasons"
+    __table_args__ = (
+        UniqueConstraint("slug", name="seasons_slug_uq"),
+        CheckConstraint(
+            "season_end_date >= season_start_date",
+            name="seasons_season_dates_ck",
+        ),
+        CheckConstraint(
+            "playoff_start_date IS NULL OR playoff_end_date IS NULL "
+            "OR playoff_end_date >= playoff_start_date",
+            name="seasons_playoff_dates_ck",
+        ),
+        CheckConstraint("playoff_slots IN (2, 4, 8, 16)", name="seasons_playoff_slots_ck"),
+        CheckConstraint("participant_limit > 0", name="seasons_participant_limit_ck"),
+        CheckConstraint("deck_minimum_size > 0", name="seasons_deck_minimum_size_ck"),
+        CheckConstraint(
+            "max_copies_per_card IS NULL OR max_copies_per_card > 0",
+            name="seasons_max_copies_per_card_ck",
+        ),
+        Index("seasons_name_idx", "name"),
+        Index("seasons_status_idx", "status"),
+        Index("seasons_visibility_idx", "visibility"),
+        Index("seasons_created_by_user_id_idx", "created_by_user_id"),
+        Index("seasons_selected_set_id_idx", "selected_set_id"),
+        Index("seasons_season_start_date_idx", "season_start_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[SeasonStatus] = mapped_column(
+        SqlEnum(SeasonStatus, name="season_status", values_callable=_enum_values),
+        nullable=False,
+        default=SeasonStatus.DRAFT,
+        server_default=SeasonStatus.DRAFT.value,
+    )
+    visibility: Mapped[SeasonVisibility] = mapped_column(
+        SqlEnum(SeasonVisibility, name="season_visibility", values_callable=_enum_values),
+        nullable=False,
+        default=SeasonVisibility.PRIVATE,
+        server_default=SeasonVisibility.PRIVATE.value,
+    )
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    selected_set_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("scryfall_sets.id"),
+        nullable=False,
+    )
+    season_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    week_start_day: Mapped[WeekDay] = mapped_column(
+        SqlEnum(WeekDay, name="week_day", values_callable=_enum_values),
+        nullable=False,
+        default=WeekDay.SATURDAY,
+        server_default=WeekDay.SATURDAY.value,
+    )
+    business_timezone: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="America/New_York",
+        server_default="America/New_York",
+    )
+    season_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    playoff_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    playoff_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    playoff_slots: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=4,
+        server_default=text("4"),
+    )
+    participant_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    deck_minimum_size: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=40,
+        server_default=text("40"),
+    )
+    max_copies_per_card: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    regular_season_finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    regular_season_finalized_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SeasonParticipant(Base):
+    __tablename__ = "season_participants"
+    __table_args__ = (
+        UniqueConstraint("season_id", "user_id", name="season_participants_season_user_uq"),
+        Index("season_participants_season_id_idx", "season_id"),
+        Index("season_participants_user_id_idx", "user_id"),
+        Index("season_participants_role_status_idx", "season_id", "role", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    role: Mapped[SeasonParticipantRole] = mapped_column(
+        SqlEnum(
+            SeasonParticipantRole,
+            name="season_participant_role",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonParticipantRole.MEMBER,
+        server_default=SeasonParticipantRole.MEMBER.value,
+    )
+    status: Mapped[SeasonParticipantStatus] = mapped_column(
+        SqlEnum(
+            SeasonParticipantStatus,
+            name="season_participant_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonParticipantStatus.ACTIVE,
+        server_default=SeasonParticipantStatus.ACTIVE.value,
+    )
+    joined_via: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="commissioner_action",
+        server_default="commissioner_action",
+    )
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+
+
+class SeasonInvite(Base):
+    __tablename__ = "season_invites"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="season_invites_token_hash_uq"),
+        Index("season_invites_season_status_idx", "season_id", "status"),
+        Index("season_invites_invitee_status_idx", "invitee_user_id", "status"),
+        Index("season_invites_expires_at_idx", "expires_at"),
+        Index(
+            "season_invites_pending_season_invitee_uq",
+            "season_id",
+            "invitee_user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    invitee_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    invited_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[SeasonInviteStatus] = mapped_column(
+        SqlEnum(
+            SeasonInviteStatus,
+            name="season_invite_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonInviteStatus.PENDING,
+        server_default=SeasonInviteStatus.PENDING.value,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    resent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    declined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    canceled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class SeasonJoinRequest(Base):
+    __tablename__ = "season_join_requests"
+    __table_args__ = (
+        Index(
+            "season_join_requests_user_status_idx",
+            "season_id",
+            "requester_user_id",
+            "status",
+        ),
+        Index("season_join_requests_season_status_idx", "season_id", "status"),
+        Index("season_join_requests_requester_idx", "requester_user_id"),
+        Index("season_join_requests_decider_idx", "decided_by_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    status: Mapped[SeasonJoinRequestStatus] = mapped_column(
+        SqlEnum(
+            SeasonJoinRequestStatus,
+            name="season_join_request_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonJoinRequestStatus.PENDING,
+        server_default=SeasonJoinRequestStatus.PENDING.value,
+    )
+    request_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        Index("notifications_user_status_created_idx", "user_id", "status", "created_at"),
+        Index("notifications_season_id_idx", "season_id"),
+        Index("notifications_actor_user_id_idx", "actor_user_id"),
+        Index("notifications_resource_idx", "resource_type", "resource_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    season_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=True,
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    type: Mapped[NotificationType] = mapped_column(
+        SqlEnum(NotificationType, name="notification_type", values_callable=_enum_values),
+        nullable=False,
+    )
+    status: Mapped[NotificationStatus] = mapped_column(
+        SqlEnum(NotificationStatus, name="notification_status", values_callable=_enum_values),
+        nullable=False,
+        default=NotificationStatus.UNREAD,
+        server_default=NotificationStatus.UNREAD.value,
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resource_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+__all__ = [
+    "Notification",
+    "NotificationStatus",
+    "NotificationType",
+    "Season",
+    "SeasonInvite",
+    "SeasonInviteStatus",
+    "SeasonJoinRequest",
+    "SeasonJoinRequestStatus",
+    "SeasonParticipant",
+    "SeasonParticipantRole",
+    "SeasonParticipantStatus",
+    "SeasonStatus",
+    "SeasonVisibility",
+    "WeekDay",
+]

@@ -29,7 +29,7 @@ class AuditLog(Base):
         Index("audit_logs_actor_user_id_idx", "actor_user_id"),
         Index("audit_logs_action_idx", "action"),
         Index("audit_logs_resource_idx", "resource_type", "resource_id"),
-        Index("audit_logs_league_id_idx", "league_id"),
+        Index("audit_logs_season_id_idx", "season_id"),
         Index("audit_logs_request_id_idx", "request_id"),
     )
 
@@ -46,9 +46,9 @@ class AuditLog(Base):
     )
     resource_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    league_id: Mapped[uuid.UUID | None] = mapped_column(
+    season_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("leagues.id"),
+        ForeignKey("seasons.id"),
         nullable=True,
     )
     request_id: Mapped[str | None] = mapped_column(String(120), nullable=True)

@@ -1,0 +1,198 @@
+from app.db.base import Base
+from app.modules.seasons.models import (
+    NotificationStatus,
+    NotificationType,
+    SeasonInviteStatus,
+    SeasonJoinRequestStatus,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+    SeasonVisibility,
+    WeekDay,
+)
+
+
+def _constraint_names(table_name: str) -> set[str]:
+    names: set[str] = set()
+    for constraint in Base.metadata.tables[table_name].constraints:
+        if isinstance(constraint.name, str):
+            names.add(constraint.name)
+    return names
+
+
+def test_season_tables_are_registered_without_league_tables() -> None:
+    assert {
+        "notifications",
+        "season_invites",
+        "season_join_requests",
+        "season_participants",
+        "seasons",
+    }.issubset(Base.metadata.tables)
+    assert "leagues" not in Base.metadata.tables
+    assert "league_memberships" not in Base.metadata.tables
+    assert "league_invites" not in Base.metadata.tables
+
+
+def test_season_enums_match_approved_beta_states() -> None:
+    assert {day.value for day in WeekDay} == {
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+    }
+    assert {status.value for status in SeasonStatus} == {
+        "draft",
+        "active",
+        "completed",
+        "archived",
+    }
+    assert {visibility.value for visibility in SeasonVisibility} == {
+        "public",
+        "unlisted",
+        "private",
+    }
+    assert {role.value for role in SeasonParticipantRole} == {"member", "commissioner"}
+    assert {status.value for status in SeasonParticipantStatus} == {
+        "active",
+        "removed",
+        "banned",
+    }
+    assert {status.value for status in SeasonInviteStatus} == {
+        "pending",
+        "accepted",
+        "declined",
+        "canceled",
+        "expired",
+    }
+    assert {status.value for status in SeasonJoinRequestStatus} == {
+        "pending",
+        "approved",
+        "declined",
+        "canceled",
+    }
+    assert {kind.value for kind in NotificationType} == {
+        "season_invite",
+        "season_join_request",
+        "join_request_approved",
+        "join_request_declined",
+        "invite_declined",
+        "invite_capacity_failed",
+        "match_dispute",
+        "result_reminder",
+        "system",
+    }
+    assert {status.value for status in NotificationStatus} == {"unread", "read", "archived"}
+
+
+def test_seasons_include_settings_and_integrity_checks() -> None:
+    seasons = Base.metadata.tables["seasons"]
+
+    assert "seasons_slug_uq" in _constraint_names("seasons")
+    assert seasons.c.created_by_user_id.nullable is False
+    assert seasons.c.selected_set_id.nullable is False
+    assert seasons.c.season_start_date.nullable is False
+    assert seasons.c.week_start_day.nullable is False
+    assert seasons.c.business_timezone.nullable is False
+    assert seasons.c.season_end_date.nullable is False
+    assert seasons.c.playoff_slots.nullable is False
+    assert seasons.c.participant_limit.nullable is False
+    assert seasons.c.deck_minimum_size.nullable is False
+    assert seasons.c.max_copies_per_card.nullable is True
+    assert seasons.c.regular_season_finalized_by_user_id.nullable is True
+
+    assert {
+        "seasons_season_dates_ck",
+        "seasons_playoff_dates_ck",
+        "seasons_playoff_slots_ck",
+        "seasons_participant_limit_ck",
+        "seasons_deck_minimum_size_ck",
+        "seasons_max_copies_per_card_ck",
+    }.issubset(_constraint_names("seasons"))
+
+    index_names = {index.name for index in seasons.indexes}
+    assert {
+        "seasons_name_idx",
+        "seasons_status_idx",
+        "seasons_visibility_idx",
+        "seasons_created_by_user_id_idx",
+        "seasons_selected_set_id_idx",
+        "seasons_season_start_date_idx",
+    }.issubset(index_names)
+
+
+def test_participants_capture_season_scoped_roles_statuses_and_join_source() -> None:
+    participants = Base.metadata.tables["season_participants"]
+
+    assert "season_participants_season_user_uq" in _constraint_names("season_participants")
+    assert participants.c.season_id.nullable is False
+    assert participants.c.user_id.nullable is False
+    assert participants.c.role.nullable is False
+    assert participants.c.status.nullable is False
+    assert participants.c.joined_via.nullable is False
+    assert participants.c.joined_at.nullable is False
+    assert participants.c.removed_by_user_id.nullable is True
+
+    index_names = {index.name for index in participants.indexes}
+    assert {
+        "season_participants_role_status_idx",
+        "season_participants_season_id_idx",
+        "season_participants_user_id_idx",
+    }.issubset(index_names)
+
+
+def test_invites_store_hash_only_tokens_and_pending_capacity_index() -> None:
+    invites = Base.metadata.tables["season_invites"]
+
+    assert "token_hash" in invites.c
+    assert "token" not in invites.c
+    assert "invite_url" not in invites.c
+    assert "public_invite_code" not in invites.c
+    assert "season_invites_token_hash_uq" in _constraint_names("season_invites")
+    assert invites.c.season_id.nullable is False
+    assert invites.c.invitee_user_id.nullable is False
+    assert invites.c.invited_by_user_id.nullable is False
+    assert invites.c.expires_at.nullable is False
+    assert invites.c.status.nullable is False
+
+    index_names = {index.name for index in invites.indexes}
+    assert {
+        "season_invites_expires_at_idx",
+        "season_invites_invitee_status_idx",
+        "season_invites_pending_season_invitee_uq",
+        "season_invites_season_status_idx",
+    }.issubset(index_names)
+
+
+def test_join_requests_are_season_scoped_and_decidable() -> None:
+    join_requests = Base.metadata.tables["season_join_requests"]
+
+    assert join_requests.c.season_id.nullable is False
+    assert join_requests.c.requester_user_id.nullable is False
+    assert join_requests.c.status.nullable is False
+    assert join_requests.c.request_note.nullable is True
+    assert join_requests.c.decided_by_user_id.nullable is True
+    assert join_requests.c.decided_at.nullable is True
+
+    index_names = {index.name for index in join_requests.indexes}
+    assert {
+        "season_join_requests_decider_idx",
+        "season_join_requests_requester_idx",
+        "season_join_requests_season_status_idx",
+        "season_join_requests_user_status_idx",
+    }.issubset(index_names)
+
+
+def test_notifications_and_audit_logs_use_season_scope() -> None:
+    notifications = Base.metadata.tables["notifications"]
+    audit_logs = Base.metadata.tables["audit_logs"]
+
+    assert notifications.c.season_id.nullable is True
+    assert "league_id" not in notifications.c
+    assert "notifications_season_id_idx" in {index.name for index in notifications.indexes}
+
+    assert audit_logs.c.season_id.nullable is True
+    assert "league_id" not in audit_logs.c
+    assert "audit_logs_season_id_idx" in {index.name for index in audit_logs.indexes}

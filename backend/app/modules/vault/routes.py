@@ -16,7 +16,7 @@ from app.modules.vault.schemas import (
     CardPoolResponse,
 )
 
-router = APIRouter(prefix="/leagues", tags=["card-pools"])
+router = APIRouter(prefix="/seasons", tags=["card-pools"])
 
 
 def _raise_api_error(exc: card_pool_services.CardPoolServiceError) -> NoReturn:
@@ -27,9 +27,9 @@ def _raise_api_error(exc: card_pool_services.CardPoolServiceError) -> NoReturn:
     ) from exc
 
 
-@router.put("/{league_id}/card-pool/entries", response_model=CardPoolEntryEnvelope)
+@router.put("/{season_id}/card-pool/entries", response_model=CardPoolEntryEnvelope)
 async def update_card_pool_entry(
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     payload: CardPoolEntryUpdateRequest,
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_verified_user),
@@ -39,7 +39,7 @@ async def update_card_pool_entry(
     try:
         result = await card_pool_services.update_card_pool_entry(
             db,
-            league_id=league_id,
+            season_id=season_id,
             actor_user_id=context.user.id,
             card_printing_id=payload.card_printing_id,
             finish=payload.finish,
@@ -51,9 +51,9 @@ async def update_card_pool_entry(
     return CardPoolEntryEnvelope.from_result(result)
 
 
-@router.get("/{league_id}/card-pools/{owner_user_id}", response_model=CardPoolResponse)
+@router.get("/{season_id}/card-pools/{owner_user_id}", response_model=CardPoolResponse)
 async def list_card_pool(
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
@@ -63,7 +63,7 @@ async def list_card_pool(
     try:
         page = await card_pool_services.list_card_pool(
             db,
-            league_id=league_id,
+            season_id=season_id,
             owner_user_id=owner_user_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,

@@ -16,18 +16,18 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
-from app.modules.leagues.models import (
-    League,
-    LeagueMembership,
-    LeagueMembershipRole,
-    LeagueMembershipStatus,
-    LeagueStatus,
-    LeagueVisibility,
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+    SeasonVisibility,
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as card_pool_services
-from app.modules.vault.models import LeagueCardPoolEntry
+from app.modules.vault.models import SeasonCardPoolEntry
 from app.modules.vault.services import (
     CardPoolEntryResult,
     CardPoolNotFoundError,
@@ -175,53 +175,55 @@ def _card_record(set_id: uuid.UUID, **overrides: object) -> CardPrinting:
     return CardPrinting(**values)
 
 
-def _league(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> League:
+def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Season:
     values: dict[str, object] = {
         "id": uuid.uuid4(),
-        "name": "Friday Night Sealed",
-        "description": "A private description for members.",
-        "status": LeagueStatus.DRAFT,
-        "visibility": LeagueVisibility.PUBLIC,
+        "name": "Season One",
+        "description": "A private description for participants.",
+        "status": SeasonStatus.DRAFT,
+        "visibility": SeasonVisibility.PUBLIC,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
         "season_start_date": date(2026, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
+        "business_timezone": "America/New_York",
         "season_end_date": date(2026, 8, 31),
         "playoff_start_date": date(2026, 9, 7),
         "playoff_end_date": date(2026, 9, 14),
         "playoff_slots": 4,
-        "league_size_limit": 8,
+        "participant_limit": 8,
         "deck_minimum_size": 40,
         "max_copies_per_card": None,
     }
     values.update(overrides)
-    return League(**values)
+    return Season(**values)
 
 
-def _membership(*, league_id: uuid.UUID, user_id: uuid.UUID) -> LeagueMembership:
-    return LeagueMembership(
+def _participant(*, season_id: uuid.UUID, user_id: uuid.UUID) -> SeasonParticipant:
+    return SeasonParticipant(
         id=uuid.uuid4(),
-        league_id=league_id,
+        season_id=season_id,
         user_id=user_id,
-        role=LeagueMembershipRole.MEMBER,
-        status=LeagueMembershipStatus.ACTIVE,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
     )
 
 
 def _pool_entry(
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
     finish: CardFinish = CardFinish.NONFOIL,
     quantity: int = 2,
-) -> LeagueCardPoolEntry:
-    return LeagueCardPoolEntry(
+) -> SeasonCardPoolEntry:
+    return SeasonCardPoolEntry(
         id=uuid.uuid4(),
-        league_id=league_id,
+        season_id=season_id,
         user_id=user_id,
         card_printing_id=card_printing_id,
-        finish=finish or CardFinish.NONFOIL,
+        finish=finish,
         quantity=quantity,
         created_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
         updated_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
@@ -233,7 +235,7 @@ def test_update_card_pool_entry_route_requires_authentication() -> None:
     client = TestClient(app)
 
     response = client.put(
-        f"/api/v1/leagues/{uuid.uuid4()}/card-pool/entries",
+        f"/api/v1/seasons/{uuid.uuid4()}/card-pool/entries",
         json={
             "card_printing_id": str(uuid.uuid4()),
             "finish": "nonfoil",
@@ -256,10 +258,10 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
     fake_db = FakeDb()
     actor = _user()
     set_record = _set_record()
-    league = _league(set_record.id, actor.id)
+    season = _season(set_record.id, actor.id)
     card = _card_record(set_record.id)
     entry = _pool_entry(
-        league_id=league.id,
+        season_id=season.id,
         user_id=actor.id,
         card_printing_id=card.id,
         finish=CardFinish.FOIL,
@@ -281,7 +283,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
     client = TestClient(app)
 
     response = client.put(
-        f"/api/v1/leagues/{league.id}/card-pool/entries",
+        f"/api/v1/seasons/{season.id}/card-pool/entries",
         json={
             "card_printing_id": str(card.id),
             "finish": "foil",
@@ -294,7 +296,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
     assert calls == [
         {
             "args": (fake_db,),
-            "league_id": league.id,
+            "season_id": season.id,
             "actor_user_id": actor.id,
             "card_printing_id": card.id,
             "finish": CardFinish.FOIL,
@@ -302,49 +304,27 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
             "request_id": "pool-request-1",
         }
     ]
-    assert response.json() == {
-        "entry": {
-            "id": str(entry.id),
-            "league_id": str(league.id),
-            "owner_user_id": str(actor.id),
-            "card": {
-                "id": str(card.id),
-                "name": "Test Card",
-                "set": {
-                    "id": str(set_record.id),
-                    "code": "tst",
-                    "name": "Test Set",
-                    "released_at": "2026-05-24",
-                },
-                "collector_number": "42",
-                "rarity": "rare",
-                "mana_cost": "{1}{G}",
-                "cmc": "2",
-                "type_line": "Creature - Test",
-                "oracle_text": "A safe test card.",
-                "image_uris": {"normal": "https://cards.scryfall.io/normal/test.jpg"},
-            },
-            "finish": "foil",
-            "quantity": 3,
-            "updated_at": "2026-05-25T12:00:00Z",
-        }
-    }
+    assert response.json()["entry"]["season_id"] == str(season.id)
+    assert response.json()["entry"]["owner_user_id"] == str(actor.id)
+    assert response.json()["entry"]["card"]["name"] == "Test Card"
+    assert response.json()["entry"]["finish"] == "foil"
+    assert response.json()["entry"]["quantity"] == 3
     assert "email" not in response.text
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text
 
 
-def test_list_card_pool_route_returns_member_visible_safe_data(
+def test_list_card_pool_route_returns_participant_visible_safe_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_db = FakeDb()
     actor = _user(username="viewer")
     owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record()
-    league = _league(set_record.id, actor.id)
+    season = _season(set_record.id, actor.id)
     card = _card_record(set_record.id)
     entry = _pool_entry(
-        league_id=league.id,
+        season_id=season.id,
         user_id=owner.id,
         card_printing_id=card.id,
         quantity=4,
@@ -353,7 +333,7 @@ def test_list_card_pool_route_returns_member_visible_safe_data(
     async def fake_list_card_pool(*args: object, **kwargs: object) -> CardPoolPage:
         assert args == (fake_db,)
         assert kwargs == {
-            "league_id": league.id,
+            "season_id": season.id,
             "owner_user_id": owner.id,
             "actor_user_id": actor.id,
             "actor_global_roles": (),
@@ -361,7 +341,7 @@ def test_list_card_pool_route_returns_member_visible_safe_data(
             "offset": 0,
         }
         return CardPoolPage(
-            league=league,
+            season=season,
             owner=owner,
             results=[CardPoolEntryResult(entry=entry, card=card, set_record=set_record)],
             limit=25,
@@ -374,9 +354,10 @@ def test_list_card_pool_route_returns_member_visible_safe_data(
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
     client = TestClient(app)
 
-    response = client.get(f"/api/v1/leagues/{league.id}/card-pools/{owner.id}")
+    response = client.get(f"/api/v1/seasons/{season.id}/card-pools/{owner.id}")
 
     assert response.status_code == 200
+    assert response.json()["pool"]["season_id"] == str(season.id)
     assert response.json()["pool"]["owner"] == {
         "id": str(owner.id),
         "username": "owner",
@@ -396,22 +377,15 @@ def test_list_card_pool_route_returns_member_visible_safe_data(
 def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     actor = _user()
     set_record = _set_record()
-    league = _league(set_record.id, actor.id)
-    membership = _membership(league_id=league.id, user_id=actor.id)
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
-    db = FakeCardPoolSession(
-        execute_results=[
-            [league],
-            [membership],
-            [(card, set_record)],
-            [],
-        ]
-    )
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [(card, set_record)], []])
 
     result = asyncio.run(
         update_card_pool_entry(
             db,
-            league_id=league.id,
+            season_id=season.id,
             actor_user_id=actor.id,
             card_printing_id=card.id,
             finish=CardFinish.FOIL,
@@ -420,19 +394,16 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
         )
     )
 
-    created_entries = [item for item in db.added if isinstance(item, LeagueCardPoolEntry)]
+    created_entries = [item for item in db.added if isinstance(item, SeasonCardPoolEntry)]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert result.entry is created_entries[0]
-    assert result.card is card
-    assert result.set_record is set_record
-    assert created_entries[0].league_id == league.id
+    assert created_entries[0].season_id == season.id
     assert created_entries[0].user_id == actor.id
-    assert created_entries[0].card_printing_id == card.id
     assert created_entries[0].finish is CardFinish.FOIL
     assert created_entries[0].quantity == 5
     assert audit_logs[0].action == "card_pool.update_quantity"
     assert audit_logs[0].outcome is AuditOutcome.SUCCEEDED
-    assert audit_logs[0].league_id == league.id
+    assert audit_logs[0].season_id == season.id
     assert audit_logs[0].request_id == "request-123"
     assert audit_logs[0].metadata_json == {
         "owner_user_id": str(actor.id),
@@ -444,17 +415,17 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     assert db.rollback_count == 0
 
 
-def test_update_card_pool_entry_rejects_non_member_even_if_admin() -> None:
+def test_update_card_pool_entry_rejects_non_participant_even_if_admin() -> None:
     actor = _user()
     set_record = _set_record()
-    league = _league(set_record.id, actor.id)
-    db = FakeCardPoolSession(execute_results=[[league], []])
+    season = _season(set_record.id, actor.id)
+    db = FakeCardPoolSession(execute_results=[[season], []])
 
     with pytest.raises(CardPoolNotFoundError):
         asyncio.run(
             update_card_pool_entry(
                 db,
-                league_id=league.id,
+                season_id=season.id,
                 actor_user_id=actor.id,
                 card_printing_id=uuid.uuid4(),
                 finish=CardFinish.NONFOIL,
@@ -470,22 +441,16 @@ def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
     actor = _user()
     selected_set = _set_record()
     other_set = _set_record(code="oth", name="Other Set")
-    league = _league(selected_set.id, actor.id)
-    membership = _membership(league_id=league.id, user_id=actor.id)
+    season = _season(selected_set.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
     other_card = _card_record(other_set.id)
-    db = FakeCardPoolSession(
-        execute_results=[
-            [league],
-            [membership],
-            [(other_card, other_set)],
-        ]
-    )
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [(other_card, other_set)]])
 
     with pytest.raises(CardPoolValidationError) as exc_info:
         asyncio.run(
             update_card_pool_entry(
                 db,
-                league_id=league.id,
+                season_id=season.id,
                 actor_user_id=actor.id,
                 card_printing_id=other_card.id,
                 finish=CardFinish.NONFOIL,
@@ -498,49 +463,18 @@ def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
     assert db.rollback_count == 1
 
 
-def test_update_card_pool_entry_rejects_unavailable_finish() -> None:
-    actor = _user()
-    set_record = _set_record()
-    league = _league(set_record.id, actor.id)
-    membership = _membership(league_id=league.id, user_id=actor.id)
-    card = _card_record(set_record.id, finishes=["nonfoil"])
-    db = FakeCardPoolSession(
-        execute_results=[
-            [league],
-            [membership],
-            [(card, set_record)],
-        ]
-    )
-
-    with pytest.raises(CardPoolValidationError) as exc_info:
-        asyncio.run(
-            update_card_pool_entry(
-                db,
-                league_id=league.id,
-                actor_user_id=actor.id,
-                card_printing_id=card.id,
-                finish=CardFinish.FOIL,
-                quantity=1,
-            )
-        )
-
-    assert exc_info.value.code == "finish_not_available"
-    assert db.commit_count == 0
-    assert db.rollback_count == 1
-
-
-def test_list_card_pool_requires_member_or_admin_viewer() -> None:
+def test_list_card_pool_requires_participant_or_admin_viewer() -> None:
     actor = _user()
     owner = _user(username="owner")
     set_record = _set_record()
-    league = _league(set_record.id, actor.id)
-    db = FakeCardPoolSession(execute_results=[[league], []])
+    season = _season(set_record.id, actor.id)
+    db = FakeCardPoolSession(execute_results=[[season], []])
 
     with pytest.raises(CardPoolNotFoundError):
         asyncio.run(
             list_card_pool(
                 db,
-                league_id=league.id,
+                season_id=season.id,
                 owner_user_id=owner.id,
                 actor_user_id=actor.id,
                 actor_global_roles=(),

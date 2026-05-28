@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.leagues.models import League, LeagueMembership, LeagueMembershipStatus
+from app.modules.seasons.models import Season, SeasonParticipant, SeasonParticipantStatus
 
 
 class SearchDbSession(Protocol):
@@ -48,7 +48,7 @@ class SelectedSetBrowseServiceError(Exception):
 
 class SelectedSetBrowseNotFoundError(SelectedSetBrowseServiceError):
     def __init__(self) -> None:
-        super().__init__(status_code=404, code="league_not_found", message="League not found.")
+        super().__init__(status_code=404, code="season_not_found", message="Season not found.")
 
 
 def _normalized_query(query: str) -> str:
@@ -59,25 +59,25 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
-async def _load_league(db: SearchDbSession, *, league_id: uuid.UUID) -> League | None:
-    result = await db.execute(select(League).where(League.id == league_id))
-    return cast(League | None, result.scalars().first())
+async def _load_season(db: SearchDbSession, *, season_id: uuid.UUID) -> Season | None:
+    result = await db.execute(select(Season).where(Season.id == season_id))
+    return cast(Season | None, result.scalars().first())
 
 
 async def _load_active_membership(
     db: SearchDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     user_id: uuid.UUID,
-) -> LeagueMembership | None:
+) -> SeasonParticipant | None:
     result = await db.execute(
-        select(LeagueMembership).where(
-            LeagueMembership.league_id == league_id,
-            LeagueMembership.user_id == user_id,
-            LeagueMembership.status == LeagueMembershipStatus.ACTIVE,
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
         )
     )
-    return cast(LeagueMembership | None, result.scalars().first())
+    return cast(SeasonParticipant | None, result.scalars().first())
 
 
 async def search_cards(
@@ -126,21 +126,21 @@ async def search_cards(
 async def search_selected_set_cards(
     db: SearchDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
     query: str | None,
     limit: int,
     offset: int,
 ) -> CardSearchPage:
-    league = await _load_league(db, league_id=league_id)
-    if league is None:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
         raise SelectedSetBrowseNotFoundError()
 
     if not _is_admin(actor_global_roles):
         membership = await _load_active_membership(
             db,
-            league_id=league.id,
+            season_id=season.id,
             user_id=actor_user_id,
         )
         if membership is None:
@@ -151,7 +151,7 @@ async def search_selected_set_cards(
         select(CardPrinting, ScryfallSet)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
         .where(
-            CardPrinting.set_id == league.selected_set_id,
+            CardPrinting.set_id == season.selected_set_id,
             CardPrinting.is_allowed_for_beta.is_(True),
             ScryfallSet.is_allowed_for_beta.is_(True),
         )

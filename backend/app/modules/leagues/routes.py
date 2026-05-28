@@ -150,7 +150,7 @@ async def search_selected_set_cards(
     try:
         page = await card_services.search_selected_set_cards(
             db,
-            league_id=league_id,
+            season_id=league_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
             query=_normalize_optional_query(q),
