@@ -12,15 +12,15 @@ Current status:
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
 - Story 002 task 004 added authenticated global card/set search UI, Admin-only Scryfall sync status/control UI, typed card/Admin API clients, route wiring, and focused API/route tests.
 - Story 002 task 005 closeout reran full frontend Vitest.
-- Story 003 task 004 added league search/create/detail/settings pages, commissioner member/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed league API methods, route wiring, and focused tests.
-- Story 003 task 005 closeout reran focused league frontend tests and full frontend Vitest.
+- Story 003 task 004 added the earlier competitive search/create/detail/settings pages, commissioner participant/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed API methods, route wiring, and focused tests; this is historical context superseded by Story 004A.
+- Story 003 task 005 closeout reran focused historical frontend tests and full frontend Vitest.
 - Story 003A task 001 added `/verify-email` query-token scrubbing after token capture.
 - Story 003A task 002 made the shared API client default to the same-origin `/api/v1` backend contract, added a local Vite dev proxy for `/api/v1`, and rejected absolute `VITE_API_BASE_URL` values before credentialed requests are sent.
 - Story 003A task 005 closeout reran full frontend Vitest and frontend typecheck.
-- Story 004 task 002 added a member/Admin selected-set browser on league detail pages, backed by the league selected-set API.
-- Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on league detail pages, backed by the league card-pool APIs.
-- Story 004 task 004 closeout reran focused Story 004 frontend card/league/vault validation.
-- Story 004A task 006 replaced the active frontend league flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as an authenticated redirect to `/profile`.
+- Story 004 task 002 added an earlier member/Admin selected-set browser on the previous detail pages, backed by the previous selected-set API; this is historical context superseded by Story 004A.
+- Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on the previous detail pages, backed by the previous card-pool APIs; this is historical context superseded by Story 004A.
+- Story 004 task 004 closeout reran focused Story 004 frontend card/competitive/vault validation.
+- Story 004A task 006 replaced the active frontend competitive flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as an authenticated redirect to `/profile`.
 - Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
 - Story 004A task 009 reconciled frontend documentation with the active season-first routes.
 - The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/profile`, replaced the logout nav button with an avatar menu, moved notifications into that menu, added a light/dark mode toggle, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
@@ -78,6 +78,8 @@ Session state is kept in React memory and backend auth calls use cookie credenti
 ## Card Search
 
 Story 002 task 004 added a global authenticated card/set search page at `/cards`.
+Story 004A task 007 made it image-first with set, color, rarity, mana-value,
+ordering, blank A-Z browse, and card-detail modal behavior.
 
 The frontend calls only PSL backend APIs:
 

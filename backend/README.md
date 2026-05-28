@@ -15,20 +15,20 @@ Current status:
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
-- Story 003 task 001 added league, membership, invite, and notification SQLAlchemy models plus Alembic revision `20260525_0003`.
-- Story 003 task 002 added verified-user league create/search/detail/settings APIs with member/Admin privacy and commissioner/Admin settings permissions.
-- Story 003 task 003 added member management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, league invite email preview integration, and focused tests.
+- Story 003 task 001 added the earlier competitive-scope persistence plus Alembic revision `20260525_0003`; this is historical context superseded by Story 004A.
+- Story 003 task 002 added earlier create/search/detail/settings APIs with participant/Admin privacy and commissioner/Admin settings permissions; this is historical context superseded by Story 004A.
+- Story 003 task 003 added earlier participant management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, invite email preview integration, and focused tests; this is historical context superseded by Story 004A.
 - Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
 - Story 003A task 001 redacted account-action token query values in local email preview logs and added a local-preview sender guard outside local/development/test environments.
 - Story 003A task 003 added bounded request ID handling, post-normalization username length validation, lock-guarded local-process auth throttling, missing-user login timing mitigation, password-policy-before-duplicate registration ordering, and keyed correlation hashing for IP/user-agent values.
 - Story 003A task 004 rebaselined backend Ruff/mypy quality gates.
 - Story 003A task 005 closeout reran full backend pytest, Ruff, and mypy.
-- Story 004 task 001 added league card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests.
-- Story 004 task 002 added the member/Admin selected-set browse API under league routes, reusing safe card search DTOs and selected-set/member authorization checks.
+- Story 004 task 001 added the earlier card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests; this is historical context superseded by Story 004A.
+- Story 004 task 002 added the earlier member/Admin selected-set browse API, reusing safe card search DTOs and selected-set/member authorization checks; this is historical context superseded by Story 004A.
 - Story 004 task 004 closeout reran focused Story 004 backend selected-set/card-pool regression validation.
 - Story 004A task 002 updates the Scryfall sync path to stream the `default_cards` bulk payload and upsert cards in bounded batches for local data prep.
 - Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs, verifies zero remaining local records for those set types, and stores a local-only playtest password key in ignored `backend/.env`.
-- Story 004A task 005 replaced the active league-first backend API with season models, services, routes, invites, join requests, notifications, selected-set browse, and season-scoped card pools.
+- Story 004A task 005 replaced the previous backend API model with season models, services, routes, invites, join requests, notifications, selected-set browse, and season-scoped card pools.
 - Story 004A task 008 added season history, weekly snapshot, and final snapshot models, migration, and internal snapshot capture services.
 - Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
 - PostgreSQL is the durable persistence target.
@@ -45,7 +45,7 @@ Current status:
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, and card-pool handlers/services. Legacy league source remains inactive compatibility context until removed in a later approved cleanup.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, and card-pool handlers/services. Historical pre-Story-004A source paths may still exist, but active contracts are season-scoped.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -141,7 +141,7 @@ Scheduler startup wiring, multi-process sync coordination, and cache invalidatio
 
 Story 002 task 003 added authenticated verified-user card and set search routes under the configured API prefix, currently `/api/v1`:
 
-- `GET /api/v1/cards/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings.
+- `GET /api/v1/cards/search` - searches locally stored allowed Scryfall card printings with optional `q`, `set`, `sets`, `colors`, `rarity`, `mana_value`, `order`, `limit`, and `offset` filters. Blank search is valid and defaults to A-Z browsing.
 - `GET /api/v1/cards/sets/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall sets.
 
 Both routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
@@ -198,7 +198,7 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 
 Season search intentionally omits participant-only details such as descriptions, deck settings, selected set IDs, participant lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin, except season creation currently requires global Admin.
 
-Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and league-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
+Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
 Low-entropy audit/session correlation values such as IP addresses and user agents are now stored as `hmac-sha256:` values using a process-local key. This hardens stored values against simple offline enumeration without adding a new secret/config requirement in this task. Cross-process or cross-restart correlation remains a future production decision if needed.
 
