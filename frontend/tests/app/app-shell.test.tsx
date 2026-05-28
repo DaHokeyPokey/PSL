@@ -1,20 +1,29 @@
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
-import { AppShell } from "../../src/app/AppShell";
-import { HomePage } from "../../src/features/home/HomePage";
+import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
 
-function renderHomeShell() {
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+    ...init
+  });
+}
+
+function emptyNotificationsResponse(): Response {
+  return jsonResponse({
+    items: [],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function renderProfileShell() {
   return render(
-    <MemoryRouter initialEntries={["/home"]}>
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/home" element={<HomePage />} />
-        </Route>
-      </Routes>
+    <MemoryRouter initialEntries={["/profile"]}>
+      <AppRoutes />
     </MemoryRouter>
   );
 }
@@ -28,15 +37,16 @@ describe("AppShell", () => {
   it("shows a loading state while the current user request is pending", () => {
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
 
-    renderHomeShell();
+    renderProfileShell();
 
-    expect(screen.getByRole("status").textContent).toContain("Loading your PSL session");
+    expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
   });
 
-  it("shows the authenticated shell after /auth/me returns a verified user", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
+  it("shows the authenticated shell without global session status or auth action links", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
           user: {
             id: "user-1",
             email: "player@example.test",
@@ -46,17 +56,21 @@ describe("AppShell", () => {
             disabled: false,
             roles: ["user"]
           }
-        }),
-        { headers: { "Content-Type": "application/json" } }
+        })
       )
-    ) as unknown as typeof fetch;
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
 
-    renderHomeShell();
+    renderProfileShell();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Home" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
     });
-    expect(screen.getByText("Signed in as Planeswalker")).toBeTruthy();
+    expect(screen.queryByText("Signed in as Planeswalker")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Seasons" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
   });
 
   it("keeps backend details out of user-facing session errors", async () => {
@@ -67,7 +81,7 @@ describe("AppShell", () => {
       })
     ) as unknown as typeof fetch;
 
-    renderHomeShell();
+    renderProfileShell();
 
     await waitFor(() => {
       expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();

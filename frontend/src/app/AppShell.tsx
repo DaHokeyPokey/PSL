@@ -1,12 +1,10 @@
 import {
   Database,
-  Home,
-  LogIn,
   LogOut,
   Search,
   ShieldCheck,
   Trophy,
-  UserPlus
+  UserRound
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useNavigate } from "react-router-dom";
@@ -61,17 +59,19 @@ export function AppShell() {
       <div className="psl-app">
         <header className="navbar psl-navbar" aria-label="main navigation">
           <div className="navbar-brand">
-            <Link className="navbar-item psl-brand" to="/home">
+            <Link className="navbar-item psl-brand" to={brandPath(session)}>
               <ShieldCheck aria-hidden="true" size={22} />
               <span>PSL</span>
             </Link>
           </div>
           <nav className="navbar-menu is-active">
             <div className="navbar-start">
-              <Link className="navbar-item" to="/home">
-                <Home aria-hidden="true" size={18} />
-                <span>Home</span>
-              </Link>
+              {session.status === "authenticated" ? (
+                <Link className="navbar-item" to="/profile">
+                  <UserRound aria-hidden="true" size={18} />
+                  <span>Profile</span>
+                </Link>
+              ) : null}
               {session.status === "authenticated" ? (
                 <Link className="navbar-item" to="/cards">
                   <Search aria-hidden="true" size={18} />
@@ -79,9 +79,9 @@ export function AppShell() {
                 </Link>
               ) : null}
               {session.status === "authenticated" ? (
-                <Link className="navbar-item" to="/leagues">
+                <Link className="navbar-item" to="/seasons">
                   <Trophy aria-hidden="true" size={18} />
-                  <span>Leagues</span>
+                  <span>Seasons</span>
                 </Link>
               ) : null}
               {session.status === "authenticated" && session.user.roles.includes("admin") ? (
@@ -92,7 +92,6 @@ export function AppShell() {
               ) : null}
             </div>
             <div className="navbar-end">
-              <div className="navbar-item psl-session-label">{sessionLabel(session)}</div>
               <NavActions
                 isLoggingOut={isLoggingOut}
                 onLogout={handleLogout}
@@ -103,7 +102,6 @@ export function AppShell() {
         </header>
         <main className="psl-main">
           <div className="container">
-            <SessionNotice session={session} />
             <Outlet />
           </div>
         </main>
@@ -137,60 +135,17 @@ function NavActions({
     );
   }
 
-  return (
-    <div className="navbar-item psl-navbar-actions">
-      <Link className="button is-light is-small" to="/login">
-        <LogIn aria-hidden="true" size={16} />
-        <span>Log in</span>
-      </Link>
-      <Link className="button is-primary is-small" to="/signup">
-        <UserPlus aria-hidden="true" size={16} />
-        <span>Sign up</span>
-      </Link>
-    </div>
-  );
-}
-
-function SessionNotice({ session }: { session: AuthSessionState }) {
-  if (session.status === "loading") {
-    return (
-      <div className="notification is-info is-light" role="status">
-        Loading your PSL session...
-      </div>
-    );
-  }
-
-  if (session.status === "error") {
-    return <div className="notification is-warning is-light">{session.message}</div>;
-  }
-
-  if (session.status === "unauthenticated") {
-    return <div className="notification is-link is-light">Sign in to continue.</div>;
-  }
-
-  if (session.status === "unverified") {
-    return <div className="notification is-warning is-light">Verify your email to continue.</div>;
-  }
-
-  if (session.status === "disabled") {
-    return <div className="notification is-danger is-light">This account cannot access PSL.</div>;
-  }
-
   return null;
 }
 
-function sessionLabel(session: AuthSessionState): string {
+function brandPath(session: AuthSessionState): string {
   if (session.status === "authenticated") {
-    return `Signed in as ${session.user.displayName ?? session.user.username}`;
+    return "/profile";
   }
 
-  if (session.status === "unverified" && session.user) {
-    return `Signed in as ${session.user.displayName ?? session.user.username}`;
+  if (session.status === "unverified") {
+    return "/verification-required";
   }
 
-  if (session.status === "loading") {
-    return "Checking session";
-  }
-
-  return "Not signed in";
+  return "/login";
 }

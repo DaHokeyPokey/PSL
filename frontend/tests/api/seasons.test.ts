@@ -1,0 +1,310 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  acceptSeasonInvite,
+  approveSeasonJoinRequest,
+  archiveNotification,
+  declineSeasonInvite,
+  listNotifications,
+  loadSeason,
+  loadSeasonParticipants,
+  markNotificationRead,
+  removeSeasonParticipant,
+  requestSeasonParticipation,
+  searchSeasons,
+  sendSeasonInvite,
+  updateSeasonSettings
+} from "../../src/api/seasons";
+
+const originalFetch = globalThis.fetch;
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+    ...init
+  });
+}
+
+function seasonEnvelope(): unknown {
+  return {
+    season: {
+      id: "season-1",
+      name: "Friday Sealed",
+      description: "Weekly sealed season",
+      status: "draft",
+      visibility: "private",
+      selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      season_start_date: "2026-06-06",
+      week_start_day: "saturday",
+      business_timezone: "America/New_York",
+      season_end_date: "2026-08-29",
+      playoff_start_date: "2026-09-05",
+      playoff_end_date: "2026-09-12",
+      playoff_slots: 4,
+      participant_limit: 8,
+      deck_minimum_size: 40,
+      max_copies_per_card: null,
+      active_participant_count: 1,
+      pending_invite_count: 0,
+      pending_join_request_count: 1,
+      current_user_role: "commissioner",
+      user_is_participant: true,
+      user_has_pending_invite: false,
+      user_has_pending_join_request: false
+    }
+  };
+}
+
+function participantResponse(): unknown {
+  return {
+    items: [
+      {
+        id: "participant-1",
+        user: { id: "user-2", username: "member", display_name: "Member" },
+        role: "member",
+        status: "active",
+        joined_via: "join_request_approval",
+        joined_at: "2026-05-25T12:00:00Z",
+        removed_at: null
+      }
+    ],
+    pagination: { limit: 50, offset: 0, has_more: false }
+  };
+}
+
+function inviteEnvelope(status = "pending"): unknown {
+  return {
+    invite: {
+      id: "invite-1",
+      season_id: "season-1",
+      invitee: { id: "user-2", username: "invitee", display_name: "Invitee" },
+      invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+      status,
+      expires_at: "2026-06-01T12:00:00Z",
+      sent_at: "2026-05-25T12:00:00Z",
+      resent_at: null,
+      accepted_at: null,
+      declined_at: null,
+      canceled_at: null
+    }
+  };
+}
+
+function joinRequestEnvelope(status = "pending"): unknown {
+  return {
+    join_request: {
+      id: "join-request-1",
+      season_id: "season-1",
+      requester: { id: "user-2", username: "requester", display_name: "Requester" },
+      status,
+      request_note: "I would like to join.",
+      decided_by_user_id: null,
+      decided_at: null,
+      decision_note: null
+    }
+  };
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
+
+describe("season API", () => {
+  it("searches seasons and requests participation through season endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            {
+              id: "season-1",
+              name: "Friday Sealed",
+              selected_set: { code: "fdn", name: "Foundations" },
+              season_start_date: "2026-06-06",
+              status: "draft",
+              active_participant_count: 3,
+              participant_limit: 8,
+              commissioner: { username: "commish", display_name: "Commissioner" },
+              user_is_participant: false,
+              user_has_pending_invite: false,
+              user_has_pending_join_request: false
+            }
+          ],
+          pagination: { limit: 10, offset: 0, has_more: false }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await searchSeasons({ limit: 10, offset: 0, query: "Friday Sealed" });
+    const joinRequest = await requestSeasonParticipation("season-1", "I would like to join.");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/search?q=Friday+Sealed&limit=10&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/join-requests",
+      expect.objectContaining({
+        body: JSON.stringify({ request_note: "I would like to join." }),
+        method: "POST"
+      })
+    );
+    expect(result.items[0]).toMatchObject({
+      name: "Friday Sealed",
+      participantLimit: 8,
+      userHasPendingJoinRequest: false
+    });
+    expect(joinRequest.status).toBe("pending");
+  });
+
+  it("loads and mutates commissioner season resources through scoped endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantResponse()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await loadSeason("season-1");
+    const participants = await loadSeasonParticipants("season-1");
+    await updateSeasonSettings("season-1", {
+      selectedSetId: "set-1",
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      maxCopiesPerCard: null,
+      visibility: "private"
+    });
+    await sendSeasonInvite("season-1", "user-2");
+    await approveSeasonJoinRequest("season-1", "join-request-1", "Approved.");
+    await removeSeasonParticipant("season-1", "user-2");
+
+    expect(participants.items[0].joinedVia).toBe("join_request_approval");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/participants?limit=50&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/invites",
+      expect.objectContaining({
+        body: JSON.stringify({ invitee_user_id: "user-2" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/join-requests/join-request-1/approve",
+      expect.objectContaining({
+        body: JSON.stringify({ decision_note: "Approved." }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/participants/user-2",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("sends invite tokens only in authenticated request bodies", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")))
+      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("declined")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await acceptSeasonInvite("raw-token");
+    await declineSeasonInvite("raw-token");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/invites/accept",
+      expect.objectContaining({
+        body: JSON.stringify({ token: "raw-token" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/invites/decline",
+      expect.objectContaining({
+        body: JSON.stringify({ token: "raw-token" }),
+        method: "POST"
+      })
+    );
+  });
+
+  it("loads and updates current-user notifications without exposing metadata fields", async () => {
+    const notification = {
+      id: "notification-1",
+      season_id: "season-1",
+      actor_user_id: "user-1",
+      type: "season_join_request",
+      status: "unread",
+      title: "Season join request: Friday Sealed",
+      body: "A user requested to join this season.",
+      resource_type: "season_join_request",
+      resource_id: "join-request-1",
+      metadata: { season_name: "Friday Sealed" },
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-05-25T12:00:00Z"
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [notification],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({ notification: { ...notification, status: "read" } }))
+      .mockResolvedValueOnce(
+        jsonResponse({ notification: { ...notification, status: "archived" } })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await listNotifications({ status: "unread" });
+    await markNotificationRead("notification-1");
+    await archiveNotification("notification-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/notifications?status=unread&limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/notifications/notification-1/read",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/notifications/notification-1/archive",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(result.items[0].title).toBe("Season join request: Friday Sealed");
+    expect(result.items[0].metadata).toEqual({ seasonName: "Friday Sealed" });
+  });
+});

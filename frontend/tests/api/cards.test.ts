@@ -92,7 +92,7 @@ describe("card search API", () => {
     expect(result.items[0]).toMatchObject({ code: "m11", name: "Magic 2011" });
   });
 
-  it("browses league selected-set cards through the scoped backend endpoint", async () => {
+  it("browses season selected-set cards through the scoped backend endpoint", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         items: [
@@ -127,21 +127,21 @@ describe("card search API", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const result = await searchSelectedSetCards({
-      leagueId: "league-1",
+      seasonId: "season-1",
       limit: 10,
       offset: 5,
       query: "Helpful Hunter"
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/selected-set/cards?q=Helpful+Hunter&limit=10&offset=5",
+      "/api/v1/seasons/season-1/selected-set/cards?q=Helpful+Hunter&limit=10&offset=5",
       expect.objectContaining({ credentials: "include" })
     );
     expect(result.items[0].name).toBe("Helpful Hunter");
     expect(result.pagination.hasMore).toBe(true);
   });
 
-  it("omits blank selected-set queries when browsing a league set", async () => {
+  it("omits blank selected-set queries when browsing a season set", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         items: [],
@@ -150,10 +150,10 @@ describe("card search API", () => {
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await searchSelectedSetCards({ leagueId: "league-1", query: "   " });
+    await searchSelectedSetCards({ seasonId: "season-1", query: "   " });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
+      "/api/v1/seasons/season-1/selected-set/cards?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });

@@ -60,7 +60,8 @@ export interface SearchRequest {
 }
 
 export interface SelectedSetSearchRequest {
-  leagueId: string;
+  seasonId?: string;
+  leagueId?: string;
   query?: string;
   limit?: number;
   offset?: number;
@@ -87,11 +88,12 @@ export async function searchSets({
 export async function searchSelectedSetCards({
   leagueId,
   query,
+  seasonId,
   limit = 25,
   offset = 0
 }: SelectedSetSearchRequest): Promise<CardSearchResponse> {
   const response = await apiFetch<unknown>(
-    selectedSetSearchPath(leagueId, query, limit, offset)
+    selectedSetSearchPath(readSeasonId(seasonId, leagueId), query, limit, offset)
   );
   return normalizeCardSearchResponse(response);
 }
@@ -106,7 +108,7 @@ function searchPath(path: string, query: string, limit: number, offset: number):
 }
 
 function selectedSetSearchPath(
-  leagueId: string,
+  seasonId: string,
   query: string | undefined,
   limit: number,
   offset: number
@@ -118,7 +120,15 @@ function selectedSetSearchPath(
   }
   params.set("limit", String(limit));
   params.set("offset", String(offset));
-  return `/leagues/${encodeURIComponent(leagueId)}/selected-set/cards?${params.toString()}`;
+  return `/seasons/${encodeURIComponent(seasonId)}/selected-set/cards?${params.toString()}`;
+}
+
+function readSeasonId(seasonId: string | undefined, legacyLeagueId: string | undefined): string {
+  const scopedId = seasonId ?? legacyLeagueId;
+  if (!scopedId) {
+    throw new Error("A season id is required.");
+  }
+  return scopedId;
 }
 
 function normalizeCardSearchResponse(response: unknown): CardSearchResponse {

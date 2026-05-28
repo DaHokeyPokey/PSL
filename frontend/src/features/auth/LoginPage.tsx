@@ -29,7 +29,7 @@ export function LoginPage() {
       setSession(nextSession);
 
       if (nextSession.status === "authenticated") {
-        navigate("/home", { replace: true });
+        navigate("/profile", { replace: true });
       } else if (nextSession.status === "unverified") {
         navigate("/verification-required", { replace: true });
       } else if (nextSession.status === "disabled") {
