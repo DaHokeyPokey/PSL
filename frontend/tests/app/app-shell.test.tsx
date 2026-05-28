@@ -1,9 +1,15 @@
+/// <reference types="node" />
+
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
+
+const appStyles = readFileSync("src/styles/app.css", "utf-8");
+const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
 
 const originalFetch = globalThis.fetch;
 
@@ -54,6 +60,8 @@ function renderProfileShell() {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  window.localStorage.clear();
+  document.documentElement.removeAttribute("data-psl-theme");
   vi.restoreAllMocks();
 });
 
@@ -88,8 +96,25 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
+    expect(screen.getByRole("img", { name: "planeswalker profile picture" })).toBeTruthy();
+    expect(screen.getByText("0-0")).toBeTruthy();
+    expect(screen.getByText("(0-0 Overall)")).toBeTruthy();
+    expect(screen.queryByText(/Current Season/i)).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Profile sections" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "Vault" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Season History" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Dashboard" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Vault" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Vault" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Vault" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
     expect(screen.queryByText("Signed in as Planeswalker")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
@@ -110,6 +135,12 @@ describe("AppShell", () => {
     expect(screen.getByRole("menuitem", { name: "Admin portal" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Report a bug" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Log out" })).toBeTruthy();
+
+    await user.unhover(screen.getByRole("button", { name: "Open user menu" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menuitem", { name: "Log out" })).toBeNull();
+    });
   });
 
   it("groups admin notifications in the profile menu for admins", async () => {
@@ -134,13 +165,95 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "admin" })).toBeTruthy();
     });
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
 
     expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Admin notifications" })).toBeTruthy();
     expect(screen.getByText("Admin action required")).toBeTruthy();
+  });
+
+  it("toggles light and dark mode from the profile menu", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "player@example.test",
+            username: "planeswalker",
+            display_name: "Planeswalker",
+            email_verified: true,
+            disabled: false,
+            roles: ["user"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    });
+
+    expect(screen.queryByRole("switch", { name: "Switch to light mode" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    const notificationsLabel = screen.getByText("Notifications");
+    const themeMenuItem = screen.getByRole("menuitemcheckbox", { name: "Light mode" });
+    const accountSettingsItem = screen.getByRole("menuitem", { name: "Account settings" });
+    expect(notificationsLabel.compareDocumentPosition(themeMenuItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(themeMenuItem.compareDocumentPosition(accountSettingsItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(themeMenuItem.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(themeMenuItem);
+
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("light");
+    });
+    expect(window.localStorage.getItem("psl-theme")).toBe("light");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Light mode" }).getAttribute("aria-checked")).toBe(
+      "true"
+    );
+
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Light mode" }));
+
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    });
+    expect(window.localStorage.getItem("psl-theme")).toBe("dark");
+  });
+
+  it("uses the surface color for the light page background and cream for the light navbar", () => {
+    expect(appStyles).toContain(':root[data-psl-theme="light"]');
+    expect(appStyles).toContain("--psl-bg: #fff7e8;");
+    expect(appStyles).toContain("--psl-surface: #f8e7c8;");
+  });
+
+  it("clears clicked navbar focus backgrounds and button shadows", () => {
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .navbar-item:focus,\n.psl-navbar .navbar-item:focus-within,\n.psl-navbar .navbar-item:active {\n  --bulma-navbar-item-background-a: 0;\n  background-color: transparent;\n  color: var(--psl-text);\n  outline: none;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .navbar-item:hover,\n.psl-navbar .navbar-item:focus-visible {\n  --bulma-navbar-item-background-a: 0;\n  background-color: transparent;\n  color: var(--psl-cream);\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .button {\n  box-shadow: none;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .button:focus,\n.psl-navbar .button:focus-visible,\n.psl-navbar .button:focus-within,\n.psl-navbar .button:active {\n  box-shadow: none;\n  outline: none;\n}"
+    );
   });
 
   it("logs out from the profile menu", async () => {
@@ -167,7 +280,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Log out" }));

@@ -1,10 +1,13 @@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
+const appStyles = readFileSync("src/styles/app.css", "utf-8");
+const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
 const originalFetch = globalThis.fetch;
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
@@ -28,7 +31,17 @@ function verifiedUserResponse(roles: string[] = ["user"]): Response {
   });
 }
 
-function cardSearchResponse(): Response {
+function cardSearchResponse({
+  hasMore = false,
+  limit = 25,
+  offset = 0,
+  totalCount = 332
+}: {
+  hasMore?: boolean;
+  limit?: number;
+  offset?: number;
+  totalCount?: number;
+} = {}): Response {
   return jsonResponse({
     items: [
       {
@@ -56,7 +69,85 @@ function cardSearchResponse(): Response {
         finishes: ["nonfoil"]
       }
     ],
-    pagination: { limit: 25, offset: 0, has_more: false }
+    pagination: { limit, offset, has_more: hasMore, total_count: totalCount }
+  });
+}
+
+function setSearchResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "set-2",
+        code: "fdn",
+        name: "Foundations",
+        set_type: "core",
+        released_at: "2024-11-15",
+        card_count: 291,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/fdn.svg"
+      },
+      {
+        id: "set-1",
+        code: "m11",
+        name: "Magic 2011",
+        set_type: "core",
+        released_at: "2010-07-16",
+        card_count: 249,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/m11.svg"
+      }
+    ],
+    pagination: { limit: 100, offset: 0, has_more: false }
+  });
+}
+
+function setSearchFirstPageResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "set-2",
+        code: "fdn",
+        name: "Foundations",
+        set_type: "core",
+        released_at: "2024-11-15",
+        card_count: 291,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/fdn.svg"
+      }
+    ],
+    pagination: { limit: 100, offset: 0, has_more: true }
+  });
+}
+
+function setSearchSecondPageResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "set-4",
+        code: "trk",
+        name: "Star Trek",
+        set_type: "expansion",
+        released_at: "2025-11-21",
+        card_count: 281,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/trk.svg"
+      },
+      {
+        id: "set-3",
+        code: "trc",
+        name: "Star Trek Commander",
+        set_type: "commander",
+        released_at: "2025-11-21",
+        card_count: 99,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/trc.svg"
+      },
+      {
+        id: "set-1",
+        code: "m11",
+        name: "Magic 2011",
+        set_type: "core",
+        released_at: "2010-07-16",
+        card_count: 249,
+        icon_svg_uri: "https://svgs.scryfall.io/sets/m11.svg"
+      }
+    ],
+    pagination: { limit: 100, offset: 100, has_more: false }
   });
 }
 
@@ -115,28 +206,363 @@ describe("Admin sync and card search routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchFirstPageResponse())
+      .mockResolvedValueOnce(setSearchSecondPageResponse())
       .mockResolvedValueOnce(cardSearchResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderAt("/cards");
 
-    await user.type(await screen.findByLabelText("Card name"), "Lightning Bolt");
-    await user.type(screen.getByLabelText("Set"), "m11");
-    await user.click(screen.getByRole("checkbox", { name: "Red" }));
-    await user.selectOptions(screen.getByLabelText("Rarity"), "common");
-    await user.type(screen.getByLabelText("Total mana value"), "1");
-    await user.click(screen.getByRole("button", { name: "Search cards" }));
+    const mainContent = await screen.findByRole("main");
+    expect(within(mainContent).queryByText("Cards")).toBeNull();
+    expect(within(mainContent).queryByRole("heading", { name: "Card search" })).toBeNull();
+    expect(
+      within(mainContent).queryByText("Search locally stored cards by name, set, or collector number.")
+    ).toBeNull();
+    expect(within(mainContent).getByRole("heading", { name: "Find cards" })).toBeTruthy();
+    expect(within(mainContent).getByText("Search the local card database.")).toBeTruthy();
+    const cardNameInput = within(mainContent).getByLabelText("Card name") as HTMLInputElement;
+    expect(cardNameInput.getAttribute("placeholder")).toBe("Enter card name here");
+    await user.click(cardNameInput);
+    expect(cardNameInput.getAttribute("placeholder")).toBe("");
+    await user.tab();
+    expect(cardNameInput.getAttribute("placeholder")).toBe("Enter card name here");
+
+    await user.type(cardNameInput, "Lightning Bolt");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Set" }));
+    const setSearchInput = (await screen.findByPlaceholderText("Search sets")) as HTMLInputElement;
+    await user.type(setSearchInput, "Magic");
+    expect(screen.queryByRole("checkbox", { name: "Star Trek" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Magic 2011 (M11)" })).toBeTruthy();
+    await user.clear(setSearchInput);
+    const clearSetButton = (await screen.findByRole("button", {
+      name: "Clear selected"
+    })) as HTMLButtonElement;
+    const starTrekGroup = (await screen.findByRole("checkbox", {
+      name: "Star Trek"
+    })) as HTMLInputElement;
+    expect(clearSetButton.disabled).toBe(true);
+    expect(clearSetButton.compareDocumentPosition(starTrekGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    await user.click(starTrekGroup);
+    expect(starTrekGroup.checked).toBe(true);
+    expect(clearSetButton.disabled).toBe(false);
+    await user.click(clearSetButton);
+    expect(starTrekGroup.checked).toBe(false);
+    await user.click(starTrekGroup);
+    await user.click(screen.getByRole("button", { name: "Expand Star Trek sets" }));
+    const selectedStarTrekChild = screen.getByRole("checkbox", {
+      name: "Star Trek (TRK)"
+    }) as HTMLInputElement;
+    expect(selectedStarTrekChild.checked).toBe(true);
+    await user.click(selectedStarTrekChild);
+    expect(selectedStarTrekChild.checked).toBe(false);
+    await user.click(screen.getByRole("checkbox", { name: "Magic 2011 (M11)" }));
+    await user.unhover(screen.getByRole("checkbox", { name: "Magic 2011 (M11)" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox", { name: "Magic 2011 (M11)" })).toBeNull();
+    });
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    const clearRarityButton = screen.getByRole("button", { name: "Clear selected" });
+    const commonRarity = screen.getByRole("checkbox", { name: "Common" });
+    expect(clearRarityButton.compareDocumentPosition(commonRarity) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    await user.click(commonRarity);
+    await user.click(screen.getByRole("checkbox", { name: "Rare" }));
+    await user.click(screen.getByRole("button", { name: "Color" }));
+    const clearColorButton = screen.getByRole("button", { name: "Clear selected" });
+    const redColor = screen.getByRole("checkbox", { name: "Red (R)" });
+    expect(clearColorButton.compareDocumentPosition(redColor) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    await user.click(redColor);
+    await user.click(screen.getByRole("button", { name: "Total mana" }));
+    const clearManaButton = screen.getByRole("button", { name: "Clear selected" });
+    const oneMana = screen.getByRole("checkbox", { name: "1" });
+    expect(clearManaButton.compareDocumentPosition(oneMana) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(screen.queryByRole("checkbox", { name: "Select all" })).toBeNull();
+    await user.click(oneMana);
+    await user.click(screen.getByRole("checkbox", { name: "10+" }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
 
     await waitFor(() => {
       expect(screen.getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     });
+    expect(screen.getAllByText("1 out of 332 cards")).toHaveLength(2);
+    expect((screen.getAllByLabelText("Cards per page")[0] as HTMLSelectElement).value).toBe("25");
+    expect(screen.getAllByLabelText("Cards per page")[0].className).toContain("psl-page-size-select");
+    expect(screen.getAllByLabelText("Cards per page")[0].getAttribute("style")).toContain(
+      "width: 3.15rem"
+    );
+    expect((screen.getByLabelText("Order cards") as HTMLSelectElement).value).toBe("name_asc");
+    expect(screen.getAllByRole("navigation", { name: "Card result pages" })).toHaveLength(1);
+    expect(
+      screen.getByRole("navigation", { name: "Card result pages" }).closest(".psl-card-result-toolbar")
+        ?.className
+    ).toContain("psl-card-result-toolbar-bottom");
+    await waitFor(() => {
+      expect((screen.getByLabelText("Page") as HTMLSelectElement).value).toBe("1");
+    });
+    expect(screen.getByLabelText("Page").getAttribute("style")).toContain("width: 2.9rem");
+    expect(screen.getAllByText("out of 14")).toHaveLength(1);
+    const cardResult = screen.getByRole("button", { name: "View details for Lightning Bolt" });
+    expect(within(cardResult).queryByText("Lightning Bolt")).toBeNull();
+    expect(within(cardResult).queryByText("M11 #149")).toBeNull();
+    expect(within(cardResult).queryByText("{R}")).toBeNull();
+    expect(within(cardResult).queryByText("Common")).toBeNull();
     expect(screen.queryByText("Lightning Bolt deals 3 damage to any target.")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "View details for Lightning Bolt" }));
+    await user.click(cardResult);
     expect(screen.getByRole("dialog", { name: "Lightning Bolt details" })).toBeTruthy();
     expect(screen.getByText("Lightning Bolt deals 3 damage to any target.")).toBeTruthy();
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/cards/search?q=Lightning+Bolt&set=m11&colors=R&rarity=common&mana_value=1&limit=25&offset=0",
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/cards/sets/search?limit=100&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/cards/sets/search?limit=100&offset=100",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/search?q=Lightning+Bolt&sets=trc%2Cm11&colors=R&rarity=common%2Crare&mana_value=1%2C10%2B&limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("lets authenticated users page through global card results", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse());
+      }
+      if (url.includes("/cards/sets/search")) {
+        return Promise.resolve(setSearchResponse());
+      }
+      if (url.includes("limit=50&offset=300")) {
+        return Promise.resolve(cardSearchResponse({ limit: 50, offset: 300, hasMore: false }));
+      }
+      if (url.includes("limit=50&offset=50")) {
+        return Promise.resolve(cardSearchResponse({ limit: 50, offset: 50 }));
+      }
+      if (url.includes("limit=50&offset=0")) {
+        return Promise.resolve(cardSearchResponse({ limit: 50, offset: 0 }));
+      }
+      return Promise.resolve(cardSearchResponse({ limit: 25, offset: 0 }));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByRole("img", { name: "Lightning Bolt" });
+
+    await user.selectOptions(screen.getAllByLabelText("Cards per page")[0], "50");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/cards/search?limit=50&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    await waitFor(() => {
+      expect((screen.getByLabelText("Page") as HTMLSelectElement).value).toBe("1");
+    });
+    expect(screen.getAllByText("out of 7")).toHaveLength(1);
+
+    await user.selectOptions(screen.getByLabelText("Page"), "2");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/cards/search?limit=50&offset=50",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Last page" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/cards/search?limit=50&offset=300",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  it("lets authenticated users order global card results", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(cardSearchResponse())
+      .mockResolvedValueOnce(cardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByRole("img", { name: "Lightning Bolt" });
+
+    await user.selectOptions(screen.getByLabelText("Order cards"), "name_desc");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/cards/search?order=name_desc&limit=25&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  it("shows scroll shortcuts for long card result pages", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(cardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const originalScrollTo = window.scrollTo;
+    const user = userEvent.setup();
+
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 500 });
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 0, writable: true });
+    Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 2000 });
+    const scrollToMock = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+      const nextTop = typeof options === "object" ? Number(options.top ?? 0) : Number(y ?? 0);
+      Object.defineProperty(window, "scrollY", { configurable: true, value: nextTop, writable: true });
+      window.dispatchEvent(new Event("scroll"));
+    });
+    window.scrollTo = scrollToMock as typeof window.scrollTo;
+
+    try {
+      renderAt("/cards");
+
+      await screen.findByLabelText("Card name");
+      await screen.findByRole("button", { name: "Set" });
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      await screen.findByRole("img", { name: "Lightning Bolt" });
+      expect(screen.queryByRole("button", { name: "Go to top" })).toBeNull();
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Go to bottom" }).className).toContain(
+          "psl-card-result-scroll-button"
+        );
+      });
+      expect(
+        screen.getByRole("button", { name: "Go to bottom" }).closest(".psl-card-result-scroll-lane")
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Go to bottom" }).closest(".psl-card-result-toolbar-bottom")
+      ).toBeNull();
+
+      act(() => {
+        Object.defineProperty(window, "scrollY", { configurable: true, value: 600, writable: true });
+        window.dispatchEvent(new Event("scroll"));
+      });
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Go to top" })).toBeTruthy();
+      });
+      expect(screen.getByRole("button", { name: "Go to bottom" })).toBeTruthy();
+
+      await user.click(screen.getByRole("button", { name: "Go to bottom" }));
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Go to top" }).className).toContain("psl-scroll-shortcut");
+      });
+      expect(screen.getByRole("button", { name: "Go to top" }).className).toContain(
+        "psl-card-result-scroll-button"
+      );
+      expect(
+        within(screen.getByRole("navigation", { name: "Card result pages" })).queryByRole("button", {
+          name: "Go to top"
+        })
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Go to bottom" })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Go to top" }));
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Go to bottom" })).toBeTruthy();
+      });
+      expect(screen.queryByRole("button", { name: "Go to top" })).toBeNull();
+    } finally {
+      window.scrollTo = originalScrollTo;
+    }
+  });
+
+  it("uses light theme colors for open card filter dropdowns", () => {
+    expect(normalizedAppStyles).toContain(
+      ':root[data-psl-theme="light"] .psl-filter-dropdown-menu {\n  border-color: #d4bea0;\n  background: #fffdf8;\n  color: #151515;\n}'
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-filter-dropdown-trigger {\n  justify-content: space-between;\n  width: 100%;\n  border-color: var(--psl-border);\n  background: var(--psl-surface-raised);\n  color: var(--psl-text);\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ':root[data-psl-theme="light"] .psl-filter-dropdown-trigger {\n  border-color: #d4bea0;\n  background: #fffdf8;\n  color: #151515;\n}'
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-set-filter-expand:hover {\n  border-color: transparent;\n  background: transparent;\n  color: var(--psl-text);\n}"
+    );
+    expect(normalizedAppStyles).not.toContain(
+      ".psl-set-filter-expand:hover,\n.psl-set-filter-expand:focus-visible {\n  border-color: var(--psl-border);\n  background: var(--psl-surface-soft);"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-pagination {\n  justify-content: flex-end;\n  gap: 0.15rem;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-result-toolbar-bottom {\n  position: relative;\n  padding-right: 3.75rem;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-result-scroll-lane {\n  position: fixed;\n  right: 1rem;\n  bottom: var(--psl-card-scroll-bottom, 1rem);\n  z-index: 30;\n  display: grid;\n  grid-template-rows: repeat(2, 2.75rem);\n  gap: 0.5rem;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-result-scroll-placeholder {\n  width: 2.75rem;\n  height: 2.75rem;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-pagination-button {\n  min-width: 1.45rem;\n  min-height: 2rem;\n  justify-content: center;\n  padding: 0.2rem 0.2rem;\n  border: 0;\n  background: transparent;\n  color: var(--psl-text-muted);\n  cursor: pointer;\n  font: inherit;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-result-count .psl-inline-select-label {\n  gap: 0.35rem;\n  white-space: nowrap;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-page-select {\n  width: auto;\n  min-width: 2.9rem;\n  text-align: center;\n  text-align-last: center;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-page-size-select {\n  width: auto;\n  min-width: 2.9rem;\n  text-align: center;\n  text-align-last: center;"
+    );
+    expect(normalizedAppStyles).not.toContain(".psl-pagination-top-slot");
+    expect(normalizedAppStyles).not.toContain(".psl-pagination-top-button");
+    expect(normalizedAppStyles).not.toContain(".psl-card-result-top-shortcut");
+    expect(normalizedAppStyles).not.toContain(".psl-scroll-shortcuts");
+    expect(normalizedAppStyles).toContain(
+      ".psl-scroll-shortcut {\n  width: 2.75rem;\n  height: 2.75rem;\n  justify-content: center;"
+    );
+  });
+
+  it("lets authenticated users browse all global cards with a blank search", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(cardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/search?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });

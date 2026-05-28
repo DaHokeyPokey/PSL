@@ -12,16 +12,17 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering league web app
 - Story 003 is complete: league/membership/invite/notification persistence, league create/search/detail/settings APIs, member/invite/notification APIs, frontend league and invite flows, validation, and docs closeout are complete.
 - Story 003A is complete: token/email safety, API base contract, auth/request hardening, quality/docs hygiene, remediation validation, and docs closeout are complete.
 - Story 004 is complete: league card-pool persistence, owner quantity update API, member/Admin pool view API, selected-set/finish validation, selected-set browse API/UI, frontend card-pool quantity controls, audit hooks, migration, validation, and docs closeout are complete.
-- Backend auth, card-data, league, and card-pool foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, league models, league card-pool models, migrations `20260523_0001`, `20260524_0002`, `20260525_0003`, and `20260525_0004`, internal auth/audit services, bounded request ID handling, post-normalization username validation, lock-guarded local-process auth throttling, account-action email preview token redaction, local email preview environment guardrails, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, authenticated card/set search APIs, Admin sync APIs, league/member/invite/notification APIs, selected-set browse API, card-pool APIs, and tests.
-- Frontend auth/app-shell/card-search/league/card-pool foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/league/vault API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout, protected `/home`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/leagues`, protected `/leagues/new`, protected `/leagues/:leagueId` with selected-set browsing and card-pool quantity/view controls, protected `/league-invites`, public/protected route guards, Bulma/app CSS, and frontend tests.
+- Story 004A is complete through task 009: active contracts are season-first, backend/frontend season foundations exist, card search is image-first, snapshot/history foundations exist, Scryfall `duel_deck` records are excluded from future syncs, and non-auth API route exposure is covered by focused regression tests.
+- Backend auth, card-data, season, and card-pool foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, season models, season card-pool models, snapshot/history models, migrations through `20260528_0006`, internal auth/audit services, bounded request ID handling, post-normalization username validation, lock-guarded local-process auth throttling, account-action email preview token redaction, local email preview environment guardrails, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, authenticated card/set search APIs, Admin sync APIs, season/member/invite/join-request/notification APIs, selected-set browse API, card-pool APIs, and tests.
+- Frontend auth/app-shell/card-search/season/card-pool foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/season/vault API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout through the avatar menu, protected `/home` redirecting to `/profile`, protected `/profile`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/seasons`, protected `/seasons/:seasonId` with selected-set browsing and card-pool quantity/view controls, protected `/season-invites`, public/protected route guards, Bulma/app CSS, live walkthrough profile/nav polish, and frontend tests.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
-- No password reset UI, profile/account UI, deck/match/standing/playoff UI, backend user-search endpoint, backend invite-list endpoint, scheduler startup wiring, production runtime config, or deployment config exists yet.
-- Further implementation must wait for user approval of a specific task session. The next recommended task is `.codex-agent/sessions/story-005-deck-builder/tasks/task-001-deck-schema-services/session.md`.
+- No password reset UI, backend-backed profile/account dashboard UI, deck/match/standing/playoff UI, backend user-search endpoint, backend invite-list endpoint, scheduler startup wiring, production runtime config, or deployment config exists yet.
+- A live page-by-page UI review is in progress after Story 004A task 009. The profile/nav pass is complete; the next live-review page is `/cards`. Further implementation must wait for user approval of a specific page-level scope or task session. Story 005 task 001 remains planned at `.codex-agent/sessions/story-005-deck-builder/tasks/task-001-deck-schema-services/session.md` but is not active until explicitly approved.
 
 ## Project Layout
 
-- `backend/` - FastAPI backend boundary with Story 001 auth persistence/API/session enforcement, local Admin bootstrap, Story 002 Scryfall persistence/sync/search/Admin APIs, Story 003 league/member/invite/notification APIs, Story 004 card-pool and selected-set browse APIs, and tests.
-- `frontend/` - React/Vite frontend boundary with Story 001 app shell/auth pages/route guards, Story 002 card search/Admin sync routes, Story 003 league/invite/notification routes, and Story 004 selected-set browser plus card-pool quantity/view UI.
+- `backend/` - FastAPI backend boundary with Story 001 auth persistence/API/session enforcement, local Admin bootstrap, Story 002 Scryfall persistence/sync/search/Admin APIs, Story 004A season/member/invite/join-request/notification APIs, season card-pool and selected-set browse APIs, snapshot/history foundations, and tests.
+- `frontend/` - React/Vite frontend boundary with Story 001 app shell/auth pages/route guards, Story 002 card search/Admin sync routes, Story 004A season/invite/notification routes, profile route, selected-set browser, card-pool quantity/view UI, and live walkthrough profile/nav polish.
 - `docs/software/README.md` - software architecture and runtime documentation.
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
@@ -64,7 +65,7 @@ The refined beta direction includes:
 - Best-of-3 match results with no draws, two-stage player submissions, automatic confirmation for matching submissions, and commissioner disputes for mismatches.
 - Standings based on total points, match wins, game wins, then head-to-head.
 - Best-of-3 single-elimination playoffs after regular-season standings finalization, with commissioner draft bracket review/edit and Admin override after finalization.
-- League member and user profile records showing regular-season W-L with playoff W-L in parentheses.
+- Season participant and user profile records showing regular-season W-L with playoff W-L in parentheses.
 - In-app notifications for league invites, invite outcomes, disputes, and reminders.
 - System-wide audit logging for auth, account, role, league, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions. Security-sensitive audit write failure fails the user action closed.
 - React/Vite frontend with TypeScript where needed, Bulma for beta styling, and lucide-react icons.
@@ -72,7 +73,7 @@ The refined beta direction includes:
 Not beta scope:
 
 - Profile-wide user card vault.
-- League request-to-join.
+- Public unauthenticated request-to-join. Authenticated season join requests are now approved season-first scope.
 - Public/shareable invite links.
 - Pack reward automation.
 - Physical-card verification.
@@ -92,5 +93,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific task session before additional implementation begins; the next recommended task is Story 005 task 001, deck schema/services.
+- User approval of the next specific live-review page scope or task session before additional implementation begins. The next live-review page is `/cards`; the next planned implementation task remains Story 005 task 001, deck schema/services, only if explicitly approved.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

@@ -102,7 +102,7 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
-    expect(screen.queryByRole("heading", { name: "Profile" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
   });
 
   it("redirects unverified users from /profile to the verification-required page", async () => {
@@ -132,7 +132,7 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
     expect(screen.queryByText("Signed in as League Player")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
@@ -195,7 +195,7 @@ describe("auth route behavior", () => {
 
     renderAt("/profile");
 
-    await screen.findByRole("heading", { name: "Profile" });
+    await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Log out" }));
 

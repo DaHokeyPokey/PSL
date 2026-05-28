@@ -428,7 +428,7 @@ describe("season routes", () => {
 
     renderAt("/profile");
 
-    expect(await screen.findByRole("heading", { name: "Profile" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Commissioner notifications" })).toBeTruthy();

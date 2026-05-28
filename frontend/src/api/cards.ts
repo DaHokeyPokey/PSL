@@ -4,6 +4,7 @@ export interface SearchPagination {
   limit: number;
   offset: number;
   hasMore: boolean;
+  totalCount?: number;
 }
 
 export interface CardSetSummary {
@@ -38,6 +39,16 @@ export interface CardSearchResponse {
   pagination: SearchPagination;
 }
 
+export type CardSearchOrder =
+  | "name_asc"
+  | "name_desc"
+  | "collector_number_asc"
+  | "collector_number_desc"
+  | "mana_asc"
+  | "mana_desc"
+  | "rarity_asc"
+  | "rarity_desc";
+
 export interface SetSearchItem {
   id: string;
   code: string;
@@ -56,15 +67,19 @@ export interface SetSearchResponse {
 export interface SearchRequest {
   query?: string;
   setQuery?: string;
+  setCodes?: string[];
   colors?: string[];
+  rarities?: string[];
   rarity?: string;
+  manaValues?: string[];
   manaValue?: string;
+  order?: CardSearchOrder;
   limit?: number;
   offset?: number;
 }
 
 export interface SetSearchRequest {
-  query: string;
+  query?: string;
   limit?: number;
   offset?: number;
 }
@@ -80,14 +95,30 @@ export interface SelectedSetSearchRequest {
 export async function searchCards({
   colors,
   manaValue,
+  manaValues,
+  order,
   query,
+  rarities,
   rarity,
+  setCodes,
   setQuery,
   limit = 25,
   offset = 0
 }: SearchRequest): Promise<CardSearchResponse> {
   const response = await apiFetch<unknown>(
-    cardSearchPath({ colors, manaValue, query, rarity, setQuery, limit, offset })
+    cardSearchPath({
+      colors,
+      manaValue,
+      manaValues,
+      order,
+      query,
+      rarities,
+      rarity,
+      setCodes,
+      setQuery,
+      limit,
+      offset
+    })
   );
   return normalizeCardSearchResponse(response);
 }
@@ -114,20 +145,26 @@ export async function searchSelectedSetCards({
   return normalizeCardSearchResponse(response);
 }
 
-function searchPath(path: string, query: string, limit: number, offset: number): string {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-    offset: String(offset)
-  });
+function searchPath(path: string, query: string | undefined, limit: number, offset: number): string {
+  const params = new URLSearchParams();
+  const normalizedQuery = query?.trim();
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
   return `${path}?${params.toString()}`;
 }
 
 function cardSearchPath({
   colors,
   manaValue,
+  manaValues,
+  order,
   query,
+  rarities,
   rarity,
+  setCodes,
   setQuery,
   limit = 25,
   offset = 0
@@ -135,9 +172,10 @@ function cardSearchPath({
   const params = new URLSearchParams();
   const normalizedQuery = query?.trim();
   const normalizedSet = setQuery?.trim();
+  const normalizedSetCodes = normalizeStringFilters(setCodes ?? [], "lower");
   const normalizedColors = normalizeColorFilters(colors ?? []);
-  const normalizedRarity = rarity?.trim().toLowerCase();
-  const normalizedManaValue = manaValue?.trim();
+  const normalizedRarities = normalizeStringFilters(rarities ?? (rarity ? [rarity] : []), "lower");
+  const normalizedManaValues = normalizeStringFilters(manaValues ?? (manaValue ? [manaValue] : []));
 
   if (normalizedQuery) {
     params.set("q", normalizedQuery);
@@ -145,14 +183,20 @@ function cardSearchPath({
   if (normalizedSet) {
     params.set("set", normalizedSet);
   }
+  if (normalizedSetCodes.length > 0) {
+    params.set("sets", normalizedSetCodes.join(","));
+  }
   if (normalizedColors.length > 0) {
     params.set("colors", normalizedColors.join(","));
   }
-  if (normalizedRarity) {
-    params.set("rarity", normalizedRarity);
+  if (normalizedRarities.length > 0) {
+    params.set("rarity", normalizedRarities.join(","));
   }
-  if (normalizedManaValue) {
-    params.set("mana_value", normalizedManaValue);
+  if (normalizedManaValues.length > 0) {
+    params.set("mana_value", normalizedManaValues.join(","));
+  }
+  if (order) {
+    params.set("order", order);
   }
   params.set("limit", String(limit));
   params.set("offset", String(offset));
@@ -165,6 +209,17 @@ function normalizeColorFilters(colors: string[]): string[] {
     const colorSymbol = color.trim().toUpperCase();
     if (colorSymbol && !normalized.includes(colorSymbol)) {
       normalized.push(colorSymbol);
+    }
+  }
+  return normalized;
+}
+
+function normalizeStringFilters(values: string[], casing: "preserve" | "lower" = "preserve"): string[] {
+  const normalized: string[] = [];
+  for (const value of values) {
+    const normalizedValue = casing === "lower" ? value.trim().toLowerCase() : value.trim();
+    if (normalizedValue && !normalized.includes(normalizedValue)) {
+      normalized.push(normalizedValue);
     }
   }
   return normalized;
@@ -257,7 +312,8 @@ function normalizePagination(value: unknown): SearchPagination {
   return {
     limit: readNumber(pagination, "limit"),
     offset: readNumber(pagination, "offset"),
-    hasMore: readBoolean(pagination, "has_more")
+    hasMore: readBoolean(pagination, "has_more"),
+    totalCount: readNullableNumber(pagination, "total_count") ?? undefined
   };
 }
 

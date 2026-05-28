@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,6 +59,9 @@ class FakeExecuteResult:
     def all(self) -> list[object]:
         return self._values
 
+    def scalar_one(self) -> object:
+        return self._values[0]
+
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._values)
 
@@ -69,6 +73,8 @@ class FakeSearchSession:
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         self.statements.append(statement)
+        if len(self.statements) > 1:
+            return FakeExecuteResult([len(self.values)])
         return FakeExecuteResult(self.values)
 
 
@@ -246,6 +252,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
             "args": (fake_db,),
             "query": "Test Card",
             "filters": card_services.CardSearchFilters(),
+            "order": card_services.CardSearchOrder.NAME_ASC,
             "limit": 10,
             "offset": 0,
         }
@@ -277,7 +284,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
                 "finishes": ["nonfoil", "foil"],
             }
         ],
-        "pagination": {"limit": 10, "offset": 0, "has_more": False},
+        "pagination": {"limit": 10, "offset": 0, "has_more": False, "total_count": 1},
     }
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text
@@ -285,7 +292,6 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_db = FakeDb()
     set_record = _set_record()
     card_record = _card_record(set_record.id)
     calls: list[dict[str, object]] = []
@@ -300,7 +306,7 @@ def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) 
         )
 
     monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
-    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
@@ -323,8 +329,85 @@ def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) 
     assert filters is not None
     assert getattr(filters, "set_query") == "Test Set"
     assert getattr(filters, "colors") == ("G", "W")
-    assert getattr(filters, "rarity") == "rare"
-    assert getattr(filters, "mana_value") == Decimal("2")
+    assert getattr(filters, "rarities") == ("rare",)
+    assert getattr(filters, "mana_values") == (Decimal("2"),)
+    assert getattr(filters, "mana_value_min") is None
+    assert calls[0]["order"] == card_services.CardSearchOrder.NAME_ASC
+
+
+def test_card_search_passes_sort_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False, total_count=0)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"order": "mana_desc"})
+
+    assert response.status_code == 200
+    assert calls[0]["order"] == card_services.CardSearchOrder.MANA_DESC
+
+
+def test_card_search_passes_multi_select_filters(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get(
+        "/api/v1/cards/search",
+        params={
+            "sets": " FDN, m11, fdn ",
+            "colors": " g, W ",
+            "rarity": " Rare, mythic, rare ",
+            "mana_value": "0,2,10+",
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["query"] is None
+    filters = calls[0].get("filters")
+    assert filters is not None
+    assert getattr(filters, "set_codes") == ("fdn", "m11")
+    assert getattr(filters, "colors") == ("G", "W")
+    assert getattr(filters, "rarities") == ("rare", "mythic")
+    assert getattr(filters, "mana_values") == (Decimal("0"), Decimal("2"))
+    assert getattr(filters, "mana_value_min") == Decimal("10")
+
+
+def test_card_search_allows_200_card_page_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=200, offset=0, has_more=False, total_count=332)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"limit": "200", "offset": "0"})
+
+    assert response.status_code == 200
+    assert calls[0]["limit"] == 200
+    assert response.json()["pagination"] == {
+        "limit": 200,
+        "offset": 0,
+        "has_more": False,
+        "total_count": 332,
+    }
 
 
 def test_card_search_allows_filter_only_requests(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,15 +449,24 @@ def test_card_search_rejects_unsupported_color_filter(
     assert response.json()["error"]["code"] == "validation_error"
 
 
-def test_card_search_rejects_blank_query() -> None:
-    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+def test_card_search_allows_blank_query_for_a_to_z_browse(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
     response = client.get("/api/v1/cards/search", params={"q": "   "})
 
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "validation_error"
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["query"] is None
 
 
 def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -415,6 +507,32 @@ def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> No
     }
     assert "scryfall_id" not in response.text
     assert "search_uri" not in response.text
+
+
+def test_set_search_allows_recent_first_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    set_record = _set_record()
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_sets(*args: object, **kwargs: object) -> SetSearchPage:
+        calls.append({"args": args, **kwargs})
+        return SetSearchPage(
+            results=[set_record],
+            limit=100,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(card_services, "search_sets", fake_search_sets)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/sets/search", params={"limit": "100"})
+
+    assert response.status_code == 200
+    assert calls == [{"args": (fake_db,), "query": None, "limit": 100, "offset": 0}]
+    assert response.json()["items"][0]["code"] == "tst"
 
 
 def test_selected_set_card_search_requires_authentication() -> None:
@@ -578,4 +696,52 @@ def test_search_cards_trims_limit_plus_one_for_has_more() -> None:
     assert page.limit == 1
     assert page.offset == 5
     assert page.has_more is True
-    assert len(db.statements) == 1
+    assert len(db.statements) == 2
+
+
+def test_search_cards_returns_total_count() -> None:
+    set_record = _set_record()
+    card_one = _card_record(set_record.id, name="Alpha Card", search_name="alpha card")
+    card_two = _card_record(set_record.id, name="Beta Card", search_name="beta card")
+    db = FakeSequenceSearchSession(
+        execute_results=[
+            [(card_one, set_record), (card_two, set_record)],
+            [332],
+        ]
+    )
+
+    page = asyncio.run(search_cards(db, query="card", limit=1, offset=5))
+
+    assert page.results == [CardSearchResult(card=card_one, set_record=set_record)]
+    assert page.total_count == 332
+    assert len(db.statements) == 2
+
+
+def test_search_cards_applies_requested_order() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            db,
+            query=None,
+            limit=25,
+            offset=0,
+            order=card_services.CardSearchOrder.MANA_DESC,
+        )
+    )
+
+    statement_text = str(db.statements[0])
+    assert "card_printings.cmc DESC" in statement_text
+    assert "card_printings.search_name ASC" in statement_text
+
+
+def test_search_cards_query_filters_card_name_only_not_set_metadata() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(search_cards(db, query="Avatar", limit=25, offset=0))
+
+    statement_text = str(cast(Any, db.statements[0]).whereclause)
+    assert "card_printings.search_name" in statement_text
+    assert "card_printings.collector_number" not in statement_text
+    assert "scryfall_sets.code" not in statement_text
+    assert "scryfall_sets.name" not in statement_text

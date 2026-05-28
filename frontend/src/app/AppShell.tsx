@@ -6,14 +6,16 @@ import {
   Database,
   ExternalLink,
   LogOut,
+  Moon,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sun,
   Trophy,
   UserCheck
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
@@ -34,9 +36,15 @@ const COMMISSIONER_NOTIFICATION_TYPES = new Set([
   "season_join_request"
 ]);
 
+type PslTheme = "dark" | "light";
+
+const THEME_STORAGE_KEY = "psl-theme";
+const PROFILE_MENU_CLOSE_DELAY_MS = 120;
+
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [theme, setTheme] = useState<PslTheme>(() => readStoredTheme());
   const navigate = useNavigate();
 
   const refreshSession = useCallback(async () => {
@@ -59,10 +67,24 @@ export function AppShell() {
     };
   }, []);
 
+  useEffect(() => {
+    document.documentElement.setAttribute("data-psl-theme", theme);
+
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Theme persistence is a convenience; the live selection still applies.
+    }
+  }, [theme]);
+
   const authContext = useMemo(
     () => ({ refreshSession, session, setSession }),
     [refreshSession, session]
   );
+
+  function handleToggleTheme() {
+    setTheme((current) => (current === "dark" ? "light" : "dark"));
+  }
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -117,7 +139,9 @@ export function AppShell() {
               <NavActions
                 isLoggingOut={isLoggingOut}
                 onLogout={handleLogout}
+                onToggleTheme={handleToggleTheme}
                 session={session}
+                theme={theme}
               />
             </div>
           </nav>
@@ -135,13 +159,39 @@ export function AppShell() {
 function NavActions({
   isLoggingOut,
   onLogout,
-  session
+  onToggleTheme,
+  session,
+  theme
 }: {
   isLoggingOut: boolean;
   onLogout: () => void;
+  onToggleTheme: () => void;
   session: AuthSessionState;
+  theme: PslTheme;
 }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      clearMenuCloseTimer();
+    };
+  }, []);
+
+  function clearMenuCloseTimer() {
+    if (menuCloseTimerRef.current !== null) {
+      window.clearTimeout(menuCloseTimerRef.current);
+      menuCloseTimerRef.current = null;
+    }
+  }
+
+  function scheduleMenuClose() {
+    clearMenuCloseTimer();
+    menuCloseTimerRef.current = window.setTimeout(() => {
+      setIsMenuOpen(false);
+      menuCloseTimerRef.current = null;
+    }, PROFILE_MENU_CLOSE_DELAY_MS);
+  }
 
   if (session.status === "authenticated" || session.status === "unverified") {
     const initials = session.user ? userInitials(session.user.displayName, session.user.username) : "?";
@@ -150,14 +200,23 @@ function NavActions({
 
     return (
       <div className="navbar-item psl-navbar-actions">
-        <div className={`psl-profile-menu ${isMenuOpen ? "is-open" : ""}`}>
+        <div
+          className={`psl-profile-menu ${isMenuOpen ? "is-open" : ""}`}
+          onMouseEnter={clearMenuCloseTimer}
+          onMouseLeave={scheduleMenuClose}
+          onPointerEnter={clearMenuCloseTimer}
+          onPointerLeave={scheduleMenuClose}
+        >
           <button
             aria-expanded={isMenuOpen}
             aria-haspopup="menu"
             aria-label="Open user menu"
             className="button psl-avatar-button"
             disabled={isLoggingOut}
-            onClick={() => setIsMenuOpen((current) => !current)}
+            onClick={() => {
+              clearMenuCloseTimer();
+              setIsMenuOpen((current) => !current);
+            }}
             type="button"
           >
             <span aria-hidden="true">{initials}</span>
@@ -170,6 +229,7 @@ function NavActions({
                   <div className="psl-profile-menu-divider" />
                 </>
               ) : null}
+              <ProfileThemeMenuItem onToggle={onToggleTheme} theme={theme} />
               <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
                 <Settings aria-hidden="true" size={16} />
                 <span>Account settings</span>
@@ -208,6 +268,37 @@ function NavActions({
   }
 
   return null;
+}
+
+function ProfileThemeMenuItem({ onToggle, theme }: { onToggle: () => void; theme: PslTheme }) {
+  const isLight = theme === "light";
+  const Icon = isLight ? Sun : Moon;
+
+  return (
+    <button
+      aria-checked={isLight}
+      className="psl-profile-menu-item psl-profile-theme-item"
+      onClick={onToggle}
+      role="menuitemcheckbox"
+      type="button"
+    >
+      <span className="psl-profile-theme-label">
+        <Icon aria-hidden="true" size={16} />
+        <span>Light mode</span>
+      </span>
+      <span aria-hidden="true" className="psl-profile-theme-toggle">
+        <span />
+      </span>
+    </button>
+  );
+}
+
+function readStoredTheme(): PslTheme {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
 }
 
 function ProfileNotificationsMenu({
