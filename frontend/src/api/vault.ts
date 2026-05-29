@@ -29,6 +29,7 @@ export interface CardPoolCard {
 
 export interface CardPoolEntry {
   id: string;
+  seasonId: string;
   leagueId: string;
   ownerUserId: string;
   card: CardPoolCard;
@@ -38,6 +39,7 @@ export interface CardPoolEntry {
 }
 
 export interface CardPoolDetail {
+  seasonId: string;
   leagueId: string;
   owner: CardPoolOwner;
   items: CardPoolEntry[];
@@ -45,14 +47,16 @@ export interface CardPoolDetail {
 }
 
 export interface LoadCardPoolRequest {
-  leagueId: string;
+  seasonId?: string;
+  leagueId?: string;
   ownerUserId: string;
   limit?: number;
   offset?: number;
 }
 
 export interface UpdateCardPoolEntryRequest {
-  leagueId: string;
+  seasonId?: string;
+  leagueId?: string;
   cardPrintingId: string;
   finish: CardFinish;
   quantity: number;
@@ -61,12 +65,14 @@ export interface UpdateCardPoolEntryRequest {
 export async function loadCardPool({
   leagueId,
   ownerUserId,
+  seasonId,
   limit = 25,
   offset = 0
 }: LoadCardPoolRequest): Promise<CardPoolDetail> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const scopedSeasonId = readSeasonId(seasonId, leagueId);
   const response = await apiFetch<unknown>(
-    `/leagues/${encodeURIComponent(leagueId)}/card-pools/${encodeURIComponent(
+    `/seasons/${encodeURIComponent(scopedSeasonId)}/card-pools/${encodeURIComponent(
       ownerUserId
     )}?${params.toString()}`
   );
@@ -77,10 +83,12 @@ export async function updateCardPoolEntry({
   cardPrintingId,
   finish,
   leagueId,
+  seasonId,
   quantity
 }: UpdateCardPoolEntryRequest): Promise<CardPoolEntry> {
+  const scopedSeasonId = readSeasonId(seasonId, leagueId);
   const response = await apiFetch<unknown>(
-    `/leagues/${encodeURIComponent(leagueId)}/card-pool/entries`,
+    `/seasons/${encodeURIComponent(scopedSeasonId)}/card-pool/entries`,
     {
       body: {
         card_printing_id: cardPrintingId,
@@ -101,8 +109,10 @@ function normalizeCardPoolEnvelope(response: unknown): CardPoolDetail {
 function normalizeCardPoolDetail(value: unknown): CardPoolDetail {
   const pool = requireRecord(value, "Invalid card pool response.");
   const owner = requireRecord(pool.owner, "Invalid card pool response.");
+  const seasonId = readString(pool, "season_id", "Invalid card pool response.");
   return {
-    leagueId: readString(pool, "league_id", "Invalid card pool response."),
+    seasonId,
+    leagueId: seasonId,
     owner: {
       id: readString(owner, "id", "Invalid card pool response."),
       username: readString(owner, "username", "Invalid card pool response."),
@@ -122,9 +132,11 @@ function normalizeCardPoolEntry(value: unknown): CardPoolEntry {
   const entry = requireRecord(value, "Invalid card pool entry response.");
   const card = requireRecord(entry.card, "Invalid card pool entry response.");
   const set = requireRecord(card.set, "Invalid card pool entry response.");
+  const seasonId = readString(entry, "season_id", "Invalid card pool entry response.");
   return {
     id: readString(entry, "id", "Invalid card pool entry response."),
-    leagueId: readString(entry, "league_id", "Invalid card pool entry response."),
+    seasonId,
+    leagueId: seasonId,
     ownerUserId: readString(entry, "owner_user_id", "Invalid card pool entry response."),
     card: {
       id: readString(card, "id", "Invalid card pool entry response."),
@@ -202,6 +214,14 @@ function readNumber(value: Record<string, unknown>, field: string, errorMessage:
 
 function readBoolean(value: Record<string, unknown>, field: string): boolean {
   return value[field] === true;
+}
+
+function readSeasonId(seasonId: string | undefined, legacyLeagueId: string | undefined): string {
+  const scopedId = seasonId ?? legacyLeagueId;
+  if (!scopedId) {
+    throw new Error("A season id is required.");
+  }
+  return scopedId;
 }
 
 function readCardFinish(

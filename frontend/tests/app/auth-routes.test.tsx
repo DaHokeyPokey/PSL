@@ -75,23 +75,40 @@ afterEach(() => {
 });
 
 describe("auth route behavior", () => {
-  it("redirects unauthenticated users from /home to the login page", async () => {
+  it("uses login as the unauthenticated landing route", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
     ) as unknown as typeof fetch;
 
-    renderAt("/home");
+    renderAt("/");
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
-    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
+    expect(screen.queryByText("Account access")).toBeNull();
+    expect(screen.queryByText("Use your PSL email or username to continue.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /home/i })).toBeNull();
   });
 
-  it("redirects unverified users from /home to the verification-required page", async () => {
+  it("redirects unauthenticated users from /profile to the login page", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/profile");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
+    });
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+  });
+
+  it("redirects unverified users from /profile to the verification-required page", async () => {
     globalThis.fetch = vi.fn(async () => unverifiedUserResponse()) as unknown as typeof fetch;
 
-    renderAt("/home");
+    renderAt("/profile");
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Verification required" })).toBeTruthy();
@@ -99,7 +116,7 @@ describe("auth route behavior", () => {
     expect(screen.getByText(/pending@example\.test/i)).toBeTruthy();
   });
 
-  it("submits the login form and navigates to protected home", async () => {
+  it("submits the login form and navigates to profile without global session status", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
@@ -110,14 +127,17 @@ describe("auth route behavior", () => {
 
     renderAt("/login");
 
-    await user.type(await screen.findByLabelText("Email or username"), "player@example.test");
+    await user.type(await screen.findByLabelText("Username/Email"), "player@example.test");
     await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Home" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    expect(screen.getByText("Signed in as League Player")).toBeTruthy();
+    expect(screen.queryByText("Signed in as League Player")).toBeNull();
+    expect(screen.queryByText(/manage season notifications/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/login",
       expect.objectContaining({ method: "POST" })
@@ -173,13 +193,14 @@ describe("auth route behavior", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/home");
+    renderAt("/profile");
 
-    await screen.findByText("Signed in as League Player");
-    await user.click(screen.getByRole("button", { name: "Log out" }));
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Log in" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/logout",

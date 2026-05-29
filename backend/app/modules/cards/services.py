@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
 from typing import Any, Protocol, cast
 
-from sqlalchemy import or_, select
+from sqlalchemy import Integer, case, func, or_, select
 
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.leagues.models import League, LeagueMembership, LeagueMembershipStatus
+from app.modules.seasons.models import Season, SeasonParticipant, SeasonParticipantStatus
 
 
 class SearchDbSession(Protocol):
@@ -28,6 +30,28 @@ class CardSearchPage:
     limit: int
     offset: int
     has_more: bool
+    total_count: int | None = None
+
+
+class CardSearchOrder(StrEnum):
+    NAME_ASC = "name_asc"
+    NAME_DESC = "name_desc"
+    COLLECTOR_NUMBER_ASC = "collector_number_asc"
+    COLLECTOR_NUMBER_DESC = "collector_number_desc"
+    MANA_ASC = "mana_asc"
+    MANA_DESC = "mana_desc"
+    RARITY_ASC = "rarity_asc"
+    RARITY_DESC = "rarity_desc"
+
+
+@dataclass(frozen=True)
+class CardSearchFilters:
+    set_query: str | None = None
+    set_codes: tuple[str, ...] = ()
+    colors: tuple[str, ...] = ()
+    rarities: tuple[str, ...] = ()
+    mana_values: tuple[Decimal, ...] = ()
+    mana_value_min: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -48,7 +72,7 @@ class SelectedSetBrowseServiceError(Exception):
 
 class SelectedSetBrowseNotFoundError(SelectedSetBrowseServiceError):
     def __init__(self) -> None:
-        super().__init__(status_code=404, code="league_not_found", message="League not found.")
+        super().__init__(status_code=404, code="season_not_found", message="Season not found.")
 
 
 def _normalized_query(query: str) -> str:
@@ -59,58 +83,140 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
-async def _load_league(db: SearchDbSession, *, league_id: uuid.UUID) -> League | None:
-    result = await db.execute(select(League).where(League.id == league_id))
-    return cast(League | None, result.scalars().first())
+def _rarity_rank() -> Any:
+    return case(
+        (CardPrinting.rarity == "common", 1),
+        (CardPrinting.rarity == "uncommon", 2),
+        (CardPrinting.rarity == "rare", 3),
+        (CardPrinting.rarity == "mythic", 4),
+        else_=None,
+    )
+
+
+def _collector_number_rank() -> Any:
+    return func.nullif(
+        func.regexp_replace(CardPrinting.collector_number, r"\D.*$", ""),
+        "",
+    ).cast(Integer)
+
+
+def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
+    release_tiebreaker = ScryfallSet.released_at.desc().nullslast()
+    number_tiebreaker = CardPrinting.collector_number.asc()
+    name_tiebreaker = CardPrinting.search_name.asc()
+    collector_number_rank = _collector_number_rank()
+
+    match order:
+        case CardSearchOrder.NAME_DESC:
+            return (CardPrinting.search_name.desc(), release_tiebreaker, number_tiebreaker)
+        case CardSearchOrder.COLLECTOR_NUMBER_ASC:
+            return (
+                collector_number_rank.asc().nullslast(),
+                number_tiebreaker,
+                name_tiebreaker,
+                release_tiebreaker,
+            )
+        case CardSearchOrder.COLLECTOR_NUMBER_DESC:
+            return (
+                collector_number_rank.desc().nullslast(),
+                CardPrinting.collector_number.desc(),
+                name_tiebreaker,
+                release_tiebreaker,
+            )
+        case CardSearchOrder.MANA_ASC:
+            return (CardPrinting.cmc.asc().nullslast(), name_tiebreaker, release_tiebreaker)
+        case CardSearchOrder.MANA_DESC:
+            return (CardPrinting.cmc.desc().nullslast(), name_tiebreaker, release_tiebreaker)
+        case CardSearchOrder.RARITY_ASC:
+            return (_rarity_rank().asc().nullslast(), name_tiebreaker, release_tiebreaker)
+        case CardSearchOrder.RARITY_DESC:
+            return (_rarity_rank().desc().nullslast(), name_tiebreaker, release_tiebreaker)
+        case _:
+            return (CardPrinting.search_name.asc(), release_tiebreaker, number_tiebreaker)
+
+
+async def _load_season(db: SearchDbSession, *, season_id: uuid.UUID) -> Season | None:
+    result = await db.execute(select(Season).where(Season.id == season_id))
+    return cast(Season | None, result.scalars().first())
 
 
 async def _load_active_membership(
     db: SearchDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     user_id: uuid.UUID,
-) -> LeagueMembership | None:
+) -> SeasonParticipant | None:
     result = await db.execute(
-        select(LeagueMembership).where(
-            LeagueMembership.league_id == league_id,
-            LeagueMembership.user_id == user_id,
-            LeagueMembership.status == LeagueMembershipStatus.ACTIVE,
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
         )
     )
-    return cast(LeagueMembership | None, result.scalars().first())
+    return cast(SeasonParticipant | None, result.scalars().first())
 
 
 async def search_cards(
     db: SearchDbSession,
     *,
-    query: str,
+    query: str | None,
+    filters: CardSearchFilters | None = None,
+    order: CardSearchOrder = CardSearchOrder.NAME_ASC,
     limit: int,
     offset: int,
 ) -> CardSearchPage:
-    normalized = _normalized_query(query)
+    normalized = _normalized_query(query) if query is not None else None
+    active_filters = filters or CardSearchFilters()
     fetch_limit = limit + 1
+    conditions: list[Any] = [
+        CardPrinting.is_allowed_for_beta.is_(True),
+        ScryfallSet.is_allowed_for_beta.is_(True),
+    ]
+    if normalized is not None:
+        conditions.append(CardPrinting.search_name.contains(normalized, autoescape=True))
+    if active_filters.set_query is not None:
+        normalized_set = _normalized_query(active_filters.set_query)
+        conditions.append(
+            or_(
+                ScryfallSet.code.icontains(normalized_set, autoescape=True),
+                ScryfallSet.name.icontains(normalized_set, autoescape=True),
+            )
+        )
+    if active_filters.set_codes:
+        conditions.append(ScryfallSet.code.in_(active_filters.set_codes))
+    if active_filters.colors:
+        conditions.append(
+            or_(*(CardPrinting.colors.contains([color]) for color in active_filters.colors))
+        )
+    if active_filters.rarities:
+        conditions.append(CardPrinting.rarity.in_(active_filters.rarities))
+    if active_filters.mana_values and active_filters.mana_value_min is not None:
+        conditions.append(
+            or_(
+                CardPrinting.cmc.in_(active_filters.mana_values),
+                CardPrinting.cmc >= active_filters.mana_value_min,
+            )
+        )
+    elif active_filters.mana_values:
+        conditions.append(CardPrinting.cmc.in_(active_filters.mana_values))
+    elif active_filters.mana_value_min is not None:
+        conditions.append(CardPrinting.cmc >= active_filters.mana_value_min)
     statement = (
         select(CardPrinting, ScryfallSet)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.is_allowed_for_beta.is_(True),
-            ScryfallSet.is_allowed_for_beta.is_(True),
-            or_(
-                CardPrinting.search_name.contains(normalized, autoescape=True),
-                CardPrinting.collector_number.icontains(normalized, autoescape=True),
-                ScryfallSet.code.icontains(normalized, autoescape=True),
-                ScryfallSet.name.icontains(normalized, autoescape=True),
-            ),
-        )
-        .order_by(
-            CardPrinting.search_name.asc(),
-            ScryfallSet.released_at.desc().nullslast(),
-            CardPrinting.collector_number.asc(),
-        )
+        .where(*conditions)
+        .order_by(*_card_search_order_by(order))
         .limit(fetch_limit)
         .offset(offset)
     )
+    count_statement = (
+        select(func.count())
+        .select_from(CardPrinting)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(*conditions)
+    )
     result = await db.execute(statement)
+    count_result = await db.execute(count_statement)
     rows = result.all()
     return CardSearchPage(
         results=[
@@ -120,27 +226,28 @@ async def search_cards(
         limit=limit,
         offset=offset,
         has_more=len(rows) > limit,
+        total_count=int(count_result.scalar_one()),
     )
 
 
 async def search_selected_set_cards(
     db: SearchDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
     query: str | None,
     limit: int,
     offset: int,
 ) -> CardSearchPage:
-    league = await _load_league(db, league_id=league_id)
-    if league is None:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
         raise SelectedSetBrowseNotFoundError()
 
     if not _is_admin(actor_global_roles):
         membership = await _load_active_membership(
             db,
-            league_id=league.id,
+            season_id=season.id,
             user_id=actor_user_id,
         )
         if membership is None:
@@ -151,7 +258,7 @@ async def search_selected_set_cards(
         select(CardPrinting, ScryfallSet)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
         .where(
-            CardPrinting.set_id == league.selected_set_id,
+            CardPrinting.set_id == season.selected_set_id,
             CardPrinting.is_allowed_for_beta.is_(True),
             ScryfallSet.is_allowed_for_beta.is_(True),
         )
@@ -184,21 +291,14 @@ async def search_selected_set_cards(
 async def search_sets(
     db: SearchDbSession,
     *,
-    query: str,
+    query: str | None,
     limit: int,
     offset: int,
 ) -> SetSearchPage:
-    normalized = _normalized_query(query)
     fetch_limit = limit + 1
     statement = (
         select(ScryfallSet)
-        .where(
-            ScryfallSet.is_allowed_for_beta.is_(True),
-            or_(
-                ScryfallSet.code.icontains(normalized, autoescape=True),
-                ScryfallSet.name.icontains(normalized, autoescape=True),
-            ),
-        )
+        .where(ScryfallSet.is_allowed_for_beta.is_(True))
         .order_by(
             ScryfallSet.released_at.desc().nullslast(),
             ScryfallSet.name.asc(),
@@ -206,6 +306,14 @@ async def search_sets(
         .limit(fetch_limit)
         .offset(offset)
     )
+    if query is not None:
+        normalized = _normalized_query(query)
+        statement = statement.where(
+            or_(
+                ScryfallSet.code.icontains(normalized, autoescape=True),
+                ScryfallSet.name.icontains(normalized, autoescape=True),
+            ),
+        )
     result = await db.execute(statement)
     sets = list(result.scalars().all())
     return SetSearchPage(
@@ -217,6 +325,8 @@ async def search_sets(
 
 
 __all__ = [
+    "CardSearchFilters",
+    "CardSearchOrder",
     "CardSearchPage",
     "CardSearchResult",
     "SelectedSetBrowseNotFoundError",

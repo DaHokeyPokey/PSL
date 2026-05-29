@@ -1,26 +1,67 @@
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+/// <reference types="node" />
+
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 
-import { AppShell } from "../../src/app/AppShell";
-import { HomePage } from "../../src/features/home/HomePage";
+import { AppRoutes } from "../../src/routes/AppRoutes";
+
+const appStyles = readFileSync("src/styles/app.css", "utf-8");
+const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
 
 const originalFetch = globalThis.fetch;
 
-function renderHomeShell() {
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+    ...init
+  });
+}
+
+function emptyNotificationsResponse(): Response {
+  return jsonResponse({
+    items: [],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function adminNotificationResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "admin-notification-1",
+        season_id: null,
+        actor_user_id: null,
+        type: "admin_system",
+        status: "unread",
+        title: "Admin action required",
+        body: "Review the system queue.",
+        resource_type: "admin_task",
+        resource_id: null,
+        metadata: {},
+        read_at: null,
+        archived_at: null,
+        created_at: "2026-05-25T12:00:00Z"
+      }
+    ],
+    pagination: { limit: 100, offset: 0, has_more: false }
+  });
+}
+
+function renderProfileShell() {
   return render(
-    <MemoryRouter initialEntries={["/home"]}>
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/home" element={<HomePage />} />
-        </Route>
-      </Routes>
+    <MemoryRouter initialEntries={["/profile"]}>
+      <AppRoutes />
     </MemoryRouter>
   );
 }
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  window.localStorage.clear();
+  document.documentElement.removeAttribute("data-psl-theme");
   vi.restoreAllMocks();
 });
 
@@ -28,15 +69,16 @@ describe("AppShell", () => {
   it("shows a loading state while the current user request is pending", () => {
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
 
-    renderHomeShell();
+    renderProfileShell();
 
-    expect(screen.getByRole("status").textContent).toContain("Loading your PSL session");
+    expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
   });
 
-  it("shows the authenticated shell after /auth/me returns a verified user", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
+  it("shows authenticated nav links and opens the profile menu", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
           user: {
             id: "user-1",
             email: "player@example.test",
@@ -46,17 +88,210 @@ describe("AppShell", () => {
             disabled: false,
             roles: ["user"]
           }
-        }),
-        { headers: { "Content-Type": "application/json" } }
+        })
       )
-    ) as unknown as typeof fetch;
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
 
-    renderHomeShell();
+    renderProfileShell();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Home" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    expect(screen.getByText("Signed in as Planeswalker")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "planeswalker profile picture" })).toBeTruthy();
+    expect(screen.getByText("0-0")).toBeTruthy();
+    expect(screen.getByText("(0-0 Overall)")).toBeTruthy();
+    expect(screen.queryByText(/Current Season/i)).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Profile sections" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "Vault" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Season History" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Dashboard" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Vault" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Vault" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Vault" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
+    expect(screen.queryByText("Signed in as Planeswalker")).toBeNull();
+    expect(screen.queryByText(/manage season notifications/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("link", { name: "PSL" }).getAttribute("href")).toBe("/profile");
+    expect(screen.queryByRole("link", { name: "Profile" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Seasons" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(screen.getByText("Notifications")).toBeTruthy();
+    expect(await screen.findByText("No unread notifications.")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Account settings" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Site settings" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Commissioner portal" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Admin portal" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Report a bug" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Log out" })).toBeTruthy();
+
+    await user.unhover(screen.getByRole("button", { name: "Open user menu" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menuitem", { name: "Log out" })).toBeNull();
+    });
+  });
+
+  it("groups admin notifications in the profile menu for admins", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "admin@example.test",
+            username: "admin",
+            display_name: "Admin",
+            email_verified: true,
+            disabled: false,
+            global_roles: ["admin"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(adminNotificationResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "admin" })).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Admin notifications" })).toBeTruthy();
+    expect(screen.getByText("Admin action required")).toBeTruthy();
+  });
+
+  it("toggles light and dark mode from the profile menu", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "player@example.test",
+            username: "planeswalker",
+            display_name: "Planeswalker",
+            email_verified: true,
+            disabled: false,
+            roles: ["user"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    });
+
+    expect(screen.queryByRole("switch", { name: "Switch to light mode" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    const notificationsLabel = screen.getByText("Notifications");
+    const themeMenuItem = screen.getByRole("menuitemcheckbox", { name: "Light mode" });
+    const accountSettingsItem = screen.getByRole("menuitem", { name: "Account settings" });
+    expect(notificationsLabel.compareDocumentPosition(themeMenuItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(themeMenuItem.compareDocumentPosition(accountSettingsItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(themeMenuItem.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(themeMenuItem);
+
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("light");
+    });
+    expect(window.localStorage.getItem("psl-theme")).toBe("light");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Light mode" }).getAttribute("aria-checked")).toBe(
+      "true"
+    );
+
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Light mode" }));
+
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    });
+    expect(window.localStorage.getItem("psl-theme")).toBe("dark");
+  });
+
+  it("uses the surface color for the light page background and cream for the light navbar", () => {
+    expect(appStyles).toContain(':root[data-psl-theme="light"]');
+    expect(appStyles).toContain("--psl-bg: #fff7e8;");
+    expect(appStyles).toContain("--psl-surface: #f8e7c8;");
+  });
+
+  it("clears clicked navbar focus backgrounds and button shadows", () => {
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .navbar-item:focus,\n.psl-navbar .navbar-item:focus-within,\n.psl-navbar .navbar-item:active {\n  --bulma-navbar-item-background-a: 0;\n  background-color: transparent;\n  color: var(--psl-text);\n  outline: none;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .navbar-item:hover,\n.psl-navbar .navbar-item:focus-visible {\n  --bulma-navbar-item-background-a: 0;\n  background-color: transparent;\n  color: var(--psl-cream);\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .button {\n  box-shadow: none;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar .button:focus,\n.psl-navbar .button:focus-visible,\n.psl-navbar .button:focus-within,\n.psl-navbar .button:active {\n  box-shadow: none;\n  outline: none;\n}"
+    );
+  });
+
+  it("logs out from the profile menu", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "player@example.test",
+            username: "planeswalker",
+            display_name: "Planeswalker",
+            email_verified: true,
+            disabled: false,
+            roles: ["user"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(emptyNotificationsResponse())
+      .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/auth/logout",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
   });
 
   it("keeps backend details out of user-facing session errors", async () => {
@@ -67,7 +302,7 @@ describe("AppShell", () => {
       })
     ) as unknown as typeof fetch;
 
-    renderHomeShell();
+    renderProfileShell();
 
     await waitFor(() => {
       expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();

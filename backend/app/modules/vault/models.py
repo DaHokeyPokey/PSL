@@ -26,25 +26,25 @@ def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_cls]
 
 
-class LeagueCardPoolEntry(Base):
-    __tablename__ = "league_card_pool_entries"
+class SeasonCardPoolEntry(Base):
+    __tablename__ = "season_card_pool_entries"
     __table_args__ = (
         UniqueConstraint(
-            "league_id",
+            "season_id",
             "user_id",
             "card_printing_id",
             "finish",
-            name="league_card_pool_entries_scope_card_finish_uq",
+            name="season_card_pool_entries_scope_card_finish_uq",
         ),
-        CheckConstraint("quantity >= 0", name="league_card_pool_entries_quantity_ck"),
-        Index("league_card_pool_entries_league_user_idx", "league_id", "user_id"),
-        Index("league_card_pool_entries_card_printing_id_idx", "card_printing_id"),
+        CheckConstraint("quantity >= 0", name="season_card_pool_entries_quantity_ck"),
+        Index("season_card_pool_entries_season_user_idx", "season_id", "user_id"),
+        Index("season_card_pool_entries_card_printing_id_idx", "card_printing_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    league_id: Mapped[uuid.UUID] = mapped_column(
+    season_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("leagues.id"),
+        ForeignKey("seasons.id"),
         nullable=False,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -82,4 +82,6 @@ class LeagueCardPoolEntry(Base):
     )
 
 
-__all__ = ["LeagueCardPoolEntry"]
+LeagueCardPoolEntry = SeasonCardPoolEntry
+
+__all__ = ["LeagueCardPoolEntry", "SeasonCardPoolEntry"]

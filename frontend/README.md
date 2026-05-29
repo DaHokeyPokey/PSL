@@ -12,19 +12,24 @@ Current status:
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.
 - Story 002 task 004 added authenticated global card/set search UI, Admin-only Scryfall sync status/control UI, typed card/Admin API clients, route wiring, and focused API/route tests.
 - Story 002 task 005 closeout reran full frontend Vitest.
-- Story 003 task 004 added league search/create/detail/settings pages, commissioner member/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed league API methods, route wiring, and focused tests.
-- Story 003 task 005 closeout reran focused league frontend tests and full frontend Vitest.
+- Story 003 task 004 added the earlier competitive search/create/detail/settings pages, commissioner participant/invite controls, authenticated invite-token accept/decline, Home notification surfaces, typed API methods, route wiring, and focused tests; this is historical context superseded by Story 004A.
+- Story 003 task 005 closeout reran focused historical frontend tests and full frontend Vitest.
 - Story 003A task 001 added `/verify-email` query-token scrubbing after token capture.
 - Story 003A task 002 made the shared API client default to the same-origin `/api/v1` backend contract, added a local Vite dev proxy for `/api/v1`, and rejected absolute `VITE_API_BASE_URL` values before credentialed requests are sent.
 - Story 003A task 005 closeout reran full frontend Vitest and frontend typecheck.
-- Story 004 task 002 added a member/Admin selected-set browser on league detail pages, backed by the league selected-set API.
-- Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on league detail pages, backed by the league card-pool APIs.
-- Story 004 task 004 closeout reran focused Story 004 frontend card/league/vault validation.
+- Story 004 task 002 added an earlier member/Admin selected-set browser on the previous detail pages, backed by the previous selected-set API; this is historical context superseded by Story 004A.
+- Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on the previous detail pages, backed by the previous card-pool APIs; this is historical context superseded by Story 004A.
+- Story 004 task 004 closeout reran focused Story 004 frontend card/competitive/vault validation.
+- Story 004A task 006 replaced the active frontend competitive flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as an authenticated redirect to `/profile`.
+- Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
+- Story 004A task 009 reconciled frontend documentation with the active season-first routes.
+- The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/profile`, replaced the logout nav button with an avatar menu, moved notifications into that menu, added a light/dark mode toggle, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
+- Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
 - No React component library is approved for beta.
-- The refined beta scope now uses league-scoped card pools instead of a profile-wide card vault.
+- The refined beta scope now uses season-scoped card pools instead of a profile-wide card vault.
 - Frontend tooling uses `npm`.
 
 ## Verified local commands
@@ -36,15 +41,15 @@ npm.cmd install
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx
 npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx tests/app/admin-card-routes.test.tsx
-npm.cmd test -- tests/api/leagues.test.ts tests/app/league-routes.test.tsx
-npm.cmd test -- tests/api/cards.test.ts tests/api/leagues.test.ts tests/app/league-routes.test.tsx
-npm.cmd test -- tests/api/cards.test.ts tests/api/leagues.test.ts tests/api/vault.test.ts tests/app/league-routes.test.tsx
+npm.cmd test -- tests/api/seasons.test.ts tests/app/season-routes.test.tsx
+npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/app/season-routes.test.tsx
+npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/api/vault.test.ts tests/app/season-routes.test.tsx
 npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004 task 004 closeout reran the focused card/league/vault regression with 18 tests passing.
+The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode.
 
 ## API Base Contract
 
@@ -56,29 +61,31 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 Implemented frontend routes currently include:
 
-- `/login` - email-or-username plus password login form.
-- `/signup` - self-registration form.
+- `/login` - `Username/Email` plus password login form.
+- `/signup` - existing self-registration form from Story 001; not linked from the landing page while the account creation workflow is being redesigned.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
-- `/home` - protected authenticated home page.
-- `/cards` - protected global card/set search over locally stored backend data.
+- `/home` - protected compatibility redirect to `/profile`.
+- `/profile` - protected frontend-only profile/dashboard placeholder with username, square profile picture placeholder, current/overall W-L placeholders, and Dashboard/Vault/Decks/Season History sidebar placeholders; notification surfaces now live in the authenticated avatar menu.
+- `/cards` - protected global image-first card search over locally stored backend data.
 - `/admin/scryfall-sync` - protected Admin sync status/control page.
-- `/leagues` - protected limited public league search page.
-- `/leagues/new` - protected league creation page with stored-set selection.
-- `/leagues/:leagueId` - protected member/Admin league detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, and commissioner/Admin settings, member, and invite controls where permitted.
-- `/league-invites` - protected invite-token accept/decline page.
+- `/seasons` - protected season search and join-request page.
+- `/seasons/:seasonId` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
+- `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
 
 ## Card Search
 
 Story 002 task 004 added a global authenticated card/set search page at `/cards`.
+Story 004A task 007 made it image-first with set, color, rarity, mana-value,
+ordering, blank A-Z browse, and card-detail modal behavior.
 
 The frontend calls only PSL backend APIs:
 
 - `GET /api/v1/cards/search`
 - `GET /api/v1/cards/sets/search`
-- `GET /api/v1/leagues/{league_id}/selected-set/cards`
+- `GET /api/v1/seasons/{season_id}/selected-set/cards`
 
 The browser does not call Scryfall directly and does not receive Scryfall credentials. Search errors are displayed with safe user-facing messages from the typed API client.
 
@@ -93,22 +100,23 @@ The frontend calls only PSL backend Admin APIs:
 
 The app shell shows the Scryfall sync navigation item only for users whose current session includes the global `admin` role. The page also hides sync controls from non-Admin users, but backend authorization remains authoritative.
 
-## Leagues, Invites, and Notifications
+## Seasons, Invites, Join Requests, and Notifications
 
-Story 003 task 004 added league and invite UI backed by the PSL backend only:
+Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
-- League search at `/leagues` calls `GET /api/v1/leagues/search` and shows limited public fields.
-- League creation at `/leagues/new` uses stored set search plus `POST /api/v1/leagues`.
-- League detail at `/leagues/:leagueId` calls member/Admin league detail and member endpoints, then shows settings, member removal, and invite controls only when the current user is a commissioner or Admin.
-- League detail also lets members/Admins browse and search the selected set through `GET /api/v1/leagues/{league_id}/selected-set/cards`; blank queries are omitted from the request.
-- League detail lets active members save their own selected-set card quantities through `PUT /api/v1/leagues/{league_id}/card-pool/entries`, with finish and non-negative integer controls.
-- League detail lets active members view member-visible pool data through `GET /api/v1/leagues/{league_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
-- Invite accept/decline at `/league-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
-- Home loads unread current-user notifications and supports mark-read/archive actions.
+- Season search at `/seasons` calls `GET /api/v1/seasons/search` and shows limited fields for verified users.
+- Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, and join-request controls only when permitted by the current user role.
+- Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
+- Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
+- Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
+- Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
+- The authenticated avatar menu lazily loads unread current-user notifications from `GET /api/v1/seasons/notifications`, shows an unread badge, groups notifications into season, Commissioner, and Admin sections where current backend data allows, and supports mark-read/archive plus join-request approval actions.
 
 Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
 
-Known limitation: backend user-search and invite-list endpoints are not implemented yet. The commissioner invite UI currently asks for the invitee user ID and can only resend/cancel invites returned by the current send interaction.
+Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed.
+
+Live review handoff: the profile/nav pass is complete. The next page-by-page live UI review should resume at `/cards` with the in-app Browser. Keep each card-search request approval-gated by page-specific scope before editing.
 
 ## Frontend areas
 
@@ -139,15 +147,15 @@ Known limitation: backend user-search and invite-list endpoints are not implemen
 Refined beta frontend scope:
 
 - Auth screens for self-registration, email verification, login, password reset, password change, and current-user loading.
-- Home dashboard with league invite notifications, upcoming match context, result reminders, and league shortcuts.
-- League search showing limited public information only.
-- Member-only league pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
-- Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, member invites, schedule generation/edit/publish, result overrides, and dispute resolution.
-- Selected-set card browsing and league-scoped card-pool quantity entry.
-- League deck list and deck builder with up to 5 decks per user per league, deck minimum validation, and optional max-copies-per-card validation.
+- Profile dashboard with season invite notifications, upcoming match context, result reminders, card-pool summaries, and deck shortcuts.
+- Season search showing limited information to verified users.
+- Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
+- Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, join-request approvals, schedule generation/edit/publish, result overrides, and dispute resolution.
+- Selected-set card browsing and season-scoped card-pool quantity entry.
+- Season deck list and deck builder with up to 5 decks per user per season, deck minimum validation, and optional max-copies-per-card validation.
 - Match result draft/save/submit flow and dispute status display.
 - Regular-season standings finalization, playoff draft bracket review/edit, bracket finalization, and Admin override states.
-- League member and user profile record views showing regular-season W-L with playoff W-L in parentheses.
+- Season participant and user profile record views showing regular-season W-L with playoff W-L in parentheses.
 - Admin views for audit and Scryfall sync status.
 
 Planned frontend validation focus:
@@ -163,7 +171,9 @@ Planned frontend validation focus:
 Not implemented yet:
 
 - Password reset and password change UI.
+- Full profile dashboard content.
 - Profile/account settings UI.
 - Deck, match, standings, playoff, and audit UI.
 - Backend-backed user search and full invite-list management UI.
+- Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.

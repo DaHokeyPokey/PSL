@@ -4,6 +4,7 @@ export interface SearchPagination {
   limit: number;
   offset: number;
   hasMore: boolean;
+  totalCount?: number;
 }
 
 export interface CardSetSummary {
@@ -38,6 +39,16 @@ export interface CardSearchResponse {
   pagination: SearchPagination;
 }
 
+export type CardSearchOrder =
+  | "name_asc"
+  | "name_desc"
+  | "collector_number_asc"
+  | "collector_number_desc"
+  | "mana_asc"
+  | "mana_desc"
+  | "rarity_asc"
+  | "rarity_desc";
+
 export interface SetSearchItem {
   id: string;
   code: string;
@@ -54,24 +65,61 @@ export interface SetSearchResponse {
 }
 
 export interface SearchRequest {
-  query: string;
+  query?: string;
+  setQuery?: string;
+  setCodes?: string[];
+  colors?: string[];
+  rarities?: string[];
+  rarity?: string;
+  manaValues?: string[];
+  manaValue?: string;
+  order?: CardSearchOrder;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SetSearchRequest {
+  query?: string;
   limit?: number;
   offset?: number;
 }
 
 export interface SelectedSetSearchRequest {
-  leagueId: string;
+  seasonId?: string;
+  leagueId?: string;
   query?: string;
   limit?: number;
   offset?: number;
 }
 
 export async function searchCards({
+  colors,
+  manaValue,
+  manaValues,
+  order,
   query,
+  rarities,
+  rarity,
+  setCodes,
+  setQuery,
   limit = 25,
   offset = 0
 }: SearchRequest): Promise<CardSearchResponse> {
-  const response = await apiFetch<unknown>(searchPath("/cards/search", query, limit, offset));
+  const response = await apiFetch<unknown>(
+    cardSearchPath({
+      colors,
+      manaValue,
+      manaValues,
+      order,
+      query,
+      rarities,
+      rarity,
+      setCodes,
+      setQuery,
+      limit,
+      offset
+    })
+  );
   return normalizeCardSearchResponse(response);
 }
 
@@ -79,7 +127,7 @@ export async function searchSets({
   query,
   limit = 25,
   offset = 0
-}: SearchRequest): Promise<SetSearchResponse> {
+}: SetSearchRequest): Promise<SetSearchResponse> {
   const response = await apiFetch<unknown>(searchPath("/cards/sets/search", query, limit, offset));
   return normalizeSetSearchResponse(response);
 }
@@ -87,26 +135,98 @@ export async function searchSets({
 export async function searchSelectedSetCards({
   leagueId,
   query,
+  seasonId,
   limit = 25,
   offset = 0
 }: SelectedSetSearchRequest): Promise<CardSearchResponse> {
   const response = await apiFetch<unknown>(
-    selectedSetSearchPath(leagueId, query, limit, offset)
+    selectedSetSearchPath(readSeasonId(seasonId, leagueId), query, limit, offset)
   );
   return normalizeCardSearchResponse(response);
 }
 
-function searchPath(path: string, query: string, limit: number, offset: number): string {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-    offset: String(offset)
-  });
+function searchPath(path: string, query: string | undefined, limit: number, offset: number): string {
+  const params = new URLSearchParams();
+  const normalizedQuery = query?.trim();
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
   return `${path}?${params.toString()}`;
 }
 
+function cardSearchPath({
+  colors,
+  manaValue,
+  manaValues,
+  order,
+  query,
+  rarities,
+  rarity,
+  setCodes,
+  setQuery,
+  limit = 25,
+  offset = 0
+}: SearchRequest): string {
+  const params = new URLSearchParams();
+  const normalizedQuery = query?.trim();
+  const normalizedSet = setQuery?.trim();
+  const normalizedSetCodes = normalizeStringFilters(setCodes ?? [], "lower");
+  const normalizedColors = normalizeColorFilters(colors ?? []);
+  const normalizedRarities = normalizeStringFilters(rarities ?? (rarity ? [rarity] : []), "lower");
+  const normalizedManaValues = normalizeStringFilters(manaValues ?? (manaValue ? [manaValue] : []));
+
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  if (normalizedSet) {
+    params.set("set", normalizedSet);
+  }
+  if (normalizedSetCodes.length > 0) {
+    params.set("sets", normalizedSetCodes.join(","));
+  }
+  if (normalizedColors.length > 0) {
+    params.set("colors", normalizedColors.join(","));
+  }
+  if (normalizedRarities.length > 0) {
+    params.set("rarity", normalizedRarities.join(","));
+  }
+  if (normalizedManaValues.length > 0) {
+    params.set("mana_value", normalizedManaValues.join(","));
+  }
+  if (order) {
+    params.set("order", order);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  return `/cards/search?${params.toString()}`;
+}
+
+function normalizeColorFilters(colors: string[]): string[] {
+  const normalized: string[] = [];
+  for (const color of colors) {
+    const colorSymbol = color.trim().toUpperCase();
+    if (colorSymbol && !normalized.includes(colorSymbol)) {
+      normalized.push(colorSymbol);
+    }
+  }
+  return normalized;
+}
+
+function normalizeStringFilters(values: string[], casing: "preserve" | "lower" = "preserve"): string[] {
+  const normalized: string[] = [];
+  for (const value of values) {
+    const normalizedValue = casing === "lower" ? value.trim().toLowerCase() : value.trim();
+    if (normalizedValue && !normalized.includes(normalizedValue)) {
+      normalized.push(normalizedValue);
+    }
+  }
+  return normalized;
+}
+
 function selectedSetSearchPath(
-  leagueId: string,
+  seasonId: string,
   query: string | undefined,
   limit: number,
   offset: number
@@ -118,7 +238,15 @@ function selectedSetSearchPath(
   }
   params.set("limit", String(limit));
   params.set("offset", String(offset));
-  return `/leagues/${encodeURIComponent(leagueId)}/selected-set/cards?${params.toString()}`;
+  return `/seasons/${encodeURIComponent(seasonId)}/selected-set/cards?${params.toString()}`;
+}
+
+function readSeasonId(seasonId: string | undefined, legacyLeagueId: string | undefined): string {
+  const scopedId = seasonId ?? legacyLeagueId;
+  if (!scopedId) {
+    throw new Error("A season id is required.");
+  }
+  return scopedId;
 }
 
 function normalizeCardSearchResponse(response: unknown): CardSearchResponse {
@@ -184,7 +312,8 @@ function normalizePagination(value: unknown): SearchPagination {
   return {
     limit: readNumber(pagination, "limit"),
     offset: readNumber(pagination, "offset"),
-    hasMore: readBoolean(pagination, "has_more")
+    hasMore: readBoolean(pagination, "has_more"),
+    totalCount: readNullableNumber(pagination, "total_count") ?? undefined
   };
 }
 

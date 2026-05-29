@@ -15,32 +15,37 @@ Current status:
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
-- Story 003 task 001 added league, membership, invite, and notification SQLAlchemy models plus Alembic revision `20260525_0003`.
-- Story 003 task 002 added verified-user league create/search/detail/settings APIs with member/Admin privacy and commissioner/Admin settings permissions.
-- Story 003 task 003 added member management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, league invite email preview integration, and focused tests.
+- Story 003 task 001 added the earlier competitive-scope persistence plus Alembic revision `20260525_0003`; this is historical context superseded by Story 004A.
+- Story 003 task 002 added earlier create/search/detail/settings APIs with participant/Admin privacy and commissioner/Admin settings permissions; this is historical context superseded by Story 004A.
+- Story 003 task 003 added earlier participant management, commissioner/Admin invite send/resend/cancel, authenticated invite accept/decline, current-user notification APIs, invite email preview integration, and focused tests; this is historical context superseded by Story 004A.
 - Story 003 task 005 closeout reran focused Story 003 backend tests and full backend pytest.
 - Story 003A task 001 redacted account-action token query values in local email preview logs and added a local-preview sender guard outside local/development/test environments.
 - Story 003A task 003 added bounded request ID handling, post-normalization username length validation, lock-guarded local-process auth throttling, missing-user login timing mitigation, password-policy-before-duplicate registration ordering, and keyed correlation hashing for IP/user-agent values.
 - Story 003A task 004 rebaselined backend Ruff/mypy quality gates.
 - Story 003A task 005 closeout reran full backend pytest, Ruff, and mypy.
-- Story 004 task 001 added league card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests.
-- Story 004 task 002 added the member/Admin selected-set browse API under league routes, reusing safe card search DTOs and selected-set/member authorization checks.
+- Story 004 task 001 added the earlier card-pool SQLAlchemy models, `CardFinish`, Alembic revision `20260525_0004`, owner quantity update APIs, member/Admin pool view APIs, selected-set/finish validation, audit hooks, and focused tests; this is historical context superseded by Story 004A.
+- Story 004 task 002 added the earlier member/Admin selected-set browse API, reusing safe card search DTOs and selected-set/member authorization checks; this is historical context superseded by Story 004A.
 - Story 004 task 004 closeout reran focused Story 004 backend selected-set/card-pool regression validation.
+- Story 004A task 002 updates the Scryfall sync path to stream the `default_cards` bulk payload and upsert cards in bounded batches for local data prep.
+- Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs, verifies zero remaining local records for those set types, and stores a local-only playtest password key in ignored `backend/.env`.
+- Story 004A task 005 replaced the previous backend API model with season models, services, routes, invites, join requests, notifications, selected-set browse, and season-scoped card pools.
+- Story 004A task 008 added season history, weekly snapshot, and final snapshot models, migration, and internal snapshot capture services.
+- Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
-- The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the refined beta scope through implementation-planning question 100.
-- The local development database has been migrated through `20260525_0004`.
+- The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
+- The local development database has been migrated through `20260528_0006`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
-- `app/api/` - API route composition, currently including auth, cards, Admin, leagues, and card-pool routers.
+- `app/api/` - API route composition, currently including auth, cards, Admin, seasons, and card-pool routers.
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, league, and card-pool handlers/services.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, and card-pool handlers/services. Historical pre-Story-004A source paths may still exist, but active contracts are season-scoped.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -62,15 +67,15 @@ uv run mypy app tests
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_schema.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_invites_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_league_api.py tests/test_card_pool_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
 ```
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The focused Story 003 backend command covers league schema, league create/search/settings APIs, member management, invites, notifications, capacity checks, token safety, and audit metadata checks. The Story 004 task 001 focused command covers league card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior. The Story 004 task 002/closeout focused command covers selected-set browse authorization, safe card search data, league API regression, and card-pool API regression. Story 003A task 005, Story 004 task 001, and Story 004 task 002 reran full backend pytest, Ruff, and mypy during validation.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current Story 004A backend season commands cover season schema, season create/search/settings APIs, participants, invites, join requests, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
 
 ## Auth Service Foundation
 
@@ -125,9 +130,9 @@ Alembic revision `20260524_0002` creates `scryfall_sets`, `card_printings`, `scr
 Story 002 task 002 added the backend-owned Scryfall sync service:
 
 - `ScryfallClient.fetch_sets()` requests `/sets`.
-- `ScryfallClient.fetch_default_cards()` follows the `default_cards` bulk descriptor download flow.
+- `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload. `ScryfallClient.fetch_default_cards()` remains a list-returning helper for callers that explicitly need materialized card data.
 - HTTP requests retry transient failures for up to three total attempts.
-- `sync_scryfall_cards()` filters allowed paper/playable records, maps Scryfall fields, upserts sets/cards, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
+- `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `duel_deck`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
 - `run_scryfall_sync_job()` and `add_daily_scryfall_sync_job()` provide the future scheduler integration boundary.
 
 Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation do not exist yet. The frontend Admin sync screen exists as of Story 002 task 004.
@@ -136,16 +141,16 @@ Scheduler startup wiring, multi-process sync coordination, and cache invalidatio
 
 Story 002 task 003 added authenticated verified-user card and set search routes under the configured API prefix, currently `/api/v1`:
 
-- `GET /api/v1/cards/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings.
+- `GET /api/v1/cards/search` - searches locally stored allowed Scryfall card printings with optional `q`, `set`, `sets`, `colors`, `rarity`, `mana_value`, `order`, `limit`, and `offset` filters. Blank search is valid and defaults to A-Z browsing.
 - `GET /api/v1/cards/sets/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall sets.
 
 Both routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
 
-Story 004 task 002 added a league-scoped selected-set browse route that reuses the same safe card DTO shape:
+Story 004A task 005 moved selected-set browse to season scope while keeping the same safe card DTO shape:
 
-- `GET /api/v1/leagues/{league_id}/selected-set/cards?q=<optional-query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings restricted to the league's selected set.
+- `GET /api/v1/seasons/{season_id}/selected-set/cards?q=<optional-query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall card printings restricted to the season's selected set.
 
-This route requires a verified authenticated active league member or global Admin. Non-members receive the same not-found style response used for member-only league data. It never calls Scryfall directly and does not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, invite data, or unrelated account data.
+This route requires a verified authenticated active season participant or global Admin. Non-participants receive the same not-found style response used for participant-only season data. It never calls Scryfall directly and does not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, invite data, or unrelated account data.
 
 ## Admin Scryfall Sync API
 
@@ -160,60 +165,59 @@ The response intentionally omits raw provider payloads, sync metadata JSON, Scry
 
 Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation are still separate pending work.
 
-## League Persistence
+## Season Persistence
 
-Story 003 task 001 added these PostgreSQL-backed SQLAlchemy models:
+Story 004A task 005 moved the active competitive model to season scope and added these PostgreSQL-backed SQLAlchemy models:
 
-- `League` for league settings, selected Scryfall set, season/playoff dates, capacity, deck settings, regular-season finalization fields, and archive state.
-- `LeagueMembership` for league-scoped member and commissioner roles.
-- `LeagueInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per league/invitee.
-- `Notification` for per-user in-app notifications with safe JSON metadata and optional league, actor, and resource references.
+- `Season` for season settings, selected Scryfall set, season/playoff dates, capacity, deck settings, week-start configuration, business timezone, regular-season finalization fields, and archive state.
+- `SeasonParticipant` for season-scoped member and commissioner roles.
+- `SeasonInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per season/invitee.
+- `SeasonJoinRequest` for user-requested season participation and commissioner approval/decline decisions.
+- `Notification` for per-user in-app notifications with safe JSON metadata and optional season, actor, and resource references.
 
-Alembic revision `20260525_0003` creates `leagues`, `league_memberships`, `league_invites`, and `notifications`. It also adds a foreign key from `audit_logs.league_id` to `leagues.id`. The migration includes date, playoff-slot, capacity, deck-minimum, and copy-limit checks plus indexes for league search/filtering, membership lookup, invite status/expiration, and notification inbox queries.
+Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables.
 
-This task does not add league APIs, invite email sending, frontend UI, public invite links, request-to-join behavior, card pools, decks, schedules, or match behavior.
+## Season APIs, Invites, Join Requests, and Notifications
 
-## League APIs, Invites, and Notifications
+Story 004A task 005 added active season routes under the configured API prefix, currently `/api/v1`:
 
-Story 003 tasks 002 and 003 added concrete league routes under the configured API prefix, currently `/api/v1`:
+- `POST /api/v1/seasons` - creates a season for a verified global Admin and makes the creator a commissioner.
+- `GET /api/v1/seasons/search` - returns limited season search fields to verified users.
+- `GET /api/v1/seasons/{season_id}` - returns participant/Admin season detail.
+- `PUT /api/v1/seasons/{season_id}/settings` - updates season settings for commissioners/Admins.
+- `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
+- `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
+- `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins.
+- `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.
+- `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
+- `POST /api/v1/seasons/{season_id}/join-requests` - creates a join request for a verified user.
+- `POST /api/v1/seasons/{season_id}/join-requests/{join_request_id}/approve` - approves a join request and directly creates/reactivates the season participant.
+- `GET /api/v1/seasons/notifications` - returns the current user's notifications.
+- `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
+- `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 
-- `POST /api/v1/leagues` - creates a league for a verified authenticated user and makes the creator a commissioner.
-- `GET /api/v1/leagues/search` - returns limited public league search fields only.
-- `GET /api/v1/leagues/{league_id}` - returns member/Admin league detail.
-- `PUT /api/v1/leagues/{league_id}/settings` - updates league settings for commissioners/Admins.
-- `GET /api/v1/leagues/{league_id}/members` - returns league members to members/Admins.
-- `DELETE /api/v1/leagues/{league_id}/members/{member_user_id}` - removes a non-commissioner member for commissioners/Admins.
-- `POST /api/v1/leagues/{league_id}/invites` - sends an existing-user invite for commissioners/Admins.
-- `POST /api/v1/leagues/{league_id}/invites/{invite_id}/resend` - rotates and resends a pending invite for commissioners/Admins.
-- `POST /api/v1/leagues/{league_id}/invites/{invite_id}/cancel` - cancels a pending invite for commissioners/Admins.
-- `POST /api/v1/leagues/invites/accept` - accepts an authenticated invitee request-body token.
-- `POST /api/v1/leagues/invites/decline` - declines an authenticated invitee request-body token.
-- `GET /api/v1/leagues/notifications` - returns the current user's notifications.
-- `POST /api/v1/leagues/notifications/{notification_id}/read` - marks one current-user notification read.
-- `POST /api/v1/leagues/notifications/{notification_id}/archive` - archives one current-user notification.
+Season search intentionally omits participant-only details such as descriptions, deck settings, selected set IDs, participant lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin, except season creation currently requires global Admin.
 
-League search intentionally omits member-only details such as descriptions, deck settings, selected set IDs, member lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full league detail and member lists are restricted to active league members and Admins. Settings and invite/member-management writes require a league commissioner or global Admin.
-
-Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and league-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
+Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
 Low-entropy audit/session correlation values such as IP addresses and user agents are now stored as `hmac-sha256:` values using a process-local key. This hardens stored values against simple offline enumeration without adding a new secret/config requirement in this task. Cross-process or cross-restart correlation remains a future production decision if needed.
 
-Invite send and accept paths lock the league row before capacity-sensitive counts. New invites are blocked when active members plus pending invites reach the league size limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
+Invite send, join-request approval, and invite acceptance paths lock the season row before capacity-sensitive counts. New invites and approvals are blocked when active participants plus pending invites and pending join requests reach the participant limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
-## League Card Pool API
+## Season Card Pool API
 
-Story 004 task 001 added league-scoped card-pool persistence and backend routes under the configured API prefix, currently `/api/v1`:
+Story 004A task 005 moved card-pool persistence and routes to season scope under the configured API prefix, currently `/api/v1`:
 
-- `PUT /api/v1/leagues/{league_id}/card-pool/entries` - lets a verified active league member set their own non-negative quantity for a selected-set card printing and finish.
-- `GET /api/v1/leagues/{league_id}/card-pools/{owner_user_id}` - lets active league members and global Admins view a pool owned by an active league member.
+- `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a selected-set card printing and finish.
+- `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets active season participants and global Admins view a pool owned by an active season participant.
 
-Card-pool entries are keyed by league, owner user, card printing, and finish. Updates reject cards outside the league's selected set, inactive/non-member owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
+Card-pool entries are keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
 Admin correction tooling, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope. Story 004 task 003 added frontend controls for these backend APIs.
 
 ## Configuration
 
-Settings are read from environment variables with the `PSL_` prefix. A local `backend/.env` may exist for development only and must not be committed.
+Settings are read from environment variables with the `PSL_` prefix. In `local`, `development`, and `test` environments, the backend also loads the ignored local `backend/.env` file automatically. Process environment variables take precedence over `backend/.env`. Production-like environments must provide configuration through the process environment and do not load the local `.env` file.
 
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
@@ -222,16 +226,9 @@ Settings are read from environment variables with the `PSL_` prefix. A local `ba
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
 - `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
+- `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
 
-For local development, `backend/.env` may define `PSL_DATABASE_URL`. Keep real credential values local and out of docs.
-
-Load the local `.env` value into the shell before running Alembic if your shell or tooling does not load it automatically.
-
-```powershell
-$line = Get-Content .env | Where-Object { $_ -like 'PSL_DATABASE_URL=*' } | Select-Object -First 1
-$env:PSL_DATABASE_URL = $line.Substring('PSL_DATABASE_URL='.Length)
-uv run alembic upgrade head
-```
+For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
 
 Refined beta backend scope:
 
@@ -241,24 +238,24 @@ Refined beta backend scope:
 - Logout revokes the current session; password reset or password change revokes all sessions.
 - Password policy is 12-128 characters with Argon2id hashes, generic login errors, basic throttling/rate limiting where practical, and common-password/context/pattern checks.
 - Admin support for marking email verified and resending verification emails.
-- League creation, limited public league search, member-only league pages, commissioner settings, and commissioner-sent invites.
+- Admin season creation, season search, participant-only season pages, commissioner settings, commissioner-sent invites, and user join requests.
 - In-app notifications for invites, invite outcomes, disputes, and reminders.
 - First-class Scryfall set/card storage with Admin manual sync and once-daily scheduled sync, one-sync-at-a-time coordination, transient retry/backoff up to 3 attempts, safe status/errors, partial-failure preservation of existing data, and successful-sync cache namespace invalidation if caching exists.
-- League-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities through the Story 004 task 001 API, members/Admins can browse the league selected set through the Story 004 task 002 API, members/Admins can view safe pool data, and Story 004 task 003 added frontend quantity/view controls.
-- League-scoped decks, up to 5 non-archived decks per user per league, with deck minimum and optional max-copies-per-card validation by card identity/oracle ID.
+- Season-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities, participants/Admins can browse the season selected set, participants/Admins can view safe pool data, and Story 004A frontend work added quantity/view controls.
+- Season-scoped decks, up to 5 non-archived decks per user per season, with deck minimum and optional max-copies-per-card validation by card identity/oracle ID.
 - Commissioner manual scheduling and randomized round-robin generation into weekly round windows after `season_start_date`, with `week_start_day` defaulting to Saturday and optional agreed `scheduled_at`.
 - Two-stage player match result submissions, auto-confirmation when submissions match, and commissioner dispute resolution.
 - Best-of-3 single-elimination playoffs with `playoff_slots`, seeding from finalized regular-season standings, draft bracket review/edit, finalization lock, and Admin override after finalization.
 - Standings derived from confirmed or commissioner-resolved best-of-3 match results.
-- League member and user profile W-L records or derived views for regular-season and playoff records.
-- System-wide audit logging for auth, account, role, league, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions. Security-sensitive audit write failure fails the user action closed.
+- Season participant and user profile W-L records or derived views for regular-season and playoff records.
+- System-wide audit logging for auth, account, role, season, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions. Security-sensitive audit write failure fails the user action closed.
 
 Not approved yet:
 
 - Additional backend implementation outside an approved task session.
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
-- Schema outside the approved auth/audit, Scryfall persistence, league persistence, and league card-pool migration slices.
+- Schema outside the approved auth/audit, Scryfall persistence, season persistence, season card-pool, and season snapshot/history migration slices.
 - Scheduler wiring or additional non-auth domain tests outside approved task scope.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
 
@@ -420,3 +417,33 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_leag
 ```
 
 Result: focused Story 004 backend selected-set/card-pool regression passed with 23 tests. No backend source or schema changed, so Ruff, mypy, full backend pytest, and Alembic/database checks were not rerun for task 004.
+
+Story 004A task 002 Scryfall sync local data prep validation:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused sync tests passed with 11 tests; focused Scryfall/Admin/card regression passed with 31 tests; Ruff passed; mypy passed with no issues in 63 source files. The approved live local Scryfall import succeeded with 1,041 sets seen, 637 sets upserted, 114,239 cards seen, 93,404 cards upserted, and no failed records. Local database verification reported 637 sets, 93,404 card printings, and 2 sync-run records. Eight verified local fake users were created for user walkthrough testing.
+
+Story 004A task 003 playtest env and Scryfall set cleanup validation:
+
+```powershell
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_scryfall_sync.py
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_card_search_api.py tests/test_scryfall_sync.py tests/test_card_schema.py
+uv run ruff check .
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused sync tests passed with 12 tests; focused Scryfall/Admin/card regression passed with 32 tests; Ruff passed; mypy passed with no issues in 63 source files. Local database verification reported zero remaining `promo` or `draft_innovation` sets/cards, 324 total Scryfall sets, and 77,294 total card printings.
+
+Story 004A task 009 season-pivot cleanup verification:
+
+```powershell
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_scryfall_sync.py tests/test_app.py
+```
+
+Results: the new RED check first failed because `duel_deck` was still accepted by the sync filter. After adding `duel_deck` to the disallowed set types, the focused sync/route-exposure regression passed with 17 tests. The route-exposure regression verifies all mounted non-auth `/api/v1/*` routes require the verified-user or Admin dependency; auth endpoints remain the only intentionally unauthenticated API surface at this stage.

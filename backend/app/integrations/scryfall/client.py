@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 import httpx
@@ -42,6 +43,9 @@ class ScryfallClient:
         return data
 
     async def fetch_default_cards(self) -> list[JsonMapping]:
+        return [card async for card in self.iter_default_cards()]
+
+    async def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
         bulk_payload = await self._request_json("/bulk-data/default-cards")
         if not isinstance(bulk_payload, Mapping):
             raise ScryfallClientError()
@@ -50,16 +54,8 @@ class ScryfallClient:
         if not isinstance(download_uri, str) or not download_uri:
             raise ScryfallClientError()
 
-        cards_payload = await self._request_json(download_uri, absolute=True)
-        if not isinstance(cards_payload, list):
-            raise ScryfallClientError()
-
-        cards: list[JsonMapping] = []
-        for item in cards_payload:
-            if not isinstance(item, Mapping):
-                raise ScryfallClientError()
-            cards.append(item)
-        return cards
+        async for card in self._request_json_array_items(download_uri, absolute=True):
+            yield card
 
     async def _request_json(self, path_or_url: str, *, absolute: bool = False) -> object:
         url = path_or_url if absolute else f"{self._base_url}{path_or_url}"
@@ -88,6 +84,90 @@ class ScryfallClient:
             try:
                 return response.json()
             except ValueError as exc:
+                raise ScryfallClientError() from exc
+
+        raise ScryfallClientError()
+
+    async def _request_json_array_items(
+        self,
+        path_or_url: str,
+        *,
+        absolute: bool = False,
+    ) -> AsyncIterator[JsonMapping]:
+        url = path_or_url if absolute else f"{self._base_url}{path_or_url}"
+        headers = {
+            "Accept": SCRYFALL_ACCEPT,
+            "User-Agent": SCRYFALL_USER_AGENT,
+        }
+        for attempt in range(1, self._max_attempts + 1):
+            yielded_any = False
+            try:
+                async with self._http_client.stream("GET", url, headers=headers) as response:
+                    if (
+                        response.status_code in TRANSIENT_STATUS_CODES
+                        and attempt < self._max_attempts
+                    ):
+                        await response.aread()
+                        await self._sleep(_retry_delay(attempt=attempt, response=response))
+                        continue
+
+                    if response.is_error:
+                        raise ScryfallClientError()
+
+                    decoder = json.JSONDecoder()
+                    buffer = ""
+                    started = False
+                    finished = False
+
+                    async for chunk in response.aiter_text():
+                        buffer += chunk
+                        while True:
+                            buffer = buffer.lstrip()
+                            if not started:
+                                if not buffer:
+                                    break
+                                if buffer[0] != "[":
+                                    raise ScryfallClientError()
+                                buffer = buffer[1:]
+                                started = True
+                                continue
+
+                            if not buffer:
+                                break
+                            if buffer[0] == "]":
+                                buffer = buffer[1:]
+                                if buffer.strip():
+                                    raise ScryfallClientError()
+                                finished = True
+                                break
+                            if buffer[0] == ",":
+                                buffer = buffer[1:]
+                                continue
+
+                            try:
+                                item, index = decoder.raw_decode(buffer)
+                            except json.JSONDecodeError:
+                                break
+
+                            if not isinstance(item, Mapping):
+                                raise ScryfallClientError()
+
+                            yielded_any = True
+                            yield item
+                            buffer = buffer[index:]
+
+                        if finished:
+                            break
+
+                    if not started or not finished:
+                        raise ScryfallClientError()
+                    return
+            except ScryfallClientError:
+                raise
+            except httpx.HTTPError as exc:
+                if attempt < self._max_attempts and not yielded_any:
+                    await self._sleep(_retry_delay(attempt=attempt))
+                    continue
                 raise ScryfallClientError() from exc
 
         raise ScryfallClientError()

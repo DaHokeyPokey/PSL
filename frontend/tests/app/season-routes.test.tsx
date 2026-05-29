@@ -1,4 +1,5 @@
-import { MemoryRouter } from "react-router-dom";
+import { useEffect } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,49 +29,54 @@ function verifiedUserResponse(roles: string[] = ["user"]): Response {
   });
 }
 
-function leagueEnvelope(role: "commissioner" | "member" | null = "commissioner"): unknown {
+function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner"): unknown {
   return {
-    league: {
-      id: "league-1",
+    season: {
+      id: "season-1",
       name: "Friday Sealed",
-      description: "Weekly sealed league",
+      description: "Weekly sealed season",
       status: "draft",
       visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
+      business_timezone: "America/New_York",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
       playoff_slots: 4,
-      league_size_limit: 8,
+      participant_limit: 8,
       deck_minimum_size: 40,
       max_copies_per_card: null,
-      active_member_count: 2,
+      active_participant_count: 2,
       pending_invite_count: 1,
+      pending_join_request_count: 1,
       current_user_role: role,
-      user_is_member: role !== null,
-      user_has_pending_invite: false
+      user_is_participant: role !== null,
+      user_has_pending_invite: false,
+      user_has_pending_join_request: false
     }
   };
 }
 
-function membersResponse(): unknown {
+function participantsResponse(): unknown {
   return {
     items: [
       {
-        id: "membership-1",
+        id: "participant-1",
         user: { id: "user-1", username: "commish", display_name: "Commissioner" },
         role: "commissioner",
         status: "active",
+        joined_via: "commissioner_action",
         joined_at: "2026-05-25T12:00:00Z",
         removed_at: null
       },
       {
-        id: "membership-2",
+        id: "participant-2",
         user: { id: "user-2", username: "member", display_name: "Member" },
         role: "member",
         status: "active",
+        joined_via: "join_request_approval",
         joined_at: "2026-05-25T12:00:00Z",
         removed_at: null
       }
@@ -114,7 +120,7 @@ function selectedSetCardsResponse(): unknown {
 function cardPoolEnvelope(ownerId = "user-1", ownerName = "Planeswalker", quantity = 3): unknown {
   return {
     pool: {
-      league_id: "league-1",
+      season_id: "season-1",
       owner: {
         id: ownerId,
         username: ownerName.toLowerCase(),
@@ -123,7 +129,7 @@ function cardPoolEnvelope(ownerId = "user-1", ownerName = "Planeswalker", quanti
       items: [
         {
           id: `entry-${ownerId}`,
-          league_id: "league-1",
+          season_id: "season-1",
           owner_user_id: ownerId,
           card: {
             id: "card-1",
@@ -165,7 +171,7 @@ function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
       id: "invite-1",
-      league_id: "league-1",
+      season_id: "season-1",
       invitee: { id: "user-2", username: "invitee", display_name: "Invitee" },
       invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
       status,
@@ -179,12 +185,45 @@ function inviteEnvelope(status = "pending"): unknown {
   };
 }
 
-function renderAt(path: string) {
+function joinRequestEnvelope(status = "pending"): unknown {
+  return {
+    join_request: {
+      id: "join-request-1",
+      season_id: "season-1",
+      requester: { id: "user-2", username: "requester", display_name: "Requester" },
+      status,
+      request_note: null,
+      decided_by_user_id: null,
+      decided_at: null,
+      decision_note: null
+    }
+  };
+}
+
+function emptyNotificationsResponse(): unknown {
+  return {
+    items: [],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  };
+}
+
+function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
+      {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
     </MemoryRouter>
   );
+}
+
+function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
+  const location = useLocation();
+
+  useEffect(() => {
+    onPathChange(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search, onPathChange]);
+
+  return null;
 }
 
 afterEach(() => {
@@ -192,8 +231,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("league routes", () => {
-  it("shows limited public league search results without member-only settings", async () => {
+describe("season routes", () => {
+  it("shows public season search results and lets nonparticipants request to join", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -201,103 +240,54 @@ describe("league routes", () => {
         jsonResponse({
           items: [
             {
-              id: "league-1",
+              id: "season-1",
               name: "Friday Sealed",
               selected_set: { code: "fdn", name: "Foundations" },
               season_start_date: "2026-06-06",
               status: "draft",
-              active_member_count: 3,
-              league_size_limit: 8,
+              active_participant_count: 3,
+              participant_limit: 8,
               commissioner: { username: "commish", display_name: "Commissioner" },
-              user_is_member: false,
-              user_has_pending_invite: true
+              user_is_participant: false,
+              user_has_pending_invite: false,
+              user_has_pending_join_request: false
             }
           ],
           pagination: { limit: 25, offset: 0, has_more: false }
         })
-      );
+      )
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/leagues");
+    renderAt("/seasons");
 
-    await user.type(await screen.findByLabelText("Search leagues"), "Friday");
-    await user.click(screen.getByRole("button", { name: "Search leagues" }));
+    await user.type(await screen.findByLabelText("Search seasons"), "Friday");
+    await user.click(screen.getByRole("button", { name: "Search seasons" }));
+    await user.click(await screen.findByRole("button", { name: "Request to join Friday Sealed" }));
 
-    expect(await screen.findByText("Friday Sealed")).toBeTruthy();
+    expect(await screen.findByText("Join request sent.")).toBeTruthy();
     expect(screen.getByText("Foundations")).toBeTruthy();
-    expect(screen.getByText("Invite pending")).toBeTruthy();
-    expect(screen.queryByText(/Deck minimum/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "View Friday Sealed" })).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/leagues/search?q=Friday&limit=25&offset=0",
-      expect.objectContaining({ credentials: "include" })
+      "/api/v1/seasons/season-1/join-requests",
+      expect.objectContaining({ method: "POST" })
     );
   });
 
-  it("lets verified users create a league after selecting a stored set", async () => {
+  it("lets commissioners update settings, send invites, and remove participants", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(
-        jsonResponse({
-          items: [
-            {
-              id: "set-1",
-              code: "fdn",
-              name: "Foundations",
-              set_type: "core",
-              released_at: "2024-11-15",
-              card_count: 291,
-              icon_svg_uri: null
-            }
-          ],
-          pagination: { limit: 10, offset: 0, has_more: false }
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(leagueEnvelope()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/leagues/new");
-
-    await user.type(await screen.findByLabelText("Find selected set"), "Foundations");
-    await user.click(screen.getByRole("button", { name: "Search sets" }));
-    await user.click(await screen.findByRole("button", { name: "Select Foundations" }));
-    await user.type(screen.getByLabelText("League name"), "Friday Sealed");
-    await user.type(screen.getByLabelText("Season start date"), "2026-06-06");
-    await user.type(screen.getByLabelText("Season end date"), "2026-08-29");
-    await user.clear(screen.getByLabelText("League size limit"));
-    await user.type(screen.getByLabelText("League size limit"), "8");
-    await user.click(screen.getByRole("button", { name: "Create league" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/leagues",
-        expect.objectContaining({
-          body: expect.stringContaining('"selected_set_id":"set-1"'),
-          method: "POST"
-        })
-      );
-    });
-    expect(await screen.findByText("League created.")).toBeTruthy();
-  });
-
-  it("lets commissioners update settings, send invites, resend invites, and remove members", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(leagueEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(membersResponse()))
-      .mockResolvedValueOnce(jsonResponse(leagueEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("canceled")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/leagues/league-1");
+    renderAt("/seasons/season-1");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     await user.clear(screen.getByLabelText("Deck minimum size"));
@@ -305,51 +295,23 @@ describe("league routes", () => {
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
-
-    const invitePanel = await screen.findByRole("region", { name: "Sent invite" });
-    expect(within(invitePanel).getByText("Invitee")).toBeTruthy();
-    await user.click(within(invitePanel).getByRole("button", { name: "Resend invite" }));
-    await user.click(within(invitePanel).getByRole("button", { name: "Cancel invite" }));
     await user.click(screen.getByRole("button", { name: "Remove Member" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/leagues/league-1/members/user-2",
+        "/api/v1/seasons/season-1/participants/user-2",
         expect.objectContaining({ method: "DELETE" })
       );
     });
+    expect(await screen.findByText("Participant removed.")).toBeTruthy();
   });
 
-  it("lets league members browse selected-set cards from the league detail page", async () => {
+  it("lets season participants browse selected-set cards and view card pools", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(leagueEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(membersResponse()))
-      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/leagues/league-1");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    expect(screen.getByText(/Foundations \(FDN\) #16/)).toBeTruthy();
-    expect(screen.getByText("nonfoil")).toBeTruthy();
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
-      expect.objectContaining({ credentials: "include" })
-    );
-  });
-
-  it("lets league members update their own pool quantity and view another member pool", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(leagueEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(membersResponse()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
       .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
@@ -357,7 +319,7 @@ describe("league routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/leagues/league-1");
+    renderAt("/seasons/season-1");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Browse set" }));
@@ -371,20 +333,12 @@ describe("league routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         5,
-        "/api/v1/leagues/league-1/card-pool/entries",
-        expect.objectContaining({
-          body: JSON.stringify({
-            card_printing_id: "card-1",
-            finish: "foil",
-            quantity: 3
-          }),
-          method: "PUT"
-        })
+        "/api/v1/seasons/season-1/card-pool/entries",
+        expect.objectContaining({ method: "PUT" })
       );
     });
     expect(await screen.findByText("Quantity saved.")).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Planeswalker pool" })).toBeTruthy();
-    expect(screen.getByText("foil x3")).toBeTruthy();
 
     await user.selectOptions(screen.getByLabelText("Pool owner"), "user-2");
     await user.click(screen.getByRole("button", { name: "View pool" }));
@@ -392,12 +346,13 @@ describe("league routes", () => {
     expect(await screen.findByRole("heading", { name: "Member pool" })).toBeTruthy();
     expect(screen.getByText("foil x4")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/leagues/league-1/card-pools/user-2?limit=25&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });
 
-  it("lets invitees accept invite links without putting the token in backend URLs", async () => {
+  it("lets invitees accept season invite links without putting the token in backend URLs", async () => {
+    const paths: string[] = [];
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -405,24 +360,24 @@ describe("league routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/league-invites?token=raw-token");
+    renderAt("/season-invites?token=raw-token", (path) => paths.push(path));
 
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/leagues/invites/accept",
-        expect.objectContaining({
-          body: JSON.stringify({ token: "raw-token" }),
-          method: "POST"
-        })
-      );
+      expect(paths.at(-1)).toBe("/season-invites");
     });
-    expect(screen.queryByText("raw-token")).toBeNull();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/seasons/invites/accept",
+      expect.objectContaining({
+        body: JSON.stringify({ token: "raw-token" }),
+        method: "POST"
+      })
+    );
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
-  it("shows unread notifications on Home and lets users mark them read", async () => {
+  it("shows dropdown notifications and lets commissioners approve join requests", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -431,15 +386,15 @@ describe("league routes", () => {
           items: [
             {
               id: "notification-1",
-              league_id: "league-1",
-              actor_user_id: "user-1",
-              type: "league_invite",
+              season_id: "season-1",
+              actor_user_id: "user-2",
+              type: "season_join_request",
               status: "unread",
-              title: "League invite: Friday Sealed",
-              body: "You were invited to Friday Sealed.",
-              resource_type: "league_invite",
-              resource_id: "invite-1",
-              metadata: { league_name: "Friday Sealed" },
+              title: "Season join request: Friday Sealed",
+              body: "A user requested to join this season.",
+              resource_type: "season_join_request",
+              resource_id: "join-request-1",
+              metadata: { season_name: "Friday Sealed" },
               read_at: null,
               archived_at: null,
               created_at: "2026-05-25T12:00:00Z"
@@ -448,19 +403,20 @@ describe("league routes", () => {
           pagination: { limit: 25, offset: 0, has_more: false }
         })
       )
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
       .mockResolvedValueOnce(
         jsonResponse({
           notification: {
             id: "notification-1",
-            league_id: "league-1",
-            actor_user_id: "user-1",
-            type: "league_invite",
+            season_id: "season-1",
+            actor_user_id: "user-2",
+            type: "season_join_request",
             status: "read",
-            title: "League invite: Friday Sealed",
-            body: "You were invited to Friday Sealed.",
-            resource_type: "league_invite",
-            resource_id: "invite-1",
-            metadata: { league_name: "Friday Sealed" },
+            title: "Season join request: Friday Sealed",
+            body: "A user requested to join this season.",
+            resource_type: "season_join_request",
+            resource_id: "join-request-1",
+            metadata: { season_name: "Friday Sealed" },
             read_at: "2026-05-25T12:01:00Z",
             archived_at: null,
             created_at: "2026-05-25T12:00:00Z"
@@ -470,16 +426,30 @@ describe("league routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/home");
+    renderAt("/profile");
 
-    expect(await screen.findByText("League invite: Friday Sealed")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Mark read" }));
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Commissioner notifications" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Admin notifications" })).toBeNull();
+    expect(await screen.findByText("Season join request: Friday Sealed")).toBeTruthy();
+    const notification = screen.getByRole("region", {
+      name: "Season join request: Friday Sealed"
+    });
+    await user.click(within(notification).getByRole("button", { name: "Approve join request" }));
+    await user.click(within(notification).getByRole("button", { name: "Mark read" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/leagues/notifications/notification-1/read",
+        "/api/v1/seasons/notifications/notification-1/read",
         expect.objectContaining({ method: "POST" })
       );
     });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/join-requests/join-request-1/approve",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 });

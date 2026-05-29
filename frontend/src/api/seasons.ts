@@ -1,0 +1,592 @@
+import { apiFetch } from "./client";
+
+export type SeasonStatus = "archived" | "draft" | "active" | "completed";
+export type SeasonVisibility = "private" | "public" | "unlisted";
+export type SeasonRole = "commissioner" | "member";
+export type SeasonParticipantStatus = "active" | "banned" | "removed";
+export type SeasonInviteStatus = "accepted" | "canceled" | "declined" | "expired" | "pending";
+export type SeasonJoinRequestStatus = "approved" | "canceled" | "declined" | "pending";
+export type NotificationStatus = "archived" | "read" | "unread";
+export type NotificationType =
+  | "invite_capacity_failed"
+  | "invite_declined"
+  | "join_request_approved"
+  | "join_request_declined"
+  | "season_invite"
+  | "season_join_request"
+  | string;
+export type WeekDay =
+  | "friday"
+  | "monday"
+  | "saturday"
+  | "sunday"
+  | "thursday"
+  | "tuesday"
+  | "wednesday";
+
+export interface SearchPagination {
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+export interface SeasonSelectedSet {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface PublicSeasonSelectedSet {
+  code: string;
+  name: string;
+}
+
+export interface SeasonUserSummary {
+  id: string;
+  username: string;
+  displayName: string | null;
+}
+
+export interface SeasonCommissionerSummary {
+  username: string;
+  displayName: string | null;
+}
+
+export interface SeasonSettingsPayload {
+  selectedSetId: string;
+  seasonStartDate: string;
+  weekStartDay: WeekDay;
+  businessTimezone: string;
+  seasonEndDate: string;
+  playoffStartDate: string | null;
+  playoffEndDate: string | null;
+  playoffSlots: number;
+  participantLimit: number;
+  deckMinimumSize: number;
+  maxCopiesPerCard: number | null;
+  visibility: SeasonVisibility;
+}
+
+export interface SeasonDetail extends SeasonSettingsPayload {
+  id: string;
+  name: string;
+  description: string | null;
+  status: SeasonStatus;
+  selectedSet: SeasonSelectedSet;
+  activeParticipantCount: number;
+  pendingInviteCount: number;
+  pendingJoinRequestCount: number;
+  currentUserRole: SeasonRole | null;
+  userIsParticipant: boolean;
+  userHasPendingInvite: boolean;
+  userHasPendingJoinRequest: boolean;
+}
+
+export interface SeasonSearchItem {
+  id: string;
+  name: string;
+  selectedSet: PublicSeasonSelectedSet;
+  seasonStartDate: string;
+  status: SeasonStatus;
+  activeParticipantCount: number;
+  participantLimit: number;
+  commissioner: SeasonCommissionerSummary;
+  userIsParticipant: boolean;
+  userHasPendingInvite: boolean;
+  userHasPendingJoinRequest: boolean;
+}
+
+export interface SeasonSearchResponse {
+  items: SeasonSearchItem[];
+  pagination: SearchPagination;
+}
+
+export interface SeasonParticipant {
+  id: string;
+  user: SeasonUserSummary;
+  role: SeasonRole;
+  status: SeasonParticipantStatus;
+  joinedVia: string;
+  joinedAt: string | null;
+  removedAt: string | null;
+}
+
+export interface SeasonParticipantsResponse {
+  items: SeasonParticipant[];
+  pagination: SearchPagination;
+}
+
+export interface SeasonInvite {
+  id: string;
+  seasonId: string;
+  invitee: SeasonUserSummary;
+  invitedBy: SeasonUserSummary;
+  status: SeasonInviteStatus;
+  expiresAt: string;
+  sentAt: string | null;
+  resentAt: string | null;
+  acceptedAt: string | null;
+  declinedAt: string | null;
+  canceledAt: string | null;
+}
+
+export interface SeasonJoinRequest {
+  id: string;
+  seasonId: string;
+  requester: SeasonUserSummary | null;
+  status: SeasonJoinRequestStatus;
+  requestNote: string | null;
+  decidedByUserId: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+export interface SeasonNotification {
+  id: string;
+  seasonId: string | null;
+  actorUserId: string | null;
+  type: NotificationType;
+  status: NotificationStatus;
+  title: string;
+  body: string | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  metadata: Record<string, unknown>;
+  readAt: string | null;
+  archivedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface NotificationsResponse {
+  items: SeasonNotification[];
+  pagination: SearchPagination;
+}
+
+export interface SeasonSearchRequest {
+  query: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PagedRequest {
+  limit?: number;
+  offset?: number;
+}
+
+export interface NotificationListRequest extends PagedRequest {
+  status?: NotificationStatus | "all";
+}
+
+export async function searchSeasons({
+  query,
+  limit = 25,
+  offset = 0
+}: SeasonSearchRequest): Promise<SeasonSearchResponse> {
+  const response = await apiFetch<unknown>(searchPath("/seasons/search", query, limit, offset));
+  const body = requireRecord(response, "Invalid season search response.");
+  return {
+    items: readArray(body, "items").map(normalizeSeasonSearchItem),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+export async function loadSeason(seasonId: string): Promise<SeasonDetail> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}`);
+  return normalizeSeasonEnvelope(response);
+}
+
+export async function updateSeasonSettings(
+  seasonId: string,
+  payload: SeasonSettingsPayload
+): Promise<SeasonDetail> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
+    body: settingsRequestBody(payload),
+    method: "PUT"
+  });
+  return normalizeSeasonEnvelope(response);
+}
+
+export async function loadSeasonParticipants(
+  seasonId: string,
+  { limit = 50, offset = 0 }: PagedRequest = {}
+): Promise<SeasonParticipantsResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/participants?${params.toString()}`
+  );
+  const body = requireRecord(response, "Invalid season participants response.");
+  return {
+    items: readArray(body, "items").map(normalizeSeasonParticipant),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+export async function removeSeasonParticipant(
+  seasonId: string,
+  participantUserId: string
+): Promise<void> {
+  await apiFetch<undefined>(
+    `/seasons/${encodeURIComponent(seasonId)}/participants/${encodeURIComponent(
+      participantUserId
+    )}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function sendSeasonInvite(
+  seasonId: string,
+  inviteeUserId: string
+): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/invites`, {
+    body: { invitee_user_id: inviteeUserId.trim() },
+    method: "POST"
+  });
+  return normalizeInviteEnvelope(response);
+}
+
+export async function requestSeasonParticipation(
+  seasonId: string,
+  requestNote: string | null = null
+): Promise<SeasonJoinRequest> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/join-requests`,
+    {
+      body: { request_note: requestNote?.trim() || null },
+      method: "POST"
+    }
+  );
+  return normalizeJoinRequestEnvelope(response);
+}
+
+export async function approveSeasonJoinRequest(
+  seasonId: string,
+  joinRequestId: string,
+  decisionNote: string | null = null
+): Promise<SeasonJoinRequest> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/join-requests/${encodeURIComponent(
+      joinRequestId
+    )}/approve`,
+    {
+      body: { decision_note: decisionNote?.trim() || null },
+      method: "POST"
+    }
+  );
+  return normalizeJoinRequestEnvelope(response);
+}
+
+export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>("/seasons/invites/accept", {
+    body: { token: token.trim() },
+    method: "POST"
+  });
+  return normalizeInviteEnvelope(response);
+}
+
+export async function declineSeasonInvite(token: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>("/seasons/invites/decline", {
+    body: { token: token.trim() },
+    method: "POST"
+  });
+  return normalizeInviteEnvelope(response);
+}
+
+export async function listNotifications({
+  status = "unread",
+  limit = 25,
+  offset = 0
+}: NotificationListRequest = {}): Promise<NotificationsResponse> {
+  const params = new URLSearchParams({
+    status,
+    limit: String(limit),
+    offset: String(offset)
+  });
+  const response = await apiFetch<unknown>(`/seasons/notifications?${params.toString()}`);
+  const body = requireRecord(response, "Invalid notification response.");
+  return {
+    items: readArray(body, "items").map(normalizeNotification),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+export async function markNotificationRead(notificationId: string): Promise<SeasonNotification> {
+  const response = await apiFetch<unknown>(
+    `/seasons/notifications/${encodeURIComponent(notificationId)}/read`,
+    { method: "POST" }
+  );
+  return normalizeNotificationEnvelope(response);
+}
+
+export async function archiveNotification(notificationId: string): Promise<SeasonNotification> {
+  const response = await apiFetch<unknown>(
+    `/seasons/notifications/${encodeURIComponent(notificationId)}/archive`,
+    { method: "POST" }
+  );
+  return normalizeNotificationEnvelope(response);
+}
+
+function settingsRequestBody(payload: SeasonSettingsPayload): Record<string, unknown> {
+  return {
+    selected_set_id: payload.selectedSetId,
+    season_start_date: payload.seasonStartDate,
+    week_start_day: payload.weekStartDay,
+    business_timezone: payload.businessTimezone,
+    season_end_date: payload.seasonEndDate,
+    playoff_start_date: payload.playoffStartDate || null,
+    playoff_end_date: payload.playoffEndDate || null,
+    playoff_slots: payload.playoffSlots,
+    participant_limit: payload.participantLimit,
+    deck_minimum_size: payload.deckMinimumSize,
+    max_copies_per_card: payload.maxCopiesPerCard,
+    visibility: payload.visibility
+  };
+}
+
+function searchPath(path: string, query: string, limit: number, offset: number): string {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+    offset: String(offset)
+  });
+  return `${path}?${params.toString()}`;
+}
+
+function normalizeSeasonEnvelope(response: unknown): SeasonDetail {
+  const body = requireRecord(response, "Invalid season response.");
+  return normalizeSeasonDetail(body.season);
+}
+
+function normalizeSeasonDetail(value: unknown): SeasonDetail {
+  const season = requireRecord(value, "Invalid season response.");
+  const selectedSet = requireRecord(season.selected_set, "Invalid season response.");
+  return {
+    id: readString(season, "id", "Invalid season response."),
+    name: readString(season, "name", "Invalid season response."),
+    description: readNullableString(season, "description"),
+    status: readString(season, "status", "Invalid season response.") as SeasonStatus,
+    visibility: readString(season, "visibility", "Invalid season response.") as SeasonVisibility,
+    selectedSet: {
+      id: readString(selectedSet, "id", "Invalid season response."),
+      code: readString(selectedSet, "code", "Invalid season response."),
+      name: readString(selectedSet, "name", "Invalid season response.")
+    },
+    selectedSetId: readString(selectedSet, "id", "Invalid season response."),
+    seasonStartDate: readString(season, "season_start_date", "Invalid season response."),
+    weekStartDay: readString(season, "week_start_day", "Invalid season response.") as WeekDay,
+    businessTimezone: readString(season, "business_timezone", "Invalid season response."),
+    seasonEndDate: readString(season, "season_end_date", "Invalid season response."),
+    playoffStartDate: readNullableString(season, "playoff_start_date"),
+    playoffEndDate: readNullableString(season, "playoff_end_date"),
+    playoffSlots: readNumber(season, "playoff_slots", "Invalid season response."),
+    participantLimit: readNumber(season, "participant_limit", "Invalid season response."),
+    deckMinimumSize: readNumber(season, "deck_minimum_size", "Invalid season response."),
+    maxCopiesPerCard: readNullableNumber(season, "max_copies_per_card"),
+    activeParticipantCount: readNumber(
+      season,
+      "active_participant_count",
+      "Invalid season response."
+    ),
+    pendingInviteCount: readNumber(season, "pending_invite_count", "Invalid season response."),
+    pendingJoinRequestCount: readNumber(
+      season,
+      "pending_join_request_count",
+      "Invalid season response."
+    ),
+    currentUserRole: readNullableString(season, "current_user_role") as SeasonRole | null,
+    userIsParticipant: readBoolean(season, "user_is_participant"),
+    userHasPendingInvite: readBoolean(season, "user_has_pending_invite"),
+    userHasPendingJoinRequest: readBoolean(season, "user_has_pending_join_request")
+  };
+}
+
+function normalizeSeasonSearchItem(value: unknown): SeasonSearchItem {
+  const item = requireRecord(value, "Invalid season search response.");
+  const selectedSet = requireRecord(item.selected_set, "Invalid season search response.");
+  const commissioner = requireRecord(item.commissioner, "Invalid season search response.");
+  return {
+    id: readString(item, "id", "Invalid season search response."),
+    name: readString(item, "name", "Invalid season search response."),
+    selectedSet: {
+      code: readString(selectedSet, "code", "Invalid season search response."),
+      name: readString(selectedSet, "name", "Invalid season search response.")
+    },
+    seasonStartDate: readString(item, "season_start_date", "Invalid season search response."),
+    status: readString(item, "status", "Invalid season search response.") as SeasonStatus,
+    activeParticipantCount: readNumber(
+      item,
+      "active_participant_count",
+      "Invalid season search response."
+    ),
+    participantLimit: readNumber(item, "participant_limit", "Invalid season search response."),
+    commissioner: {
+      username: readString(commissioner, "username", "Invalid season search response."),
+      displayName: readNullableString(commissioner, "display_name")
+    },
+    userIsParticipant: readBoolean(item, "user_is_participant"),
+    userHasPendingInvite: readBoolean(item, "user_has_pending_invite"),
+    userHasPendingJoinRequest: readBoolean(item, "user_has_pending_join_request")
+  };
+}
+
+function normalizeSeasonParticipant(value: unknown): SeasonParticipant {
+  const participant = requireRecord(value, "Invalid season participants response.");
+  return {
+    id: readString(participant, "id", "Invalid season participants response."),
+    user: normalizeUserSummary(participant.user, "Invalid season participants response."),
+    role: readString(participant, "role", "Invalid season participants response.") as SeasonRole,
+    status: readString(
+      participant,
+      "status",
+      "Invalid season participants response."
+    ) as SeasonParticipantStatus,
+    joinedVia: readString(participant, "joined_via", "Invalid season participants response."),
+    joinedAt: readNullableString(participant, "joined_at"),
+    removedAt: readNullableString(participant, "removed_at")
+  };
+}
+
+function normalizeInviteEnvelope(response: unknown): SeasonInvite {
+  const body = requireRecord(response, "Invalid season invite response.");
+  const invite = requireRecord(body.invite, "Invalid season invite response.");
+  return {
+    id: readString(invite, "id", "Invalid season invite response."),
+    seasonId: readString(invite, "season_id", "Invalid season invite response."),
+    invitee: normalizeUserSummary(invite.invitee, "Invalid season invite response."),
+    invitedBy: normalizeUserSummary(invite.invited_by, "Invalid season invite response."),
+    status: readString(invite, "status", "Invalid season invite response.") as SeasonInviteStatus,
+    expiresAt: readString(invite, "expires_at", "Invalid season invite response."),
+    sentAt: readNullableString(invite, "sent_at"),
+    resentAt: readNullableString(invite, "resent_at"),
+    acceptedAt: readNullableString(invite, "accepted_at"),
+    declinedAt: readNullableString(invite, "declined_at"),
+    canceledAt: readNullableString(invite, "canceled_at")
+  };
+}
+
+function normalizeJoinRequestEnvelope(response: unknown): SeasonJoinRequest {
+  const body = requireRecord(response, "Invalid season join request response.");
+  return normalizeJoinRequest(body.join_request);
+}
+
+function normalizeJoinRequest(value: unknown): SeasonJoinRequest {
+  const joinRequest = requireRecord(value, "Invalid season join request response.");
+  const requester = joinRequest.requester;
+  return {
+    id: readString(joinRequest, "id", "Invalid season join request response."),
+    seasonId: readString(joinRequest, "season_id", "Invalid season join request response."),
+    requester: isRecord(requester)
+      ? normalizeUserSummary(requester, "Invalid season join request response.")
+      : null,
+    status: readString(
+      joinRequest,
+      "status",
+      "Invalid season join request response."
+    ) as SeasonJoinRequestStatus,
+    requestNote: readNullableString(joinRequest, "request_note"),
+    decidedByUserId: readNullableString(joinRequest, "decided_by_user_id"),
+    decidedAt: readNullableString(joinRequest, "decided_at"),
+    decisionNote: readNullableString(joinRequest, "decision_note")
+  };
+}
+
+function normalizeNotificationEnvelope(response: unknown): SeasonNotification {
+  const body = requireRecord(response, "Invalid notification response.");
+  return normalizeNotification(body.notification);
+}
+
+function normalizeNotification(value: unknown): SeasonNotification {
+  const notification = requireRecord(value, "Invalid notification response.");
+  return {
+    id: readString(notification, "id", "Invalid notification response."),
+    seasonId: readNullableString(notification, "season_id"),
+    actorUserId: readNullableString(notification, "actor_user_id"),
+    type: readString(notification, "type", "Invalid notification response."),
+    status: readString(notification, "status", "Invalid notification response.") as NotificationStatus,
+    title: readString(notification, "title", "Invalid notification response."),
+    body: readNullableString(notification, "body"),
+    resourceType: readNullableString(notification, "resource_type"),
+    resourceId: readNullableString(notification, "resource_id"),
+    metadata: normalizeMetadata(notification.metadata),
+    readAt: readNullableString(notification, "read_at"),
+    archivedAt: readNullableString(notification, "archived_at"),
+    createdAt: readNullableString(notification, "created_at")
+  };
+}
+
+function normalizeUserSummary(value: unknown, errorMessage: string): SeasonUserSummary {
+  const user = requireRecord(value, errorMessage);
+  return {
+    id: readString(user, "id", errorMessage),
+    username: readString(user, "username", errorMessage),
+    displayName: readNullableString(user, "display_name")
+  };
+}
+
+function normalizePagination(value: unknown): SearchPagination {
+  const pagination = requireRecord(value, "Invalid pagination response.");
+  return {
+    limit: readNumber(pagination, "limit", "Invalid pagination response."),
+    offset: readNumber(pagination, "offset", "Invalid pagination response."),
+    hasMore: readBoolean(pagination, "has_more")
+  };
+}
+
+function normalizeMetadata(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, metadataValue]) => [snakeToCamel(key), metadataValue])
+  );
+}
+
+function snakeToCamel(value: string): string {
+  return value.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+}
+
+function requireRecord(value: unknown, errorMessage: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(errorMessage);
+  }
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readArray(value: Record<string, unknown>, field: string): unknown[] {
+  const fieldValue = value[field];
+  return Array.isArray(fieldValue) ? fieldValue : [];
+}
+
+function readString(value: Record<string, unknown>, field: string, errorMessage: string): string {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "string") {
+    throw new Error(errorMessage);
+  }
+  return fieldValue;
+}
+
+function readNullableString(value: Record<string, unknown>, field: string): string | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "string" ? fieldValue : null;
+}
+
+function readNumber(value: Record<string, unknown>, field: string, errorMessage: string): number {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "number") {
+    throw new Error(errorMessage);
+  }
+  return fieldValue;
+}
+
+function readNullableNumber(value: Record<string, unknown>, field: string): number | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "number" ? fieldValue : null;
+}
+
+function readBoolean(value: Record<string, unknown>, field: string): boolean {
+  return value[field] === true;
+}

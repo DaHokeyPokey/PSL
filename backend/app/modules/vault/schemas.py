@@ -53,7 +53,7 @@ class CardPoolEntryResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
     id: uuid.UUID
-    league_id: uuid.UUID
+    season_id: uuid.UUID
     owner_user_id: uuid.UUID
     card: CardPoolCardSummary
     finish: CardFinish
@@ -65,7 +65,7 @@ class CardPoolEntryResponse(BaseModel):
         entry = result.entry
         return cls(
             id=entry.id,
-            league_id=entry.league_id,
+            season_id=entry.season_id,
             owner_user_id=entry.user_id,
             card=CardPoolCardSummary.from_result(result),
             finish=entry.finish,
@@ -81,7 +81,7 @@ class CardPoolOwnerResponse(BaseModel):
 
 
 class CardPoolDetailResponse(BaseModel):
-    league_id: uuid.UUID
+    season_id: uuid.UUID
     owner: CardPoolOwnerResponse
     items: list[CardPoolEntryResponse]
     pagination: SearchPagination
@@ -89,7 +89,7 @@ class CardPoolDetailResponse(BaseModel):
     @classmethod
     def from_page(cls, page: CardPoolPage) -> Self:
         return cls(
-            league_id=page.league.id,
+            season_id=page.season.id,
             owner=CardPoolOwnerResponse(
                 id=page.owner.id,
                 username=page.owner.username,

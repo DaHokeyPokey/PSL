@@ -1,6 +1,6 @@
 import { LogIn } from "lucide-react";
 import { FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import { loginUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -29,7 +29,7 @@ export function LoginPage() {
       setSession(nextSession);
 
       if (nextSession.status === "authenticated") {
-        navigate("/home", { replace: true });
+        navigate("/profile", { replace: true });
       } else if (nextSession.status === "unverified") {
         navigate("/verification-required", { replace: true });
       } else if (nextSession.status === "disabled") {
@@ -44,16 +44,10 @@ export function LoginPage() {
 
   return (
     <section className="section psl-page-section psl-auth-page">
-      <div className="content">
-        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account access</p>
-        <h1>Log in</h1>
-        <p>Use your PSL email or username to continue.</p>
-      </div>
-
       <form className="box psl-auth-form" onSubmit={handleSubmit}>
         <div className="field">
           <label className="label" htmlFor="login-identifier">
-            Email or username
+            Username/Email
           </label>
           <div className="control">
             <input
@@ -87,12 +81,15 @@ export function LoginPage() {
 
         <div className="field is-grouped is-align-items-center psl-form-actions">
           <div className="control">
-            <button className="button is-primary" disabled={isSubmitting} type="submit">
+            <button
+              className="button is-primary psl-login-button"
+              disabled={isSubmitting}
+              type="submit"
+            >
               <LogIn aria-hidden="true" size={18} />
               <span>{isSubmitting ? "Logging in" : "Log in"}</span>
             </button>
           </div>
-          <Link to="/signup">Create an account</Link>
         </div>
       </form>
     </section>

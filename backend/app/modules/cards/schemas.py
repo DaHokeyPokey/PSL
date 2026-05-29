@@ -17,6 +17,10 @@ class SearchPagination(BaseModel):
     has_more: bool
 
 
+class CardSearchPagination(SearchPagination):
+    total_count: int
+
+
 class CardSetSummary(BaseModel):
     id: uuid.UUID
     code: str
@@ -92,6 +96,23 @@ class CardSearchResponse(BaseModel):
         )
 
 
+class GlobalCardSearchResponse(BaseModel):
+    items: list[CardSearchItem]
+    pagination: CardSearchPagination
+
+    @classmethod
+    def from_page(cls, page: CardSearchPage) -> Self:
+        return cls(
+            items=[CardSearchItem.from_result(result) for result in page.results],
+            pagination=CardSearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+                total_count=page.total_count if page.total_count is not None else len(page.results),
+            ),
+        )
+
+
 class SetSearchItem(BaseModel):
     id: uuid.UUID
     code: str
@@ -132,8 +153,10 @@ class SetSearchResponse(BaseModel):
 
 __all__ = [
     "CardSearchItem",
+    "CardSearchPagination",
     "CardSearchResponse",
     "CardSetSummary",
+    "GlobalCardSearchResponse",
     "SearchPagination",
     "SetSearchItem",
     "SetSearchResponse",

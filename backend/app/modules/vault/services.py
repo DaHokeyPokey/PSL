@@ -12,9 +12,9 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
-from app.modules.leagues.models import League, LeagueMembership, LeagueMembershipStatus
+from app.modules.seasons.models import Season, SeasonParticipant, SeasonParticipantStatus
 from app.modules.users.models import User
-from app.modules.vault.models import LeagueCardPoolEntry
+from app.modules.vault.models import SeasonCardPoolEntry
 
 
 class CardPoolDbSession(Protocol):
@@ -36,14 +36,14 @@ class CardPoolDbSession(Protocol):
 
 @dataclass(frozen=True)
 class CardPoolEntryResult:
-    entry: LeagueCardPoolEntry
+    entry: SeasonCardPoolEntry
     card: CardPrinting
     set_record: ScryfallSet
 
 
 @dataclass(frozen=True)
 class CardPoolPage:
-    league: League
+    season: Season
     owner: User
     results: list[CardPoolEntryResult]
     limit: int
@@ -77,25 +77,25 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
-async def _load_league(db: CardPoolDbSession, *, league_id: uuid.UUID) -> League | None:
-    result = await db.execute(select(League).where(League.id == league_id))
-    return cast(League | None, result.scalars().first())
+async def _load_season(db: CardPoolDbSession, *, season_id: uuid.UUID) -> Season | None:
+    result = await db.execute(select(Season).where(Season.id == season_id))
+    return cast(Season | None, result.scalars().first())
 
 
 async def _load_active_membership(
     db: CardPoolDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     user_id: uuid.UUID,
-) -> LeagueMembership | None:
+) -> SeasonParticipant | None:
     result = await db.execute(
-        select(LeagueMembership).where(
-            LeagueMembership.league_id == league_id,
-            LeagueMembership.user_id == user_id,
-            LeagueMembership.status == LeagueMembershipStatus.ACTIVE,
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
         )
     )
-    return cast(LeagueMembership | None, result.scalars().first())
+    return cast(SeasonParticipant | None, result.scalars().first())
 
 
 async def _load_user(db: CardPoolDbSession, *, user_id: uuid.UUID) -> User | None:
@@ -124,20 +124,20 @@ async def _load_card_and_set(
 async def _load_pool_entry(
     db: CardPoolDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
     finish: CardFinish,
-) -> LeagueCardPoolEntry | None:
+) -> SeasonCardPoolEntry | None:
     result = await db.execute(
-        select(LeagueCardPoolEntry).where(
-            LeagueCardPoolEntry.league_id == league_id,
-            LeagueCardPoolEntry.user_id == owner_user_id,
-            LeagueCardPoolEntry.card_printing_id == card_printing_id,
-            LeagueCardPoolEntry.finish == finish,
+        select(SeasonCardPoolEntry).where(
+            SeasonCardPoolEntry.season_id == season_id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+            SeasonCardPoolEntry.card_printing_id == card_printing_id,
+            SeasonCardPoolEntry.finish == finish,
         )
     )
-    return cast(LeagueCardPoolEntry | None, result.scalars().first())
+    return cast(SeasonCardPoolEntry | None, result.scalars().first())
 
 
 def _validate_quantity(quantity: int) -> None:
@@ -148,17 +148,17 @@ def _validate_quantity(quantity: int) -> None:
         )
 
 
-def _validate_card_for_league(
+def _validate_card_for_season(
     *,
-    league: League,
+    season: Season,
     card: CardPrinting,
     set_record: ScryfallSet,
     finish: CardFinish,
 ) -> None:
-    if card.set_id != league.selected_set_id or set_record.id != league.selected_set_id:
+    if card.set_id != season.selected_set_id or set_record.id != season.selected_set_id:
         raise CardPoolValidationError(
             code="card_not_in_selected_set",
-            message="Card printing is not in the league selected set.",
+            message="Card printing is not in the season selected set.",
         )
     if not card.is_allowed_for_beta or not set_record.is_allowed_for_beta:
         raise CardPoolValidationError(
@@ -175,7 +175,7 @@ def _validate_card_for_league(
 async def update_card_pool_entry(
     db: CardPoolDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
     finish: CardFinish,
@@ -186,12 +186,12 @@ async def update_card_pool_entry(
     timestamp = now or utc_now()
     try:
         _validate_quantity(quantity)
-        league = await _load_league(db, league_id=league_id)
-        if league is None:
+        season = await _load_season(db, season_id=season_id)
+        if season is None:
             raise CardPoolNotFoundError()
         actor_membership = await _load_active_membership(
             db,
-            league_id=league.id,
+            season_id=season.id,
             user_id=actor_user_id,
         )
         if actor_membership is None:
@@ -204,8 +204,8 @@ async def update_card_pool_entry(
                 message="Card printing is not available.",
             )
         card, set_record = card_pair
-        _validate_card_for_league(
-            league=league,
+        _validate_card_for_season(
+            season=season,
             card=card,
             set_record=set_record,
             finish=finish,
@@ -213,15 +213,15 @@ async def update_card_pool_entry(
 
         entry = await _load_pool_entry(
             db,
-            league_id=league.id,
+            season_id=season.id,
             owner_user_id=actor_user_id,
             card_printing_id=card.id,
             finish=finish,
         )
         if entry is None:
-            entry = LeagueCardPoolEntry(
+            entry = SeasonCardPoolEntry(
                 id=uuid.uuid4(),
-                league_id=league.id,
+                season_id=season.id,
                 user_id=actor_user_id,
                 card_printing_id=card.id,
                 finish=finish,
@@ -240,9 +240,9 @@ async def update_card_pool_entry(
             action="card_pool.update_quantity",
             outcome=AuditOutcome.SUCCEEDED,
             actor_user_id=actor_user_id,
-            resource_type="league_card_pool_entry",
+            resource_type="season_card_pool_entry",
             resource_id=entry.id,
-            league_id=league.id,
+            season_id=season.id,
             request_id=request_id,
             metadata={
                 "owner_user_id": str(actor_user_id),
@@ -261,26 +261,26 @@ async def update_card_pool_entry(
 async def list_card_pool(
     db: CardPoolDbSession,
     *,
-    league_id: uuid.UUID,
+    season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
     limit: int,
     offset: int,
 ) -> CardPoolPage:
-    league = await _load_league(db, league_id=league_id)
-    if league is None:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
         raise CardPoolNotFoundError()
     actor_membership = await _load_active_membership(
         db,
-        league_id=league.id,
+        season_id=season.id,
         user_id=actor_user_id,
     )
     if actor_membership is None and not _is_admin(actor_global_roles):
         raise CardPoolNotFoundError()
     owner_membership = await _load_active_membership(
         db,
-        league_id=league.id,
+        season_id=season.id,
         user_id=owner_user_id,
     )
     if owner_membership is None:
@@ -290,22 +290,22 @@ async def list_card_pool(
         raise CardPoolNotFoundError()
 
     result = await db.execute(
-        select(LeagueCardPoolEntry, CardPrinting, ScryfallSet)
-        .join(CardPrinting, LeagueCardPoolEntry.card_printing_id == CardPrinting.id)
+        select(SeasonCardPoolEntry, CardPrinting, ScryfallSet)
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
         .where(
-            LeagueCardPoolEntry.league_id == league.id,
-            LeagueCardPoolEntry.user_id == owner_user_id,
-            CardPrinting.set_id == league.selected_set_id,
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+            CardPrinting.set_id == season.selected_set_id,
         )
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
         .limit(limit + 1)
         .offset(offset)
     )
-    rows = cast(list[tuple[LeagueCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
+    rows = cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
     page_rows = rows[:limit]
     return CardPoolPage(
-        league=league,
+        season=season,
         owner=owner,
         results=[
             CardPoolEntryResult(entry=entry, card=card, set_record=set_record)

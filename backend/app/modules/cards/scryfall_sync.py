@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Protocol, cast
@@ -20,7 +20,18 @@ from app.modules.cards.models import (
 
 type JsonMapping = Mapping[str, Any]
 
-DISALLOWED_SET_TYPES = frozenset({"alchemy", "funny", "memorabilia", "minigame", "token"})
+DISALLOWED_SET_TYPES = frozenset(
+    {
+        "alchemy",
+        "draft_innovation",
+        "duel_deck",
+        "funny",
+        "memorabilia",
+        "minigame",
+        "promo",
+        "token",
+    }
+)
 DISALLOWED_CARD_LAYOUTS = frozenset(
     {
         "art_series",
@@ -34,6 +45,7 @@ DISALLOWED_CARD_LAYOUTS = frozenset(
     }
 )
 SAFE_ERROR_MAX_LENGTH = 500
+DEFAULT_CARD_BATCH_SIZE = 1000
 _SYNC_LOCK = asyncio.Lock()
 
 
@@ -42,6 +54,9 @@ class ScryfallSyncClient(Protocol):
         pass
 
     async def fetch_default_cards(self) -> Sequence[JsonMapping]:
+        pass
+
+    def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
         pass
 
 
@@ -207,6 +222,53 @@ def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
     return _as_str(first_face.get(field_name))
 
 
+FACE_TEXT_FIELDS = ("name", "mana_cost", "type_line", "oracle_text", "power", "toughness")
+FACE_LIST_FIELDS = ("colors", "color_identity", "keywords")
+
+
+def _card_image_uris(raw_card: JsonMapping) -> dict[str, object]:
+    face_images = _card_face_image_uris(raw_card)
+    image_uris = _as_json_object(raw_card.get("image_uris"))
+    if image_uris:
+        if len(face_images) > 1:
+            image_uris["faces"] = face_images
+        return image_uris
+
+    faces = raw_card.get("card_faces")
+    if not isinstance(faces, list) or not faces:
+        return {}
+    first_face = faces[0]
+    if not isinstance(first_face, Mapping):
+        return {}
+    first_face_images = _as_json_object(first_face.get("image_uris"))
+    if len(face_images) > 1:
+        first_face_images["faces"] = face_images
+    return first_face_images
+
+
+def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
+    faces = raw_card.get("card_faces")
+    if not isinstance(faces, list):
+        return []
+
+    face_images: list[dict[str, object]] = []
+    for face in faces:
+        if not isinstance(face, Mapping):
+            continue
+        image_uris = _as_json_object(face.get("image_uris"))
+        if image_uris:
+            for field_name in FACE_TEXT_FIELDS:
+                text_value = _as_str(face.get(field_name))
+                if text_value is not None:
+                    image_uris[field_name] = text_value
+            for field_name in FACE_LIST_FIELDS:
+                list_value = _as_str_list(face.get(field_name))
+                if list_value:
+                    image_uris[field_name] = list_value
+            face_images.append(image_uris)
+    return face_images
+
+
 def _map_card_fields(
     raw_card: JsonMapping,
     *,
@@ -238,7 +300,7 @@ def _map_card_fields(
         "color_identity": _as_str_list(raw_card.get("color_identity")),
         "keywords": _as_str_list(raw_card.get("keywords")),
         "layout": _as_str(raw_card.get("layout")),
-        "image_uris": _as_json_object(raw_card.get("image_uris")),
+        "image_uris": _card_image_uris(raw_card),
         "legalities": _as_json_object(raw_card.get("legalities")),
         "games": _as_str_list(raw_card.get("games")),
         "finishes": _as_str_list(raw_card.get("finishes")),
@@ -276,6 +338,31 @@ async def _load_cards_by_scryfall_id(
     return {item.scryfall_id: item for item in cards}
 
 
+async def _upsert_card_batch(
+    db: ScryfallSyncDbSession,
+    *,
+    sync_run: ScryfallSyncRun,
+    mapped_cards: Sequence[dict[str, object]],
+) -> None:
+    if not mapped_cards:
+        return
+
+    card_ids = [cast(uuid.UUID, fields["scryfall_id"]) for fields in mapped_cards]
+    existing_cards = await _load_cards_by_scryfall_id(db, card_ids)
+    for fields in mapped_cards:
+        scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
+        card_record = existing_cards.get(scryfall_id)
+        if card_record is None:
+            card_record = CardPrinting(id=uuid.uuid4(), **fields)
+            db.add(card_record)
+        else:
+            _apply_model_fields(card_record, fields)
+        sync_run.cards_upserted_count += 1
+
+    await db.flush()
+    await db.commit()
+
+
 def _apply_model_fields(model: object, fields: Mapping[str, object]) -> None:
     for field_name, value in fields.items():
         setattr(model, field_name, value)
@@ -297,6 +384,7 @@ async def sync_scryfall_cards(
     *,
     client: ScryfallSyncClient,
     started_by_user_id: uuid.UUID | None = None,
+    card_batch_size: int = DEFAULT_CARD_BATCH_SIZE,
 ) -> ScryfallSyncRun:
     if _SYNC_LOCK.locked():
         raise ScryfallSyncAlreadyRunningError()
@@ -313,17 +401,19 @@ async def sync_scryfall_cards(
             cards_seen_count=0,
             cards_upserted_count=0,
             cards_failed_count=0,
-            metadata_json={"source": "scryfall", "card_bulk_type": "default_cards"},
+            metadata_json={
+                "source": "scryfall",
+                "card_bulk_type": "default_cards",
+                "card_batch_size": max(1, card_batch_size),
+            },
         )
         db.add(sync_run)
         await db.flush()
 
         try:
             raw_sets = list(await client.fetch_sets())
-            raw_cards = list(await client.fetch_default_cards())
 
             sync_run.sets_seen_count = len(raw_sets)
-            sync_run.cards_seen_count = len(raw_cards)
 
             mapped_sets: list[dict[str, object]] = []
             for raw_set in raw_sets:
@@ -350,29 +440,33 @@ async def sync_scryfall_cards(
                 set_by_code[set_record.code] = set_record
 
             await db.flush()
+            await db.commit()
 
             allowed_set_codes = set(set_by_code)
-            mapped_cards: list[dict[str, object]] = []
-            for raw_card in raw_cards:
+            mapped_card_batch: list[dict[str, object]] = []
+            normalized_batch_size = max(1, card_batch_size)
+            async for raw_card in client.iter_default_cards():
+                sync_run.cards_seen_count += 1
                 if not _is_allowed_card(raw_card, allowed_set_codes=allowed_set_codes):
                     continue
                 mapped_card = _map_card_fields(raw_card, set_by_code=set_by_code)
                 if mapped_card is None:
                     sync_run.cards_failed_count += 1
                     continue
-                mapped_cards.append(mapped_card)
+                mapped_card_batch.append(mapped_card)
+                if len(mapped_card_batch) >= normalized_batch_size:
+                    await _upsert_card_batch(
+                        db,
+                        sync_run=sync_run,
+                        mapped_cards=mapped_card_batch,
+                    )
+                    mapped_card_batch = []
 
-            card_ids = [cast(uuid.UUID, fields["scryfall_id"]) for fields in mapped_cards]
-            existing_cards = await _load_cards_by_scryfall_id(db, card_ids)
-            for fields in mapped_cards:
-                scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
-                card_record = existing_cards.get(scryfall_id)
-                if card_record is None:
-                    card_record = CardPrinting(id=uuid.uuid4(), **fields)
-                    db.add(card_record)
-                else:
-                    _apply_model_fields(card_record, fields)
-                sync_run.cards_upserted_count += 1
+            await _upsert_card_batch(
+                db,
+                sync_run=sync_run,
+                mapped_cards=mapped_card_batch,
+            )
 
             sync_run.finished_at = utc_now()
             if sync_run.sets_failed_count or sync_run.cards_failed_count:

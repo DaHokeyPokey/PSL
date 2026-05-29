@@ -1,0 +1,955 @@
+import { Eye, MailPlus, Search } from "lucide-react";
+import { FormEvent, useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+
+import { CardSearchItem, CardSearchResponse, searchSelectedSetCards } from "../../api/cards";
+import {
+  SeasonDetail,
+  SeasonInvite,
+  SeasonParticipant,
+  SeasonParticipantsResponse,
+  SeasonSettingsPayload,
+  SeasonVisibility,
+  WeekDay,
+  loadSeason,
+  loadSeasonParticipants,
+  removeSeasonParticipant,
+  sendSeasonInvite,
+  updateSeasonSettings
+} from "../../api/seasons";
+import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
+import { useAuthSession } from "../../app/AuthSessionContext";
+import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
+import { safeSeasonError } from "./SeasonSearchPage";
+
+interface SeasonSettingsForm {
+  seasonStartDate: string;
+  weekStartDay: WeekDay;
+  businessTimezone: string;
+  seasonEndDate: string;
+  playoffStartDate: string;
+  playoffEndDate: string;
+  playoffSlots: string;
+  participantLimit: string;
+  deckMinimumSize: string;
+  maxCopiesPerCard: string;
+  visibility: SeasonVisibility;
+}
+
+export function SeasonDetailPage() {
+  const { seasonId } = useParams();
+  const session = useAuthSession();
+  const [season, setSeason] = useState<SeasonDetail | null>(null);
+  const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
+  const [participants, setParticipants] = useState<SeasonParticipantsResponse | null>(null);
+  const [selectedSetQuery, setSelectedSetQuery] = useState("");
+  const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [poolReloadKey, setPoolReloadKey] = useState(0);
+  const [inviteeUserId, setInviteeUserId] = useState("");
+  const [sentInvites, setSentInvites] = useState<SeasonInvite[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isSearchingSelectedSet, setIsSearchingSelectedSet] = useState(false);
+  const [isSendingInvite, setIsSendingInvite] = useState(false);
+
+  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
+  const canManage = isAdmin || season?.currentUserRole === "commissioner";
+  const canEditOwnPool = Boolean(currentUserId && season?.userIsParticipant);
+
+  useEffect(() => {
+    if (!seasonId) {
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    void loadSeason(seasonId)
+      .then(async (loadedSeason) => {
+        const loadedParticipants = await loadSeasonParticipants(seasonId);
+        if (isMounted) {
+          setSeason(loadedSeason);
+          setSettingsForm(formFromSeason(loadedSeason));
+          setParticipants(loadedParticipants);
+          setSelectedSetResults(null);
+          setError(null);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this season."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId]);
+
+  async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!seasonId || !season || !settingsForm) {
+      return;
+    }
+
+    setError(null);
+    setSuccess(null);
+    setIsSavingSettings(true);
+    try {
+      const updatedSeason = await updateSeasonSettings(
+        seasonId,
+        toSettingsPayload(settingsForm, season.selectedSetId)
+      );
+      setSeason(updatedSeason);
+      setSettingsForm(formFromSeason(updatedSeason));
+      setSuccess("Season settings saved.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not save season settings."));
+    } finally {
+      setIsSavingSettings(false);
+    }
+  }
+
+  async function handleSendInvite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!seasonId) {
+      return;
+    }
+
+    const normalizedInviteeUserId = inviteeUserId.trim();
+    if (!normalizedInviteeUserId) {
+      setError("Enter an invitee user id.");
+      return;
+    }
+
+    setError(null);
+    setSuccess(null);
+    setIsSendingInvite(true);
+    try {
+      const invite = await sendSeasonInvite(seasonId, normalizedInviteeUserId);
+      setSentInvites((current) => [invite, ...current.filter((item) => item.id !== invite.id)]);
+      setInviteeUserId("");
+      setSuccess("Invite sent.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not send this invite."));
+    } finally {
+      setIsSendingInvite(false);
+    }
+  }
+
+  async function handleSelectedSetSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await loadSelectedSetCards(selectedSetQuery);
+  }
+
+  async function handleBrowseSelectedSet() {
+    await loadSelectedSetCards("");
+  }
+
+  async function loadSelectedSetCards(query: string) {
+    if (!seasonId) {
+      return;
+    }
+
+    setError(null);
+    setIsSearchingSelectedSet(true);
+    try {
+      setSelectedSetResults(
+        await searchSelectedSetCards({
+          query,
+          seasonId
+        })
+      );
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not load selected-set cards."));
+    } finally {
+      setIsSearchingSelectedSet(false);
+    }
+  }
+
+  function handlePoolQuantitySaved() {
+    setError(null);
+    setSuccess("Quantity saved.");
+    setPoolReloadKey((current) => current + 1);
+  }
+
+  function handlePoolQuantityError(message: string) {
+    setSuccess(null);
+    setError(message);
+  }
+
+  async function handleRemoveParticipant(participant: SeasonParticipant) {
+    if (!seasonId) {
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    try {
+      await removeSeasonParticipant(seasonId, participant.user.id);
+      setParticipants((current) =>
+        current
+          ? { ...current, items: current.items.filter((item) => item.id !== participant.id) }
+          : current
+      );
+      setSuccess("Participant removed.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not remove this participant."));
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-info is-light" role="status">
+          Loading season...
+        </div>
+      </section>
+    );
+  }
+
+  if (!season || !settingsForm) {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-warning is-light">
+          {error ?? "We could not load this season."}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="section psl-page-section">
+      <div className="content">
+        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Season</p>
+        <h1>{season.name}</h1>
+        {season.description ? <p>{season.description}</p> : null}
+      </div>
+
+      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {success ? (
+        <div className="notification is-success is-light" role="status">
+          {success}
+        </div>
+      ) : null}
+
+      <SeasonSummary season={season} />
+
+      <SelectedSetBrowser
+        canEditPool={canEditOwnPool}
+        isSearching={isSearchingSelectedSet}
+        onBrowse={handleBrowseSelectedSet}
+        onPoolQuantityError={handlePoolQuantityError}
+        onPoolQuantitySaved={handlePoolQuantitySaved}
+        onQueryChange={setSelectedSetQuery}
+        onSearch={handleSelectedSetSearch}
+        query={selectedSetQuery}
+        results={selectedSetResults}
+        season={season}
+      />
+
+      <SeasonCardPoolPanel
+        currentUserId={currentUserId}
+        participants={participants?.items ?? []}
+        reloadKey={poolReloadKey}
+        seasonId={season.id}
+      />
+
+      {canManage ? (
+        <>
+          <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
+            <h2 className="title is-5">Settings</h2>
+            <SeasonSettingsFields form={settingsForm} onChange={setSettingsForm} />
+            <button className="button is-primary" disabled={isSavingSettings} type="submit">
+              {isSavingSettings ? "Saving settings" : "Save settings"}
+            </button>
+          </form>
+
+          <form className="box psl-tool-panel" onSubmit={handleSendInvite}>
+            <h2 className="title is-5">Invite participant</h2>
+            <div className="field">
+              <label className="label" htmlFor="invitee-user-id">
+                Invitee user id
+              </label>
+              <input
+                className="input"
+                id="invitee-user-id"
+                onChange={(event) => setInviteeUserId(event.target.value)}
+                placeholder="Existing user id"
+                value={inviteeUserId}
+              />
+            </div>
+            <button className="button is-primary" disabled={isSendingInvite} type="submit">
+              <MailPlus aria-hidden="true" size={18} />
+              <span>{isSendingInvite ? "Sending invite" : "Send invite"}</span>
+            </button>
+          </form>
+
+          <SentInvites invites={sentInvites} />
+        </>
+      ) : null}
+
+      <SeasonParticipants
+        canManage={canManage}
+        onRemove={handleRemoveParticipant}
+        participants={participants?.items ?? []}
+      />
+    </section>
+  );
+}
+
+function SeasonSummary({ season }: { season: SeasonDetail }) {
+  return (
+    <article className="box psl-tool-panel">
+      <div className="psl-detail-grid">
+        <div>
+          <p className="heading">Selected set</p>
+          <p>
+            {season.selectedSet.name} ({season.selectedSet.code.toUpperCase()})
+          </p>
+        </div>
+        <div>
+          <p className="heading">Season</p>
+          <p>
+            {season.seasonStartDate} to {season.seasonEndDate}
+          </p>
+        </div>
+        <div>
+          <p className="heading">Participants</p>
+          <p>
+            {season.activeParticipantCount}/{season.participantLimit} active,{" "}
+            {season.pendingInviteCount} invites, {season.pendingJoinRequestCount} requests
+          </p>
+        </div>
+        <div>
+          <p className="heading">Your role</p>
+          <p>{season.currentUserRole ?? "participant"}</p>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function SelectedSetBrowser({
+  canEditPool,
+  isSearching,
+  onBrowse,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
+  onQueryChange,
+  onSearch,
+  query,
+  results,
+  season
+}: {
+  canEditPool: boolean;
+  isSearching: boolean;
+  onBrowse: () => void;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
+  onQueryChange: (query: string) => void;
+  onSearch: (event: FormEvent<HTMLFormElement>) => void;
+  query: string;
+  results: CardSearchResponse | null;
+  season: SeasonDetail;
+}) {
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="selected-set-browser-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="selected-set-browser-heading">
+            Selected set
+          </h2>
+          <p className="subtitle is-6">
+            {season.selectedSet.name} ({season.selectedSet.code.toUpperCase()})
+          </p>
+        </div>
+        <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
+          <Search aria-hidden="true" size={18} />
+          <span>{isSearching ? "Loading set" : "Browse set"}</span>
+        </button>
+      </div>
+
+      <form className="psl-inline-search" onSubmit={onSearch}>
+        <div className="field is-flex-grow-1">
+          <label className="label" htmlFor="selected-set-card-search">
+            Search selected set
+          </label>
+          <div className="control has-icons-left">
+            <input
+              className="input"
+              id="selected-set-card-search"
+              maxLength={120}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="Card name or collector number"
+              type="search"
+              value={query}
+            />
+            <span className="icon is-left">
+              <Search aria-hidden="true" size={18} />
+            </span>
+          </div>
+        </div>
+        <div className="field psl-inline-search-action">
+          <button className="button is-primary" disabled={isSearching} type="submit">
+            <Search aria-hidden="true" size={18} />
+            <span>{isSearching ? "Searching" : "Search selected set"}</span>
+          </button>
+        </div>
+      </form>
+
+      <SelectedSetResults
+        canEditPool={canEditPool}
+        onPoolQuantityError={onPoolQuantityError}
+        onPoolQuantitySaved={onPoolQuantitySaved}
+        results={results}
+        seasonId={season.id}
+      />
+    </section>
+  );
+}
+
+function SelectedSetResults({
+  canEditPool,
+  onPoolQuantityError,
+  onPoolQuantitySaved,
+  results,
+  seasonId
+}: {
+  canEditPool: boolean;
+  onPoolQuantityError: (message: string) => void;
+  onPoolQuantitySaved: () => void;
+  results: CardSearchResponse | null;
+  seasonId: string;
+}) {
+  if (results === null) {
+    return <p className="has-text-grey">Browse or search the selected set.</p>;
+  }
+
+  if (results.items.length === 0) {
+    return <div className="notification is-light">No selected-set cards found.</div>;
+  }
+
+  return (
+    <div className="psl-card-grid">
+      {results.items.map((card) => (
+        <article className="psl-card-result" key={card.id}>
+          <CardImage card={card} />
+          <div>
+            <h3 className="title is-6">{card.name}</h3>
+            <p className="subtitle is-7">
+              {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
+            </p>
+            {card.typeLine ? <p>{card.typeLine}</p> : null}
+            {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
+            <div className="tags mt-2">
+              {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
+              {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}
+              {card.finishes.map((finish) => (
+                <span className="tag is-success is-light" key={finish}>
+                  {finish}
+                </span>
+              ))}
+            </div>
+            {canEditPool ? (
+              <SelectedSetQuantityControls
+                card={card}
+                leagueId={seasonId}
+                onError={onPoolQuantityError}
+                onSaved={onPoolQuantitySaved}
+              />
+            ) : null}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function SeasonSettingsFields({
+  form,
+  onChange
+}: {
+  form: SeasonSettingsForm;
+  onChange: (form: SeasonSettingsForm) => void;
+}) {
+  function update<Field extends keyof SeasonSettingsForm>(
+    field: Field,
+    value: SeasonSettingsForm[Field]
+  ) {
+    onChange({ ...form, [field]: value });
+  }
+
+  return (
+    <>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="season-start-date">
+            Season start date
+          </label>
+          <input
+            className="input"
+            id="season-start-date"
+            onChange={(event) => update("seasonStartDate", event.target.value)}
+            type="date"
+            value={form.seasonStartDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="season-end-date">
+            Season end date
+          </label>
+          <input
+            className="input"
+            id="season-end-date"
+            onChange={(event) => update("seasonEndDate", event.target.value)}
+            type="date"
+            value={form.seasonEndDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="week-start-day">
+            Week start day
+          </label>
+          <div className="select is-fullwidth">
+            <select
+              id="week-start-day"
+              onChange={(event) => update("weekStartDay", event.target.value as WeekDay)}
+              value={form.weekStartDay}
+            >
+              <option value="saturday">Saturday</option>
+              <option value="sunday">Sunday</option>
+              <option value="monday">Monday</option>
+              <option value="tuesday">Tuesday</option>
+              <option value="wednesday">Wednesday</option>
+              <option value="thursday">Thursday</option>
+              <option value="friday">Friday</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="business-timezone">
+            Business timezone
+          </label>
+          <input
+            className="input"
+            id="business-timezone"
+            onChange={(event) => update("businessTimezone", event.target.value)}
+            value={form.businessTimezone}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="participant-limit">
+            Participant limit
+          </label>
+          <input
+            className="input"
+            id="participant-limit"
+            min={1}
+            onChange={(event) => update("participantLimit", event.target.value)}
+            type="number"
+            value={form.participantLimit}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="deck-minimum-size">
+            Deck minimum size
+          </label>
+          <input
+            className="input"
+            id="deck-minimum-size"
+            min={1}
+            onChange={(event) => update("deckMinimumSize", event.target.value)}
+            type="number"
+            value={form.deckMinimumSize}
+          />
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="playoff-start-date">
+            Playoff start date
+          </label>
+          <input
+            className="input"
+            id="playoff-start-date"
+            onChange={(event) => update("playoffStartDate", event.target.value)}
+            type="date"
+            value={form.playoffStartDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="playoff-end-date">
+            Playoff end date
+          </label>
+          <input
+            className="input"
+            id="playoff-end-date"
+            onChange={(event) => update("playoffEndDate", event.target.value)}
+            type="date"
+            value={form.playoffEndDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="playoff-slots">
+            Playoff slots
+          </label>
+          <input
+            className="input"
+            id="playoff-slots"
+            min={2}
+            onChange={(event) => update("playoffSlots", event.target.value)}
+            type="number"
+            value={form.playoffSlots}
+          />
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="max-copies-per-card">
+            Max copies per card
+          </label>
+          <input
+            className="input"
+            id="max-copies-per-card"
+            min={1}
+            onChange={(event) => update("maxCopiesPerCard", event.target.value)}
+            placeholder="No limit"
+            type="number"
+            value={form.maxCopiesPerCard}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="season-visibility">
+            Visibility
+          </label>
+          <div className="select is-fullwidth">
+            <select
+              id="season-visibility"
+              onChange={(event) => update("visibility", event.target.value as SeasonVisibility)}
+              value={form.visibility}
+            >
+              <option value="private">Private</option>
+              <option value="public">Public</option>
+              <option value="unlisted">Unlisted</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SeasonCardPoolPanel({
+  currentUserId,
+  participants,
+  reloadKey,
+  seasonId
+}: {
+  currentUserId: string | null;
+  participants: SeasonParticipant[];
+  reloadKey: number;
+  seasonId: string;
+}) {
+  const [selectedOwnerId, setSelectedOwnerId] = useState(currentUserId ?? "");
+  const [pool, setPool] = useState<CardPoolDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoadingPool, setIsLoadingPool] = useState(false);
+
+  useEffect(() => {
+    if (!selectedOwnerId) {
+      setSelectedOwnerId(currentUserId ?? participants[0]?.user.id ?? "");
+    }
+  }, [currentUserId, participants, selectedOwnerId]);
+
+  useEffect(() => {
+    if (!currentUserId || reloadKey === 0) {
+      return;
+    }
+
+    setSelectedOwnerId(currentUserId);
+    void loadPoolForOwner(currentUserId);
+  }, [currentUserId, reloadKey]);
+
+  async function handleViewPool(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await loadPoolForOwner(selectedOwnerId);
+  }
+
+  async function loadPoolForOwner(ownerUserId: string) {
+    if (!ownerUserId) {
+      setError("Select a season participant first.");
+      return;
+    }
+
+    setError(null);
+    setIsLoadingPool(true);
+    try {
+      setPool(await loadCardPool({ ownerUserId, seasonId }));
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not load this card pool."));
+    } finally {
+      setIsLoadingPool(false);
+    }
+  }
+
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="card-pools-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="card-pools-heading">
+            Card pools
+          </h2>
+          <p className="subtitle is-6">Season participant pools</p>
+        </div>
+      </div>
+
+      <form className="psl-inline-search" onSubmit={handleViewPool}>
+        <div className="field is-flex-grow-1">
+          <label className="label" htmlFor="card-pool-owner">
+            Pool owner
+          </label>
+          <div className="control">
+            <div className="select is-fullwidth">
+              <select
+                id="card-pool-owner"
+                onChange={(event) => setSelectedOwnerId(event.target.value)}
+                value={selectedOwnerId}
+              >
+                {participants.map((participant) => (
+                  <option key={participant.user.id} value={participant.user.id}>
+                    {participant.user.displayName ?? participant.user.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div className="field psl-inline-search-action">
+          <button className="button is-light" disabled={isLoadingPool} type="submit">
+            <Eye aria-hidden="true" size={18} />
+            <span>{isLoadingPool ? "Loading pool" : "View pool"}</span>
+          </button>
+        </div>
+      </form>
+
+      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      <CardPoolResults pool={pool} />
+    </section>
+  );
+}
+
+function CardPoolResults({ pool }: { pool: CardPoolDetail | null }) {
+  if (pool === null) {
+    return <p className="has-text-grey">Select a season participant to view their pool.</p>;
+  }
+
+  const ownerLabel = pool.owner.displayName ?? pool.owner.username;
+  if (pool.items.length === 0) {
+    return (
+      <div>
+        <h3 className="title is-6">{ownerLabel} pool</h3>
+        <div className="notification is-light">No cards in this pool yet.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="psl-card-pool-list">
+      <h3 className="title is-6">{ownerLabel} pool</h3>
+      {pool.items.map((entry) => (
+        <article className="psl-card-result" key={entry.id}>
+          <CardPoolImage entry={entry} />
+          <div>
+            <h4 className="title is-6">{entry.card.name}</h4>
+            <p className="subtitle is-7">
+              {entry.card.set.name} ({entry.card.set.code.toUpperCase()}) #
+              {entry.card.collectorNumber}
+            </p>
+            {entry.card.typeLine ? <p>{entry.card.typeLine}</p> : null}
+            {entry.card.oracleText ? (
+              <p className="is-size-7">{entry.card.oracleText}</p>
+            ) : null}
+            <div className="tags mt-2">
+              {entry.card.manaCost ? (
+                <span className="tag is-light">{entry.card.manaCost}</span>
+              ) : null}
+              {entry.card.rarity ? (
+                <span className="tag is-info is-light">{entry.card.rarity}</span>
+              ) : null}
+              <span className="tag is-success is-light">
+                {entry.finish} x{entry.quantity}
+              </span>
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function CardPoolImage({ entry }: { entry: CardPoolEntry }) {
+  const imageUrl = poolImageUri(entry, "small") ?? poolImageUri(entry, "normal");
+  if (!imageUrl) {
+    return <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />;
+  }
+
+  return <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />;
+}
+
+function poolImageUri(entry: CardPoolEntry, key: string): string | null {
+  const value = entry.card.imageUris[key];
+  return typeof value === "string" ? value : null;
+}
+
+function SentInvites({ invites }: { invites: SeasonInvite[] }) {
+  if (invites.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="psl-result-list">
+      {invites.map((invite) => (
+        <article
+          aria-label="Sent invite"
+          className="box psl-result-item"
+          key={invite.id}
+          role="region"
+        >
+          <div>
+            <h2 className="title is-5">{invite.invitee.displayName ?? invite.invitee.username}</h2>
+            <p className="subtitle is-6">Status: {invite.status}</p>
+            <p>Expires {formatDateTime(invite.expiresAt)}</p>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function SeasonParticipants({
+  canManage,
+  onRemove,
+  participants
+}: {
+  canManage: boolean;
+  onRemove: (participant: SeasonParticipant) => void;
+  participants: SeasonParticipant[];
+}) {
+  if (participants.length === 0) {
+    return <div className="notification is-light">No active season participants found.</div>;
+  }
+
+  return (
+    <section className="box psl-tool-panel">
+      <h2 className="title is-5">Participants</h2>
+      <div className="table-container">
+        <table className="table is-fullwidth">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th>Status</th>
+              {canManage ? <th>Actions</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {participants.map((participant) => (
+              <tr key={participant.id}>
+                <td>{participant.user.displayName ?? participant.user.username}</td>
+                <td>{participant.role}</td>
+                <td>{participant.status}</td>
+                {canManage ? (
+                  <td>
+                    {participant.role === "commissioner" ? null : (
+                      <button
+                        className="button is-small is-danger is-light"
+                        onClick={() => onRemove(participant)}
+                        type="button"
+                      >
+                        Remove {participant.user.displayName ?? participant.user.username}
+                      </button>
+                    )}
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function CardImage({ card }: { card: CardSearchItem }) {
+  const imageUrl = imageUri(card, "small") ?? imageUri(card, "normal");
+  if (!imageUrl) {
+    return <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />;
+  }
+
+  return <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />;
+}
+
+function imageUri(card: CardSearchItem, key: string): string | null {
+  const value = card.imageUris[key];
+  return typeof value === "string" ? value : null;
+}
+
+function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
+  return {
+    businessTimezone: season.businessTimezone,
+    deckMinimumSize: String(season.deckMinimumSize),
+    maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
+    participantLimit: String(season.participantLimit),
+    playoffEndDate: season.playoffEndDate ?? "",
+    playoffSlots: String(season.playoffSlots),
+    playoffStartDate: season.playoffStartDate ?? "",
+    seasonEndDate: season.seasonEndDate,
+    seasonStartDate: season.seasonStartDate,
+    visibility: season.visibility,
+    weekStartDay: season.weekStartDay
+  };
+}
+
+function toSettingsPayload(
+  form: SeasonSettingsForm,
+  selectedSetId: string
+): SeasonSettingsPayload {
+  return {
+    businessTimezone: form.businessTimezone.trim() || "America/New_York",
+    deckMinimumSize: numberField(form.deckMinimumSize, 40),
+    maxCopiesPerCard: form.maxCopiesPerCard.trim()
+      ? numberField(form.maxCopiesPerCard, 1)
+      : null,
+    participantLimit: numberField(form.participantLimit, 8),
+    playoffEndDate: form.playoffEndDate || null,
+    playoffSlots: numberField(form.playoffSlots, 4),
+    playoffStartDate: form.playoffStartDate || null,
+    seasonEndDate: form.seasonEndDate,
+    seasonStartDate: form.seasonStartDate,
+    selectedSetId,
+    visibility: form.visibility,
+    weekStartDay: form.weekStartDay
+  };
+}
+
+function numberField(value: string, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function formatDateTime(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleString();
+}

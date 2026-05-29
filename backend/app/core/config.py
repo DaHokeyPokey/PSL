@@ -1,7 +1,13 @@
 from functools import lru_cache
+from os import environ
+from pathlib import Path
+from typing import Any, cast
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+_LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 
 
 class Settings(BaseSettings):
@@ -20,6 +26,14 @@ class Settings(BaseSettings):
     sql_echo: bool = False
 
 
+def _should_load_local_env_file() -> bool:
+    environment = environ.get("PSL_ENVIRONMENT", "local").strip().casefold()
+    return environment in _LOCAL_ENVIRONMENTS
+
+
 @lru_cache
 def get_settings() -> Settings:
+    if _should_load_local_env_file():
+        settings_factory = cast(Any, Settings)
+        return cast(Settings, settings_factory(_env_file=_LOCAL_ENV_FILE))
     return Settings()

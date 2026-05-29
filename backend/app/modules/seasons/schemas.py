@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.modules.seasons.models import (
+    Notification,
+    NotificationStatus,
+    NotificationType,
+    SeasonInviteStatus,
+    SeasonJoinRequestStatus,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+    SeasonVisibility,
+    WeekDay,
+)
+from app.modules.seasons.services import (
+    NotificationPage,
+    SeasonDetailResult,
+    SeasonInviteMutationResult,
+    SeasonJoinRequestMutationResult,
+    SeasonParticipantResult,
+    SeasonParticipantsPage,
+    SeasonSearchPage,
+    SeasonSearchResult,
+)
+
+
+class SearchPagination(BaseModel):
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class SeasonSelectedSetResponse(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+
+
+class PublicSeasonSelectedSetResponse(BaseModel):
+    code: str
+    name: str
+
+
+class SeasonCommissionerSummary(BaseModel):
+    username: str
+    display_name: str | None
+
+
+class SeasonUserSummary(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class SeasonSettingsRequest(BaseModel):
+    selected_set_id: uuid.UUID
+    season_start_date: date
+    week_start_day: WeekDay = WeekDay.SATURDAY
+    business_timezone: str = Field(default="America/New_York", min_length=1, max_length=64)
+    season_end_date: date
+    playoff_start_date: date | None = None
+    playoff_end_date: date | None = None
+    playoff_slots: int = Field(default=4)
+    participant_limit: int = Field(ge=1)
+    deck_minimum_size: int = Field(default=40, ge=1)
+    max_copies_per_card: int | None = Field(default=None, ge=1)
+    visibility: SeasonVisibility = SeasonVisibility.PRIVATE
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> Self:
+        if self.season_end_date < self.season_start_date:
+            raise ValueError("Season end date must be on or after season start date.")
+        if (
+            self.playoff_start_date is not None
+            and self.playoff_end_date is not None
+            and self.playoff_end_date < self.playoff_start_date
+        ):
+            raise ValueError("Playoff end date must be on or after playoff start date.")
+        return self
+
+    @field_validator("business_timezone")
+    @classmethod
+    def normalize_business_timezone(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Business timezone is required.")
+        return normalized
+
+
+class SeasonCreateRequest(SeasonSettingsRequest):
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Season name is required.")
+        return normalized
+
+    @field_validator("description")
+    @classmethod
+    def normalize_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class SeasonDetailResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    status: SeasonStatus
+    visibility: SeasonVisibility
+    selected_set: SeasonSelectedSetResponse
+    season_start_date: date
+    week_start_day: WeekDay
+    business_timezone: str
+    season_end_date: date
+    playoff_start_date: date | None
+    playoff_end_date: date | None
+    playoff_slots: int
+    participant_limit: int
+    deck_minimum_size: int
+    max_copies_per_card: int | None
+    active_participant_count: int
+    pending_invite_count: int
+    pending_join_request_count: int
+    current_user_role: SeasonParticipantRole | None
+    user_is_participant: bool
+    user_has_pending_invite: bool
+    user_has_pending_join_request: bool
+
+    @classmethod
+    def from_result(cls, result: SeasonDetailResult) -> Self:
+        season = result.season
+        return cls(
+            id=season.id,
+            name=season.name,
+            description=season.description,
+            status=season.status,
+            visibility=season.visibility,
+            selected_set=SeasonSelectedSetResponse(
+                id=result.selected_set.id,
+                code=result.selected_set.code,
+                name=result.selected_set.name,
+            ),
+            season_start_date=season.season_start_date,
+            week_start_day=season.week_start_day,
+            business_timezone=season.business_timezone,
+            season_end_date=season.season_end_date,
+            playoff_start_date=season.playoff_start_date,
+            playoff_end_date=season.playoff_end_date,
+            playoff_slots=season.playoff_slots,
+            participant_limit=season.participant_limit,
+            deck_minimum_size=season.deck_minimum_size,
+            max_copies_per_card=season.max_copies_per_card,
+            active_participant_count=result.active_participant_count,
+            pending_invite_count=result.pending_invite_count,
+            pending_join_request_count=result.pending_join_request_count,
+            current_user_role=result.current_user_role,
+            user_is_participant=result.user_is_participant,
+            user_has_pending_invite=result.user_has_pending_invite,
+            user_has_pending_join_request=result.user_has_pending_join_request,
+        )
+
+
+class SeasonEnvelope(BaseModel):
+    season: SeasonDetailResponse
+
+    @classmethod
+    def from_result(cls, result: SeasonDetailResult) -> Self:
+        return cls(season=SeasonDetailResponse.from_result(result))
+
+
+class SeasonSearchItem(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    name: str
+    selected_set: PublicSeasonSelectedSetResponse
+    season_start_date: date
+    status: SeasonStatus
+    active_participant_count: int
+    participant_limit: int
+    commissioner: SeasonCommissionerSummary
+    user_is_participant: bool
+    user_has_pending_invite: bool
+    user_has_pending_join_request: bool
+
+    @classmethod
+    def from_result(cls, result: SeasonSearchResult) -> Self:
+        season = result.season
+        return cls(
+            id=season.id,
+            name=season.name,
+            selected_set=PublicSeasonSelectedSetResponse(
+                code=result.selected_set.code,
+                name=result.selected_set.name,
+            ),
+            season_start_date=season.season_start_date,
+            status=season.status,
+            active_participant_count=result.active_participant_count,
+            participant_limit=season.participant_limit,
+            commissioner=SeasonCommissionerSummary(
+                username=result.commissioner.username,
+                display_name=result.commissioner.display_name,
+            ),
+            user_is_participant=result.user_is_participant,
+            user_has_pending_invite=result.user_has_pending_invite,
+            user_has_pending_join_request=result.user_has_pending_join_request,
+        )
+
+
+class SeasonSearchResponse(BaseModel):
+    items: list[SeasonSearchItem]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: SeasonSearchPage) -> Self:
+        return cls(
+            items=[SeasonSearchItem.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class SeasonInviteCreateRequest(BaseModel):
+    invitee_user_id: uuid.UUID
+
+
+class SeasonInviteTokenRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+    @field_validator("token")
+    @classmethod
+    def normalize_token(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Invite token is required.")
+        return normalized
+
+
+class SeasonParticipantResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    user: SeasonUserSummary
+    role: SeasonParticipantRole
+    status: SeasonParticipantStatus
+    joined_via: str
+    joined_at: datetime | None
+    removed_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: SeasonParticipantResult) -> Self:
+        return cls(
+            id=result.participant.id,
+            user=SeasonUserSummary(
+                id=result.user.id,
+                username=result.user.username,
+                display_name=result.user.display_name,
+            ),
+            role=result.participant.role,
+            status=result.participant.status,
+            joined_via=result.participant.joined_via,
+            joined_at=result.participant.joined_at,
+            removed_at=result.participant.removed_at,
+        )
+
+
+class SeasonParticipantsResponse(BaseModel):
+    items: list[SeasonParticipantResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: SeasonParticipantsPage) -> Self:
+        return cls(
+            items=[SeasonParticipantResponse.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class SeasonInviteResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    invitee: SeasonUserSummary
+    invited_by: SeasonUserSummary
+    status: SeasonInviteStatus
+    expires_at: datetime
+    sent_at: datetime | None
+    resent_at: datetime | None
+    accepted_at: datetime | None
+    declined_at: datetime | None
+    canceled_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: SeasonInviteMutationResult) -> Self:
+        return cls(
+            id=result.invite.id,
+            season_id=result.invite.season_id,
+            invitee=SeasonUserSummary(
+                id=result.invitee.id,
+                username=result.invitee.username,
+                display_name=result.invitee.display_name,
+            ),
+            invited_by=SeasonUserSummary(
+                id=result.actor.id,
+                username=result.actor.username,
+                display_name=result.actor.display_name,
+            ),
+            status=result.invite.status,
+            expires_at=result.invite.expires_at,
+            sent_at=result.invite.sent_at,
+            resent_at=result.invite.resent_at,
+            accepted_at=result.invite.accepted_at,
+            declined_at=result.invite.declined_at,
+            canceled_at=result.invite.canceled_at,
+        )
+
+
+class SeasonInviteEnvelope(BaseModel):
+    invite: SeasonInviteResponse
+
+    @classmethod
+    def from_result(cls, result: SeasonInviteMutationResult) -> Self:
+        return cls(invite=SeasonInviteResponse.from_result(result))
+
+
+class SeasonJoinRequestCreateRequest(BaseModel):
+    request_note: str | None = Field(default=None, max_length=5000)
+
+
+class SeasonJoinRequestDecisionRequest(BaseModel):
+    decision_note: str | None = Field(default=None, max_length=5000)
+
+
+class SeasonJoinRequestResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    requester: SeasonUserSummary | None
+    status: SeasonJoinRequestStatus
+    request_note: str | None
+    decided_by_user_id: uuid.UUID | None
+    decided_at: datetime | None
+    decision_note: str | None
+
+    @classmethod
+    def from_result(cls, result: SeasonJoinRequestMutationResult) -> Self:
+        requester = result.requester
+        return cls(
+            id=result.join_request.id,
+            season_id=result.join_request.season_id,
+            requester=(
+                SeasonUserSummary(
+                    id=requester.id,
+                    username=requester.username,
+                    display_name=requester.display_name,
+                )
+                if requester is not None
+                else None
+            ),
+            status=result.join_request.status,
+            request_note=result.join_request.request_note,
+            decided_by_user_id=result.join_request.decided_by_user_id,
+            decided_at=result.join_request.decided_at,
+            decision_note=result.join_request.decision_note,
+        )
+
+
+class SeasonJoinRequestEnvelope(BaseModel):
+    join_request: SeasonJoinRequestResponse
+
+    @classmethod
+    def from_result(cls, result: SeasonJoinRequestMutationResult) -> Self:
+        return cls(join_request=SeasonJoinRequestResponse.from_result(result))
+
+
+class NotificationResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID | None
+    actor_user_id: uuid.UUID | None
+    type: NotificationType
+    status: NotificationStatus
+    title: str
+    body: str | None
+    resource_type: str | None
+    resource_id: uuid.UUID | None
+    metadata: dict[str, object]
+    read_at: datetime | None
+    archived_at: datetime | None
+    created_at: datetime | None
+
+    @classmethod
+    def from_notification(cls, notification: Notification) -> Self:
+        return cls(
+            id=notification.id,
+            season_id=notification.season_id,
+            actor_user_id=notification.actor_user_id,
+            type=notification.type,
+            status=notification.status,
+            title=notification.title,
+            body=notification.body,
+            resource_type=notification.resource_type,
+            resource_id=notification.resource_id,
+            metadata=dict(notification.metadata_json),
+            read_at=notification.read_at,
+            archived_at=notification.archived_at,
+            created_at=notification.created_at,
+        )
+
+
+class NotificationsResponse(BaseModel):
+    items: list[NotificationResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: NotificationPage) -> Self:
+        return cls(
+            items=[
+                NotificationResponse.from_notification(notification)
+                for notification in page.notifications
+            ],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
+class NotificationEnvelope(BaseModel):
+    notification: NotificationResponse
+
+    @classmethod
+    def from_notification(cls, notification: Notification) -> Self:
+        return cls(notification=NotificationResponse.from_notification(notification))
+
+
+__all__ = [
+    "NotificationEnvelope",
+    "NotificationsResponse",
+    "SeasonCreateRequest",
+    "SeasonEnvelope",
+    "SeasonInviteCreateRequest",
+    "SeasonInviteEnvelope",
+    "SeasonInviteTokenRequest",
+    "SeasonJoinRequestCreateRequest",
+    "SeasonJoinRequestDecisionRequest",
+    "SeasonJoinRequestEnvelope",
+    "SeasonParticipantsResponse",
+    "SeasonSearchResponse",
+    "SeasonSettingsRequest",
+]

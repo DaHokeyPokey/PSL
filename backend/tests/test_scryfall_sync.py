@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -89,6 +89,28 @@ class FakeScryfallClient:
     async def fetch_default_cards(self) -> list[dict[str, object]]:
         return self.cards
 
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        for card in self.cards:
+            yield card
+
+
+class StreamingOnlyScryfallClient:
+    def __init__(self, *, sets: list[dict[str, object]], cards: list[dict[str, object]]) -> None:
+        self.sets = sets
+        self.cards = cards
+        self.fetch_default_cards_called = False
+
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        return self.sets
+
+    async def fetch_default_cards(self) -> list[dict[str, object]]:
+        self.fetch_default_cards_called = True
+        raise AssertionError("sync should stream cards instead of materializing the bulk file")
+
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        for card in self.cards:
+            yield card
+
 
 class FailingScryfallClient:
     async def fetch_sets(self) -> list[dict[str, object]]:
@@ -97,6 +119,10 @@ class FailingScryfallClient:
     async def fetch_default_cards(self) -> list[dict[str, object]]:
         raise AssertionError("cards should not be fetched after set fetch failure")
 
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        raise AssertionError("cards should not be streamed after set fetch failure")
+        yield {}
+
 
 class UnsafeFailingScryfallClient:
     async def fetch_sets(self) -> list[dict[str, object]]:
@@ -104,6 +130,10 @@ class UnsafeFailingScryfallClient:
 
     async def fetch_default_cards(self) -> list[dict[str, object]]:
         raise AssertionError("cards should not be fetched after set fetch failure")
+
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        raise AssertionError("cards should not be streamed after set fetch failure")
+        yield {}
 
 
 def _set_payload(**overrides: object) -> dict[str, object]:
@@ -215,6 +245,162 @@ def test_sync_upserts_allowed_paper_records_without_deleting_existing_data() -> 
     assert db.deleted == []
     assert existing_card.name == "Existing Card"
     assert db.commit_count >= 1
+    assert db.rollback_count == 0
+
+
+def test_sync_excludes_non_beta_sets_and_cards() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[
+            _set_payload(),
+            _set_payload(code="pabc", set_type="promo", name="Promo Set"),
+            _set_payload(code="dabc", set_type="draft_innovation", name="Draft Innovation Set"),
+            _set_payload(code="ddx", set_type="duel_deck", name="Duel Deck Set"),
+        ],
+        cards=[
+            _card_payload(),
+            _card_payload(name="Promo Card", set="pabc", set_type="promo"),
+            _card_payload(
+                name="Draft Innovation Card",
+                set="dabc",
+                set_type="draft_innovation",
+            ),
+            _card_payload(name="Duel Deck Card", set="ddx", set_type="duel_deck"),
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+
+    added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.sets_seen_count == 4
+    assert sync_run.sets_upserted_count == 1
+    assert sync_run.cards_seen_count == 4
+    assert sync_run.cards_upserted_count == 1
+    assert [item.code for item in added_sets] == ["tst"]
+    assert [item.name for item in added_cards] == ["Test Card"]
+
+
+def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
+    db = FakeSession()
+    client = StreamingOnlyScryfallClient(
+        sets=[_set_payload()],
+        cards=[_card_payload(name="Streaming Test Card")],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client, card_batch_size=1))
+
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.cards_seen_count == 1
+    assert sync_run.cards_upserted_count == 1
+    assert len(added_cards) == 1
+    assert added_cards[0].name == "Streaming Test Card"
+    assert client.fetch_default_cards_called is False
+
+
+def test_sync_preserves_face_images_for_transform_cards() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[_set_payload(code="tla", name="Avatar: The Last Airbender")],
+        cards=[
+            _card_payload(
+                name="Aang, at the Crossroads // Aang, Destined Savior",
+                set="tla",
+                layout="transform",
+                image_uris=None,
+                card_faces=[
+                    {
+                        "name": "Aang, at the Crossroads",
+                        "mana_cost": "{2}{G}{W}{U}",
+                        "type_line": "Legendary Creature - Human Avatar",
+                        "oracle_text": "Front face text.",
+                        "power": "4",
+                        "toughness": "4",
+                        "colors": ["G", "W", "U"],
+                        "color_identity": ["G", "W", "U"],
+                        "keywords": ["Vigilance"],
+                        "image_uris": {
+                            "small": "https://cards.scryfall.io/small/front/aang.jpg",
+                            "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+                        },
+                    },
+                    {
+                        "name": "Aang, Destined Savior",
+                        "mana_cost": "",
+                        "type_line": "Legendary Creature - Avatar",
+                        "oracle_text": "Back face text.",
+                        "power": "5",
+                        "toughness": "5",
+                        "colors": ["W", "U"],
+                        "color_identity": ["G", "W", "U"],
+                        "keywords": ["Flying"],
+                        "image_uris": {
+                            "small": "https://cards.scryfall.io/small/back/aang.jpg",
+                            "normal": "https://cards.scryfall.io/normal/back/aang.jpg",
+                        },
+                    },
+                ],
+            )
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+
+    added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert len(added_cards) == 1
+    assert added_cards[0].image_uris == {
+        "small": "https://cards.scryfall.io/small/front/aang.jpg",
+        "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+        "faces": [
+            {
+                "small": "https://cards.scryfall.io/small/front/aang.jpg",
+                "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+                "name": "Aang, at the Crossroads",
+                "mana_cost": "{2}{G}{W}{U}",
+                "type_line": "Legendary Creature - Human Avatar",
+                "oracle_text": "Front face text.",
+                "power": "4",
+                "toughness": "4",
+                "colors": ["G", "W", "U"],
+                "color_identity": ["G", "W", "U"],
+                "keywords": ["Vigilance"],
+            },
+            {
+                "small": "https://cards.scryfall.io/small/back/aang.jpg",
+                "normal": "https://cards.scryfall.io/normal/back/aang.jpg",
+                "name": "Aang, Destined Savior",
+                "type_line": "Legendary Creature - Avatar",
+                "oracle_text": "Back face text.",
+                "power": "5",
+                "toughness": "5",
+                "colors": ["W", "U"],
+                "color_identity": ["G", "W", "U"],
+                "keywords": ["Flying"],
+            },
+        ],
+    }
+
+
+def test_sync_commits_card_batches_while_importing_stream() -> None:
+    db = FakeSession()
+    client = StreamingOnlyScryfallClient(
+        sets=[_set_payload()],
+        cards=[
+            _card_payload(name="Batch Card 1"),
+            _card_payload(name="Batch Card 2"),
+            _card_payload(name="Batch Card 3"),
+        ],
+    )
+
+    sync_run = asyncio.run(sync_scryfall_cards(db, client=client, card_batch_size=2))
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.cards_seen_count == 3
+    assert sync_run.cards_upserted_count == 3
+    assert db.commit_count >= 3
     assert db.rollback_count == 0
 
 
@@ -372,6 +558,10 @@ def test_sync_rejects_concurrent_runs_in_process() -> None:
 
             async def fetch_default_cards(self) -> list[dict[str, object]]:
                 return []
+
+            async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+                if False:
+                    yield {}
 
         first_task = asyncio.create_task(
             sync_scryfall_cards(FakeSession(), client=BlockingClient())

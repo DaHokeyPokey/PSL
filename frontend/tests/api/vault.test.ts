@@ -14,7 +14,7 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 function cardPoolEnvelope(quantity = 3): unknown {
   return {
     pool: {
-      league_id: "league-1",
+      season_id: "season-1",
       owner: {
         id: "user-1",
         username: "planeswalker",
@@ -23,7 +23,7 @@ function cardPoolEnvelope(quantity = 3): unknown {
       items: [
         {
           id: "entry-1",
-          league_id: "league-1",
+          season_id: "season-1",
           owner_user_id: "user-1",
           card: {
             id: "card-1",
@@ -69,17 +69,17 @@ afterEach(() => {
 });
 
 describe("card pool API", () => {
-  it("loads a member-visible card pool through the scoped league endpoint", async () => {
+  it("loads a participant-visible card pool through the scoped season endpoint", async () => {
     const fetchMock = vi.fn(async () => jsonResponse(cardPoolEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const pool = await loadCardPool({
-      leagueId: "league-1",
+      seasonId: "season-1",
       ownerUserId: "user-1"
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/card-pools/user-1?limit=25&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-1?limit=25&offset=0",
       expect.objectContaining({
         credentials: "include",
         headers: expect.objectContaining({ Accept: "application/json" })
@@ -104,12 +104,12 @@ describe("card pool API", () => {
     const entry = await updateCardPoolEntry({
       cardPrintingId: "card-1",
       finish: "foil",
-      leagueId: "league-1",
+      seasonId: "season-1",
       quantity: 4
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/card-pool/entries",
+      "/api/v1/seasons/season-1/card-pool/entries",
       expect.objectContaining({
         body: JSON.stringify({
           card_printing_id: "card-1",

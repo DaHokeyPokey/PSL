@@ -46,7 +46,7 @@ describe("card search API", () => {
             finishes: ["nonfoil", "foil"]
           }
         ],
-        pagination: { limit: 10, offset: 0, has_more: false }
+        pagination: { limit: 10, offset: 0, has_more: false, total_count: 332 }
       })
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -62,6 +62,50 @@ describe("card search API", () => {
     );
     expect(result.items[0].name).toBe("Lightning Bolt");
     expect(result.items[0].set.name).toBe("Magic 2011");
+    expect(result.pagination.totalCount).toBe(332);
+  });
+
+  it("searches all global cards when the query and filters are blank", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await searchCards({ query: "   " });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/search?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("serializes global card search multi-select filters and omits blank queries", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [],
+        pagination: { limit: 10, offset: 0, has_more: false, total_count: 332 }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await searchCards({
+      colors: ["r", "W", "R"],
+      limit: 10,
+      manaValues: [" 2 ", "10+"],
+      offset: 0,
+      order: "mana_desc",
+      query: "   ",
+      rarities: [" Rare ", "mythic", "rare"],
+      setCodes: [" FDN ", "m11", "fdn"]
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/search?sets=fdn%2Cm11&colors=R%2CW&rarity=rare%2Cmythic&mana_value=2%2C10%2B&order=mana_desc&limit=10&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("searches global sets through the backend set search endpoint", async () => {
@@ -92,7 +136,35 @@ describe("card search API", () => {
     expect(result.items[0]).toMatchObject({ code: "m11", name: "Magic 2011" });
   });
 
-  it("browses league selected-set cards through the scoped backend endpoint", async () => {
+  it("lists global sets through the backend set search endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [
+          {
+            id: "set-1",
+            code: "fdn",
+            name: "Foundations",
+            set_type: "core",
+            released_at: "2024-11-15",
+            card_count: 291,
+            icon_svg_uri: "https://svgs.scryfall.io/sets/fdn.svg"
+          }
+        ],
+        pagination: { limit: 100, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await searchSets({ limit: 100 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/cards/sets/search?limit=100&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(result.items[0]).toMatchObject({ code: "fdn", name: "Foundations" });
+  });
+
+  it("browses season selected-set cards through the scoped backend endpoint", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         items: [
@@ -127,21 +199,21 @@ describe("card search API", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const result = await searchSelectedSetCards({
-      leagueId: "league-1",
+      seasonId: "season-1",
       limit: 10,
       offset: 5,
       query: "Helpful Hunter"
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/selected-set/cards?q=Helpful+Hunter&limit=10&offset=5",
+      "/api/v1/seasons/season-1/selected-set/cards?q=Helpful+Hunter&limit=10&offset=5",
       expect.objectContaining({ credentials: "include" })
     );
     expect(result.items[0].name).toBe("Helpful Hunter");
     expect(result.pagination.hasMore).toBe(true);
   });
 
-  it("omits blank selected-set queries when browsing a league set", async () => {
+  it("omits blank selected-set queries when browsing a season set", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         items: [],
@@ -150,10 +222,10 @@ describe("card search API", () => {
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await searchSelectedSetCards({ leagueId: "league-1", query: "   " });
+    await searchSelectedSetCards({ seasonId: "season-1", query: "   " });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/leagues/league-1/selected-set/cards?limit=25&offset=0",
+      "/api/v1/seasons/season-1/selected-set/cards?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });

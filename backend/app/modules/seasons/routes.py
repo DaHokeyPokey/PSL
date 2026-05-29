@@ -1,0 +1,439 @@
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, NoReturn
+
+from fastapi import APIRouter, Depends, Query, Request, status
+
+from app.core.config import Settings, get_settings
+from app.core.errors import ApiError
+from app.db.session import get_db_session
+from app.modules.auth.dependencies import (
+    get_email_sender,
+    request_context_from_request,
+    require_admin_user,
+    require_verified_user,
+)
+from app.modules.auth.email import EmailSender
+from app.modules.auth.models import GlobalRole
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.cards import services as card_services
+from app.modules.cards.schemas import CardSearchResponse
+from app.modules.seasons import services as season_services
+from app.modules.seasons.models import NotificationStatus
+from app.modules.seasons.schemas import (
+    NotificationEnvelope,
+    NotificationsResponse,
+    SeasonCreateRequest,
+    SeasonEnvelope,
+    SeasonInviteCreateRequest,
+    SeasonInviteEnvelope,
+    SeasonInviteTokenRequest,
+    SeasonJoinRequestCreateRequest,
+    SeasonJoinRequestDecisionRequest,
+    SeasonJoinRequestEnvelope,
+    SeasonParticipantsResponse,
+    SeasonSearchResponse,
+    SeasonSettingsRequest,
+)
+
+router = APIRouter(prefix="/seasons", tags=["seasons"])
+
+
+def _normalize_query(query: str) -> str:
+    normalized = query.strip()
+    if not normalized:
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="validation_error",
+            message="Request validation failed.",
+        )
+    return normalized
+
+
+def _normalize_optional_query(query: str | None) -> str | None:
+    if query is None:
+        return None
+    normalized = query.strip()
+    return normalized or None
+
+
+def _raise_api_error(exc: season_services.SeasonServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_card_api_error(exc: card_services.SelectedSetBrowseServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _invite_base_url(settings: Settings) -> str:
+    return f"{settings.frontend_base_url.rstrip('/')}/season-invites"
+
+
+def _notification_status_filter(raw_status: str) -> NotificationStatus | None:
+    normalized = raw_status.strip().casefold()
+    if normalized == "all":
+        return None
+    try:
+        return NotificationStatus(normalized)
+    except ValueError as exc:
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="validation_error",
+            message="Request validation failed.",
+        ) from exc
+
+
+@router.post("", response_model=SeasonEnvelope, status_code=status.HTTP_201_CREATED)
+async def create_season(
+    payload: SeasonCreateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.create_season(
+            db,
+            actor_user_id=context.user.id,
+            name=payload.name,
+            description=payload.description,
+            selected_set_id=payload.selected_set_id,
+            season_start_date=payload.season_start_date,
+            season_end_date=payload.season_end_date,
+            playoff_start_date=payload.playoff_start_date,
+            playoff_end_date=payload.playoff_end_date,
+            playoff_slots=payload.playoff_slots,
+            participant_limit=payload.participant_limit,
+            deck_minimum_size=payload.deck_minimum_size,
+            max_copies_per_card=payload.max_copies_per_card,
+            visibility=payload.visibility,
+            week_start_day=payload.week_start_day,
+            business_timezone=payload.business_timezone,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result.detail)
+
+
+@router.get("/search", response_model=SeasonSearchResponse)
+async def search_seasons(
+    q: Annotated[str, Query(min_length=1, max_length=120)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonSearchResponse:
+    page = await season_services.search_seasons(
+        db,
+        actor_user_id=context.user.id,
+        query=_normalize_query(q),
+        limit=limit,
+        offset=offset,
+    )
+    return SeasonSearchResponse.from_page(page)
+
+
+@router.get("/{season_id}/selected-set/cards", response_model=CardSearchResponse)
+async def search_selected_set_cards(
+    season_id: uuid.UUID,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: card_services.SearchDbSession = Depends(get_db_session),
+) -> CardSearchResponse:
+    try:
+        page = await card_services.search_selected_set_cards(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            query=_normalize_optional_query(q),
+            limit=limit,
+            offset=offset,
+        )
+    except card_services.SelectedSetBrowseServiceError as exc:
+        _raise_card_api_error(exc)
+    return CardSearchResponse.from_page(page)
+
+
+@router.post("/invites/accept", response_model=SeasonInviteEnvelope)
+async def accept_season_invite(
+    payload: SeasonInviteTokenRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.accept_season_invite(
+            db,
+            actor_user_id=context.user.id,
+            raw_invite_token=payload.token,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteEnvelope.from_result(result)
+
+
+@router.post("/invites/decline", response_model=SeasonInviteEnvelope)
+async def decline_season_invite(
+    payload: SeasonInviteTokenRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.decline_season_invite(
+            db,
+            actor_user_id=context.user.id,
+            raw_invite_token=payload.token,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteEnvelope.from_result(result)
+
+
+@router.get("/notifications", response_model=NotificationsResponse)
+async def list_notifications(
+    status_filter: Annotated[str, Query(alias="status", max_length=20)] = "unread",
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> NotificationsResponse:
+    page = await season_services.list_notifications(
+        db,
+        actor_user_id=context.user.id,
+        status_filter=_notification_status_filter(status_filter),
+        limit=limit,
+        offset=offset,
+    )
+    return NotificationsResponse.from_page(page)
+
+
+@router.post("/notifications/{notification_id}/read", response_model=NotificationEnvelope)
+async def mark_notification_read(
+    notification_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> NotificationEnvelope:
+    try:
+        notification = await season_services.mark_notification_read(
+            db,
+            notification_id=notification_id,
+            actor_user_id=context.user.id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return NotificationEnvelope.from_notification(notification)
+
+
+@router.post("/notifications/{notification_id}/archive", response_model=NotificationEnvelope)
+async def archive_notification(
+    notification_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> NotificationEnvelope:
+    try:
+        notification = await season_services.archive_notification(
+            db,
+            notification_id=notification_id,
+            actor_user_id=context.user.id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return NotificationEnvelope.from_notification(notification)
+
+
+@router.get("/{season_id}", response_model=SeasonEnvelope)
+async def get_season(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    try:
+        result = await season_services.get_season_detail(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/participants", response_model=SeasonParticipantsResponse)
+async def list_season_participants(
+    season_id: uuid.UUID,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonParticipantsResponse:
+    try:
+        page = await season_services.list_season_participants(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            limit=limit,
+            offset=offset,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonParticipantsResponse.from_page(page)
+
+
+@router.put("/{season_id}/settings", response_model=SeasonEnvelope)
+async def update_season_settings(
+    season_id: uuid.UUID,
+    payload: SeasonSettingsRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.update_season_settings(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            selected_set_id=payload.selected_set_id,
+            season_start_date=payload.season_start_date,
+            week_start_day=payload.week_start_day,
+            business_timezone=payload.business_timezone,
+            season_end_date=payload.season_end_date,
+            playoff_start_date=payload.playoff_start_date,
+            playoff_end_date=payload.playoff_end_date,
+            playoff_slots=payload.playoff_slots,
+            participant_limit=payload.participant_limit,
+            deck_minimum_size=payload.deck_minimum_size,
+            max_copies_per_card=payload.max_copies_per_card,
+            visibility=payload.visibility,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result)
+
+
+@router.delete(
+    "/{season_id}/participants/{participant_user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_season_participant(
+    season_id: uuid.UUID,
+    participant_user_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> None:
+    request_context = request_context_from_request(request)
+    try:
+        await season_services.remove_season_participant(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            participant_user_id=participant_user_id,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+
+
+@router.post(
+    "/{season_id}/invites",
+    response_model=SeasonInviteEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_season_invite(
+    season_id: uuid.UUID,
+    payload: SeasonInviteCreateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    email_sender: EmailSender = Depends(get_email_sender),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.send_season_invite(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            invitee_user_id=payload.invitee_user_id,
+            invite_base_url=_invite_base_url(settings),
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    if result.email_preview is not None:
+        await email_sender.send_league_invite_email(result.email_preview)
+    return SeasonInviteEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/join-requests",
+    response_model=SeasonJoinRequestEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def request_season_participation(
+    season_id: uuid.UUID,
+    payload: SeasonJoinRequestCreateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonJoinRequestEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.request_season_participation(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            request_note=payload.request_note,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonJoinRequestEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/join-requests/{join_request_id}/approve",
+    response_model=SeasonJoinRequestEnvelope,
+)
+async def approve_season_join_request(
+    season_id: uuid.UUID,
+    join_request_id: uuid.UUID,
+    payload: SeasonJoinRequestDecisionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonJoinRequestEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.approve_season_join_request(
+            db,
+            season_id=season_id,
+            join_request_id=join_request_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            decision_note=payload.decision_note,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonJoinRequestEnvelope.from_result(result)
+
+
+__all__ = ["router"]
