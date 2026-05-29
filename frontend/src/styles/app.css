@@ -1311,7 +1311,45 @@ a:focus-visible {
 }
 
 .psl-card-modal {
+  position: relative;
+  overflow: visible;
   width: min(58rem, calc(100vw - 2rem));
+}
+
+.psl-card-modal-close {
+  position: absolute;
+  top: -0.75rem;
+  right: -0.75rem;
+  width: 2rem;
+  height: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  max-width: none;
+  max-height: none;
+  z-index: 2;
+}
+
+.psl-card-modal-head {
+  padding-right: 3.25rem;
+}
+
+.psl-card-modal-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+}
+
+.psl-card-modal-title-row .modal-card-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.psl-card-modal-set-line {
+  flex: 0 1 auto;
+  margin-bottom: 0;
+  color: var(--psl-text-muted);
 }
 
 .psl-modal-background-button {

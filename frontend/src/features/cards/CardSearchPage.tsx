@@ -1059,6 +1059,8 @@ function CardDetailModal({
   card: CardSearchItem;
   onClose: () => void;
 }) {
+  const displayName = cardDisplayName(card.name);
+
   return (
     <div className="modal is-active">
       <button
@@ -1068,19 +1070,24 @@ function CardDetailModal({
         type="button"
       />
       <section
-        aria-label={`${card.name} details`}
+        aria-label={`${displayName} details`}
         aria-modal="true"
         className="modal-card psl-card-modal"
         role="dialog"
       >
-        <header className="modal-card-head">
-          <div>
-            <h2 className="modal-card-title">{card.name}</h2>
-            <p className="subtitle is-6">
+        <button
+          aria-label="Close card details"
+          className="delete psl-card-modal-close"
+          onClick={onClose}
+          type="button"
+        />
+        <header className="modal-card-head psl-card-modal-head">
+          <div className="psl-card-modal-title-row">
+            <h2 className="modal-card-title">{displayName}</h2>
+            <p className="subtitle is-6 psl-card-modal-set-line">
               {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
             </p>
           </div>
-          <button aria-label="Close card details" className="delete" onClick={onClose} type="button" />
         </header>
         <div className="modal-card-body psl-card-modal-body">
           <CardImage card={card} className="psl-card-modal-image" />
@@ -1114,6 +1121,10 @@ function CardDetailModal({
       </section>
     </div>
   );
+}
+
+function cardDisplayName(name: string): string {
+  return name.replace(/\s+\/\/\s+/g, "/");
 }
 
 function CardImage({

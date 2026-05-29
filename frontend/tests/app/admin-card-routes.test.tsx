@@ -579,6 +579,46 @@ describe("Admin sync and card search routes", () => {
     })).toBeTruthy();
   });
 
+  it("formats transform card detail headers with a pinned close control", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(transformCardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "View details for Aang, at the Crossroads // Aang, Destined Savior"
+      })
+    );
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Aang, at the Crossroads/Aang, Destined Savior details"
+    });
+    expect(
+      within(dialog).getByRole("heading", {
+        name: "Aang, at the Crossroads/Aang, Destined Savior"
+      })
+    ).toBeTruthy();
+    expect(within(dialog).getByText("Avatar: The Last Airbender (TLA) #1")).toBeTruthy();
+    const closeButton = within(dialog).getByRole("button", { name: "Close card details" });
+    expect(closeButton.className).toContain("psl-card-modal-close");
+    expect(closeButton.closest(".modal-card-head")).toBeNull();
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal {\n  position: relative;\n  overflow: visible;\n  width: min(58rem, calc(100vw - 2rem));\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-close {\n  position: absolute;\n  top: -0.75rem;\n  right: -0.75rem;\n  width: 2rem;\n  height: 2rem;"
+    );
+  });
+
   it("shows scroll shortcuts for long card result pages", async () => {
     const fetchMock = vi
       .fn()
