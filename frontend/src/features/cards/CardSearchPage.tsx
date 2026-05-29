@@ -1065,6 +1065,8 @@ function CardDetailModal({
   const backFaceImage = cardFaceImageUri(card, 1);
   const canFlip = backFaceImage !== null;
   const isShowingBackFace = shownFaceIndex > 0;
+  const typeTags = cardTypeTags(faceDetails.typeLine);
+  const keywordTags = faceDetails.keywords;
 
   function toggleFace() {
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
@@ -1130,18 +1132,35 @@ function CardDetailModal({
                 {faceDetails.power ?? "-"} / {faceDetails.toughness ?? "-"}
               </p>
             ) : null}
-            <div className="tags psl-card-modal-metadata">
-              {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
-              {card.rarity ? <RarityTag rarity={card.rarity} /> : null}
-              {card.finishes.map((finish) => (
-                <span className="tag is-success is-light" key={finish}>
-                  {finish}
-                </span>
-              ))}
+            <div className="psl-card-modal-tag-stack">
+              <div className="tags psl-card-modal-metadata">
+                {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
+                {card.rarity ? <RarityTag rarity={card.rarity} /> : null}
+                {card.finishes.map((finish) => (
+                  <span className="tag is-success is-light" key={finish}>
+                    {finish}
+                  </span>
+                ))}
+              </div>
+              {typeTags.length > 0 ? (
+                <div className="tags psl-card-modal-type-tags">
+                  {typeTags.map((typeTag) => (
+                    <span className="tag psl-card-type-tag" key={typeTag}>
+                      {typeTag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {keywordTags.length > 0 ? (
+                <div className="tags psl-card-modal-keyword-tags">
+                  {keywordTags.map((keywordTag) => (
+                    <span className="tag psl-card-keyword-tag" key={keywordTag}>
+                      {keywordTag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            {faceDetails.keywords.length > 0 ? (
-              <p className="is-size-7">Keywords: {faceDetails.keywords.join(", ")}</p>
-            ) : null}
           </div>
         </div>
       </section>
@@ -1188,6 +1207,7 @@ interface CardFaceDetails {
   oracleText: string | null;
   power: string | null;
   toughness: string | null;
+  typeLine: string | null;
 }
 
 interface OracleTextSegment {
@@ -1254,7 +1274,8 @@ function cardFaceDetails(card: CardSearchItem, faceIndex: number): CardFaceDetai
     manaCost: faceString(face, "mana_cost") ?? (fallbackToCard ? card.manaCost : null),
     oracleText: faceString(face, "oracle_text") ?? (fallbackToCard ? card.oracleText : null),
     power: faceString(face, "power") ?? (fallbackToCard ? card.power : null),
-    toughness: faceString(face, "toughness") ?? (fallbackToCard ? card.toughness : null)
+    toughness: faceString(face, "toughness") ?? (fallbackToCard ? card.toughness : null),
+    typeLine: faceString(face, "type_line") ?? (fallbackToCard ? card.typeLine : null)
   };
 }
 
@@ -1262,6 +1283,18 @@ function oracleParagraphs(text: string): string[] {
   return text
     .split(/\n+/)
     .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+}
+
+function cardTypeTags(typeLine: string | null): string[] {
+  if (!typeLine) {
+    return [];
+  }
+
+  return typeLine
+    .replace(/\s+[-\u2013\u2014]\s+/g, " ")
+    .split(/\s+/)
+    .map((typeTag) => typeTag.trim())
     .filter(Boolean);
 }
 

@@ -89,13 +89,13 @@ function transformCardSearchResponse(): Response {
         rarity: "mythic",
         mana_cost: "{2}{G}{W}{U}",
         cmc: "5",
-        type_line: "Legendary Creature - Human Avatar",
+        type_line: "Legendary Creature \u2014 Human Avatar Ally",
         oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)\nWaterbend {8}: Transform Aang.",
         power: "4",
         toughness: "4",
         colors: ["G", "W", "U"],
         color_identity: ["G", "W", "U"],
-        keywords: [],
+        keywords: ["Flying", "Transform", "Earthbend"],
         layout: "transform",
         image_uris: {
           normal: "https://cards.scryfall.io/normal/front/aang.jpg",
@@ -104,13 +104,13 @@ function transformCardSearchResponse(): Response {
               normal: "https://cards.scryfall.io/normal/front/aang.jpg",
               name: "Aang, at the Crossroads",
               mana_cost: "{2}{G}{W}{U}",
-              type_line: "Legendary Creature - Human Avatar",
+              type_line: "Legendary Creature \u2014 Human Avatar Ally",
               oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)\nWaterbend {8}: Transform Aang.",
               power: "4",
               toughness: "4",
               colors: ["G", "W", "U"],
               color_identity: ["G", "W", "U"],
-              keywords: []
+              keywords: ["Flying", "Transform", "Earthbend"]
             },
             {
               normal: "https://cards.scryfall.io/normal/back/aang.jpg",
@@ -697,7 +697,24 @@ describe("Admin sync and card search routes", () => {
     expect(
       Array.from(dialog.querySelectorAll(".psl-card-modal-metadata .tag")).map((node) => node.textContent)
     ).toEqual(["Mythic", "nonfoil"]);
+    const frontTagStack = dialog.querySelector(".psl-card-modal-tag-stack");
+    expect(
+      Array.from(frontTagStack?.children ?? []).map((node) =>
+        Array.from(node.classList).find((className) => className.startsWith("psl-card-modal-"))
+      )
+    ).toEqual(["psl-card-modal-metadata", "psl-card-modal-type-tags", "psl-card-modal-keyword-tags"]);
+    const frontTypeTags = dialog.querySelector(".psl-card-modal-type-tags");
+    expect(
+      Array.from(frontTypeTags?.querySelectorAll(".psl-card-type-tag") ?? []).map((node) => node.textContent)
+    ).toEqual(["Legendary", "Creature", "Human", "Avatar", "Ally"]);
+    expect(frontTypeTags?.previousElementSibling?.className).toContain("psl-card-modal-metadata");
+    const frontKeywordTags = dialog.querySelector(".psl-card-modal-keyword-tags");
+    expect(
+      Array.from(frontKeywordTags?.querySelectorAll(".psl-card-keyword-tag") ?? []).map((node) => node.textContent)
+    ).toEqual(["Flying", "Transform", "Earthbend"]);
+    expect(frontKeywordTags?.previousElementSibling?.className).toContain("psl-card-modal-type-tags");
     expect(within(dialog).getByText("Mythic").className).toContain("psl-rarity-tag-mythic");
+    expect(within(dialog).queryByText(/Keywords:/)).toBeNull();
     expect(frontOracle?.textContent).not.toContain("Back face text.");
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-oracle {\n  display: grid;\n  gap: 0.65rem;\n}"
@@ -719,6 +736,18 @@ describe("Admin sync and card search routes", () => {
     );
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-metadata {\n  align-items: center;\n  margin-bottom: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-tag-stack {\n  display: grid;\n  gap: 0.22rem;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-tag-stack .tags {\n  margin-bottom: 0;\n  row-gap: 0.22rem;\n  column-gap: 0.5rem;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-tag-stack .tag {\n  margin-bottom: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-keyword-tag {\n  background: rgba(33, 138, 66, 0.28);"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-mana-cost {\n  display: inline-flex;"
@@ -763,13 +792,22 @@ describe("Admin sync and card search routes", () => {
       Array.from(dialog.querySelectorAll(".psl-card-modal-metadata .tag")).map((node) => node.textContent)
     ).toEqual(["Mythic", "nonfoil"]);
     expect(within(dialog).queryByText("G")).toBeNull();
-    expect(within(dialog).getByText("Keywords: Flying")).toBeTruthy();
+    const backTypeTags = dialog.querySelector(".psl-card-modal-type-tags");
+    expect(
+      Array.from(backTypeTags?.querySelectorAll(".psl-card-type-tag") ?? []).map((node) => node.textContent)
+    ).toEqual(["Legendary", "Creature", "Avatar"]);
+    const backKeywordTags = dialog.querySelector(".psl-card-modal-keyword-tags");
+    expect(
+      Array.from(backKeywordTags?.querySelectorAll(".psl-card-keyword-tag") ?? []).map((node) => node.textContent)
+    ).toEqual(["Flying"]);
+    expect(within(dialog).queryByText(/Keywords:/)).toBeNull();
     expect(
       within(dialog).getByRole("button", {
         name: "Show front of Aang, at the Crossroads // Aang, Destined Savior"
       })
     ).toBeTruthy();
-    expect(within(dialog).queryByText("Legendary Creature - Human Avatar")).toBeNull();
+    expect(within(dialog).queryByText("Human")).toBeNull();
+    expect(within(dialog).queryByText("Ally")).toBeNull();
   });
 
   it("shows scroll shortcuts for long card result pages", async () => {

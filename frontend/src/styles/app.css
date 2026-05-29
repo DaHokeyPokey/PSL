@@ -1434,6 +1434,31 @@ a:focus-visible {
   margin-bottom: 0;
 }
 
+.psl-card-modal-tag-stack {
+  display: grid;
+  gap: 0.22rem;
+}
+
+.psl-card-modal-tag-stack .tags {
+  margin-bottom: 0;
+  row-gap: 0.22rem;
+  column-gap: 0.5rem;
+}
+
+.psl-card-modal-tag-stack .tag {
+  margin-bottom: 0;
+}
+
+.psl-card-modal-type-tags {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.psl-card-modal-keyword-tags {
+  align-items: center;
+  margin-bottom: 0;
+}
+
 .psl-card-modal-mana-cost {
   display: inline-flex;
   align-items: center;
@@ -1503,6 +1528,18 @@ a:focus-visible {
 
 .psl-rarity-tag {
   color: #151515;
+  font-weight: 700;
+}
+
+.psl-card-type-tag {
+  background: var(--psl-blue-soft);
+  color: var(--psl-text-strong);
+  font-weight: 700;
+}
+
+.psl-card-keyword-tag {
+  background: rgba(33, 138, 66, 0.28);
+  color: var(--psl-text-strong);
   font-weight: 700;
 }
 
