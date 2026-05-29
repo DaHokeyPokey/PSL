@@ -1126,18 +1126,13 @@ function CardDetailModal({
               </div>
             ) : null}
             {faceDetails.power || faceDetails.toughness ? (
-              <p>
+              <p className="psl-card-modal-power">
                 {faceDetails.power ?? "-"} / {faceDetails.toughness ?? "-"}
               </p>
             ) : null}
-            <div className="tags">
-              {faceDetails.manaCost ? <span className="tag is-light">{faceDetails.manaCost}</span> : null}
-              {card.rarity ? <span className="tag is-info is-light">{formatRarity(card.rarity)}</span> : null}
-              {faceDetails.colors.map((color) => (
-                <span className="tag is-light" key={color}>
-                  {color}
-                </span>
-              ))}
+            <div className="tags psl-card-modal-metadata">
+              {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
+              {card.rarity ? <RarityTag rarity={card.rarity} /> : null}
               {card.finishes.map((finish) => (
                 <span className="tag is-success is-light" key={finish}>
                   {finish}
@@ -1152,6 +1147,38 @@ function CardDetailModal({
       </section>
     </div>
   );
+}
+
+function ManaCost({ manaCost }: { manaCost: string }) {
+  const symbols = manaSymbols(manaCost);
+
+  if (symbols.length === 0) {
+    return null;
+  }
+
+  return (
+    <span aria-label={`Mana cost ${symbols.join(" ")}`} className="psl-card-modal-mana-cost">
+      {symbols.map((symbol, index) => (
+        <ManaSymbol key={`${symbol}-${index}`} symbol={symbol} />
+      ))}
+    </span>
+  );
+}
+
+function ManaSymbol({ symbol }: { symbol: string }) {
+  return (
+    <span
+      aria-label={manaSymbolLabel(symbol)}
+      className={`psl-mana-symbol psl-mana-symbol-${manaSymbolClassName(symbol)}`}
+      title={manaSymbolLabel(symbol)}
+    >
+      {symbol}
+    </span>
+  );
+}
+
+function RarityTag({ rarity }: { rarity: string }) {
+  return <span className={`tag psl-rarity-tag psl-rarity-tag-${rarity}`}>{formatRarity(rarity)}</span>;
 }
 
 interface CardFaceDetails {
@@ -1238,18 +1265,74 @@ function oracleParagraphs(text: string): string[] {
     .filter(Boolean);
 }
 
+function manaSymbols(manaCost: string): string[] {
+  const matches = [...manaCost.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]?.trim()).filter(Boolean);
+
+  if (matches.length > 0) {
+    return matches;
+  }
+
+  return manaCost.trim() ? [manaCost.trim()] : [];
+}
+
+function manaSymbolClassName(symbol: string): string {
+  return symbol.replace(/[^a-zA-Z0-9]/g, "-").toUpperCase();
+}
+
+function manaSymbolLabel(symbol: string): string {
+  const symbolLabels: Record<string, string> = {
+    B: "black mana",
+    C: "colorless mana",
+    G: "green mana",
+    R: "red mana",
+    U: "blue mana",
+    W: "white mana",
+    X: "X mana"
+  };
+
+  return symbolLabels[symbol.toUpperCase()] ?? `${symbol} mana`;
+}
+
 function formatOracleParagraph(paragraph: string): ReactNode[] {
   return oracleTextSegments(paragraph).map((segment, index) => {
+    const content = formatTextWithManaSymbols(segment.text, index);
+
     if (!segment.italic) {
-      return segment.text;
+      return content;
     }
 
     return (
       <em className="psl-card-modal-oracle-emphasis" key={`${index}-${segment.text}`}>
-        {segment.text}
+        {content}
       </em>
     );
   });
+}
+
+function formatTextWithManaSymbols(text: string, segmentIndex: number): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+
+  for (const match of text.matchAll(/\{([^}]+)\}/g)) {
+    const matchStart = match.index ?? 0;
+    const symbol = match[1]?.trim();
+
+    if (matchStart > cursor) {
+      nodes.push(text.slice(cursor, matchStart));
+    }
+
+    if (symbol) {
+      nodes.push(<ManaSymbol key={`${segmentIndex}-${matchStart}-${symbol}`} symbol={symbol} />);
+    }
+
+    cursor = matchStart + match[0].length;
+  }
+
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+
+  return nodes.length > 0 ? nodes : [text];
 }
 
 function oracleTextSegments(paragraph: string): OracleTextSegment[] {

@@ -90,7 +90,7 @@ function transformCardSearchResponse(): Response {
         mana_cost: "{2}{G}{W}{U}",
         cmc: "5",
         type_line: "Legendary Creature - Human Avatar",
-        oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)",
+        oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)\nWaterbend {8}: Transform Aang.",
         power: "4",
         toughness: "4",
         colors: ["G", "W", "U"],
@@ -105,7 +105,7 @@ function transformCardSearchResponse(): Response {
               name: "Aang, at the Crossroads",
               mana_cost: "{2}{G}{W}{U}",
               type_line: "Legendary Creature - Human Avatar",
-              oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)",
+              oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)\nWaterbend {8}: Transform Aang.",
               power: "4",
               toughness: "4",
               colors: ["G", "W", "U"],
@@ -673,13 +673,31 @@ describe("Admin sync and card search routes", () => {
       Array.from(frontOracle?.querySelectorAll(".psl-card-modal-oracle-paragraph") ?? []).map(
         (node) => node.textContent
       )
-    ).toEqual(["Flying", "Harmony — Front face text. (Front reminder.)"]);
+    ).toEqual(["Flying", "Harmony — Front face text. (Front reminder.)", "Waterbend 8: Transform Aang."]);
     expect(Array.from(frontOracle?.querySelectorAll("em") ?? []).map((node) => node.textContent)).toEqual([
       "Harmony",
       "(Front reminder.)"
     ]);
+    const oracleManaSymbol = frontOracle?.querySelector(".psl-mana-symbol");
+    expect(oracleManaSymbol?.textContent).toBe("8");
+    expect(oracleManaSymbol?.className).toContain("psl-mana-symbol-8");
+    expect(frontOracle?.textContent).not.toContain("{8}");
     expect(frontOracle?.querySelector("em")?.className).toContain("psl-card-modal-oracle-emphasis");
-    expect(within(dialog).getByText("4 / 4")).toBeTruthy();
+    const frontPowerToughness = within(dialog).getByText("4 / 4");
+    expect(frontPowerToughness.className).toContain("psl-card-modal-power");
+    const frontManaCost = dialog.querySelector(".psl-card-modal-mana-cost");
+    expect(frontManaCost?.textContent).toBe("2GWU");
+    expect(within(dialog).queryByText("{2}{G}{W}{U}")).toBeNull();
+    expect(Array.from(frontManaCost?.querySelectorAll(".psl-mana-symbol") ?? []).map((node) => node.textContent)).toEqual([
+      "2",
+      "G",
+      "W",
+      "U"
+    ]);
+    expect(
+      Array.from(dialog.querySelectorAll(".psl-card-modal-metadata .tag")).map((node) => node.textContent)
+    ).toEqual(["Mythic", "nonfoil"]);
+    expect(within(dialog).getByText("Mythic").className).toContain("psl-rarity-tag-mythic");
     expect(frontOracle?.textContent).not.toContain("Back face text.");
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-oracle {\n  display: grid;\n  gap: 0.65rem;\n}"
@@ -690,12 +708,40 @@ describe("Admin sync and card search routes", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-oracle-emphasis {\n  font-style: italic;\n}"
     );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-details {\n  display: grid;\n  align-content: start;\n  gap: 0.85rem;\n  min-width: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-details > * {\n  margin-top: 0;\n  margin-bottom: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-power {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  box-sizing: border-box;\n  width: fit-content;\n  min-width: 3.35rem;\n  min-height: 1.75rem;\n  margin: 0;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-metadata {\n  align-items: center;\n  margin-bottom: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-mana-cost {\n  display: inline-flex;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-mana-symbol {\n  display: inline-grid;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-oracle .psl-mana-symbol {\n  width: 1.12em;\n  height: 1.12em;\n  margin: 0 0.08em;\n  font-size: 0.8em;\n  vertical-align: middle;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-flip-button[aria-pressed=\"true\"] {\n  border-color: var(--psl-red);"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-rarity-tag-mythic {\n  background: #d96f32;"
+    );
 
     const flipButton = within(dialog).getByRole("button", {
       name: "Show back of Aang, at the Crossroads // Aang, Destined Savior"
     });
     expect(flipButton.className).toContain("psl-card-modal-flip-button");
     await user.click(flipButton);
+    expect(flipButton.getAttribute("aria-pressed")).toBe("true");
 
     expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
     const backOracle = dialog.querySelector(".psl-card-modal-oracle");
@@ -709,10 +755,13 @@ describe("Admin sync and card search routes", () => {
       "(Back reminder.)"
     ]);
     expect(backOracle?.textContent).not.toContain("Front face text.");
-    expect(within(dialog).getByText("5 / 5")).toBeTruthy();
+    const backPowerToughness = within(dialog).getByText("5 / 5");
+    expect(backPowerToughness.className).toContain("psl-card-modal-power");
     expect(within(dialog).queryByText("4 / 4")).toBeNull();
-    expect(within(dialog).getByText("W")).toBeTruthy();
-    expect(within(dialog).getByText("U")).toBeTruthy();
+    expect(dialog.querySelector(".psl-card-modal-mana-cost")).toBeNull();
+    expect(
+      Array.from(dialog.querySelectorAll(".psl-card-modal-metadata .tag")).map((node) => node.textContent)
+    ).toEqual(["Mythic", "nonfoil"]);
     expect(within(dialog).queryByText("G")).toBeNull();
     expect(within(dialog).getByText("Keywords: Flying")).toBeTruthy();
     expect(
