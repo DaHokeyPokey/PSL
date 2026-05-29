@@ -300,7 +300,7 @@ def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
     assert client.fetch_default_cards_called is False
 
 
-def test_sync_uses_first_face_image_for_transform_cards() -> None:
+def test_sync_preserves_face_images_for_transform_cards() -> None:
     db = FakeSession()
     client = FakeScryfallClient(
         sets=[_set_payload(code="tla", name="Avatar: The Last Airbender")],
@@ -344,6 +344,16 @@ def test_sync_uses_first_face_image_for_transform_cards() -> None:
     assert added_cards[0].image_uris == {
         "small": "https://cards.scryfall.io/small/front/aang.jpg",
         "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+        "faces": [
+            {
+                "small": "https://cards.scryfall.io/small/front/aang.jpg",
+                "normal": "https://cards.scryfall.io/normal/front/aang.jpg",
+            },
+            {
+                "small": "https://cards.scryfall.io/small/back/aang.jpg",
+                "normal": "https://cards.scryfall.io/normal/back/aang.jpg",
+            },
+        ],
     }
 
 

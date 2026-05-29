@@ -1212,6 +1212,14 @@ a:focus-visible {
   min-width: 0;
 }
 
+.psl-card-image-result-flippable {
+  padding-bottom: 1.1rem;
+}
+
+.psl-card-tile-frame {
+  position: relative;
+}
+
 .psl-card-tile {
   display: grid;
   width: 100%;
@@ -1236,6 +1244,45 @@ a:focus-visible {
 :root[data-psl-theme="light"] .psl-card-tile:focus-visible {
   border-color: #0e62bd;
   box-shadow: 0 0 0 3px rgba(14, 98, 189, 0.42);
+}
+
+.psl-card-flip-button {
+  position: absolute;
+  bottom: -1rem;
+  left: 50%;
+  z-index: 2;
+  width: 2rem;
+  height: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  justify-content: center;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 2px solid var(--psl-green);
+  border-radius: 999px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-strong);
+  box-shadow: 0 0.45rem 1rem rgb(0 0 0 / 36%);
+}
+
+.psl-card-flip-button:hover,
+.psl-card-flip-button:focus-visible {
+  border-color: var(--psl-blue);
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-strong);
+}
+
+:root[data-psl-theme="light"] .psl-card-flip-button {
+  border-color: #0e62bd;
+  background: #fffdf8;
+  color: #151515;
+}
+
+:root[data-psl-theme="light"] .psl-card-flip-button:hover,
+:root[data-psl-theme="light"] .psl-card-flip-button:focus-visible {
+  border-color: #151515;
+  background: #f8e7c8;
+  color: #151515;
 }
 
 .psl-card-tile-image,

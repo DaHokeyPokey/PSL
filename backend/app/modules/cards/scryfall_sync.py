@@ -223,8 +223,11 @@ def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
 
 
 def _card_image_uris(raw_card: JsonMapping) -> dict[str, object]:
+    face_images = _card_face_image_uris(raw_card)
     image_uris = _as_json_object(raw_card.get("image_uris"))
     if image_uris:
+        if len(face_images) > 1:
+            image_uris["faces"] = face_images
         return image_uris
 
     faces = raw_card.get("card_faces")
@@ -233,7 +236,25 @@ def _card_image_uris(raw_card: JsonMapping) -> dict[str, object]:
     first_face = faces[0]
     if not isinstance(first_face, Mapping):
         return {}
-    return _as_json_object(first_face.get("image_uris"))
+    first_face_images = _as_json_object(first_face.get("image_uris"))
+    if len(face_images) > 1:
+        first_face_images["faces"] = face_images
+    return first_face_images
+
+
+def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
+    faces = raw_card.get("card_faces")
+    if not isinstance(faces, list):
+        return []
+
+    face_images: list[dict[str, object]] = []
+    for face in faces:
+        if not isinstance(face, Mapping):
+            continue
+        image_uris = _as_json_object(face.get("image_uris"))
+        if image_uris:
+            face_images.append(image_uris)
+    return face_images
 
 
 def _map_card_fields(

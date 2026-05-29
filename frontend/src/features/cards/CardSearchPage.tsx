@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, RotateCcw, Search } from "lucide-react";
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -670,16 +670,7 @@ function CardResults({
       />
       <div className="psl-card-image-grid">
         {results.items.map((card) => (
-          <article className="psl-card-image-result" key={card.id}>
-            <button
-              aria-label={`View details for ${card.name}`}
-              className="psl-card-tile"
-              onClick={() => onSelect(card)}
-              type="button"
-            >
-              <CardImage card={card} className="psl-card-tile-image" />
-            </button>
-          </article>
+          <CardResultTile card={card} key={card.id} onSelect={onSelect} />
         ))}
       </div>
       <CardResultControls
@@ -696,6 +687,51 @@ function CardResults({
         scrollShortcuts={scrollShortcuts}
       />
     </>
+  );
+}
+
+function CardResultTile({
+  card,
+  onSelect
+}: {
+  card: CardSearchItem;
+  onSelect: (card: CardSearchItem) => void;
+}) {
+  const [shownFaceIndex, setShownFaceIndex] = useState(0);
+  const backFaceImage = cardFaceImageUri(card, 1);
+  const canFlip = backFaceImage !== null;
+  const isShowingBackFace = shownFaceIndex > 0;
+
+  function toggleFace() {
+    setShownFaceIndex((current) => (current > 0 ? 0 : 1));
+  }
+
+  return (
+    <article
+      className={`psl-card-image-result${canFlip ? " psl-card-image-result-flippable" : ""}`}
+    >
+      <div className="psl-card-tile-frame">
+        <button
+          aria-label={`View details for ${card.name}`}
+          className="psl-card-tile"
+          onClick={() => onSelect(card)}
+          type="button"
+        >
+          <CardImage card={card} className="psl-card-tile-image" faceIndex={shownFaceIndex} />
+        </button>
+        {canFlip ? (
+          <button
+            aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
+            aria-pressed={isShowingBackFace}
+            className="button psl-card-flip-button"
+            onClick={toggleFace}
+            type="button"
+          >
+            <RotateCcw aria-hidden="true" size={19} strokeWidth={2.5} />
+          </button>
+        ) : null}
+      </div>
+    </article>
   );
 }
 
@@ -1080,9 +1116,16 @@ function CardDetailModal({
   );
 }
 
-function CardImage({ card, className }: { card: CardSearchItem; className: string }) {
-  const imageUrl =
-    imageUri(card, "normal") ?? imageUri(card, "large") ?? imageUri(card, "small") ?? imageUri(card, "png");
+function CardImage({
+  card,
+  className,
+  faceIndex = 0
+}: {
+  card: CardSearchItem;
+  className: string;
+  faceIndex?: number;
+}) {
+  const imageUrl = cardFaceImageUri(card, faceIndex);
   if (!imageUrl) {
     return (
       <span className={`${className} psl-card-image-empty`} role="img" aria-label={card.name}>
@@ -1094,9 +1137,35 @@ function CardImage({ card, className }: { card: CardSearchItem; className: strin
   return <img alt={card.name} className={className} loading="lazy" src={imageUrl} />;
 }
 
-function imageUri(card: CardSearchItem, key: string): string | null {
-  const value = card.imageUris[key];
+function cardFaceImageUri(card: CardSearchItem, faceIndex: number): string | null {
+  const faceImages = cardFaceImageUris(card);
+  const imageUris = faceImages[faceIndex] ?? (faceIndex === 0 ? card.imageUris : null);
+  if (!imageUris) {
+    return null;
+  }
+  return (
+    imageUri(imageUris, "normal") ??
+    imageUri(imageUris, "large") ??
+    imageUri(imageUris, "small") ??
+    imageUri(imageUris, "png")
+  );
+}
+
+function cardFaceImageUris(card: CardSearchItem): Record<string, unknown>[] {
+  const faces = card.imageUris.faces;
+  if (!Array.isArray(faces)) {
+    return [];
+  }
+  return faces.filter(isRecord);
+}
+
+function imageUri(imageUris: Record<string, unknown>, key: string): string | null {
+  const value = imageUris[key];
   return typeof value === "string" ? value : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toggleSelected(values: string[], value: string): string[] {

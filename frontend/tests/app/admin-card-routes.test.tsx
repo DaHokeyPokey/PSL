@@ -73,6 +73,44 @@ function cardSearchResponse({
   });
 }
 
+function transformCardSearchResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "card-transform-1",
+        name: "Aang, at the Crossroads // Aang, Destined Savior",
+        set: {
+          id: "set-2",
+          code: "tla",
+          name: "Avatar: The Last Airbender",
+          released_at: "2025-11-21"
+        },
+        collector_number: "1",
+        rarity: "mythic",
+        mana_cost: "{2}{G}{W}{U}",
+        cmc: "5",
+        type_line: "Legendary Creature - Human Avatar",
+        oracle_text: "Front face text.",
+        power: "4",
+        toughness: "4",
+        colors: ["G", "W", "U"],
+        color_identity: ["G", "W", "U"],
+        keywords: [],
+        layout: "transform",
+        image_uris: {
+          normal: "https://cards.scryfall.io/normal/front/aang.jpg",
+          faces: [
+            { normal: "https://cards.scryfall.io/normal/front/aang.jpg" },
+            { normal: "https://cards.scryfall.io/normal/back/aang.jpg" }
+          ]
+        },
+        finishes: ["nonfoil"]
+      }
+    ],
+    pagination: { limit: 25, offset: 0, has_more: false, total_count: 1 }
+  });
+}
+
 function setSearchResponse(): Response {
   return jsonResponse({
     items: [
@@ -500,6 +538,45 @@ describe("Admin sync and card search routes", () => {
         expect.objectContaining({ credentials: "include" })
       );
     });
+  });
+
+  it("lets authenticated users flip transform card result images without opening details", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(transformCardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const frontImage = await screen.findByRole("img", {
+      name: "Aang, at the Crossroads // Aang, Destined Savior"
+    });
+    expect(frontImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
+
+    const flipButton = screen.getByRole("button", {
+      name: "Show back of Aang, at the Crossroads // Aang, Destined Savior"
+    });
+    expect(flipButton.className).toContain("psl-card-flip-button");
+    expect(flipButton.closest(".psl-card-image-result")?.className).toContain(
+      "psl-card-image-result-flippable"
+    );
+    await user.click(flipButton);
+
+    expect(
+      screen.getByRole("img", {
+        name: "Aang, at the Crossroads // Aang, Destined Savior"
+      }).getAttribute("src")
+    ).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
+    expect(screen.queryByRole("dialog", { name: "Aang, at the Crossroads // Aang, Destined Savior details" })).toBeNull();
+    expect(screen.getByRole("button", {
+      name: "Show front of Aang, at the Crossroads // Aang, Destined Savior"
+    })).toBeTruthy();
   });
 
   it("shows scroll shortcuts for long card result pages", async () => {
