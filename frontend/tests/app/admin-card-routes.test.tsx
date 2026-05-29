@@ -90,7 +90,7 @@ function transformCardSearchResponse(): Response {
         mana_cost: "{2}{G}{W}{U}",
         cmc: "5",
         type_line: "Legendary Creature - Human Avatar",
-        oracle_text: "Front face text.",
+        oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)",
         power: "4",
         toughness: "4",
         colors: ["G", "W", "U"],
@@ -100,8 +100,30 @@ function transformCardSearchResponse(): Response {
         image_uris: {
           normal: "https://cards.scryfall.io/normal/front/aang.jpg",
           faces: [
-            { normal: "https://cards.scryfall.io/normal/front/aang.jpg" },
-            { normal: "https://cards.scryfall.io/normal/back/aang.jpg" }
+            {
+              normal: "https://cards.scryfall.io/normal/front/aang.jpg",
+              name: "Aang, at the Crossroads",
+              mana_cost: "{2}{G}{W}{U}",
+              type_line: "Legendary Creature - Human Avatar",
+              oracle_text: "Flying\nHarmony — Front face text. (Front reminder.)",
+              power: "4",
+              toughness: "4",
+              colors: ["G", "W", "U"],
+              color_identity: ["G", "W", "U"],
+              keywords: []
+            },
+            {
+              normal: "https://cards.scryfall.io/normal/back/aang.jpg",
+              name: "Aang, Destined Savior",
+              mana_cost: "",
+              type_line: "Legendary Creature - Avatar",
+              oracle_text: "Flying\nRenew — Back face text. (Back reminder.)",
+              power: "5",
+              toughness: "5",
+              colors: ["W", "U"],
+              color_identity: ["G", "W", "U"],
+              keywords: ["Flying"]
+            }
           ]
         },
         finishes: ["nonfoil"]
@@ -617,6 +639,88 @@ describe("Admin sync and card search routes", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-card-modal-close {\n  position: absolute;\n  top: -0.75rem;\n  right: -0.75rem;\n  width: 2rem;\n  height: 2rem;"
     );
+  });
+
+  it("lets authenticated users flip transform card images in the detail popup", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(transformCardSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/cards");
+
+    await screen.findByLabelText("Card name");
+    await screen.findByRole("button", { name: "Set" });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "View details for Aang, at the Crossroads // Aang, Destined Savior"
+      })
+    );
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Aang, at the Crossroads/Aang, Destined Savior details"
+    });
+    const modalImage = within(dialog).getByRole("img", {
+      name: "Aang, at the Crossroads // Aang, Destined Savior"
+    });
+    expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
+    const frontOracle = dialog.querySelector(".psl-card-modal-oracle");
+    expect(
+      Array.from(frontOracle?.querySelectorAll(".psl-card-modal-oracle-paragraph") ?? []).map(
+        (node) => node.textContent
+      )
+    ).toEqual(["Flying", "Harmony — Front face text. (Front reminder.)"]);
+    expect(Array.from(frontOracle?.querySelectorAll("em") ?? []).map((node) => node.textContent)).toEqual([
+      "Harmony",
+      "(Front reminder.)"
+    ]);
+    expect(frontOracle?.querySelector("em")?.className).toContain("psl-card-modal-oracle-emphasis");
+    expect(within(dialog).getByText("4 / 4")).toBeTruthy();
+    expect(frontOracle?.textContent).not.toContain("Back face text.");
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-oracle {\n  display: grid;\n  gap: 0.65rem;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-oracle-paragraph {\n  margin: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-card-modal-oracle-emphasis {\n  font-style: italic;\n}"
+    );
+
+    const flipButton = within(dialog).getByRole("button", {
+      name: "Show back of Aang, at the Crossroads // Aang, Destined Savior"
+    });
+    expect(flipButton.className).toContain("psl-card-modal-flip-button");
+    await user.click(flipButton);
+
+    expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
+    const backOracle = dialog.querySelector(".psl-card-modal-oracle");
+    expect(
+      Array.from(backOracle?.querySelectorAll(".psl-card-modal-oracle-paragraph") ?? []).map(
+        (node) => node.textContent
+      )
+    ).toEqual(["Flying", "Renew — Back face text. (Back reminder.)"]);
+    expect(Array.from(backOracle?.querySelectorAll("em") ?? []).map((node) => node.textContent)).toEqual([
+      "Renew",
+      "(Back reminder.)"
+    ]);
+    expect(backOracle?.textContent).not.toContain("Front face text.");
+    expect(within(dialog).getByText("5 / 5")).toBeTruthy();
+    expect(within(dialog).queryByText("4 / 4")).toBeNull();
+    expect(within(dialog).getByText("W")).toBeTruthy();
+    expect(within(dialog).getByText("U")).toBeTruthy();
+    expect(within(dialog).queryByText("G")).toBeNull();
+    expect(within(dialog).getByText("Keywords: Flying")).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Show front of Aang, at the Crossroads // Aang, Destined Savior"
+      })
+    ).toBeTruthy();
+    expect(within(dialog).queryByText("Legendary Creature - Human Avatar")).toBeNull();
   });
 
   it("shows scroll shortcuts for long card result pages", async () => {

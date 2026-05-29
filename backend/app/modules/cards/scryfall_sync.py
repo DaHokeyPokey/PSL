@@ -222,6 +222,10 @@ def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
     return _as_str(first_face.get(field_name))
 
 
+FACE_TEXT_FIELDS = ("name", "mana_cost", "type_line", "oracle_text", "power", "toughness")
+FACE_LIST_FIELDS = ("colors", "color_identity", "keywords")
+
+
 def _card_image_uris(raw_card: JsonMapping) -> dict[str, object]:
     face_images = _card_face_image_uris(raw_card)
     image_uris = _as_json_object(raw_card.get("image_uris"))
@@ -253,6 +257,14 @@ def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
             continue
         image_uris = _as_json_object(face.get("image_uris"))
         if image_uris:
+            for field_name in FACE_TEXT_FIELDS:
+                text_value = _as_str(face.get(field_name))
+                if text_value is not None:
+                    image_uris[field_name] = text_value
+            for field_name in FACE_LIST_FIELDS:
+                list_value = _as_str_list(face.get(field_name))
+                if list_value:
+                    image_uris[field_name] = list_value
             face_images.append(image_uris)
     return face_images
 

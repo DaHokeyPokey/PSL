@@ -1363,8 +1363,34 @@ a:focus-visible {
   gap: 1.25rem;
 }
 
+.psl-card-modal-image-frame {
+  position: relative;
+  width: 100%;
+}
+
+.psl-card-modal-image-frame-flippable {
+  padding-bottom: 1.1rem;
+}
+
+.psl-card-modal-flip-button {
+  bottom: 0.1rem;
+}
+
 .psl-card-modal-details {
   min-width: 0;
+}
+
+.psl-card-modal-oracle {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.psl-card-modal-oracle-paragraph {
+  margin: 0;
+}
+
+.psl-card-modal-oracle-emphasis {
+  font-style: italic;
 }
 
 .psl-eyebrow {

@@ -1060,6 +1060,15 @@ function CardDetailModal({
   onClose: () => void;
 }) {
   const displayName = cardDisplayName(card.name);
+  const [shownFaceIndex, setShownFaceIndex] = useState(0);
+  const faceDetails = cardFaceDetails(card, shownFaceIndex);
+  const backFaceImage = cardFaceImageUri(card, 1);
+  const canFlip = backFaceImage !== null;
+  const isShowingBackFace = shownFaceIndex > 0;
+
+  function toggleFace() {
+    setShownFaceIndex((current) => (current > 0 ? 0 : 1));
+  }
 
   return (
     <div className="modal is-active">
@@ -1090,19 +1099,41 @@ function CardDetailModal({
           </div>
         </header>
         <div className="modal-card-body psl-card-modal-body">
-          <CardImage card={card} className="psl-card-modal-image" />
+          <div
+            className={`psl-card-modal-image-frame${canFlip ? " psl-card-modal-image-frame-flippable" : ""}`}
+          >
+            <CardImage card={card} className="psl-card-modal-image" faceIndex={shownFaceIndex} />
+            {canFlip ? (
+              <button
+                aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
+                aria-pressed={isShowingBackFace}
+                className="button psl-card-flip-button psl-card-modal-flip-button"
+                onClick={toggleFace}
+                type="button"
+              >
+                <RotateCcw aria-hidden="true" size={19} strokeWidth={2.5} />
+              </button>
+            ) : null}
+          </div>
           <div className="content psl-card-modal-details">
-            <p className="has-text-weight-semibold">{card.typeLine ?? "Card"}</p>
-            {card.oracleText ? <p>{card.oracleText}</p> : null}
-            {card.power || card.toughness ? (
+            {faceDetails.oracleText ? (
+              <div className="psl-card-modal-oracle">
+                {oracleParagraphs(faceDetails.oracleText).map((paragraph, index) => (
+                  <p className="psl-card-modal-oracle-paragraph" key={`${index}-${paragraph}`}>
+                    {formatOracleParagraph(paragraph)}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+            {faceDetails.power || faceDetails.toughness ? (
               <p>
-                {card.power ?? "-"} / {card.toughness ?? "-"}
+                {faceDetails.power ?? "-"} / {faceDetails.toughness ?? "-"}
               </p>
             ) : null}
             <div className="tags">
-              {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
+              {faceDetails.manaCost ? <span className="tag is-light">{faceDetails.manaCost}</span> : null}
               {card.rarity ? <span className="tag is-info is-light">{formatRarity(card.rarity)}</span> : null}
-              {card.colors.map((color) => (
+              {faceDetails.colors.map((color) => (
                 <span className="tag is-light" key={color}>
                   {color}
                 </span>
@@ -1113,8 +1144,8 @@ function CardDetailModal({
                 </span>
               ))}
             </div>
-            {card.keywords.length > 0 ? (
-              <p className="is-size-7">Keywords: {card.keywords.join(", ")}</p>
+            {faceDetails.keywords.length > 0 ? (
+              <p className="is-size-7">Keywords: {faceDetails.keywords.join(", ")}</p>
             ) : null}
           </div>
         </div>
@@ -1122,6 +1153,22 @@ function CardDetailModal({
     </div>
   );
 }
+
+interface CardFaceDetails {
+  colors: string[];
+  keywords: string[];
+  manaCost: string | null;
+  oracleText: string | null;
+  power: string | null;
+  toughness: string | null;
+}
+
+interface OracleTextSegment {
+  italic: boolean;
+  text: string;
+}
+
+const ORACLE_ABILITY_WORD_DELIMITER = " — ";
 
 function cardDisplayName(name: string): string {
   return name.replace(/\s+\/\/\s+/g, "/");
@@ -1170,9 +1217,102 @@ function cardFaceImageUris(card: CardSearchItem): Record<string, unknown>[] {
   return faces.filter(isRecord);
 }
 
+function cardFaceDetails(card: CardSearchItem, faceIndex: number): CardFaceDetails {
+  const face = cardFaceImageUris(card)[faceIndex];
+  const fallbackToCard = faceIndex === 0;
+
+  return {
+    colors: faceStringArray(face, "colors") ?? (fallbackToCard ? card.colors : []),
+    keywords: faceStringArray(face, "keywords") ?? (fallbackToCard ? card.keywords : []),
+    manaCost: faceString(face, "mana_cost") ?? (fallbackToCard ? card.manaCost : null),
+    oracleText: faceString(face, "oracle_text") ?? (fallbackToCard ? card.oracleText : null),
+    power: faceString(face, "power") ?? (fallbackToCard ? card.power : null),
+    toughness: faceString(face, "toughness") ?? (fallbackToCard ? card.toughness : null)
+  };
+}
+
+function oracleParagraphs(text: string): string[] {
+  return text
+    .split(/\n+/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+}
+
+function formatOracleParagraph(paragraph: string): ReactNode[] {
+  return oracleTextSegments(paragraph).map((segment, index) => {
+    if (!segment.italic) {
+      return segment.text;
+    }
+
+    return (
+      <em className="psl-card-modal-oracle-emphasis" key={`${index}-${segment.text}`}>
+        {segment.text}
+      </em>
+    );
+  });
+}
+
+function oracleTextSegments(paragraph: string): OracleTextSegment[] {
+  const segments: OracleTextSegment[] = [];
+  const abilityWordEnd = paragraph.indexOf(ORACLE_ABILITY_WORD_DELIMITER);
+  let remainingText = paragraph;
+
+  if (abilityWordEnd > 0) {
+    const abilityWord = paragraph.slice(0, abilityWordEnd);
+    if (isLikelyAbilityWord(abilityWord)) {
+      segments.push({ italic: true, text: abilityWord });
+      segments.push({ italic: false, text: ORACLE_ABILITY_WORD_DELIMITER });
+      remainingText = paragraph.slice(abilityWordEnd + ORACLE_ABILITY_WORD_DELIMITER.length);
+    }
+  }
+
+  appendReminderTextSegments(segments, remainingText);
+  return segments.filter((segment) => segment.text.length > 0);
+}
+
+function appendReminderTextSegments(segments: OracleTextSegment[], text: string) {
+  const reminderTextPattern = /\([^()]+\)/g;
+  let cursor = 0;
+
+  for (const match of text.matchAll(reminderTextPattern)) {
+    const matchStart = match.index ?? 0;
+    if (matchStart > cursor) {
+      segments.push({ italic: false, text: text.slice(cursor, matchStart) });
+    }
+    segments.push({ italic: true, text: match[0] });
+    cursor = matchStart + match[0].length;
+  }
+
+  if (cursor < text.length) {
+    segments.push({ italic: false, text: text.slice(cursor) });
+  }
+}
+
+function isLikelyAbilityWord(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && trimmed.length <= 40 && !/^choose\b/i.test(trimmed) && !/[.:;!?()[\]{}]/.test(trimmed);
+}
+
 function imageUri(imageUris: Record<string, unknown>, key: string): string | null {
   const value = imageUris[key];
   return typeof value === "string" ? value : null;
+}
+
+function faceString(face: Record<string, unknown> | undefined, key: string): string | null {
+  const value = face?.[key];
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function faceStringArray(face: Record<string, unknown> | undefined, key: string): string[] | null {
+  const value = face?.[key];
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  return value.filter((item): item is string => typeof item === "string");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
