@@ -11,7 +11,7 @@ from sqlalchemy import or_, select
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
-from app.modules.auth.email import LeagueInviteEmailPreview, build_league_invite_preview
+from app.modules.auth.email import SeasonInviteEmailPreview, build_season_invite_preview
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons.models import (
@@ -111,7 +111,7 @@ class SeasonInviteMutationResult:
     invitee: User
     actor: User
     raw_invite_token: str = field(default="", repr=False)
-    email_preview: LeagueInviteEmailPreview | None = field(default=None, repr=False)
+    email_preview: SeasonInviteEmailPreview | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -1116,14 +1116,14 @@ async def send_season_invite(
             invitee=invitee,
             actor=actor,
             raw_invite_token=raw_token,
-            email_preview=build_league_invite_preview(
+            email_preview=build_season_invite_preview(
                 recipient_email=invitee.email,
                 action_url=_build_invite_action_url(
                     invite_base_url=invite_base_url,
                     raw_invite_token=raw_token,
                 ),
                 expires_at=invite.expires_at,
-                league_name=season.name,
+                season_name=season.name,
                 invited_by_username=actor.username,
             ),
         )

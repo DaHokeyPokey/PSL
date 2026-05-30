@@ -33,11 +33,12 @@ Current status:
 - Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
 - Story V2-001 adds DB-backed RBAC with `roles`, `module_permissions`, `role_permissions`, and `user_roles`; shared backend permission helpers/dependencies; Admin role/permission APIs; and local Admin bootstrap catalog sync.
 - Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
+- Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260530_0007`.
+- The local development database has been migrated through `20260530_0008`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -47,7 +48,7 @@ Current status:
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap and local seed users.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
-- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, and card-pool handlers/services. Historical pre-Story-004A source paths may still exist, but active contracts are season-scoped.
+- `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, users, and card-pool handlers/services. Active contracts are season-scoped; V2-003 removed dead league source and compatibility aliases.
 - `app/integrations/scryfall/` - backend-owned Scryfall integration.
 - `app/jobs/` - approved backend jobs such as Scryfall sync.
 - `tests/` - backend tests.
@@ -224,7 +225,7 @@ Story 004A task 005 moved the active competitive model to season scope and added
 - `SeasonJoinRequest` for user-requested season participation and commissioner approval/decline decisions.
 - `Notification` for per-user in-app notifications with safe JSON metadata and optional season, actor, and resource references.
 
-Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables.
+Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain.
 
 ## Season APIs, Invites, Join Requests, and Notifications
 
@@ -262,7 +263,7 @@ Story 004A task 005 moved card-pool persistence and routes to season scope under
 
 Card-pool entries are keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
-Admin correction tooling, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope. Story 004 task 003 added frontend controls for these backend APIs.
+Admin correction tooling, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope. Story 004A task 006 added the active frontend controls for these backend APIs.
 
 ## Configuration
 
@@ -366,56 +367,9 @@ Result: 59 passed, with the known Starlette/FastAPI 422 deprecation warning.
 
 The approved live Scryfall metadata check confirmed `/sets` returns a `list` object with 1041 set records and `/bulk-data/default-cards` returns a `default_cards` descriptor with a `download_uri`; the large bulk card file was not downloaded. The approved local DB check reported Alembic `current` as `20260524_0002 (head)`, and `alembic check` found no new upgrade operations.
 
-Story 003 task 001 validation:
+Story 003 validation is historical. At the time, the earlier competitive schema/API/invite tests and full backend pytest passed with the known Starlette/FastAPI 422 deprecation warning, and the local database was upgraded to `20260525_0003`. Those historical test files and active league source were later superseded by Story 004A season-first work and removed during V2-003 cleanup; use current season-focused tests for active validation.
 
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_card_schema.py tests/test_auth_schema.py tests/test_app.py
-$env:PYTHONPATH='.'; uv run pytest
-```
-
-Results: 7 passed, then 16 passed, then 66 passed with the known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic to `20260525_0003`, `alembic current` reported `20260525_0003 (head)`, and `alembic check` found no new upgrade operations.
-
-Backend ruff and mypy were run after Story 003 task 001 at the user's request:
-
-```powershell
-uv run ruff check .
-$env:PYTHONPATH='.'; uv run mypy app tests
-```
-
-Results: ruff failed with 29 issues, mostly import sorting, plus unused imports and line-length issues; mypy failed before full type checking because duplicate `models` module discovery needs package/module discovery follow-up.
-
-Story 003 task 002 validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_api.py tests/test_league_schema.py
-$env:PYTHONPATH='.'; uv run pytest
-uv run ruff check .
-$env:PYTHONPATH='.'; uv run mypy app tests
-```
-
-Results: focused league API/schema tests passed with 12 tests; full backend pytest passed with 71 tests and 1 known Starlette/FastAPI 422 deprecation warning; ruff passed; mypy passed.
-
-Story 003 task 003 validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_invites_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_invites_api.py tests/test_league_api.py tests/test_league_schema.py
-$env:PYTHONPATH='.'; uv run pytest
-```
-
-Results: focused invite/notification API tests passed with 8 tests; focused league regression passed with 20 tests; full backend pytest passed with 79 tests and 1 known Starlette/FastAPI 422 deprecation warning.
-
-Story 003 task 005 closeout validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py
-$env:PYTHONPATH='.'; uv run pytest
-```
-
-Results: focused Story 003 backend tests passed with 20 tests. Full backend pytest passed with 79 tests and 1 known Starlette/FastAPI 422 deprecation warning.
-
-Frontend typecheck/build, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, live Admin bootstrap/manual Scryfall sync execution, and additional Alembic/database checks were not run during Story 003 task 005.
+Frontend typecheck/build, Docker checks, production-credential checks, full Scryfall bulk import/performance validation, live Admin bootstrap/manual Scryfall sync execution, and additional Alembic/database checks were not run during the historical Story 003 closeout.
 
 Story 003A task 003 auth/request hardening validation:
 
@@ -436,37 +390,7 @@ $env:PYTHONPATH='.'; uv run mypy app tests
 
 Results: full backend pytest passed with 95 tests and 1 known Starlette/FastAPI 422 deprecation warning. Ruff passed. Mypy passed with no issues in 55 source files. Alembic/database checks, Docker checks, production-credential checks, networked checks, and Git commands were not run.
 
-Story 004 task 001 card-pool schema/API validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py tests/test_card_schema.py tests/test_card_search_api.py tests/test_league_schema.py tests/test_league_api.py tests/test_league_invites_api.py tests/test_app.py
-uv run ruff check .
-$env:PYTHONPATH='.'; uv run mypy app tests
-$env:PYTHONPATH='.'; uv run pytest
-```
-
-Results: focused card-pool tests passed with 11 tests; focused card/league/app regression passed with 43 tests; Ruff passed; mypy passed with no issues in 62 source files; full backend pytest passed with 106 tests and 1 known Starlette/FastAPI 422 deprecation warning. The approved local DB check upgraded Alembic from `20260525_0003` to `20260525_0004`; `alembic current` reported `20260525_0004 (head)`, and `alembic check` found no new upgrade operations.
-
-Story 004 task 002 selected-set browser API validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_league_api.py tests/test_card_pool_api.py
-uv run ruff check .
-$env:PYTHONPATH='.'; uv run mypy app tests
-$env:PYTHONPATH='.'; uv run pytest
-```
-
-Results: focused selected-set/card search API tests passed with 10 tests; focused card/league/card-pool regression passed with 23 tests; Ruff passed; mypy passed with no issues in 62 source files; full backend pytest passed with 111 tests and 1 known Starlette/FastAPI 422 deprecation warning. No schema changed, so Alembic/database migration checks were not run for task 002.
-
-Story 004 task 004 validation/docs closeout backend validation:
-
-```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_league_api.py tests/test_card_pool_api.py
-```
-
-Result: focused Story 004 backend selected-set/card-pool regression passed with 23 tests. No backend source or schema changed, so Ruff, mypy, full backend pytest, and Alembic/database checks were not rerun for task 004.
+Story 004 validation is historical. At the time, the earlier card-pool schema/API, selected-set browse, and card-pool regression checks passed; Ruff, mypy, and full backend pytest passed where run; and the local database was upgraded to `20260525_0004`. Those earlier competitive-route tests were later superseded by Story 004A season-first coverage and V2-003 cleanup. Use current season/card-pool tests for active validation.
 
 Story 004A task 002 Scryfall sync local data prep validation:
 
@@ -517,3 +441,15 @@ $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run mypy app tests
 ```
 
 Results: focused seed/Admin/RBAC/auth tests passed with 36 tests, Ruff passed, and mypy passed with no issues in 78 source files. A scoped no-secret scan of the changed seed command, tests, documentation, and workflow handoff files returned no matches. The live local DB seed command smoke check was skipped because the approval did not explicitly include the interactive database-writing command.
+
+Story V2-003 season-only cleanup validation/docs closeout:
+
+```powershell
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic current
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
+$env:PYTHONPATH='.'; uv run pytest tests/test_auth_services.py tests/test_auth_api.py tests/test_season_api.py tests/test_season_schema.py tests/test_card_pool_schema.py tests/test_card_pool_api.py tests/test_card_search_api.py tests/test_app.py
+$env:UV_CACHE_DIR='uv-cache'; uv run ruff check app tests
+$env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: Alembic `current` reported `20260530_0008 (head)`, Alembic `check` found no new upgrade operations, focused auth/season/card-pool/card-search/app tests passed with 88 tests and 1 known Starlette/FastAPI 422 deprecation warning, Ruff passed, and mypy passed with no issues in 75 source files.

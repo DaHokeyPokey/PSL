@@ -23,8 +23,8 @@ from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
     LocalEmailPreviewSender,
     build_email_verification_preview,
-    build_league_invite_preview,
     build_password_reset_preview,
+    build_season_invite_preview,
 )
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
 from app.modules.auth.passwords import (
@@ -437,22 +437,22 @@ def test_local_email_preview_logs_only_email_preview_fields(
     assert "sha256:" not in caplog.text
 
 
-def test_local_league_invite_preview_redacts_invite_token(
+def test_local_season_invite_preview_redacts_invite_token(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     expires_at = datetime(2026, 5, 30, 13, 0, tzinfo=UTC)
-    preview = build_league_invite_preview(
+    preview = build_season_invite_preview(
         recipient_email="invitee@example.com",
-        action_url="http://localhost:5173/league-invites?token=raw-invite-token",
+        action_url="http://localhost:5173/season-invites?token=raw-invite-token",
         expires_at=expires_at,
-        league_name="Friday Sealed",
+        season_name="Friday Sealed",
         invited_by_username="commish",
     )
 
     with caplog.at_level(logging.INFO, logger="app.auth.email"):
-        asyncio.run(LocalEmailPreviewSender().send_league_invite_email(preview))
+        asyncio.run(LocalEmailPreviewSender().send_season_invite_email(preview))
 
-    assert "Local league invite email preview" in caplog.text
+    assert "Local season invite email preview" in caplog.text
     assert "token=[REDACTED]" in caplog.text
     assert "raw-invite-token" not in caplog.text
 
@@ -495,6 +495,17 @@ def test_audit_metadata_redacts_sensitive_values_recursively() -> None:
 def test_audit_event_requires_stable_prefixed_action_name() -> None:
     with pytest.raises(AuditEventNameError):
         asyncio.run(write_audit_event(FakeSession(), action="login", outcome=AuditOutcome.FAILED))
+
+
+def test_audit_event_rejects_legacy_league_prefix() -> None:
+    with pytest.raises(AuditEventNameError):
+        asyncio.run(
+            write_audit_event(
+                FakeSession(),
+                action="league.create",
+                outcome=AuditOutcome.SUCCEEDED,
+            )
+        )
 
 
 def test_audit_write_redacts_metadata_and_hashes_request_context() -> None:

@@ -378,7 +378,7 @@ async def send_season_invite(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     if result.email_preview is not None:
-        await email_sender.send_league_invite_email(result.email_preview)
+        await email_sender.send_season_invite_email(result.email_preview)
     return SeasonInviteEnvelope.from_result(result)
 
 
