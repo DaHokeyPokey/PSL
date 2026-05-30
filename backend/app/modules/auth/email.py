@@ -21,12 +21,12 @@ class EmailPreview:
 
 
 @dataclass(frozen=True)
-class LeagueInviteEmailPreview:
+class SeasonInviteEmailPreview:
     recipient_email: str
     subject: str
     action_url: str
     expires_at: datetime
-    league_name: str
+    season_name: str
     invited_by_username: str
 
 
@@ -34,7 +34,7 @@ class EmailSender(Protocol):
     async def send_account_action_email(self, preview: EmailPreview) -> None:
         raise NotImplementedError
 
-    async def send_league_invite_email(self, preview: LeagueInviteEmailPreview) -> None:
+    async def send_season_invite_email(self, preview: SeasonInviteEmailPreview) -> None:
         raise NotImplementedError
 
 
@@ -50,12 +50,12 @@ class LocalEmailPreviewSender:
             preview.expires_at.isoformat(),
         )
 
-    async def send_league_invite_email(self, preview: LeagueInviteEmailPreview) -> None:
+    async def send_season_invite_email(self, preview: SeasonInviteEmailPreview) -> None:
         logger.info(
-            "Local league invite email preview: recipient=%s league=%s "
+            "Local season invite email preview: recipient=%s season=%s "
             "invited_by=%s subject=%s action_url=%s expires_at=%s",
             preview.recipient_email,
-            preview.league_name,
+            preview.season_name,
             preview.invited_by_username,
             preview.subject,
             _redact_token_query_value(preview.action_url),
@@ -97,19 +97,19 @@ def build_password_reset_preview(
     )
 
 
-def build_league_invite_preview(
+def build_season_invite_preview(
     *,
     recipient_email: str,
     action_url: str,
     expires_at: datetime,
-    league_name: str,
+    season_name: str,
     invited_by_username: str,
-) -> LeagueInviteEmailPreview:
-    return LeagueInviteEmailPreview(
+) -> SeasonInviteEmailPreview:
+    return SeasonInviteEmailPreview(
         recipient_email=recipient_email,
-        subject=f"You were invited to {league_name}",
+        subject=f"You were invited to {season_name}",
         action_url=action_url,
         expires_at=expires_at,
-        league_name=league_name,
+        season_name=season_name,
         invited_by_username=invited_by_username,
     )

@@ -81,7 +81,4 @@ class SeasonCardPoolEntry(Base):
         onupdate=func.now(),
     )
 
-
-LeagueCardPoolEntry = SeasonCardPoolEntry
-
-__all__ = ["LeagueCardPoolEntry", "SeasonCardPoolEntry"]
+__all__ = ["SeasonCardPoolEntry"]
