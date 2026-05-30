@@ -32,6 +32,7 @@ Current status:
 - Story 004A task 008 added season history, weekly snapshot, and final snapshot models, migration, and internal snapshot capture services.
 - Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
 - Story V2-001 adds DB-backed RBAC with `roles`, `module_permissions`, `role_permissions`, and `user_roles`; shared backend permission helpers/dependencies; Admin role/permission APIs; and local Admin bootstrap catalog sync.
+- Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
@@ -43,7 +44,7 @@ Current status:
 
 - `app/main.py` - FastAPI application factory and health endpoint.
 - `app/api/` - API route composition, currently including auth, cards, Admin, seasons, and card-pool routers.
-- `app/cli/` - local backend operator commands, currently including Admin bootstrap.
+- `app/cli/` - local backend operator commands, currently including Admin bootstrap and local seed users.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
 - `app/modules/` - module-oriented domain boundaries, including current Admin, auth, audit, cards, seasons, and card-pool handlers/services. Historical pre-Story-004A source paths may still exist, but active contracts are season-scoped.
@@ -73,6 +74,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_in
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
 ```
 
 Run commands from the `backend/` directory.
@@ -118,6 +120,20 @@ uv run python -m app.cli.admin grant-admin --identifier <email-or-username>
 ```
 
 The command requires `PSL_DATABASE_URL` to point at the intended local database and writes or restores a `user_roles` assignment for the protected `admin` role plus an `admin.bootstrap_role_grant` audit event. It prints only a safe success, already-present, or not-found message and does not echo the supplied identifier.
+
+## Local Seed Users Command
+
+Story V2-002 added a local-only operator command to create or reconcile demo users and RBAC roles for local development role testing. This command is not exposed through a public API route and is not a migration or production seed path.
+
+Run from the `backend/` directory:
+
+```powershell
+uv run python -m app.cli.admin seed-local-users --confirm-local-seed
+```
+
+The command is allowed only when `PSL_ENVIRONMENT` resolves to `local`, `development`, or `test`, and it refuses to run without `--confirm-local-seed`. It checks those guards before prompting once with hidden input for a shared throwaway local password. Do not place the seed password in command arguments, `.env*`, docs, logs, migrations, tests, or committed files.
+
+The command creates or reconciles deterministic non-secret local accounts using `example.test` identifiers: `psl_admin`, `psl_commissioner`, and `psl_member_01` through `psl_member_10`. Seeded users are active and email-verified for immediate local login. Admin receives `admin` plus `member`, Commissioner receives `commissioner` plus `member`, and Members receive `member`. Repeated runs update matching seed accounts and restore missing expected roles without removing unexpected extra roles; split email/username conflicts fail safely and roll back.
 
 ## RBAC Roles and Permissions
 
@@ -261,7 +277,7 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
 - `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
 
-For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
+For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. The V2-002 seed users command prompts for its password at runtime and does not require or document a password environment variable. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
 
 Refined beta backend scope:
 
@@ -491,3 +507,13 @@ $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
 ```
 
 Results: focused RBAC/auth/Admin tests passed with 67 tests and 1 known Starlette/FastAPI 422 deprecation warning. Alembic `current` reported `20260530_0007 (head)`, and Alembic `check` found no new upgrade operations.
+
+Story V2-002 local seed users validation/docs closeout:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run ruff check app tests
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run mypy app tests
+```
+
+Results: focused seed/Admin/RBAC/auth tests passed with 36 tests, Ruff passed, and mypy passed with no issues in 78 source files. A scoped no-secret scan of the changed seed command, tests, documentation, and workflow handoff files returned no matches. The live local DB seed command smoke check was skipped because the approval did not explicitly include the interactive database-writing command.
