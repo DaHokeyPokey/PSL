@@ -86,7 +86,8 @@ describe("AppShell", () => {
             display_name: "Planeswalker",
             email_verified: true,
             disabled: false,
-            roles: ["user"]
+            roles: ["member"],
+            permissions: ["season_overview.read"]
           }
         })
       )
@@ -123,6 +124,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
     expect(screen.getByRole("link", { name: "Seasons" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Scryfall sync" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
@@ -143,7 +145,33 @@ describe("AppShell", () => {
     });
   });
 
-  it("groups admin notifications in the profile menu for admins", async () => {
+  it("shows Scryfall sync navigation by permission instead of Admin role name", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "sync@example.test",
+          username: "sync_operator",
+          display_name: "Sync Operator",
+          email_verified: true,
+          disabled: false,
+          roles: ["member"],
+          permissions: ["scryfall_sync.read"]
+        }
+      })
+    ) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "sync_operator" })).toBeTruthy();
+    });
+    expect(screen.getByRole("link", { name: "Scryfall sync" }).getAttribute("href")).toBe(
+      "/admin/scryfall-sync"
+    );
+  });
+
+  it("groups admin notifications in the profile menu for users with Admin permissions", async () => {
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce(
@@ -155,7 +183,8 @@ describe("AppShell", () => {
             display_name: "Admin",
             email_verified: true,
             disabled: false,
-            global_roles: ["admin"]
+            roles: ["member"],
+            permissions: ["role_management.read"]
           }
         })
       )

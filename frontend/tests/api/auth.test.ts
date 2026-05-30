@@ -33,7 +33,8 @@ describe("loadCurrentUser", () => {
           display_name: "Planeswalker",
           email_verified: true,
           disabled: false,
-          roles: ["user"]
+          roles: ["member"],
+          permissions: ["profile_vault.read", "scryfall_sync.write"]
         }
       })
     );
@@ -57,7 +58,8 @@ describe("loadCurrentUser", () => {
         displayName: "Planeswalker",
         emailVerified: true,
         disabled: false,
-        roles: ["user"]
+        roles: ["member"],
+        permissions: ["profile_vault.read", "scryfall_sync.write"]
       }
     });
   });
@@ -80,6 +82,27 @@ describe("loadCurrentUser", () => {
     await expect(loadCurrentUser()).resolves.toMatchObject({
       status: "authenticated",
       user: { roles: ["admin"] }
+    });
+  });
+
+  it("defaults missing permission lists to an empty array for older auth responses", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "player@example.test",
+          username: "planeswalker",
+          display_name: "Planeswalker",
+          email_verified: true,
+          disabled: false,
+          global_roles: ["admin"]
+        }
+      })
+    ) as unknown as typeof fetch;
+
+    await expect(loadCurrentUser()).resolves.toMatchObject({
+      status: "authenticated",
+      user: { permissions: [] }
     });
   });
 
@@ -114,7 +137,8 @@ describe("auth mutations", () => {
           display_name: "Planeswalker",
           email_verified: true,
           disabled: false,
-          global_roles: ["user"]
+          global_roles: ["member"],
+          permissions: ["season_overview.read"]
         }
       })
     );
@@ -134,7 +158,8 @@ describe("auth mutations", () => {
         displayName: "Planeswalker",
         emailVerified: true,
         disabled: false,
-        roles: ["user"]
+        roles: ["member"],
+        permissions: ["season_overview.read"]
       }
     });
 
@@ -208,7 +233,8 @@ describe("auth mutations", () => {
           display_name: "New Player",
           email_verified: true,
           disabled: false,
-          global_roles: []
+          global_roles: [],
+          permissions: ["user_dashboard.read"]
         }
       })
     );
@@ -216,6 +242,7 @@ describe("auth mutations", () => {
 
     await expect(verifyEmailToken("verification-token-value")).resolves.toMatchObject({
       emailVerified: true,
+      permissions: ["user_dashboard.read"],
       username: "new_player"
     });
 

@@ -27,8 +27,17 @@ import {
   markNotificationRead
 } from "../api/seasons";
 import type { SeasonNotification } from "../api/seasons";
+import { hasAnyPermission, hasPermission } from "../auth/permissions";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
+
+const ADMIN_NOTIFICATION_PERMISSIONS = [
+  "audit.read",
+  "role_management.read",
+  "scryfall_sync.read",
+  "site_health.read",
+  "user_management.read"
+];
 
 const COMMISSIONER_NOTIFICATION_TYPES = new Set([
   "invite_capacity_failed",
@@ -97,6 +106,10 @@ export function AppShell() {
     }
   }
 
+  const canViewScryfallSync =
+    session.status === "authenticated" &&
+    hasPermission(session.user.permissions, "scryfall_sync.read");
+
   return (
     <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
@@ -128,7 +141,7 @@ export function AppShell() {
                   <span>Seasons</span>
                 </Link>
               ) : null}
-              {session.status === "authenticated" && session.user.roles.includes("admin") ? (
+              {canViewScryfallSync ? (
                 <Link className="navbar-item" to="/admin/scryfall-sync">
                   <Database aria-hidden="true" size={18} />
                   <span>Scryfall sync</span>
@@ -196,7 +209,9 @@ function NavActions({
   if (session.status === "authenticated" || session.status === "unverified") {
     const initials = session.user ? userInitials(session.user.displayName, session.user.username) : "?";
     const canLoadNotifications = session.status === "authenticated";
-    const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+    const canViewAdminNotifications =
+      session.status === "authenticated" &&
+      hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -225,7 +240,10 @@ function NavActions({
             <div className="psl-profile-menu-list" role="menu">
               {canLoadNotifications ? (
                 <>
-                  <ProfileNotificationsMenu isAdmin={isAdmin} isOpen={isMenuOpen} />
+                  <ProfileNotificationsMenu
+                    canViewAdminNotifications={canViewAdminNotifications}
+                    isOpen={isMenuOpen}
+                  />
                   <div className="psl-profile-menu-divider" />
                 </>
               ) : null}
@@ -302,10 +320,10 @@ function readStoredTheme(): PslTheme {
 }
 
 function ProfileNotificationsMenu({
-  isAdmin,
+  canViewAdminNotifications,
   isOpen
 }: {
-  isAdmin: boolean;
+  canViewAdminNotifications: boolean;
   isOpen: boolean;
 }) {
   const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
@@ -399,7 +417,7 @@ function ProfileNotificationsMenu({
     },
     {
       key: "admin",
-      notifications: isAdmin ? groupedNotifications.admin : [],
+      notifications: canViewAdminNotifications ? groupedNotifications.admin : [],
       title: "Admin notifications"
     }
   ].filter((group) => group.notifications.length > 0);

@@ -9,17 +9,23 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { hasPermission } from "../../auth/permissions";
 
 export function AdminSyncPage() {
   const session = useAuthSession();
-  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const canViewSync =
+    session.status === "authenticated" &&
+    hasPermission(session.user.permissions, "scryfall_sync.read");
+  const canRunSync =
+    session.status === "authenticated" &&
+    hasPermission(session.user.permissions, "scryfall_sync.write");
   const [status, setStatus] = useState<ScryfallSyncStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunningSync, setIsRunningSync] = useState(false);
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!canViewSync) {
       return;
     }
 
@@ -46,7 +52,7 @@ export function AdminSyncPage() {
     return () => {
       isMounted = false;
     };
-  }, [isAdmin]);
+  }, [canViewSync]);
 
   async function handleRunSync() {
     setIsRunningSync(true);
@@ -61,10 +67,12 @@ export function AdminSyncPage() {
     }
   }
 
-  if (!isAdmin) {
+  if (!canViewSync) {
     return (
       <section className="section psl-page-section">
-        <div className="notification is-warning is-light">Admin access required.</div>
+        <div className="notification is-warning is-light">
+          You do not have permission to view this page.
+        </div>
       </section>
     );
   }
@@ -89,7 +97,7 @@ export function AdminSyncPage() {
           <div className="level-right">
             <button
               className="button is-primary"
-              disabled={isLoading || isRunningSync || status?.isRunning === true}
+              disabled={!canRunSync || isLoading || isRunningSync || status?.isRunning === true}
               onClick={handleRunSync}
               type="button"
             >

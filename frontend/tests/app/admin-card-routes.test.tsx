@@ -17,7 +17,10 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(roles: string[] = ["user"]): Response {
+function verifiedUserResponse(
+  roles: string[] = ["member"],
+  permissions: string[] = []
+): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -26,7 +29,8 @@ function verifiedUserResponse(roles: string[] = ["user"]): Response {
       display_name: "Planeswalker",
       email_verified: true,
       disabled: false,
-      global_roles: roles
+      roles,
+      permissions
     }
   });
 }
@@ -971,10 +975,10 @@ describe("Admin sync and card search routes", () => {
     );
   });
 
-  it("shows Admin sync status and triggers manual sync for Admin users", async () => {
+  it("shows Admin sync status and triggers manual sync for users with Scryfall write permission", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["admin"]))
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.write"]))
       .mockResolvedValueOnce(syncStatusResponse())
       .mockResolvedValueOnce(syncRunResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -998,14 +1002,33 @@ describe("Admin sync and card search routes", () => {
     expect(screen.getByText("8 cards seen")).toBeTruthy();
   });
 
-  it("does not expose Admin sync controls to non-Admin users", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["user"]));
+  it("loads Scryfall status but disables manual sync for users with read-only permission", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.read"]))
+      .mockResolvedValueOnce(syncStatusResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin/scryfall-sync");
 
     await waitFor(() => {
-      expect(screen.getByText("Admin access required.")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
+    });
+    expect(await screen.findByText("succeeded")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
+      true
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not load Admin sync data for users without Scryfall sync permission", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["member"]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    await waitFor(() => {
+      expect(screen.getByText("You do not have permission to view this page.")).toBeTruthy();
     });
     expect(screen.queryByRole("button", { name: "Run sync" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);

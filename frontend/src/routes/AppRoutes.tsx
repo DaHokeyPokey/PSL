@@ -10,7 +10,7 @@ import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
 import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
 import { SeasonSearchPage } from "../features/seasons/SeasonSearchPage";
-import { RedirectAuthenticated, RequireAuthenticated } from "./RouteGuards";
+import { RedirectAuthenticated, RequireAuthenticated, RequirePermission } from "./RouteGuards";
 
 export function AppRoutes() {
   return (
@@ -30,7 +30,9 @@ export function AppRoutes() {
           <Route path="seasons" element={<SeasonSearchPage />} />
           <Route path="seasons/:seasonId" element={<SeasonDetailPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          <Route path="admin/scryfall-sync" element={<AdminSyncPage />} />
+          <Route element={<RequirePermission permission="scryfall_sync.read" />}>
+            <Route path="admin/scryfall-sync" element={<AdminSyncPage />} />
+          </Route>
         </Route>
         <Route path="*" element={<Navigate replace to="/login" />} />
       </Route>
