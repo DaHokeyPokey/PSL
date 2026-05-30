@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable, Callable
 from threading import Lock
 
 from fastapi import Depends, Request, Response, status
@@ -10,9 +11,9 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
 from app.core.security import hash_correlation_value
 from app.db.session import get_db_session
+from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import EmailSender, LocalEmailPreviewSender
-from app.modules.auth.models import GlobalRole
 from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
 
@@ -201,10 +202,27 @@ async def require_verified_user(
 async def require_admin_user(
     context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
 ) -> auth_services.AuthenticatedSessionContext:
-    if GlobalRole.ADMIN not in context.global_roles:
+    if rbac.ADMIN_ROLE_SLUG not in context.roles:
         raise ApiError(
             status_code=status.HTTP_403_FORBIDDEN,
             code="admin_required",
             message="Admin access required.",
         )
     return context
+
+
+def require_permission(
+    permission_key: str,
+) -> Callable[..., Awaitable[auth_services.AuthenticatedSessionContext]]:
+    async def _require_permission(
+        context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
+    ) -> auth_services.AuthenticatedSessionContext:
+        if not rbac.has_permission(context.permissions, permission_key):
+            raise ApiError(
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="permission_required",
+                message="Permission required.",
+            )
+        return context
+
+    return _require_permission

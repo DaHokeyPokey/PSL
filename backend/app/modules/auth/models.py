@@ -5,6 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -35,21 +36,96 @@ def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_cls]
 
 
-class UserGlobalRole(Base):
-    __tablename__ = "user_global_roles"
+class Role(Base):
+    __tablename__ = "roles"
     __table_args__ = (
-        UniqueConstraint("user_id", "role", name="user_global_roles_user_role_uq"),
-        Index("user_global_roles_role_idx", "role"),
+        UniqueConstraint("slug", name="roles_slug_uq"),
+        Index("roles_deleted_at_idx", "deleted_at"),
+        Index("roles_is_protected_idx", "is_protected"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_protected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_admin_role: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),
+        nullable=True,
+    )
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class ModulePermission(Base):
+    __tablename__ = "module_permissions"
+    __table_args__ = (
+        UniqueConstraint("module_name", "action", name="module_permissions_module_action_uq"),
+        UniqueConstraint("permission_key", name="module_permissions_permission_key_uq"),
+        Index("module_permissions_module_idx", "module_name"),
+        Index("module_permissions_admin_only_idx", "is_admin_only"),
+        Index("module_permissions_assignable_idx", "is_assignable"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    module_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    permission_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_wildcard: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_admin_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_assignable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        UniqueConstraint("role_id", "permission_id", name="role_permissions_role_permission_uq"),
+        Index("role_permissions_role_id_idx", "role_id"),
+        Index("role_permissions_permission_id_idx", "permission_id"),
+        Index("role_permissions_revoked_at_idx", "revoked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("roles.id"),
         nullable=False,
     )
-    role: Mapped[GlobalRole] = mapped_column(
-        SqlEnum(GlobalRole, name="global_role", values_callable=_enum_values),
+    permission_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("module_permissions.id"),
         nullable=False,
     )
     granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -63,6 +139,49 @@ class UserGlobalRole(Base):
         server_default=func.now(),
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+
+
+class UserRole(Base):
+    __tablename__ = "user_roles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "role_id", name="user_roles_user_role_uq"),
+        Index("user_roles_user_id_idx", "user_id"),
+        Index("user_roles_role_id_idx", "role_id"),
+        Index("user_roles_revoked_at_idx", "revoked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("roles.id"),
+        nullable=False,
+    )
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
 
 
 class UserSession(Base):
@@ -140,6 +259,9 @@ __all__ = [
     "AccountActionToken",
     "AccountActionTokenType",
     "GlobalRole",
-    "UserGlobalRole",
+    "ModulePermission",
+    "Role",
+    "RolePermission",
+    "UserRole",
     "UserSession",
 ]

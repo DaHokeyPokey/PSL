@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
+from app.modules.auth import rbac
 from app.modules.auth.email import (
     EmailPreview,
     EmailSender,
@@ -22,7 +23,6 @@ from app.modules.auth.email import (
 from app.modules.auth.models import (
     AccountActionTokenType,
     GlobalRole,
-    UserGlobalRole,
     UserSession,
 )
 from app.modules.auth.passwords import (
@@ -67,7 +67,23 @@ class AuthRequestContext:
 @dataclass(frozen=True, kw_only=True)
 class AuthenticatedUserContext:
     user: User
+    roles: tuple[str, ...] = ()
+    permissions: tuple[str, ...] = ()
     global_roles: tuple[GlobalRole, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.roles and self.global_roles:
+            object.__setattr__(
+                self,
+                "roles",
+                tuple(role.value for role in self.global_roles),
+            )
+        if not self.global_roles and self.roles:
+            object.__setattr__(
+                self,
+                "global_roles",
+                rbac.global_roles_from_role_slugs(self.roles),
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -178,18 +194,12 @@ def _verification_action_url(*, base_url: str, raw_token: str) -> str:
     return f"{base_url.rstrip('/')}/verify-email?token={quote(raw_token, safe='')}"
 
 
-async def _load_global_roles(
+async def _load_rbac_state(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
-) -> tuple[GlobalRole, ...]:
-    result = await db.execute(
-        select(UserGlobalRole.role).where(
-            UserGlobalRole.user_id == user_id,
-            UserGlobalRole.revoked_at.is_(None),
-        )
-    )
-    return tuple(result.scalars().all())
+) -> rbac.UserRbacState:
+    return await rbac.load_user_rbac_state(db, user_id=user_id)
 
 
 async def _load_user_by_identifier(
@@ -221,21 +231,6 @@ async def _registration_conflicts(
 
 async def _load_user_by_id(db: AsyncSession, *, user_id: uuid.UUID) -> User | None:
     result = await db.execute(select(User).where(User.id == user_id))
-    return result.scalars().first()
-
-
-async def _load_global_role_assignment(
-    db: AsyncSession,
-    *,
-    user_id: uuid.UUID,
-    role: GlobalRole,
-) -> UserGlobalRole | None:
-    result = await db.execute(
-        select(UserGlobalRole).where(
-            UserGlobalRole.user_id == user_id,
-            UserGlobalRole.role == role,
-        )
-    )
     return result.scalars().first()
 
 
@@ -274,7 +269,7 @@ async def _write_admin_bootstrap_audit(
 ) -> None:
     metadata: dict[str, object] = {
         "identifier_type": identifier_type,
-        "role": GlobalRole.ADMIN.value,
+        "role": rbac.ADMIN_ROLE_SLUG,
     }
     if already_granted is not None:
         metadata["already_granted"] = already_granted
@@ -310,30 +305,16 @@ async def grant_admin_role_by_identifier(
             await db.commit()
             raise AdminBootstrapUserNotFoundError()
 
-        role_assignment = await _load_global_role_assignment(
+        await rbac.sync_rbac_catalog(db)
+        granted = await rbac.ensure_user_role(
             db,
             user_id=user.id,
-            role=GlobalRole.ADMIN,
+            role_slug=rbac.ADMIN_ROLE_SLUG,
+            actor_user_id=None,
+            reason="admin_bootstrap",
+            audit=False,
         )
-        already_granted = role_assignment is not None and role_assignment.revoked_at is None
-        granted = False
-
-        if role_assignment is None:
-            role_assignment = UserGlobalRole(
-                id=uuid.uuid4(),
-                user_id=user.id,
-                role=GlobalRole.ADMIN,
-                granted_at=utc_now(),
-            )
-            db.add(role_assignment)
-            await db.flush()
-            granted = True
-        elif role_assignment.revoked_at is not None:
-            role_assignment.revoked_at = None
-            role_assignment.granted_at = utc_now()
-            role_assignment.granted_by_user_id = None
-            await db.flush()
-            granted = True
+        already_granted = not granted
 
         await _write_admin_bootstrap_audit(
             db,
@@ -447,7 +428,8 @@ async def register_user(
         await db.commit()
         return RegistrationResult(
             user=user,
-            global_roles=(),
+            roles=(),
+            permissions=(),
             email_preview=email_preview,
         )
     except IntegrityError as exc:
@@ -521,7 +503,13 @@ async def verify_email(
         user.email_verified_at = timestamp
         user.status = UserStatus.ACTIVE
         await mark_account_action_token_used(db, token, now=timestamp)
-        roles = await _load_global_roles(db, user_id=user.id)
+        await rbac.ensure_member_role_for_verified_user(
+            db,
+            user=user,
+            reason="email_verification",
+            audit=True,
+        )
+        rbac_state = await _load_rbac_state(db, user_id=user.id)
         await _write_auth_audit(
             db,
             action="auth.email_verification",
@@ -531,7 +519,11 @@ async def verify_email(
             resource_id=user.id,
         )
         await db.commit()
-        return AuthenticatedUserContext(user=user, global_roles=roles)
+        return AuthenticatedUserContext(
+            user=user,
+            roles=rbac_state.roles,
+            permissions=rbac_state.permissions,
+        )
     except AuthServiceError:
         await db.rollback()
         raise
@@ -603,7 +595,13 @@ async def login_user(
             user_agent=request_context.user_agent if request_context else None,
         )
         user.last_login_at = utc_now()
-        roles = await _load_global_roles(db, user_id=user.id)
+        await rbac.ensure_member_role_for_verified_user(
+            db,
+            user=user,
+            reason="login_repair",
+            audit=True,
+        )
+        rbac_state = await _load_rbac_state(db, user_id=user.id)
         await _write_auth_audit(
             db,
             action="auth.login",
@@ -615,7 +613,8 @@ async def login_user(
         await db.commit()
         return LoginResult(
             user=user,
-            global_roles=roles,
+            roles=rbac_state.roles,
+            permissions=rbac_state.permissions,
             session=created_session.session,
             raw_session_token=created_session.raw_session_token,
             session_expires_at=created_session.session.expires_at,
@@ -674,10 +673,11 @@ async def get_authenticated_user_for_session(
     if user is None:
         return None
 
-    roles = await _load_global_roles(db, user_id=user.id)
+    rbac_state = await _load_rbac_state(db, user_id=user.id)
     return AuthenticatedSessionContext(
         user=user,
-        global_roles=roles,
+        roles=rbac_state.roles,
+        permissions=rbac_state.permissions,
         session=session,
     )
 

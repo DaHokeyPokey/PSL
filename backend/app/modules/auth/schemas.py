@@ -82,15 +82,20 @@ class AuthUserResponse(BaseModel):
     display_name: str | None
     status: UserStatus
     email_verified: bool
-    global_roles: list[GlobalRole]
+    roles: list[str]
+    permissions: list[str]
+    global_roles: list[str]
 
     @classmethod
     def from_user(
         cls,
         *,
         user: User,
+        roles: tuple[str, ...] = (),
+        permissions: tuple[str, ...] = (),
         global_roles: tuple[GlobalRole, ...] = (),
     ) -> Self:
+        response_roles = roles or tuple(role.value for role in global_roles)
         return cls(
             id=user.id,
             email=user.email,
@@ -98,7 +103,9 @@ class AuthUserResponse(BaseModel):
             display_name=user.display_name,
             status=user.status,
             email_verified=user.email_verified_at is not None,
-            global_roles=list(global_roles),
+            roles=list(response_roles),
+            permissions=list(permissions),
+            global_roles=[role.value for role in global_roles],
         )
 
 

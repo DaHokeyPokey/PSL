@@ -36,6 +36,8 @@ def _user_envelope(
     return AuthUserEnvelope(
         user=AuthUserResponse.from_user(
             user=result.user,
+            roles=result.roles,
+            permissions=result.permissions,
             global_roles=result.global_roles,
         )
     )
@@ -79,6 +81,8 @@ async def register(
     return RegisterResponse(
         user=AuthUserResponse.from_user(
             user=result.user,
+            roles=result.roles,
+            permissions=result.permissions,
             global_roles=result.global_roles,
         )
     )

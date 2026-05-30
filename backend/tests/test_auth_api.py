@@ -139,6 +139,8 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
             "display_name": "Player",
             "status": "pending_verification",
             "email_verified": False,
+            "roles": [],
+            "permissions": [],
             "global_roles": [],
         },
         "verification_required": True,
@@ -211,6 +213,8 @@ def test_login_sets_httponly_lax_cookie_without_secure_in_local(
 
     assert response.status_code == 200
     assert response.json()["user"]["global_roles"] == ["admin"]
+    assert response.json()["user"]["roles"] == ["admin"]
+    assert response.json()["user"]["permissions"] == []
     assert "raw-session-token" not in response.text
     set_cookie = response.headers["set-cookie"]
     assert "psl_session=raw-session-token" in set_cookie
