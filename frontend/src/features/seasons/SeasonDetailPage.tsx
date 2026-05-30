@@ -460,9 +460,9 @@ function SelectedSetResults({
             {canEditPool ? (
               <SelectedSetQuantityControls
                 card={card}
-                leagueId={seasonId}
                 onError={onPoolQuantityError}
                 onSaved={onPoolQuantitySaved}
+                seasonId={seasonId}
               />
             ) : null}
           </div>

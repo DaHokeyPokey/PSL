@@ -120,7 +120,7 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(verifiedUserResponse("League Player"))
+      .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
       .mockResolvedValueOnce(emptyNotificationsResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -134,7 +134,7 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    expect(screen.queryByText("Signed in as League Player")).toBeNull();
+    expect(screen.queryByText("Signed in as Season Player")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
@@ -187,7 +187,7 @@ describe("auth route behavior", () => {
   it("logs out through the backend and returns to the login page", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse("League Player"))
+      .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
       .mockResolvedValueOnce(emptyNotificationsResponse())
       .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
