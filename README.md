@@ -5,19 +5,21 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering season web app
 ## Current Status
 
 - Foundation planning is approved.
-- `.codex-agent/implementation-plan.md` is approved.
-- `.codex-agent/execution-plan.md` exists and maps work into 10 planned story sessions and 48 planned task sessions, including interstitial Story 003A repo audit remediation before Story 004.
+- `.codex-agent/implementation-plan.md` and `.codex-agent/execution-plan.md` remain historical approved planning through Story 004A.
+- `.codex-agent/implementation-plan-v2.md` and `.codex-agent/execution-plan-v2.md` are the active remaining-roadmap plans.
 - Story 001 is complete: backend tasks 001-005, frontend tasks 006-007, and task 008 closeout validation/docs are complete.
 - Story 002 is complete: Scryfall set/card/sync-run persistence, the backend Scryfall client/sync service foundation, authenticated card/set search APIs, Admin sync APIs, frontend card search, Admin sync UI, validation, and docs closeout are complete.
 - Story 003 is complete as historical context superseded by Story 004A: the earlier competitive persistence, create/search/settings APIs, invite/notification APIs, frontend flows, validation, and docs closeout are complete.
 - Story 003A is complete: token/email safety, API base contract, auth/request hardening, quality/docs hygiene, remediation validation, and docs closeout are complete.
 - Story 004 is complete as historical context superseded by Story 004A: the earlier card-pool persistence, owner quantity update API, member/Admin pool view API, selected-set/finish validation, selected-set browse API/UI, frontend card-pool quantity controls, audit hooks, migration, validation, and docs closeout are complete.
 - Story 004A is complete through task 009: active contracts are season-first, backend/frontend season foundations exist, card search is image-first, snapshot/history foundations exist, Scryfall `duel_deck` records are excluded from future syncs, and non-auth API route exposure is covered by focused regression tests.
-- Backend auth, card-data, season, and card-pool foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, season models, season card-pool models, snapshot/history models, migrations through `20260528_0006`, internal auth/audit services, bounded request ID handling, post-normalization username validation, lock-guarded local-process auth throttling, account-action email preview token redaction, local email preview environment guardrails, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, authenticated card/set search APIs, Admin sync APIs, season/member/invite/join-request/notification APIs, selected-set browse API, card-pool APIs, and tests.
-- Frontend auth/app-shell/card-search/season/card-pool foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/season/vault API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout through the avatar menu, protected `/home` redirecting to `/profile`, protected `/profile`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/seasons`, protected `/seasons/:seasonId` with selected-set browsing and card-pool quantity/view controls, protected `/season-invites`, public/protected route guards, Bulma/app CSS, live walkthrough profile/nav polish, and frontend tests.
+- The live profile/nav and `/cards` review is complete.
+- Story V2-001 is complete: DB-backed RBAC roles/permissions, backend permission helpers/dependencies, Admin role/permission APIs, frontend permission gates, docs closeout, and focused validation are complete.
+- Backend auth, card-data, season, card-pool, and RBAC foundation exists: Python 3.14 FastAPI skeleton, `pyproject.toml`, `uv.lock`, settings, structured errors, SQLAlchemy async session/base foundation, Alembic environment, auth/audit models, Scryfall card models, season models, season card-pool models, snapshot/history models, RBAC role/permission models, migrations through `20260530_0007`, internal auth/audit services, bounded request ID handling, post-normalization username validation, lock-guarded local-process auth throttling, account-action email preview token redaction, local email preview environment guardrails, public auth APIs, local Admin bootstrap command, Scryfall HTTP client, Scryfall sync service, daily sync job helper, authenticated card/set search APIs, Admin sync APIs, Admin RBAC APIs, season/member/invite/join-request/notification APIs, selected-set browse API, card-pool APIs, and tests.
+- Frontend auth/app-shell/card-search/season/card-pool foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/season/vault API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout through the avatar menu, protected `/home` redirecting to `/profile`, protected `/profile`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/seasons`, protected `/seasons/:seasonId` with selected-set browsing and card-pool quantity/view controls, protected `/season-invites`, public/protected route guards, permission-based Scryfall sync gates, Bulma/app CSS, live walkthrough profile/nav/card polish, and frontend tests.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No password reset UI, backend-backed profile/account dashboard UI, deck/match/standing/playoff UI, backend user-search endpoint, backend invite-list endpoint, scheduler startup wiring, production runtime config, or deployment config exists yet.
-- A live page-by-page UI review is in progress after Story 004A task 009. The profile/nav pass is complete; the next live-review page is `/cards`. After that live review, Story 005-009 sessions must be reworked for season-only scope before any remaining implementation task is approved.
+- Old Story 005-009 sessions are superseded by v2 planning and must not be used for implementation approval. The next approval gate is V2-002 local seed users and roles.
 
 ## Project Layout
 
@@ -27,15 +29,17 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering season web app
 - `docs/database/README.md` - database and schema documentation.
 - `.codex-agent/design-doc.md` - approved product source of truth.
 - `.codex-agent/architecture-plan.md` - approved foundation architecture.
-- `.codex-agent/implementation-plan.md` - approved beta implementation order.
-- `.codex-agent/execution-plan.md` - planned story/task execution order.
+- `.codex-agent/implementation-plan.md` - historical approved beta implementation order through Story 004A.
+- `.codex-agent/execution-plan.md` - historical planned story/task execution order through Story 004A.
+- `.codex-agent/implementation-plan-v2.md` - active remaining-roadmap plan.
+- `.codex-agent/execution-plan-v2.md` - active v2 story/task routing.
 - `.codex-agent/sessions/README.md` - story and task session index.
 - `.codex-agent/repo_audit.md` - current repo audit and beta readiness findings.
 - `.codex-agent/schema/psl.dbml` - reconciled DBML schema planning artifact.
 
 ## Quick Start
 
-There is no complete product yet. Story 001 provides the auth/app-shell slice, Story 002 provides Scryfall persistence, sync service foundations, authenticated global card/set search, and Admin sync controls, and Story 004A provides the active season, participant, invite, join-request, notification, selected-set, card-pool, and snapshot/history foundations. Stories 003 and 004 remain implementation history only and are not the active product model. Story 003A has remediated token/email safety, frontend/backend API base contract, auth/request hardening, quality/docs hygiene, and closeout validation findings. Backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency/package/lockfile changes, production credential checks, destructive actions, Git actions, production config, and additional implementation still require the relevant task approval.
+There is no complete product yet. Story 001 provides the auth/app-shell slice, Story 002 provides Scryfall persistence, sync service foundations, authenticated global card/set search, and Admin sync controls, Story 004A provides the active season, participant, invite, join-request, notification, selected-set, card-pool, and snapshot/history foundations, and Story V2-001 provides the durable RBAC foundation. Stories 003 and 004 remain implementation history only and are not the active product model. Story 003A has remediated token/email safety, frontend/backend API base contract, auth/request hardening, quality/docs hygiene, and closeout validation findings. Backend commands are documented in `backend/README.md`, and frontend commands are documented in `frontend/README.md`. Future dependency/package/lockfile changes, production credential checks, destructive actions, Git actions, production config, and additional implementation still require the relevant task approval.
 
 Expected future local development direction is:
 
@@ -93,5 +97,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific live-review page scope or task session before additional implementation begins. The next live-review page is `/cards`; after that review, Story 005-009 sessions must be reworked before any remaining implementation task is approved.
+- User approval of the next specific v2 task session before additional implementation begins. The next gate is V2-002 local seed users and roles.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

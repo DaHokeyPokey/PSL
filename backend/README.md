@@ -5,7 +5,7 @@ This is the FastAPI backend for Progressive Sealed League.
 Current status:
 
 - Task 001 created the backend tooling manifest, FastAPI skeleton, settings layer, structured API error foundation, SQLAlchemy async session/base foundation, Alembic foundation, and minimal skeleton tests.
-- Task 002 added users, global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`.
+- Task 002 added users, initial global roles, sessions, account action tokens, and base audit log SQLAlchemy models plus Alembic revision `20260523_0001`; V2-001 later replaced global-role persistence with RBAC tables.
 - Task 003 added internal password, token, session, local email preview, and audit helper services plus focused service tests.
 - Task 004 added auth API routes for registration, email verification, login, logout, `/auth/me`, HttpOnly cookie session handling, current-session dependencies, and focused auth API tests.
 - Task 005 added a backend-local Admin bootstrap command with focused service/CLI tests.
@@ -31,11 +31,12 @@ Current status:
 - Story 004A task 005 replaced the previous backend API model with season models, services, routes, invites, join requests, notifications, selected-set browse, and season-scoped card pools.
 - Story 004A task 008 added season history, weekly snapshot, and final snapshot models, migration, and internal snapshot capture services.
 - Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
+- Story V2-001 adds DB-backed RBAC with `roles`, `module_permissions`, `role_permissions`, and `user_roles`; shared backend permission helpers/dependencies; Admin role/permission APIs; and local Admin bootstrap catalog sync.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260528_0006`.
+- The local development database has been migrated through `20260530_0007`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -71,6 +72,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_season_schema.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_invites_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 ```
 
 Run commands from the `backend/` directory.
@@ -107,7 +109,7 @@ Story 003A task 003 adds a lock-guarded local-process throttle for validated `re
 
 ## Admin Bootstrap Command
 
-Task 005 added a local-only operator command to grant the global Admin role to an existing user by email address or username. This is not exposed through a public API route and does not create users, passwords, or secrets.
+Task 005 added a local-only operator command to grant the protected Admin role to an existing user by email address or username. Story V2-001 updates it to sync the RBAC catalog before granting `admin`. This is not exposed through a public API route and does not create users, passwords, or secrets.
 
 Run from the `backend/` directory:
 
@@ -115,7 +117,38 @@ Run from the `backend/` directory:
 uv run python -m app.cli.admin grant-admin --identifier <email-or-username>
 ```
 
-The command requires `PSL_DATABASE_URL` to point at the intended local database and writes a `user_global_roles` assignment plus an `admin.bootstrap_role_grant` audit event. It prints only a safe success, already-present, or not-found message and does not echo the supplied identifier.
+The command requires `PSL_DATABASE_URL` to point at the intended local database and writes or restores a `user_roles` assignment for the protected `admin` role plus an `admin.bootstrap_role_grant` audit event. It prints only a safe success, already-present, or not-found message and does not echo the supplied identifier.
+
+## RBAC Roles and Permissions
+
+Story V2-001 replaced the old global-role persistence table with DB-backed RBAC:
+
+- `roles` stores built-in and custom role metadata. Protected roles are `admin` and `member`; `commissioner` is a global Admin-assigned role but is removable/recreatable like custom roles.
+- `module_permissions` stores developer-controlled permission catalog rows such as `scryfall_sync.read`, `season_settings.write`, and per-module wildcard rows such as `season_settings.*`.
+- `role_permissions` stores role-to-permission grants with revoke metadata.
+- `user_roles` stores user-to-role grants with revoke metadata.
+
+`backend/app/modules/auth/rbac.py` owns catalog sync, default role grants, effective role/permission loading, exact permission matching, `{module}.write` implies `{module}.read`, and `{module}.*` wildcard matching. `/auth/me`, login, and email verification responses expose assigned `roles` and flat effective `permissions`; `global_roles` remains only as compatibility for older Admin checks until later cleanup.
+
+Verified active users receive the protected `member` role after email verification. Login can repair missing `member` assignments for active verified legacy users with audit. Admin bootstrap runs catalog sync before granting protected `admin`.
+
+`backend/app/modules/auth/dependencies.py` exposes `require_permission("<permission>")` for future modules. RBAC grants action capability only; ownership, season participation, season status, and explicit Admin override behavior remain service-level checks.
+
+## Admin RBAC API
+
+Story V2-001 added Admin-only routes under `/api/v1/admin/rbac`:
+
+- `GET /api/v1/admin/rbac/roles`
+- `GET /api/v1/admin/rbac/permissions`
+- `POST /api/v1/admin/rbac/roles`
+- `DELETE /api/v1/admin/rbac/roles/{role_slug}`
+- `POST /api/v1/admin/rbac/roles/{role_slug}/permissions`
+- `DELETE /api/v1/admin/rbac/roles/{role_slug}/permissions/{permission_key}`
+- `GET /api/v1/admin/rbac/users/{user_id}/roles`
+- `POST /api/v1/admin/rbac/users/{user_id}/roles`
+- `DELETE /api/v1/admin/rbac/users/{user_id}/roles/{role_slug}`
+
+These routes require the protected `admin` role. They can create custom roles, soft-delete non-protected roles, grant/revoke assignable non-wildcard permissions, and grant/revoke non-protected user roles. They block protected `admin`/`member` user-role mutation, protected `admin` permission removal, wildcard grants, and admin-only/non-assignable permission grants. Mutations write `role.*` audit events with safe metadata.
 
 ## Scryfall Persistence and Sync
 
@@ -159,7 +192,7 @@ Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/cont
 - `GET /api/v1/admin/scryfall-sync` - returns whether an in-process sync is running and the latest safe sync-run status/count/error summary when one exists.
 - `POST /api/v1/admin/scryfall-sync` - triggers the approved manual Scryfall sync path and returns the resulting safe sync-run summary.
 
-These routes require a verified authenticated user with the global `admin` role. Non-Admin users receive `admin_required`; unauthenticated users receive `unauthenticated`. If a sync is already running, the manual trigger returns `scryfall_sync_already_running` with HTTP 409.
+These routes require a verified authenticated user with the protected `admin` role. The current frontend gates the route and control with effective permissions (`scryfall_sync.read` and `scryfall_sync.write`) as UX support, but backend authorization remains authoritative. Non-Admin users receive `admin_required`; unauthenticated users receive `unauthenticated`. If a sync is already running, the manual trigger returns `scryfall_sync_already_running` with HTTP 409.
 
 The response intentionally omits raw provider payloads, sync metadata JSON, Scryfall credentials, session data, and internal error details. The manual trigger uses the backend-owned Scryfall client; the browser never receives Scryfall credentials.
 
@@ -249,6 +282,7 @@ Refined beta backend scope:
 - Standings derived from confirmed or commissioner-resolved best-of-3 match results.
 - Season participant and user profile W-L records or derived views for regular-season and playoff records.
 - System-wide audit logging for auth, account, role, season, invite, schedule, result, dispute, deck/card-pool, Scryfall sync, email-support, and Admin actions. Security-sensitive audit write failure fails the user action closed.
+- DB-backed RBAC roles and permissions for Admin, Commissioner, Member, and custom roles, with backend-authoritative permission checks and frontend gates used only for user experience.
 
 Not approved yet:
 
@@ -447,3 +481,13 @@ $env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run pytest tests/test_scry
 ```
 
 Results: the new RED check first failed because `duel_deck` was still accepted by the sync filter. After adding `duel_deck` to the disallowed set types, the focused sync/route-exposure regression passed with 17 tests. The route-exposure regression verifies all mounted non-auth `/api/v1/*` routes require the verified-user or Admin dependency; auth endpoints remain the only intentionally unauthenticated API surface at this stage.
+
+Story V2-001 RBAC validation/docs closeout:
+
+```powershell
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic current
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
+```
+
+Results: focused RBAC/auth/Admin tests passed with 67 tests and 1 known Starlette/FastAPI 422 deprecation warning. Alembic `current` reported `20260530_0007 (head)`, and Alembic `check` found no new upgrade operations.

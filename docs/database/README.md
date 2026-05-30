@@ -16,14 +16,17 @@ This DBML file is not executable, has not been run against a database, and is no
 
 The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision. Story 003 and Story 004 created earlier competitive-scope persistence that is now historical context. Story 004A task 005 renamed the active competitive persistence to season scope, and Story 004A task 008 added season history/snapshot persistence.
 
-Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, global roles, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260528_0005_season_foundation.py` exist for seasons, season participants, season invites, season join requests, notifications, and season card-pool entries. Concrete SQLAlchemy models and migration revision `20260528_0006_snapshot_history_foundation.py` exist for season history events, weekly snapshots, and final snapshots. Deck, schedule, result, playoff, and record-summary tables remain DBML-only until their approved execution tasks.
+Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260528_0005_season_foundation.py` exist for seasons, season participants, season invites, season join requests, notifications, and season card-pool entries. Concrete SQLAlchemy models and migration revision `20260528_0006_snapshot_history_foundation.py` exist for season history events, weekly snapshots, and final snapshots. Concrete SQLAlchemy models and migration revision `20260530_0007_rbac_roles_permissions.py` exist for DB-backed RBAC roles, permission catalog rows, role permissions, and user roles; the revision replaces the earlier `user_global_roles` table. Deck, schedule, result, playoff, and record-summary tables remain DBML-only until their approved execution tasks.
 
 ## Tables / Entities
 
 | Name | Purpose | Source |
 | --- | --- | --- |
 | `users` | Account identity, profile fields, password hash, and account status. | DBML plus task-002 SQLAlchemy model and Alembic revision |
-| `user_global_roles` | Global role assignments, especially Admin. | DBML plus task-002 SQLAlchemy model and Alembic revision |
+| `roles` | Built-in and custom RBAC roles, including protected `admin` and `member` plus removable/recreatable `commissioner`. | V2-001 SQLAlchemy model and Alembic revision |
+| `module_permissions` | Developer-controlled RBAC permission catalog rows such as `season_settings.write` and module wildcards. | V2-001 SQLAlchemy model and Alembic revision |
+| `role_permissions` | Active and revoked role-to-permission grants. | V2-001 SQLAlchemy model and Alembic revision |
+| `user_roles` | Active and revoked user-to-role grants. | V2-001 SQLAlchemy model and Alembic revision |
 | `user_sessions` | PostgreSQL-backed session token hashes for beta. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 | `account_action_tokens` | Hashed email verification and password reset token state. | DBML plus task-002 SQLAlchemy model and Alembic revision |
 | `scryfall_sets` | First-class Scryfall set metadata. | DBML plus Story 002 task 001 SQLAlchemy model and Alembic revision |
@@ -58,7 +61,7 @@ The current DBML planning artifact is season-first; historical league tables are
 
 Key planned relationships:
 
-- Users can have global roles through `user_global_roles`.
+- Users receive effective permissions through active `user_roles` and active `role_permissions`; no direct user-permission table exists in this pass.
 - Users can have PostgreSQL-backed beta sessions through `user_sessions`.
 - Users can have email verification and password reset token state through `account_action_tokens`.
 - Card printings belong to Scryfall sets.
@@ -84,10 +87,9 @@ Key planned relationships:
 
 Alembic is configured under `backend/app/db/migrations/` and `backend/alembic.ini` as a foundation from task 001.
 
-Task 002 added revision `backend/app/db/migrations/versions/20260523_0001_auth_audit_schema.py`. That revision creates only the approved auth/audit slice:
+Task 002 added revision `backend/app/db/migrations/versions/20260523_0001_auth_audit_schema.py`. That revision created the initial approved auth/audit slice:
 
 - `users`
-- `user_global_roles`
 - `user_sessions`
 - `account_action_tokens`
 - `audit_logs`
@@ -141,9 +143,20 @@ Story 004A task 008 added revision `backend/app/db/migrations/versions/20260528_
 
 It stores safe season history/snapshot JSON, UTC snapshot timestamps, and local business-boundary metadata for weekly snapshots. The local development database was upgraded to `20260528_0006 (head)`, and Alembic check passed. The migration downgrade was not run.
 
+Story V2-001 task 002 added revision `backend/app/db/migrations/versions/20260530_0007_rbac_roles_permissions.py`. That revision creates:
+
+- `roles`
+- `module_permissions`
+- `role_permissions`
+- `user_roles`
+
+It converts active old Admin assignments from `user_global_roles` to the protected `admin` role, backfills protected `member` for active verified users, seeds the initial role and permission catalog, and drops `user_global_roles` on upgrade. The local development database was upgraded to `20260530_0007 (head)`, and Alembic check passed. The downgrade recreates the legacy global-role table from active `admin` user roles.
+
 ## Seed and Reference Data
 
 No seed files, fixtures, or reference data files exist yet.
+
+The RBAC catalog is synchronized by backend service code rather than seed files. Admin bootstrap runs catalog sync before granting the protected `admin` role. The next planned v2 work is a local-only seed path for demo users and role assignments; it must not store seed credentials in repo files or `.env*`.
 
 Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. Story 004A task 002 updates that sync path to stream the `default_cards` bulk payload and upsert card records in bounded batches without a schema migration. Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs. Story 004A task 009 also excludes `duel_deck`. Story 002 task 003 added authenticated card/set search APIs over the stored PostgreSQL data. Story 002 task 004 added Admin-only sync status/control APIs. Scheduler startup wiring, production worker wiring, and cross-process sync coordination do not exist yet.
 
@@ -190,6 +203,7 @@ Approved database security direction:
 - Avoid raw IP and raw user-agent storage by default; hash them if captured unless raw storage is explicitly approved.
 - Use least-privilege application database credentials when runtime configuration is created.
 - Enforce positive deck-card quantities when those DB checks are converted into SQL migrations. Non-negative season card-pool quantity enforcement exists in revision `20260528_0005`.
+- RBAC role and permission changes must be audited. Wildcard permissions are reserved for protected `admin`; Admin APIs must enforce assignability metadata in backend logic, not only the frontend.
 
 No formal compliance requirement is currently identified. No PHI is planned.
 
