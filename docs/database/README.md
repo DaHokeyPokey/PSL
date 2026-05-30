@@ -154,9 +154,11 @@ It converts active old Admin assignments from `user_global_roles` to the protect
 
 ## Seed and Reference Data
 
-No seed files, fixtures, or reference data files exist yet.
+No seed files, fixtures, migrations, or reference data files exist for local demo users.
 
-The RBAC catalog is synchronized by backend service code rather than seed files. Admin bootstrap runs catalog sync before granting the protected `admin` role. The next planned v2 work is a local-only seed path for demo users and role assignments; it must not store seed credentials in repo files or `.env*`.
+The RBAC catalog is synchronized by backend service code rather than seed files. Admin bootstrap runs catalog sync before granting the protected `admin` role. Story V2-002 added a local-only operator command, `python -m app.cli.admin seed-local-users --confirm-local-seed`, that creates or reconciles deterministic `example.test` demo users and writes their RBAC role assignments through the backend RBAC helpers. The command is allowed only in `local`, `development`, or `test`, prompts once with hidden input for a shared throwaway local password, and must not store seed credentials in repo files, `.env*`, migrations, tests, logs, or docs.
+
+The local seed command creates or reconciles one Admin, one Commissioner, and ten Members. Seeded users are active and email-verified for local login. Admin receives `admin` plus `member`, Commissioner receives `commissioner` plus `member`, and Members receive `member`. Repeated runs update matching deterministic seed accounts and restore missing expected roles without removing unexpected extra roles; split email/username conflicts fail safely and roll back.
 
 Scryfall is the external source for set and card data. Story 002 task 002 added a backend Scryfall sync service and daily sync job registration helper that can populate PostgreSQL with allowed Scryfall sets and official paper/playable card data. Story 004A task 002 updates that sync path to stream the `default_cards` bulk payload and upsert card records in bounded batches without a schema migration. Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs. Story 004A task 009 also excludes `duel_deck`. Story 002 task 003 added authenticated card/set search APIs over the stored PostgreSQL data. Story 002 task 004 added Admin-only sync status/control APIs. Scheduler startup wiring, production worker wiring, and cross-process sync coordination do not exist yet.
 
