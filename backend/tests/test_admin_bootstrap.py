@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import admin as admin_cli
 from app.modules.audit.models import AuditLog, AuditOutcome
-from app.modules.auth.models import GlobalRole, UserGlobalRole
+from app.modules.auth import rbac as auth_rbac
 from app.modules.auth.services import (
     AdminBootstrapResult,
     AdminBootstrapUserNotFoundError,
@@ -97,21 +97,36 @@ def added_audit_log(db: FakeSession) -> AuditLog:
     return audit_logs[0]
 
 
-def test_grant_admin_role_by_identifier_creates_role_and_audit_event() -> None:
+def test_grant_admin_role_by_identifier_syncs_catalog_before_granting_role_and_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     user = make_user()
-    db = FakeSession(execute_results=[[user], []])
+    db = FakeSession(execute_results=[[user]])
+    calls: list[str] = []
+
+    async def fake_sync(db_arg: object) -> None:
+        assert db_arg is db
+        calls.append("sync")
+
+    async def fake_ensure(db_arg: object, **kwargs: object) -> bool:
+        assert db_arg is db
+        assert calls == ["sync"]
+        assert kwargs["user_id"] == user.id
+        assert kwargs["role_slug"] == "admin"
+        assert kwargs["reason"] == "admin_bootstrap"
+        assert kwargs["audit"] is False
+        calls.append("grant")
+        return True
+
+    monkeypatch.setattr(auth_rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(auth_rbac, "ensure_user_role", fake_ensure)
 
     result = asyncio.run(
         grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="Admin@Example.com")
     )
 
-    created_roles = [item for item in db.added if isinstance(item, UserGlobalRole)]
-    assert len(created_roles) == 1
-    role = created_roles[0]
-    assert role.user_id == user.id
-    assert role.role is GlobalRole.ADMIN
-    assert role.revoked_at is None
     assert result == AdminBootstrapResult(user=user, granted=True)
+    assert calls == ["sync", "grant"]
     assert db.commit_count == 1
     assert db.rollback_count == 0
 
@@ -127,44 +142,30 @@ def test_grant_admin_role_by_identifier_creates_role_and_audit_event() -> None:
     }
 
 
-def test_grant_admin_role_by_identifier_is_idempotent_for_active_admin() -> None:
+def test_grant_admin_role_by_identifier_is_idempotent_for_existing_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     user = make_user()
-    existing_role = UserGlobalRole(
-        id=uuid.uuid4(),
-        user_id=user.id,
-        role=GlobalRole.ADMIN,
-        granted_at=datetime(2026, 5, 24, 12, 0, tzinfo=UTC),
-    )
-    db = FakeSession(execute_results=[[user], [existing_role]])
+    db = FakeSession(execute_results=[[user]])
+
+    async def fake_sync(db_arg: object) -> None:
+        assert db_arg is db
+
+    async def fake_ensure(db_arg: object, **kwargs: object) -> bool:
+        assert db_arg is db
+        assert kwargs["role_slug"] == "admin"
+        return False
+
+    monkeypatch.setattr(auth_rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(auth_rbac, "ensure_user_role", fake_ensure)
 
     result = asyncio.run(grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="admin"))
 
-    created_roles = [item for item in db.added if isinstance(item, UserGlobalRole)]
-    assert created_roles == []
     assert result == AdminBootstrapResult(user=user, granted=False)
-
     audit_log = added_audit_log(db)
     assert audit_log.outcome is AuditOutcome.SUCCEEDED
     assert audit_log.metadata_json["already_granted"] is True
     assert audit_log.metadata_json["identifier_type"] == "username"
-
-
-def test_grant_admin_role_by_identifier_reactivates_revoked_admin_role() -> None:
-    user = make_user()
-    existing_role = UserGlobalRole(
-        id=uuid.uuid4(),
-        user_id=user.id,
-        role=GlobalRole.ADMIN,
-        granted_at=datetime(2026, 5, 24, 12, 0, tzinfo=UTC),
-        revoked_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
-    )
-    db = FakeSession(execute_results=[[user], [existing_role]])
-
-    result = asyncio.run(grant_admin_role_by_identifier(cast(AsyncSession, db), identifier="admin"))
-
-    assert existing_role.revoked_at is None
-    assert result == AdminBootstrapResult(user=user, granted=True)
-    assert added_audit_log(db).metadata_json["already_granted"] is False
 
 
 def test_grant_admin_role_by_identifier_audits_missing_user_without_identifier() -> None:

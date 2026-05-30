@@ -1,19 +1,624 @@
 from __future__ import annotations
 
+import uuid
+from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
+from fastapi import status
 from sqlalchemy import select
 
+from app.core.security import utc_now
+from app.modules.audit.models import AuditOutcome
+from app.modules.audit.service import write_audit_event
+from app.modules.auth import rbac
+from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
 from app.modules.cards.models import ScryfallSyncRun
 from app.modules.cards.scryfall_sync import scryfall_sync_is_running
+from app.modules.users.models import User
 
 
-class AdminDbSession(Protocol):
-    async def execute(self, statement: object) -> Any:
+class AdminReadDbSession(Protocol):
+    async def execute(self, statement: Any) -> Any:
         pass
 
 
-async def load_latest_scryfall_sync_run(db: AdminDbSession) -> ScryfallSyncRun | None:
+class AdminDbSession(AdminReadDbSession, Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
+
+    async def rollback(self) -> None:
+        pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminRoleView:
+    role: Role
+    permissions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminUserRolesView:
+    user_id: uuid.UUID
+    roles: tuple[str, ...] = ()
+
+
+class AdminRbacServiceError(Exception):
+    def __init__(self, *, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class RoleNotFoundError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="role_not_found",
+            message="Role not found.",
+        )
+
+
+class RoleAlreadyExistsError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="role_already_exists",
+            message="Role already exists.",
+        )
+
+
+class PermissionNotFoundError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="permission_not_found",
+            message="Permission not found.",
+        )
+
+
+class PermissionNotAssignableError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="permission_not_assignable",
+            message="Permission cannot be assigned through Admin APIs.",
+        )
+
+
+class ProtectedAdminRoleError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="protected_admin_role",
+            message="Protected Admin role permissions cannot be changed this way.",
+        )
+
+
+class ProtectedRoleError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="protected_role",
+            message="Protected roles cannot be removed.",
+        )
+
+
+class ProtectedUserRoleError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="protected_user_role",
+            message="Protected user roles cannot be assigned or revoked through Admin APIs.",
+        )
+
+
+class UserNotFoundError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="user_not_found",
+            message="User not found.",
+        )
+
+
+class AdminRbacValidationError(AdminRbacServiceError):
+    def __init__(self, *, code: str, message: str) -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code=code,
+            message=message,
+        )
+
+
+def _normalize_role_slug_or_raise(value: str) -> str:
+    normalized = rbac.normalize_role_slug(value)
+    if not normalized:
+        raise AdminRbacValidationError(
+            code="role_slug_required",
+            message="Role slug is required.",
+        )
+    if len(normalized) > 80:
+        raise AdminRbacValidationError(
+            code="role_slug_too_long",
+            message="Role slug is too long.",
+        )
+    return normalized
+
+
+def _normalize_permission_key_or_raise(value: str) -> str:
+    normalized = rbac.normalize_permission_key(value)
+    if not normalized:
+        raise AdminRbacValidationError(
+            code="permission_key_required",
+            message="Permission key is required.",
+        )
+    return normalized
+
+
+def _normalize_display_name_or_raise(value: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise AdminRbacValidationError(
+            code="role_display_name_required",
+            message="Role display name is required.",
+        )
+    if len(normalized) > 120:
+        raise AdminRbacValidationError(
+            code="role_display_name_too_long",
+            message="Role display name is too long.",
+        )
+    return normalized
+
+
+def _normalize_optional_description(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
+async def _load_role_by_slug(
+    db: AdminDbSession,
+    *,
+    role_slug: str,
+    include_deleted: bool = False,
+) -> Role | None:
+    statement = select(Role).where(Role.slug == _normalize_role_slug_or_raise(role_slug))
+    if not include_deleted:
+        statement = statement.where(Role.deleted_at.is_(None))
+    result = await db.execute(statement)
+    return cast(Role | None, result.scalars().first())
+
+
+async def _load_permission_by_key(
+    db: AdminDbSession,
+    *,
+    permission_key: str,
+) -> ModulePermission | None:
+    result = await db.execute(
+        select(ModulePermission).where(
+            ModulePermission.permission_key
+            == _normalize_permission_key_or_raise(permission_key)
+        )
+    )
+    return cast(ModulePermission | None, result.scalars().first())
+
+
+async def _load_role_permission(
+    db: AdminDbSession,
+    *,
+    role_id: uuid.UUID,
+    permission_id: uuid.UUID,
+) -> RolePermission | None:
+    result = await db.execute(
+        select(RolePermission).where(
+            RolePermission.role_id == role_id,
+            RolePermission.permission_id == permission_id,
+        )
+    )
+    return cast(RolePermission | None, result.scalars().first())
+
+
+async def _load_user(
+    db: AdminDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> User | None:
+    result = await db.execute(select(User).where(User.id == user_id))
+    return cast(User | None, result.scalars().first())
+
+
+async def _load_user_role(
+    db: AdminDbSession,
+    *,
+    user_id: uuid.UUID,
+    role_id: uuid.UUID,
+) -> UserRole | None:
+    result = await db.execute(
+        select(UserRole).where(
+            UserRole.user_id == user_id,
+            UserRole.role_id == role_id,
+        )
+    )
+    return cast(UserRole | None, result.scalars().first())
+
+
+def _role_is_protected_for_user_assignment(role: Role) -> bool:
+    return (
+        role.is_protected
+        or role.is_admin_role
+        or role.slug in {rbac.ADMIN_ROLE_SLUG, rbac.MEMBER_ROLE_SLUG}
+    )
+
+
+def _permission_is_assignable(permission: ModulePermission) -> bool:
+    return (
+        permission.is_assignable
+        and not permission.is_wildcard
+        and not permission.is_admin_only
+    )
+
+
+async def list_permissions(db: AdminDbSession) -> tuple[ModulePermission, ...]:
+    result = await db.execute(
+        select(ModulePermission).order_by(
+            ModulePermission.module_name.asc(),
+            ModulePermission.action.asc(),
+        )
+    )
+    return tuple(cast(list[ModulePermission], result.scalars().all()))
+
+
+async def _permission_keys_by_role_id(
+    db: AdminDbSession,
+    *,
+    role_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, tuple[str, ...]]:
+    if not role_ids:
+        return {}
+    result = await db.execute(
+        select(RolePermission.role_id, ModulePermission.permission_key)
+        .join(ModulePermission, ModulePermission.id == RolePermission.permission_id)
+        .where(
+            RolePermission.role_id.in_(role_ids),
+            RolePermission.revoked_at.is_(None),
+        )
+        .order_by(ModulePermission.permission_key.asc())
+    )
+    permissions_by_role: dict[uuid.UUID, list[str]] = {role_id: [] for role_id in role_ids}
+    for row in result.all():
+        permissions_by_role[cast(uuid.UUID, row[0])].append(cast(str, row[1]))
+    return {
+        role_id: tuple(permission_keys)
+        for role_id, permission_keys in permissions_by_role.items()
+    }
+
+
+async def list_role_views(db: AdminDbSession) -> tuple[AdminRoleView, ...]:
+    result = await db.execute(
+        select(Role).where(Role.deleted_at.is_(None)).order_by(Role.slug.asc())
+    )
+    roles = tuple(cast(list[Role], result.scalars().all()))
+    permissions_by_role = await _permission_keys_by_role_id(
+        db,
+        role_ids=[role.id for role in roles],
+    )
+    return tuple(
+        AdminRoleView(role=role, permissions=permissions_by_role.get(role.id, ()))
+        for role in roles
+    )
+
+
+async def create_custom_role(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    slug: str,
+    display_name: str,
+    description: str | None,
+    request_id: str | None,
+) -> AdminRoleView:
+    normalized_slug = _normalize_role_slug_or_raise(slug)
+    normalized_display_name = _normalize_display_name_or_raise(display_name)
+    normalized_description = _normalize_optional_description(description)
+
+    existing_role = await _load_role_by_slug(
+        db,
+        role_slug=normalized_slug,
+        include_deleted=True,
+    )
+    if existing_role is not None:
+        raise RoleAlreadyExistsError()
+
+    role = Role(
+        id=uuid.uuid4(),
+        slug=normalized_slug,
+        display_name=normalized_display_name,
+        description=normalized_description,
+        is_protected=False,
+        is_system=False,
+        is_default=False,
+        is_admin_role=False,
+        created_by_user_id=actor_user_id,
+        updated_by_user_id=actor_user_id,
+    )
+    db.add(role)
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="role.create",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="role",
+        resource_id=role.id,
+        request_id=request_id,
+        metadata={"role": normalized_slug, "display_name": normalized_display_name},
+    )
+    await db.commit()
+    return AdminRoleView(role=role, permissions=())
+
+
+async def delete_role(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    role_slug: str,
+    request_id: str | None,
+) -> None:
+    role = await _load_role_by_slug(db, role_slug=role_slug)
+    if role is None:
+        raise RoleNotFoundError()
+    if role.is_protected:
+        raise ProtectedRoleError()
+
+    role.deleted_at = utc_now()
+    role.updated_by_user_id = actor_user_id
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="role.delete",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="role",
+        resource_id=role.id,
+        request_id=request_id,
+        metadata={"role": role.slug},
+    )
+    await db.commit()
+
+
+async def grant_role_permission(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    role_slug: str,
+    permission_key: str,
+    request_id: str | None,
+) -> AdminRoleView:
+    role = await _load_role_by_slug(db, role_slug=role_slug)
+    if role is None:
+        raise RoleNotFoundError()
+    permission = await _load_permission_by_key(db, permission_key=permission_key)
+    if permission is None:
+        raise PermissionNotFoundError()
+    if not _permission_is_assignable(permission):
+        raise PermissionNotAssignableError()
+
+    role_permission = await _load_role_permission(
+        db,
+        role_id=role.id,
+        permission_id=permission.id,
+    )
+    previously_revoked = False
+    changed = False
+    timestamp = utc_now()
+    if role_permission is None:
+        role_permission = RolePermission(
+            id=uuid.uuid4(),
+            role_id=role.id,
+            permission_id=permission.id,
+            granted_by_user_id=actor_user_id,
+            granted_at=timestamp,
+        )
+        db.add(role_permission)
+        changed = True
+    elif role_permission.revoked_at is not None:
+        previously_revoked = True
+        role_permission.revoked_at = None
+        role_permission.revoked_by_user_id = None
+        role_permission.granted_by_user_id = actor_user_id
+        role_permission.granted_at = timestamp
+        changed = True
+
+    if changed:
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="role.permission_grant",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="role",
+            resource_id=role.id,
+            request_id=request_id,
+            metadata={
+                "role": role.slug,
+                "permission": permission.permission_key,
+                "previously_revoked": previously_revoked,
+            },
+        )
+        await db.commit()
+
+    return AdminRoleView(role=role, permissions=(permission.permission_key,))
+
+
+async def revoke_role_permission(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    role_slug: str,
+    permission_key: str,
+    request_id: str | None,
+) -> AdminRoleView:
+    role = await _load_role_by_slug(db, role_slug=role_slug)
+    if role is None:
+        raise RoleNotFoundError()
+    if role.is_admin_role or role.slug == rbac.ADMIN_ROLE_SLUG:
+        raise ProtectedAdminRoleError()
+
+    permission = await _load_permission_by_key(db, permission_key=permission_key)
+    if permission is None:
+        raise PermissionNotFoundError()
+    role_permission = await _load_role_permission(
+        db,
+        role_id=role.id,
+        permission_id=permission.id,
+    )
+    if role_permission is None or role_permission.revoked_at is not None:
+        return AdminRoleView(role=role, permissions=())
+
+    role_permission.revoked_at = utc_now()
+    role_permission.revoked_by_user_id = actor_user_id
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="role.permission_revoke",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="role",
+        resource_id=role.id,
+        request_id=request_id,
+        metadata={"role": role.slug, "permission": permission.permission_key},
+    )
+    await db.commit()
+    return AdminRoleView(role=role, permissions=())
+
+
+async def list_user_roles(
+    db: AdminDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> AdminUserRolesView:
+    user = await _load_user(db, user_id=user_id)
+    if user is None:
+        raise UserNotFoundError()
+    result = await db.execute(
+        select(Role.slug)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(
+            UserRole.user_id == user.id,
+            UserRole.revoked_at.is_(None),
+            Role.deleted_at.is_(None),
+        )
+        .order_by(Role.slug.asc())
+    )
+    return AdminUserRolesView(
+        user_id=user.id,
+        roles=tuple(sorted(set(result.scalars().all()))),
+    )
+
+
+async def grant_user_role(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role_slug: str,
+    request_id: str | None,
+) -> AdminUserRolesView:
+    user = await _load_user(db, user_id=user_id)
+    if user is None:
+        raise UserNotFoundError()
+    role = await _load_role_by_slug(db, role_slug=role_slug)
+    if role is None:
+        raise RoleNotFoundError()
+    if _role_is_protected_for_user_assignment(role):
+        raise ProtectedUserRoleError()
+
+    user_role = await _load_user_role(db, user_id=user.id, role_id=role.id)
+    previously_revoked = False
+    changed = False
+    timestamp = utc_now()
+    if user_role is None:
+        user_role = UserRole(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            role_id=role.id,
+            granted_by_user_id=actor_user_id,
+            granted_at=timestamp,
+        )
+        db.add(user_role)
+        changed = True
+    elif user_role.revoked_at is not None:
+        previously_revoked = True
+        user_role.revoked_at = None
+        user_role.revoked_by_user_id = None
+        user_role.granted_by_user_id = actor_user_id
+        user_role.granted_at = timestamp
+        changed = True
+
+    if changed:
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="role.user_role_grant",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="user",
+            resource_id=user.id,
+            request_id=request_id,
+            metadata={"role": role.slug, "previously_revoked": previously_revoked},
+        )
+        await db.commit()
+
+    return AdminUserRolesView(user_id=user.id, roles=(role.slug,))
+
+
+async def revoke_user_role(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role_slug: str,
+    request_id: str | None,
+) -> AdminUserRolesView:
+    user = await _load_user(db, user_id=user_id)
+    if user is None:
+        raise UserNotFoundError()
+    role = await _load_role_by_slug(db, role_slug=role_slug)
+    if role is None:
+        raise RoleNotFoundError()
+    if _role_is_protected_for_user_assignment(role):
+        raise ProtectedUserRoleError()
+
+    user_role = await _load_user_role(db, user_id=user.id, role_id=role.id)
+    if user_role is None or user_role.revoked_at is not None:
+        return AdminUserRolesView(user_id=user.id, roles=())
+
+    user_role.revoked_at = utc_now()
+    user_role.revoked_by_user_id = actor_user_id
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="role.user_role_revoke",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="user",
+        resource_id=user.id,
+        request_id=request_id,
+        metadata={"role": role.slug},
+    )
+    await db.commit()
+    return AdminUserRolesView(user_id=user.id, roles=())
+
+
+async def load_latest_scryfall_sync_run(db: AdminReadDbSession) -> ScryfallSyncRun | None:
     result = await db.execute(
         select(ScryfallSyncRun)
         .order_by(ScryfallSyncRun.started_at.desc(), ScryfallSyncRun.id.desc())
@@ -24,6 +629,19 @@ async def load_latest_scryfall_sync_run(db: AdminDbSession) -> ScryfallSyncRun |
 
 __all__ = [
     "AdminDbSession",
+    "AdminReadDbSession",
+    "AdminRbacServiceError",
+    "AdminRoleView",
+    "AdminUserRolesView",
+    "create_custom_role",
+    "delete_role",
+    "grant_role_permission",
+    "grant_user_role",
+    "list_permissions",
+    "list_role_views",
+    "list_user_roles",
     "load_latest_scryfall_sync_run",
+    "revoke_role_permission",
+    "revoke_user_role",
     "scryfall_sync_is_running",
 ]

@@ -4,9 +4,127 @@ import uuid
 from datetime import datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.modules.auth.models import ModulePermission, Role
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
+
+
+class AdminPermissionResponse(BaseModel):
+    id: uuid.UUID
+    module_name: str
+    action: str
+    permission_key: str
+    display_name: str
+    description: str | None
+    is_wildcard: bool
+    is_admin_only: bool
+    is_assignable: bool
+
+    @classmethod
+    def from_permission(cls, permission: ModulePermission) -> Self:
+        return cls(
+            id=permission.id,
+            module_name=permission.module_name,
+            action=permission.action,
+            permission_key=permission.permission_key,
+            display_name=permission.display_name,
+            description=permission.description,
+            is_wildcard=permission.is_wildcard,
+            is_admin_only=permission.is_admin_only,
+            is_assignable=permission.is_assignable,
+        )
+
+
+class AdminRoleResponse(BaseModel):
+    id: uuid.UUID
+    slug: str
+    display_name: str
+    description: str | None
+    is_protected: bool
+    is_system: bool
+    is_default: bool
+    is_admin_role: bool
+    deleted_at: datetime | None
+    permissions: list[str]
+
+    @classmethod
+    def from_role(cls, *, role: Role, permissions: tuple[str, ...] = ()) -> Self:
+        return cls(
+            id=role.id,
+            slug=role.slug,
+            display_name=role.display_name,
+            description=role.description,
+            is_protected=role.is_protected,
+            is_system=role.is_system,
+            is_default=role.is_default,
+            is_admin_role=role.is_admin_role,
+            deleted_at=role.deleted_at,
+            permissions=list(permissions),
+        )
+
+
+class AdminRoleEnvelope(BaseModel):
+    role: AdminRoleResponse
+
+
+class AdminRbacRolesResponse(BaseModel):
+    roles: list[AdminRoleResponse]
+
+
+class AdminRbacPermissionsResponse(BaseModel):
+    permissions: list[AdminPermissionResponse]
+
+
+class AdminCreateRoleRequest(BaseModel):
+    slug: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("slug", "display_name")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Value is required.")
+        return normalized
+
+    @field_validator("description")
+    @classmethod
+    def strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class AdminRolePermissionRequest(BaseModel):
+    permission_key: str = Field(min_length=1, max_length=160)
+
+    @field_validator("permission_key")
+    @classmethod
+    def strip_permission_key(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Permission key is required.")
+        return normalized
+
+
+class AdminUserRoleRequest(BaseModel):
+    role_slug: str = Field(min_length=1, max_length=80)
+
+    @field_validator("role_slug")
+    @classmethod
+    def strip_role_slug(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Role slug is required.")
+        return normalized
+
+
+class AdminUserRolesResponse(BaseModel):
+    user_id: uuid.UUID
+    roles: list[str]
 
 
 class AdminScryfallSyncRunResponse(BaseModel):
@@ -51,7 +169,16 @@ class AdminScryfallSyncRunEnvelope(BaseModel):
 
 
 __all__ = [
+    "AdminCreateRoleRequest",
+    "AdminPermissionResponse",
+    "AdminRbacPermissionsResponse",
+    "AdminRbacRolesResponse",
+    "AdminRoleEnvelope",
+    "AdminRolePermissionRequest",
+    "AdminRoleResponse",
     "AdminScryfallSyncRunEnvelope",
     "AdminScryfallSyncRunResponse",
     "AdminScryfallSyncStatusResponse",
+    "AdminUserRoleRequest",
+    "AdminUserRolesResponse",
 ]

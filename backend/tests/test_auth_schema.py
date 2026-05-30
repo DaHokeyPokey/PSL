@@ -9,7 +9,10 @@ def test_auth_and_audit_tables_are_registered() -> None:
     assert {
         "account_action_tokens",
         "audit_logs",
-        "user_global_roles",
+        "module_permissions",
+        "role_permissions",
+        "roles",
+        "user_roles",
         "user_sessions",
         "users",
     }.issubset(Base.metadata.tables)

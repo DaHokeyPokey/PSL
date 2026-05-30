@@ -18,6 +18,7 @@ from app.modules.audit.service import (
     redact_metadata,
     write_audit_event,
 )
+from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
     LocalEmailPreviewSender,
@@ -48,6 +49,7 @@ from app.modules.auth.tokens import (
     create_account_action_token,
     is_account_action_token_active,
 )
+from app.modules.users.models import User, UserStatus
 
 
 class FakeScalarResult:
@@ -273,6 +275,145 @@ def test_register_user_validates_password_policy_before_duplicate_check(
                 verification_base_url="http://localhost:5173",
             )
         )
+
+
+def make_user() -> User:
+    return User(
+        id=uuid.uuid4(),
+        email="player@example.com",
+        username="player",
+        display_name="Player",
+        password_hash="$argon2id$hash",
+        status=UserStatus.PENDING_VERIFICATION,
+    )
+
+
+def test_verify_email_grants_member_role_and_returns_rbac_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_find_token(*args: object, **kwargs: object) -> AccountActionToken:
+        return token
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fake_mark_used(*args: object, **kwargs: object) -> None:
+        seen["marked_used"] = True
+
+    async def fake_member_grant(*args: object, **kwargs: object) -> bool:
+        seen["member_reason"] = kwargs["reason"]
+        seen["member_audit"] = kwargs["audit"]
+        return True
+
+    async def fake_rbac_state(*args: object, **kwargs: object) -> auth_rbac.UserRbacState:
+        return auth_rbac.UserRbacState(
+            roles=("member",),
+            permissions=("user_dashboard.read",),
+        )
+
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "mark_account_action_token_used", fake_mark_used)
+    monkeypatch.setattr(
+        auth_rbac,
+        "ensure_member_role_for_verified_user",
+        fake_member_grant,
+    )
+    monkeypatch.setattr(auth_services, "_load_rbac_state", fake_rbac_state)
+
+    result = asyncio.run(
+        auth_services.verify_email(
+            cast(AsyncSession, FakeSession()),
+            raw_token="raw-token",
+        )
+    )
+
+    assert user.status is UserStatus.ACTIVE
+    assert user.email_verified_at is not None
+    assert result.roles == ("member",)
+    assert result.permissions == ("user_dashboard.read",)
+    assert result.global_roles == ()
+    assert seen == {
+        "marked_used": True,
+        "member_reason": "email_verification",
+        "member_audit": True,
+    }
+
+
+def test_login_repairs_missing_member_role_and_returns_rbac_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.status = UserStatus.ACTIVE
+    user.email_verified_at = datetime(2026, 5, 30, 12, 0, tzinfo=UTC)
+    session = UserSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        session_token_hash="sha256:session",
+        expires_at=datetime(2026, 6, 13, 12, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    def fake_verify_password(*args: object, **kwargs: object) -> bool:
+        return True
+
+    async def fake_create_session(
+        *args: object,
+        **kwargs: object,
+    ) -> auth_services.CreatedUserSession:
+        return auth_services.CreatedUserSession(
+            raw_session_token="raw-session-token",
+            session=session,
+        )
+
+    async def fake_member_repair(*args: object, **kwargs: object) -> bool:
+        seen["member_reason"] = kwargs["reason"]
+        seen["member_audit"] = kwargs["audit"]
+        return True
+
+    async def fake_rbac_state(*args: object, **kwargs: object) -> auth_rbac.UserRbacState:
+        return auth_rbac.UserRbacState(
+            roles=("member",),
+            permissions=("user_dashboard.read", "season_vault.write"),
+        )
+
+    monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
+    monkeypatch.setattr(auth_services, "verify_password", fake_verify_password)
+    monkeypatch.setattr(auth_services, "create_user_session", fake_create_session)
+    monkeypatch.setattr(auth_services, "password_hash_needs_rehash", lambda value: False)
+    monkeypatch.setattr(
+        auth_rbac,
+        "ensure_member_role_for_verified_user",
+        fake_member_repair,
+    )
+    monkeypatch.setattr(auth_services, "_load_rbac_state", fake_rbac_state)
+
+    result = asyncio.run(
+        auth_services.login_user(
+            cast(AsyncSession, FakeSession()),
+            identifier="player@example.com",
+            password="correct stable passphrase",
+        )
+    )
+
+    assert result.roles == ("member",)
+    assert result.permissions == ("user_dashboard.read", "season_vault.write")
+    assert result.raw_session_token == "raw-session-token"
+    assert seen == {"member_reason": "login_repair", "member_audit": True}
 
 
 def test_local_email_preview_logs_only_email_preview_fields(

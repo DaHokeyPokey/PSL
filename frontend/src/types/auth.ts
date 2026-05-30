@@ -6,6 +6,7 @@ export interface CurrentUser {
   emailVerified: boolean;
   disabled: boolean;
   roles: string[];
+  permissions: string[];
 }
 
 export type CurrentUserSession =

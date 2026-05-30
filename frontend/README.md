@@ -24,6 +24,7 @@ Current status:
 - Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
 - Story 004A task 009 reconciled frontend documentation with the active season-first routes.
 - The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/profile`, replaced the logout nav button with an avatar menu, moved notifications into that menu, added a light/dark mode toggle, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
+- Story V2-001 added frontend RBAC gates: auth/session normalization preserves assigned `roles` and effective `permissions`, Scryfall sync navigation and route access require `scryfall_sync.read`, manual sync is disabled without `scryfall_sync.write`, and Admin notification grouping uses Admin-facing read permissions instead of the `admin` role name.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
@@ -44,12 +45,13 @@ npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.t
 npm.cmd test -- tests/api/seasons.test.ts tests/app/season-routes.test.tsx
 npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/app/season-routes.test.tsx
 npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/api/vault.test.ts tests/app/season-routes.test.tsx
+npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/admin-card-routes.test.tsx
 npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode.
+The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 task 005 reran focused league frontend tests with 10 tests passing and full frontend Vitest with 8 files and 33 tests passing. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004 task 001 did not change frontend code, so frontend checks were not run. Story 004 task 002 reran focused card/league route tests with 15 tests passing, full frontend Vitest with 9 files and 41 tests passing, frontend typecheck, and frontend build. Story 004 task 003 reran focused vault/league tests with 9 tests passing, focused card/league/vault regression with 18 tests passing, full frontend Vitest with 10 files and 44 tests passing, frontend typecheck, frontend build, and browser smoke. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode. Story V2-001 RBAC closeout reran focused frontend RBAC gate tests with 31 tests passing.
 
 ## API Base Contract
 
@@ -91,14 +93,14 @@ The browser does not call Scryfall directly and does not receive Scryfall creden
 
 ## Admin Scryfall Sync
 
-Story 002 task 004 added an Admin-only Scryfall sync page at `/admin/scryfall-sync`.
+Story 002 task 004 added an Admin-only Scryfall sync page at `/admin/scryfall-sync`, and Story V2-001 moved visible gates to effective permissions.
 
 The frontend calls only PSL backend Admin APIs:
 
 - `GET /api/v1/admin/scryfall-sync`
 - `POST /api/v1/admin/scryfall-sync`
 
-The app shell shows the Scryfall sync navigation item only for users whose current session includes the global `admin` role. The page also hides sync controls from non-Admin users, but backend authorization remains authoritative.
+The app shell shows the Scryfall sync navigation item for users whose current session permissions include `scryfall_sync.read`. The route is protected with the same permission. The page loads status for users with `scryfall_sync.read` and disables `Run sync` unless the user also has `scryfall_sync.write`. Backend authorization remains authoritative; frontend permission checks are user-experience gates only.
 
 ## Seasons, Invites, Join Requests, and Notifications
 
@@ -116,7 +118,7 @@ Backend authorization remains authoritative. Frontend permission checks are user
 
 Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed.
 
-Live review handoff: the profile/nav pass is complete. The next page-by-page live UI review should resume at `/cards` with the in-app Browser. Keep each card-search request approval-gated by page-specific scope before editing.
+Live review handoff: the profile/nav and `/cards` passes are complete. Remaining work routes through approved v2 task sessions.
 
 ## Frontend areas
 
@@ -156,7 +158,7 @@ Refined beta frontend scope:
 - Match result draft/save/submit flow and dispute status display.
 - Regular-season standings finalization, playoff draft bracket review/edit, bracket finalization, and Admin override states.
 - Season participant and user profile record views showing regular-season W-L with playoff W-L in parentheses.
-- Admin views for audit and Scryfall sync status.
+- Admin views for audit, role/permission management, and Scryfall sync status.
 
 Planned frontend validation focus:
 
