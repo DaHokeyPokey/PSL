@@ -2046,6 +2046,59 @@ a:focus-visible {
   gap: 0.75rem;
 }
 
+.psl-result-panel,
+.psl-result-stack,
+.psl-result-form,
+.psl-result-submission-list,
+.psl-result-manager,
+.psl-season-standings-content {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.psl-result-form,
+.psl-result-manager-grid {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  align-items: end;
+}
+
+.psl-result-submission {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-result-submission h4 {
+  margin: 0 0 0.2rem;
+  color: var(--psl-text-strong);
+  font-size: 0.95rem;
+}
+
+.psl-result-note {
+  color: var(--psl-text-muted);
+}
+
+.psl-result-manager {
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--psl-border-soft);
+}
+
+.psl-result-manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.psl-standings-table th,
+.psl-standings-table td {
+  white-space: nowrap;
+}
+
 .psl-admin-page {
   min-width: 0;
 }
@@ -2368,5 +2421,10 @@ a:focus-visible {
 
   .psl-season-schedule-card {
     grid-column: auto;
+  }
+
+  .psl-result-form,
+  .psl-result-manager-grid {
+    grid-template-columns: 1fr;
   }
 }

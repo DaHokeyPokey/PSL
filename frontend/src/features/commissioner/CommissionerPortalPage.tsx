@@ -25,6 +25,7 @@ import {
   loadSeason,
   loadSeasonParticipants
 } from "../../api/seasons";
+import { CommissionerDisputesSection } from "../results/ResultsViews";
 import { CommissionerScheduleSection } from "../schedule/ScheduleViews";
 
 type CommissionerSection =
@@ -265,13 +266,7 @@ function PortalSection({
   }
 
   if (activeSection === "disputes") {
-    return (
-      <PlaceholderSection
-        icon={ClipboardList}
-        title="Disputes"
-        summary="Dispute resolution is not available in V2-004."
-      />
-    );
+    return <CommissionerDisputesSection season={context.season} />;
   }
 
   if (activeSection === "archives") {

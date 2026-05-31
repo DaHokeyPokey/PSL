@@ -29,6 +29,7 @@ import {
   shuffleDraftSchedule
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 type DraftRowKind = "bye" | "match";
@@ -599,12 +600,7 @@ export function SeasonMatchPage() {
           )}
         </section>
 
-        <section className="box psl-tool-panel" aria-labelledby="result-placeholder-heading">
-          <h2 className="title is-5" id="result-placeholder-heading">
-            Result
-          </h2>
-          <div className="notification is-light">Result entry is not available yet.</div>
-        </section>
+        <MatchResultPanel currentUserId={currentUserId} match={match} season={season} />
       </div>
     </section>
   );

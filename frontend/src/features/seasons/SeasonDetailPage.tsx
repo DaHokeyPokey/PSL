@@ -42,6 +42,7 @@ import {
 } from "../../api/seasons";
 import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
 import { safeSeasonError } from "./seasonErrors";
@@ -587,6 +588,7 @@ function CurrentSeasonOverview({
 
       <div className="psl-season-module-grid" aria-label="Future season modules">
         <MemberSchedulePanel currentUserId={currentUserId} season={season} />
+        <SeasonStandingsPanel season={season} />
         <SeasonPlaceholderModule
           icon={ClipboardList}
           title="Decks"

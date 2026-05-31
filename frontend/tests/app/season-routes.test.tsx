@@ -182,6 +182,64 @@ function scheduleEnvelope(): unknown {
   };
 }
 
+function resultNotFoundResponse(): Response {
+  return jsonResponse({ code: "result_not_found" }, { status: 404 });
+}
+
+function matchResultEnvelope(
+  status: "cancelled" | "confirmed" | "disputed" | "forfeit" | "pending",
+  submissions: unknown[] = []
+): unknown {
+  const hasFinal = status === "confirmed" || status === "forfeit";
+  return {
+    result: {
+      id: "result-1",
+      match_id: "match-1",
+      status,
+      winner_user_id: hasFinal ? "user-1" : null,
+      player_one_game_wins: hasFinal ? 2 : null,
+      player_two_game_wins: hasFinal ? (status === "forfeit" ? 0 : 1) : null,
+      attempt_number: 1,
+      submissions
+    }
+  };
+}
+
+function resultSubmissionEnvelope(note = "Close games."): unknown {
+  return {
+    id: "submission-1",
+    user_id: "user-1",
+    winner_user_id: "user-1",
+    player_one_game_wins: 2,
+    player_two_game_wins: 0,
+    note,
+    submitted_at: "2026-06-07T20:30:00Z"
+  };
+}
+
+function standingsEnvelope(): unknown {
+  return {
+    standings: [
+      {
+        rank: 1,
+        member: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+        match_record: "1-0",
+        game_wins: 2,
+        total_points: 5,
+        power_ranking: "-"
+      },
+      {
+        rank: 2,
+        member: { id: "user-2", username: "member", display_name: "Member" },
+        match_record: "0-1",
+        game_wins: 1,
+        total_points: 1,
+        power_ranking: "-"
+      }
+    ]
+  };
+}
+
 function matchEnvelope(agreedTime: string | null): unknown {
   return {
     match: {
@@ -410,7 +468,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()));
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -435,6 +494,10 @@ describe("season routes", () => {
         name: "Open match Planeswalker vs Member"
       })
     ).toBeTruthy();
+    expect(await within(overview as HTMLElement).findByRole("heading", { name: "Standings" })).toBeTruthy();
+    expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Rank" })).toBeTruthy();
+    expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Power ranking" })).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("5")).toBeTruthy();
     expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
     expect(
       within(overview as HTMLElement).getByText(
@@ -452,6 +515,22 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          matchResultEnvelope("confirmed", [
+            resultSubmissionEnvelope("Close games."),
+            {
+              id: "submission-2",
+              user_id: "user-2",
+              winner_user_id: "user-1",
+              player_one_game_wins: 2,
+              player_two_game_wins: 1,
+              note: "Confirmed.",
+              submitted_at: "2026-06-07T20:31:00Z"
+            }
+          ])
+        )
+      )
       .mockResolvedValueOnce(jsonResponse(matchEnvelope("2026-06-08T00:30:00Z")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -460,7 +539,9 @@ describe("season routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
     expect(screen.getByText("Week 1")).toBeTruthy();
-    expect(screen.getByText("Result entry is not available yet.")).toBeTruthy();
+    expect(await screen.findByText("Final result")).toBeTruthy();
+    expect(screen.getAllByText("Planeswalker wins 2-1").length).toBeGreaterThan(0);
+    expect(screen.getByText("Close games.")).toBeTruthy();
     await user.clear(screen.getByLabelText("Agreed match time"));
     await user.type(screen.getByLabelText("Agreed match time"), "2026-06-07T19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
@@ -475,6 +556,48 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+  });
+
+  it("lets participants submit private results without revealing opponent entries", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(
+        jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note private.")]), {
+          status: 201
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByRole("heading", { name: "Result" })).toBeTruthy();
+    await user.selectOptions(await screen.findByLabelText("Winner"), "user-1");
+    await user.selectOptions(screen.getByLabelText("Score"), "2-0");
+    await user.type(screen.getByLabelText("Result note"), "Kept my note private.");
+    await user.click(screen.getByRole("button", { name: "Submit result" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+        expect.objectContaining({
+          body: JSON.stringify({
+            winner_user_id: "user-1",
+            player_one_game_wins: 2,
+            player_two_game_wins: 0,
+            note: "Kept my note private."
+          }),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByText("Waiting for opponent submission.")).toBeTruthy();
+    expect(screen.getByText("Your submitted result is locked.")).toBeTruthy();
+    expect(screen.queryByText("Member submitted")).toBeNull();
   });
 
   it("lets season participants browse selected-set cards and view card pools", async () => {

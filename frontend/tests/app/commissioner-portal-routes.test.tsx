@@ -174,6 +174,65 @@ function scheduleEnvelope(status = "draft"): unknown {
   };
 }
 
+function resultNotFoundResponse(): Response {
+  return jsonResponse({ code: "result_not_found" }, { status: 404 });
+}
+
+function resultSubmissionEnvelope(
+  id: string,
+  userId: string,
+  winnerUserId: string,
+  playerOneGameWins: number,
+  playerTwoGameWins: number,
+  note: string
+): unknown {
+  return {
+    id,
+    user_id: userId,
+    winner_user_id: winnerUserId,
+    player_one_game_wins: playerOneGameWins,
+    player_two_game_wins: playerTwoGameWins,
+    note,
+    submitted_at: "2026-06-07T20:30:00Z"
+  };
+}
+
+function disputedResultEnvelope(): unknown {
+  return {
+    result: {
+      id: "result-1",
+      match_id: "match-1",
+      status: "disputed",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      attempt_number: 1,
+      submissions: [
+        resultSubmissionEnvelope("submission-1", "user-1", "user-1", 2, 1, "I won 2-1."),
+        resultSubmissionEnvelope("submission-2", "user-2", "user-2", 1, 2, "Member reported a win.")
+      ]
+    }
+  };
+}
+
+function confirmedResultEnvelope(): unknown {
+  return {
+    result: {
+      id: "result-1",
+      match_id: "match-1",
+      status: "confirmed",
+      winner_user_id: "user-1",
+      player_one_game_wins: 2,
+      player_two_game_wins: 1,
+      attempt_number: 1,
+      submissions: [
+        resultSubmissionEnvelope("submission-1", "user-1", "user-1", 2, 1, "I won 2-1."),
+        resultSubmissionEnvelope("submission-2", "user-2", "user-2", 1, 2, "Member reported a win.")
+      ]
+    }
+  };
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -270,7 +329,9 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("scheduled")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")));
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(resultNotFoundResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
@@ -290,7 +351,9 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")));
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(resultNotFoundResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -339,13 +402,46 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByRole("link", { name: "Open match Commissioner vs Member" })).toBeTruthy();
 
     await user.click(within(sidePanel).getByRole("link", { name: "Disputes" }));
-    expect(await screen.findByText("Dispute resolution is not available in V2-004.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Disputes" })).toBeTruthy();
+    expect(await screen.findByText("No open disputes.")).toBeTruthy();
 
     await user.click(within(sidePanel).getByRole("link", { name: "Archives" }));
     expect(await screen.findByText("No archived seasons are available in this portal view.")).toBeTruthy();
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(fetchMock).toHaveBeenCalledTimes(7);
     });
+  });
+
+  it("lets Commissioners resolve disputed match submissions", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "results.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(disputedResultEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(confirmedResultEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/disputes");
+
+    expect(await screen.findByRole("heading", { name: "Disputes" })).toBeTruthy();
+    expect(await screen.findByText("Result dispute open")).toBeTruthy();
+    expect(screen.getByText("I won 2-1.")).toBeTruthy();
+    expect(screen.getByText("Member reported a win.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Resolve with Commissioner submission" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result/resolve",
+        expect.objectContaining({
+          body: JSON.stringify({ submission_id: "submission-1" }),
+          method: "POST"
+        })
+      );
+    });
+    expect((await screen.findAllByText("Commissioner wins 2-1")).length).toBeGreaterThan(0);
   });
 });

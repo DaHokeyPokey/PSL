@@ -9,20 +9,27 @@ import {
   generateDraftSchedule,
   listNotifications,
   loadCommissionerSeasonFocus,
+  loadMatchResult,
   loadSeasonSchedule,
   loadSeason,
   loadSeasonParticipants,
+  loadSeasonStandings,
   markNotificationRead,
   archiveSeason,
+  cancelMatch,
+  forfeitMatch,
   publishSeasonSchedule,
   publishSeason,
   removeSeasonParticipant,
   replaceDraftSchedule,
+  resetMatchResult,
+  resolveMatchResult,
   requestSeasonParticipation,
   searchSeasons,
   sendSeasonInvite,
   setScheduleAgreedTime,
   shuffleDraftSchedule,
+  submitMatchResult,
   updateSeasonSettings,
   validateDraftSchedule
 } from "../../src/api/seasons";
@@ -168,6 +175,46 @@ function scheduleEnvelope(status = "draft"): unknown {
       },
       warnings: status === "draft" ? ["existing_draft_replaced"] : []
     }
+  };
+}
+
+function matchResultEnvelope(status = "pending"): unknown {
+  return {
+    result: {
+      id: "result-1",
+      match_id: "match-1",
+      status,
+      winner_user_id: status === "cancelled" ? null : "user-1",
+      player_one_game_wins: status === "cancelled" ? null : 2,
+      player_two_game_wins: status === "cancelled" ? null : 1,
+      attempt_number: 1,
+      submissions: [
+        {
+          id: "submission-1",
+          user_id: "user-1",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: "Close games.",
+          submitted_at: "2026-06-07T20:30:00Z"
+        }
+      ]
+    }
+  };
+}
+
+function standingsEnvelope(): unknown {
+  return {
+    standings: [
+      {
+        rank: 1,
+        member: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        match_record: "1-0",
+        game_wins: 2,
+        total_points: 5,
+        power_ranking: "-"
+      }
+    ]
   };
 }
 
@@ -508,6 +555,76 @@ describe("season API", () => {
         body: JSON.stringify({ agreed_match_time_at: "2026-06-07T20:00:00Z" }),
         method: "PUT"
       })
+    );
+  });
+
+  it("loads and mutates result and standings endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending"), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("confirmed")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("forfeit")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("cancelled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const loadedResult = await loadMatchResult("season-1", "match-1");
+    const submitted = await submitMatchResult("season-1", "match-1", {
+      winnerUserId: "user-1",
+      playerOneGameWins: 2,
+      playerTwoGameWins: 1,
+      note: "Close games."
+    });
+    await resolveMatchResult("season-1", "match-1", { submissionId: "submission-1" });
+    await resetMatchResult("season-1", "match-1");
+    await forfeitMatch("season-1", "match-1", { winnerUserId: "user-1" });
+    const cancelled = await cancelMatch("season-1", "match-1");
+    const standings = await loadSeasonStandings("season-1");
+
+    expect(loadedResult.submissions[0]).toMatchObject({
+      note: "Close games.",
+      userId: "user-1"
+    });
+    expect(submitted.status).toBe("pending");
+    expect(cancelled.status).toBe("cancelled");
+    expect(standings[0]).toMatchObject({
+      gameWins: 2,
+      matchRecord: "1-0",
+      powerRanking: "-",
+      totalPoints: 5
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/matches/match-1/result",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+      expect.objectContaining({
+        body: JSON.stringify({
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: "Close games."
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/matches/match-1/result/resolve",
+      expect.objectContaining({
+        body: JSON.stringify({ submission_id: "submission-1" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/standings",
+      expect.objectContaining({ credentials: "include" })
     );
   });
 
