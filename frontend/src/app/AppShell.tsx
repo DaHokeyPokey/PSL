@@ -27,7 +27,11 @@ import {
   markNotificationRead
 } from "../api/seasons";
 import type { SeasonNotification } from "../api/seasons";
-import { hasAnyPermission, hasPermission } from "../auth/permissions";
+import {
+  COMMISSIONER_PORTAL_PERMISSIONS,
+  hasAnyPermission,
+  hasPermission
+} from "../auth/permissions";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
@@ -212,6 +216,9 @@ function NavActions({
     const canViewAdminNotifications =
       session.status === "authenticated" &&
       hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
+    const canViewCommissionerPortal =
+      session.status === "authenticated" &&
+      hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -256,10 +263,17 @@ function NavActions({
                 <SlidersHorizontal aria-hidden="true" size={16} />
                 <span>Site settings</span>
               </button>
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <Trophy aria-hidden="true" size={16} />
-                <span>Commissioner portal</span>
-              </button>
+              {canViewCommissionerPortal ? (
+                <Link className="psl-profile-menu-item" role="menuitem" to="/commissioner">
+                  <Trophy aria-hidden="true" size={16} />
+                  <span>Commissioner portal</span>
+                </Link>
+              ) : (
+                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
+                  <Trophy aria-hidden="true" size={16} />
+                  <span>Commissioner portal</span>
+                </button>
+              )}
               <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
                 <ShieldCheck aria-hidden="true" size={16} />
                 <span>Admin portal</span>

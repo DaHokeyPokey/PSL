@@ -171,6 +171,38 @@ describe("AppShell", () => {
     );
   });
 
+  it("links to the Commissioner portal for users with Commissioner permissions", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "commissioner@example.test",
+            username: "commish",
+            display_name: "Commissioner",
+            email_verified: true,
+            disabled: false,
+            roles: ["member"],
+            permissions: ["season_settings.write"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "commish" })).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(
+      screen.getByRole("menuitem", { name: "Commissioner portal" }).getAttribute("href")
+    ).toBe("/commissioner");
+  });
+
   it("groups admin notifications in the profile menu for users with Admin permissions", async () => {
     globalThis.fetch = vi
       .fn()

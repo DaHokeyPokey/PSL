@@ -1,6 +1,6 @@
 import { Archive, Check, Eye, MailPlus, Rocket, Search, UserMinus, X } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import {
   CardSearchItem,
@@ -406,6 +406,16 @@ export function SeasonDetailPage() {
         <h1>{season.name}</h1>
         {season.description ? <p>{season.description}</p> : null}
       </div>
+      {canManage ? (
+        <div className="buttons">
+          <Link
+            className="button is-light"
+            to={`/commissioner/seasons/${encodeURIComponent(season.id)}`}
+          >
+            Open Commissioner portal
+          </Link>
+        </div>
+      ) : null}
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {success ? (
