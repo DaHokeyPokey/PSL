@@ -19,6 +19,7 @@ from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.schemas import CardSearchResponse
+from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
@@ -28,6 +29,9 @@ from app.modules.seasons.schemas import (
     MatchResultEnvelope,
     NotificationEnvelope,
     NotificationsResponse,
+    PlayoffBracketEnvelope,
+    PlayoffGenerateRequest,
+    PlayoffSeedAdjustmentRequest,
     ResultForfeitRequest,
     ResultResolutionRequest,
     ResultSubmissionRequest,
@@ -86,6 +90,10 @@ def _raise_schedule_api_error(exc: schedule_services.ScheduleServiceError) -> No
 
 
 def _raise_result_api_error(exc: result_services.ResultServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_playoff_api_error(exc: playoff_services.PlayoffServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
@@ -707,6 +715,132 @@ async def list_standings(
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)
     return StandingsResponse.from_rows(rows)
+
+
+@router.get("/{season_id}/playoffs", response_model=PlayoffBracketEnvelope)
+async def get_playoff_bracket(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.read")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.get_playoff_bracket(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/playoffs/generate",
+    response_model=PlayoffBracketEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def generate_playoff_bracket(
+    season_id: uuid.UUID,
+    payload: PlayoffGenerateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.write")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    del payload
+    try:
+        result = await playoff_services.generate_playoff_bracket(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/playoffs/draft/seeds", response_model=PlayoffBracketEnvelope)
+async def adjust_draft_playoff_seeds(
+    season_id: uuid.UUID,
+    payload: PlayoffSeedAdjustmentRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.write")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.adjust_draft_playoff_seeds(
+            db,
+            season_id=season_id,
+            seed_user_ids=tuple(payload.seed_user_ids),
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/playoffs/publish", response_model=PlayoffBracketEnvelope)
+async def publish_playoff_bracket(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.write")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.publish_playoff_bracket(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/playoffs/finalize", response_model=PlayoffBracketEnvelope)
+async def finalize_playoff_bracket(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.finalize_playoff_bracket(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/playoffs/reopen", response_model=PlayoffBracketEnvelope)
+async def reopen_playoff_bracket(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.reopen_playoff_bracket(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
 
 
 @router.put("/{season_id}/settings", response_model=SeasonEnvelope)

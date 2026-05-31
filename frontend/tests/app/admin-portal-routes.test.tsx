@@ -151,10 +151,14 @@ describe("Admin portal routes", () => {
 
     renderAt("/admin");
 
-    expect(await screen.findByRole("heading", { name: "Admin portal" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Commissioner portal" }).getAttribute("href")).toBe(
-      "/commissioner/seasons/season-1/schedule"
-    );
+    const adminHeading = await screen.findByRole("heading", { name: "Admin portal" });
+    const adminHeader = adminHeading.closest(".psl-admin-header");
+    if (!(adminHeader instanceof HTMLElement)) {
+      throw new Error("Admin portal header was not rendered.");
+    }
+    expect(
+      within(adminHeader).getByRole("link", { name: "Commissioner portal" }).getAttribute("href")
+    ).toBe("/commissioner/seasons/season-1/schedule");
     const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
     expect(within(sectionNav).getByRole("link", { name: "Users" }).getAttribute("href")).toBe(
       "/admin"

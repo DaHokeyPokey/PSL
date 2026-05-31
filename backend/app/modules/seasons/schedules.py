@@ -23,6 +23,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
@@ -400,10 +401,12 @@ async def _load_schedule_by_status(
     *,
     season_id: uuid.UUID,
     status: SeasonScheduleStatus,
+    kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
     for_update: bool = False,
 ) -> SeasonSchedule | None:
     statement = select(SeasonSchedule).where(
         SeasonSchedule.season_id == season_id,
+        SeasonSchedule.kind == kind,
         SeasonSchedule.status == status,
     )
     if for_update:
@@ -708,6 +711,7 @@ async def create_or_replace_draft_schedule(
     matches: tuple[ScheduleMatchDraft, ...],
     byes: tuple[ScheduleByeDraft, ...] = (),
     actor_user_id: uuid.UUID,
+    kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
     existing_draft: SeasonSchedule | None = None,
     request_id: str | None = None,
     audit_action: str | None = None,
@@ -737,6 +741,7 @@ async def create_or_replace_draft_schedule(
         schedule = SeasonSchedule(
             id=uuid.uuid4(),
             season_id=season.id,
+            kind=kind,
             status=SeasonScheduleStatus.DRAFT,
             version=(existing_draft.version + 1 if existing_draft is not None else 1),
             metadata_json={

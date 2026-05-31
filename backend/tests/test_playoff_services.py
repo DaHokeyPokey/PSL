@@ -1,0 +1,677 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, date, datetime
+
+from app.modules.audit.models import AuditLog
+from app.modules.auth.models import GlobalRole
+from app.modules.seasons.models import (
+    Notification,
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleParticipant,
+    SeasonScheduleStatus,
+    SeasonStatus,
+    SeasonVisibility,
+    WeekDay,
+)
+from app.modules.seasons.playoffs import (
+    adjust_draft_playoff_seeds,
+    advance_playoff_match_result,
+    finalize_playoff_bracket,
+    generate_playoff_bracket,
+    get_playoff_bracket,
+    publish_playoff_bracket,
+    reopen_playoff_bracket,
+)
+from app.modules.users.models import User, UserStatus
+
+
+class FakeScalarResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
+
+class FakeExecuteResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self._values)
+
+
+class FakePlayoffSession:
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        self.execute_results = execute_results
+        self.added: list[object] = []
+        self.deleted: list[object] = []
+        self.flush_count = 0
+        self.commit_count = 0
+        self.rollback_count = 0
+
+    def add(self, value: object) -> None:
+        self.added.append(value)
+
+    async def delete(self, value: object) -> None:
+        self.deleted.append(value)
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        del statement
+        return FakeExecuteResult(self.execute_results.pop(0))
+
+    async def flush(self) -> None:
+        self.flush_count += 1
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
+
+
+def _user(index: int, **overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": f"player-{index}@example.com",
+        "username": f"player-{index}",
+        "display_name": f"Player {index}",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
+
+
+def _season(actor_user_id: uuid.UUID, **overrides: object) -> Season:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "name": "Season One",
+        "description": None,
+        "status": SeasonStatus.ACTIVE,
+        "visibility": SeasonVisibility.PRIVATE,
+        "created_by_user_id": actor_user_id,
+        "selected_set_id": uuid.uuid4(),
+        "season_start_date": date(2099, 6, 1),
+        "week_start_day": WeekDay.SATURDAY,
+        "business_timezone": "America/New_York",
+        "season_end_date": date(2099, 8, 31),
+        "playoff_start_date": date(2099, 9, 7),
+        "playoff_end_date": None,
+        "playoff_slots": 6,
+        "participant_limit": 8,
+        "deck_minimum_size": 40,
+        "max_copies_per_card": None,
+    }
+    values.update(overrides)
+    return Season(**values)
+
+
+def _participant(
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role: SeasonParticipantRole = SeasonParticipantRole.MEMBER,
+) -> SeasonParticipant:
+    return SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        user_id=user_id,
+        role=role,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+
+
+def _regular_schedule(season_id: uuid.UUID) -> SeasonSchedule:
+    return SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+
+
+def _playoff_schedule(season_id: uuid.UUID, status: SeasonScheduleStatus) -> SeasonSchedule:
+    return SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        kind=SeasonScheduleKind.PLAYOFF,
+        status=status,
+        version=1,
+    )
+
+
+def _bracket(
+    season: Season,
+    schedule: SeasonSchedule,
+    *,
+    status: SeasonPlayoffBracketStatus = SeasonPlayoffBracketStatus.DRAFT,
+) -> SeasonPlayoffBracket:
+    return SeasonPlayoffBracket(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        status=status,
+        size=season.playoff_slots,
+        generated_at=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+        generated_by_user_id=season.created_by_user_id,
+    )
+
+
+def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placeholders() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    users = tuple(_user(index) for index in range(1, 7))
+    participant_rows = tuple(
+        (_participant(season_id=season.id, user_id=user.id), user) for user in users
+    )
+    regular_schedule = _regular_schedule(season.id)
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [],
+            [regular_schedule],
+            [],
+            [],
+            list(participant_rows),
+        ]
+    )
+
+    result = asyncio.run(
+        generate_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-123",
+            now=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert result.bracket.size == 6
+    assert result.schedule.kind is SeasonScheduleKind.PLAYOFF
+    assert result.schedule.status is SeasonScheduleStatus.DRAFT
+    assert [seed.seed_number for seed in result.seeds] == [1, 2, 3, 4, 5, 6]
+    matches_by_label = {match.label: match for match in result.matches}
+    assert set(matches_by_label) == {
+        "Quarterfinal 1",
+        "Quarterfinal 2",
+        "Semifinal 1",
+        "Semifinal 2",
+        "Championship",
+        "3rd Place",
+        "5th Place",
+    }
+    assert matches_by_label["Semifinal 1"].player_one_seed_number == 1
+    assert matches_by_label["Semifinal 2"].player_one_seed_number == 2
+    assert matches_by_label["Quarterfinal 1"].player_one_seed_number == 3
+    assert matches_by_label["Quarterfinal 1"].player_two_seed_number == 6
+    assert matches_by_label["Quarterfinal 2"].player_one_seed_number == 4
+    assert matches_by_label["Quarterfinal 2"].player_two_seed_number == 5
+    assert matches_by_label["5th Place"].winner_place == 5
+    assert matches_by_label["5th Place"].loser_place == 6
+    assert len([item for item in db.added if isinstance(item, SeasonMatch)]) == 2
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id for notification in notifications} == {actor.id}
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_generate"]
+    assert audit_logs[0].request_id == "request-123"
+    assert db.commit_count == 1
+
+
+def test_publish_playoff_bracket_marks_schedule_visible_and_audits() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule)
+    db = FakePlayoffSession(execute_results=[[season], [manager], [bracket], [schedule], []])
+
+    result = asyncio.run(
+        publish_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-123",
+            now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
+    assert result.schedule.status is SeasonScheduleStatus.PUBLISHED
+    assert result.bracket.published_by_user_id == actor.id
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_publish"]
+    assert db.commit_count == 1
+
+
+def test_get_playoff_bracket_allows_global_admin_without_season_participation() -> None:
+    actor = _user(0, username="admin")
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    seed = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=1,
+        season_participant_id=uuid.uuid4(),
+        user_id=actor.id,
+    )
+    match = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Final",
+        bracket_stage="championship",
+    )
+
+    class TableMappedPlayoffSession(FakePlayoffSession):
+        def __init__(self) -> None:
+            super().__init__(execute_results=[])
+            self.statements: list[str] = []
+
+        async def execute(self, statement: object) -> FakeExecuteResult:
+            statement_text = str(statement)
+            self.statements.append(statement_text)
+            if "FROM seasons" in statement_text:
+                return FakeExecuteResult([season])
+            if "FROM season_participants" in statement_text:
+                return FakeExecuteResult([])
+            if "FROM season_playoff_brackets" in statement_text:
+                return FakeExecuteResult([bracket])
+            if "FROM season_schedules" in statement_text:
+                return FakeExecuteResult([schedule])
+            if "FROM season_playoff_seeds" in statement_text:
+                return FakeExecuteResult([seed])
+            if "FROM season_playoff_matches" in statement_text:
+                return FakeExecuteResult([match])
+            raise AssertionError(statement_text)
+
+    db = TableMappedPlayoffSession()
+
+    result = asyncio.run(
+        get_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+
+    assert result.bracket is bracket
+    assert result.seeds == (seed,)
+    assert result.matches == (match,)
+    assert not any("FROM season_participants" in statement for statement in db.statements)
+
+
+def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id, playoff_slots=4)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule)
+    users = tuple(_user(index) for index in range(1, 5))
+    participants = tuple(_participant(season_id=season.id, user_id=user.id) for user in users)
+    seeds = tuple(
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=index,
+            season_participant_id=participant.id,
+            user_id=user.id,
+        )
+        for index, (participant, user) in enumerate(zip(participants, users, strict=True), start=1)
+    )
+    schedule_participants = tuple(
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            season_participant_id=participant.id,
+            user_id=user.id,
+            display_order=index,
+        )
+        for index, (participant, user) in enumerate(zip(participants, users, strict=True), start=1)
+    )
+    semifinal_one_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        is_bye=False,
+        player_one_participant_id=participants[0].id,
+        player_two_participant_id=participants[3].id,
+        player_one_user_id=users[0].id,
+        player_two_user_id=users[3].id,
+    )
+    semifinal_two_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        is_bye=False,
+        player_one_participant_id=participants[1].id,
+        player_two_participant_id=participants[2].id,
+        player_one_user_id=users[1].id,
+        player_two_user_id=users[2].id,
+    )
+    semifinal_one = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Semifinal 1",
+        bracket_stage="championship",
+        match_id=semifinal_one_match.id,
+        player_one_seed_number=1,
+        player_one_participant_id=participants[0].id,
+        player_one_user_id=users[0].id,
+        player_two_seed_number=4,
+        player_two_participant_id=participants[3].id,
+        player_two_user_id=users[3].id,
+    )
+    semifinal_two = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=2,
+        label="Semifinal 2",
+        bracket_stage="championship",
+        match_id=semifinal_two_match.id,
+        player_one_seed_number=2,
+        player_one_participant_id=participants[1].id,
+        player_one_user_id=users[1].id,
+        player_two_seed_number=3,
+        player_two_participant_id=participants[2].id,
+        player_two_user_id=users[2].id,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [schedule],
+            [],
+            list(seeds),
+            [semifinal_one, semifinal_two],
+            list(schedule_participants),
+            [semifinal_one_match, semifinal_two_match],
+        ]
+    )
+
+    result = asyncio.run(
+        adjust_draft_playoff_seeds(
+            db,
+            season_id=season.id,
+            seed_user_ids=(users[1].id, users[0].id, users[2].id, users[3].id),
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-123",
+        )
+    )
+
+    assert [seed.user_id for seed in result.seeds] == [
+        users[1].id,
+        users[0].id,
+        users[2].id,
+        users[3].id,
+    ]
+    assert semifinal_one.player_one_user_id == users[1].id
+    assert semifinal_one.player_two_user_id == users[3].id
+    assert semifinal_two.player_one_user_id == users[0].id
+    assert semifinal_two.player_two_user_id == users[2].id
+    assert semifinal_one_match.player_one_user_id == users[1].id
+    assert semifinal_one_match.player_two_user_id == users[3].id
+    assert schedule_participants[1].display_order == 1
+    assert schedule_participants[0].display_order == 2
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_adjust"]
+    assert db.commit_count == 1
+
+
+def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    seed_one_user = _user(1)
+    winner_user = _user(3)
+    loser_user = _user(6)
+    qf_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_user_id=winner_user.id,
+        player_two_user_id=loser_user.id,
+    )
+    qf_slot = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Quarterfinal 1",
+        bracket_stage="championship",
+        player_one_seed_number=3,
+        player_one_user_id=winner_user.id,
+        player_two_seed_number=6,
+        player_two_user_id=loser_user.id,
+        match_id=qf_match.id,
+    )
+    semifinal = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=2,
+        match_number=3,
+        label="Semifinal 1",
+        bracket_stage="championship",
+        player_one_seed_number=1,
+        player_one_user_id=seed_one_user.id,
+    )
+    fifth_place = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=3,
+        match_number=7,
+        label="5th Place",
+        bracket_stage="placement",
+        winner_place=5,
+        loser_place=6,
+    )
+    qf_slot.winner_to_match_id = semifinal.id
+    qf_slot.winner_to_slot = "player_two"
+    qf_slot.loser_to_match_id = fifth_place.id
+    qf_slot.loser_to_slot = "player_one"
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=qf_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=winner_user.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [qf_slot],
+            [bracket],
+            [result],
+            [semifinal],
+            [fifth_place],
+            [],
+        ]
+    )
+
+    playoff_result = asyncio.run(
+        advance_playoff_match_result(
+            db,
+            match_id=qf_match.id,
+            actor_user_id=actor.id,
+            request_id="request-123",
+            now=datetime(2099, 9, 3, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert semifinal.player_two_user_id == winner_user.id
+    assert fifth_place.player_one_user_id == loser_user.id
+    assert semifinal.match_id is not None
+    created_match = next(item for item in db.added if isinstance(item, SeasonMatch))
+    assert created_match.player_one_user_id == seed_one_user.id
+    assert created_match.player_two_user_id == winner_user.id
+    assert playoff_result is not None
+    assert playoff_result.advanced_matches == (semifinal, fifth_place)
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["match.playoff_advance"]
+
+
+def test_finalize_and_reopen_playoff_bracket_records_outputs_and_audits() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    champion = _user(1)
+    runner_up = _user(2)
+    seeds = (
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=1,
+            season_participant_id=uuid.uuid4(),
+            user_id=champion.id,
+        ),
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=2,
+            season_participant_id=uuid.uuid4(),
+            user_id=runner_up.id,
+        ),
+    )
+    championship = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Championship",
+        bracket_stage="championship",
+        player_one_user_id=champion.id,
+        player_two_user_id=runner_up.id,
+        winner_user_id=champion.id,
+        loser_user_id=runner_up.id,
+        winner_place=1,
+        loser_place=2,
+        match_id=uuid.uuid4(),
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [championship],
+            list(seeds),
+            [season],
+            [manager],
+            [bracket],
+            [schedule],
+        ]
+    )
+    timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
+
+    finalized = asyncio.run(
+        finalize_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-123",
+            now=timestamp,
+        )
+    )
+
+    assert finalized.bracket.status is SeasonPlayoffBracketStatus.FINALIZED
+    assert finalized.bracket.champion_user_id == champion.id
+    assert season.regular_season_finalized_at == timestamp
+    assert season.playoffs_finalized_at == timestamp
+    assert season.status is SeasonStatus.COMPLETED
+    assert seeds[0].final_place == 1
+    assert seeds[0].final_label == "Champion"
+    assert seeds[1].final_place == 2
+    assert seeds[1].final_label == "Runner-up"
+
+    reopened = asyncio.run(
+        reopen_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-456",
+            now=timestamp,
+        )
+    )
+
+    assert reopened.bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
+    assert season.playoffs_finalized_at is None
+    assert schedule.status is SeasonScheduleStatus.PUBLISHED
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert len(notifications) == 2
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == [
+        "season.playoff_finalize",
+        "season.playoff_reopen",
+    ]

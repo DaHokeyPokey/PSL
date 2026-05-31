@@ -204,8 +204,8 @@ def test_first_result_submission_stays_private_and_does_not_complete_match() -> 
     db = FakeResultsSession(
         execute_results=[
             [season],
-            [schedule],
             [match],
+            [schedule],
             [actor_participant],
             [],
             [],
@@ -287,8 +287,8 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
     db = FakeResultsSession(
         execute_results=[
             [season],
-            [schedule],
             [match],
+            [schedule],
             [actor_participant],
             [existing_result],
             [],
@@ -381,8 +381,8 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
     db = FakeResultsSession(
         execute_results=[
             [season],
-            [schedule],
             [match],
+            [schedule],
             [actor_participant],
             [existing_result],
             [],

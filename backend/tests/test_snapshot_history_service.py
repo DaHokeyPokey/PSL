@@ -285,6 +285,8 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
         "season_end_date": "2026-08-31",
         "week_start_day": "saturday",
         "business_timezone": "America/New_York",
+        "regular_season_finalized_at": None,
+        "playoffs_finalized_at": None,
     }
     assert snapshot.snapshot_json["participants"] == [
         {

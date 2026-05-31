@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cmp_to_key
 from typing import Any, Protocol, cast
 
@@ -25,6 +26,7 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonResultSubmission,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleStatus,
 )
 from app.modules.users.models import User, UserStatus
@@ -189,13 +191,24 @@ async def _load_published_schedule(
     db: ResultDbSession,
     *,
     season_id: uuid.UUID,
+    kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
 ) -> SeasonSchedule | None:
     result = await db.execute(
         select(SeasonSchedule).where(
             SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == kind,
             SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
         )
     )
+    return cast(SeasonSchedule | None, result.scalars().first())
+
+
+async def _load_schedule(
+    db: ResultDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> SeasonSchedule | None:
+    result = await db.execute(select(SeasonSchedule).where(SeasonSchedule.id == schedule_id))
     return cast(SeasonSchedule | None, result.scalars().first())
 
 
@@ -203,14 +216,12 @@ async def _load_match(
     db: ResultDbSession,
     *,
     season_id: uuid.UUID,
-    schedule_id: uuid.UUID,
     match_id: uuid.UUID,
     for_update: bool = False,
 ) -> SeasonMatch | None:
     statement = select(SeasonMatch).where(
         SeasonMatch.id == match_id,
         SeasonMatch.season_id == season_id,
-        SeasonMatch.schedule_id == schedule_id,
     )
     if for_update:
         statement = statement.with_for_update()
@@ -491,6 +502,29 @@ def _clear_result_resolution(result: SeasonMatchResult) -> None:
     result.resolution_source = None
 
 
+async def _advance_playoff_if_needed(
+    db: ResultDbSession,
+    *,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+    actor_user_id: uuid.UUID | None,
+    request_id: str | None,
+    timestamp: datetime,
+) -> None:
+    if schedule.kind is not SeasonScheduleKind.PLAYOFF:
+        return
+    from app.modules.seasons.playoffs import advance_playoff_match_result
+
+    await advance_playoff_match_result(
+        db,
+        match_id=match.id,
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+        now=timestamp,
+        commit=False,
+    )
+
+
 async def submit_match_result(
     db: ResultDbSession,
     *,
@@ -508,17 +542,16 @@ async def submit_match_result(
         season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ResultNotFoundError()
-        schedule = await _load_published_schedule(db, season_id=season.id)
-        if schedule is None:
-            raise ResultNotFoundError()
         match = await _load_match(
             db,
             season_id=season.id,
-            schedule_id=schedule.id,
             match_id=match_id,
             for_update=True,
         )
         if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
         await _require_member_or_admin(
             db,
@@ -616,6 +649,14 @@ async def submit_match_result(
                     request_id=request_id,
                     metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
                 )
+                await _advance_playoff_if_needed(
+                    db,
+                    schedule=schedule,
+                    match=match,
+                    actor_user_id=None,
+                    request_id=request_id,
+                    timestamp=timestamp,
+                )
             else:
                 result.status = SeasonMatchResultStatus.DISPUTED
                 _clear_result_resolution(result)
@@ -669,11 +710,11 @@ async def get_match_result_context(
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise ResultNotFoundError()
-    schedule = await _load_published_schedule(db, season_id=season.id)
-    if schedule is None:
-        raise ResultNotFoundError()
-    match = await _load_match(db, season_id=season.id, schedule_id=schedule.id, match_id=match_id)
+    match = await _load_match(db, season_id=season.id, match_id=match_id)
     if match is None:
+        raise ResultNotFoundError()
+    schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+    if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
         raise ResultNotFoundError()
     actor_participant = await _require_member_or_admin(
         db,
@@ -722,17 +763,16 @@ async def resolve_match_result(
         season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ResultNotFoundError()
-        schedule = await _load_published_schedule(db, season_id=season.id)
-        if schedule is None:
-            raise ResultNotFoundError()
         match = await _load_match(
             db,
             season_id=season.id,
-            schedule_id=schedule.id,
             match_id=match_id,
             for_update=True,
         )
         if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
         await _require_manager_or_admin(
             db,
@@ -793,6 +833,14 @@ async def resolve_match_result(
             request_id=request_id,
             metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
         )
+        await _advance_playoff_if_needed(
+            db,
+            schedule=schedule,
+            match=match,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
         await db.commit()
         return MatchResultContext(
             result=result,
@@ -819,17 +867,16 @@ async def reset_match_result(
         season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ResultNotFoundError()
-        schedule = await _load_published_schedule(db, season_id=season.id)
-        if schedule is None:
-            raise ResultNotFoundError()
         match = await _load_match(
             db,
             season_id=season.id,
-            schedule_id=schedule.id,
             match_id=match_id,
             for_update=True,
         )
         if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
         await _require_manager_or_admin(
             db,
@@ -890,17 +937,16 @@ async def forfeit_match(
     season = await _load_season(db, season_id=season_id, for_update=True)
     if season is None:
         raise ResultNotFoundError()
-    schedule = await _load_published_schedule(db, season_id=season.id)
-    if schedule is None:
-        raise ResultNotFoundError()
     match = await _load_match(
         db,
         season_id=season.id,
-        schedule_id=schedule.id,
         match_id=match_id,
         for_update=True,
     )
     if match is None:
+        raise ResultNotFoundError()
+    schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+    if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
         raise ResultNotFoundError()
     await _require_manager_or_admin(
         db,
@@ -925,6 +971,7 @@ async def forfeit_match(
     return await _resolve_without_submission(
         db,
         season=season,
+        schedule=schedule,
         match=match,
         score=score,
         actor_user_id=actor_user_id,
@@ -951,17 +998,16 @@ async def cancel_match(
         season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ResultNotFoundError()
-        schedule = await _load_published_schedule(db, season_id=season.id)
-        if schedule is None:
-            raise ResultNotFoundError()
         match = await _load_match(
             db,
             season_id=season.id,
-            schedule_id=schedule.id,
             match_id=match_id,
             for_update=True,
         )
         if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
         await _require_manager_or_admin(
             db,
@@ -1021,6 +1067,7 @@ async def _resolve_without_submission(
     db: ResultDbSession,
     *,
     season: Season,
+    schedule: SeasonSchedule,
     match: SeasonMatch,
     score: MatchResultScore,
     actor_user_id: uuid.UUID,
@@ -1078,6 +1125,14 @@ async def _resolve_without_submission(
             season_id=season.id,
             request_id=request_id,
             metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+        )
+        await _advance_playoff_if_needed(
+            db,
+            schedule=schedule,
+            match=match,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
         )
         await db.commit()
         return MatchResultContext(
@@ -1201,10 +1256,19 @@ async def get_regular_season_standings(
         .order_by(User.username.asc())
     )
     participants = tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all()))
-    match_result = await db.execute(select(SeasonMatch).where(SeasonMatch.season_id == season.id))
+    schedule = await _load_published_schedule(
+        db,
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+    )
+    if schedule is None:
+        raise ResultNotFoundError()
+    match_result = await db.execute(
+        select(SeasonMatch).where(SeasonMatch.schedule_id == schedule.id)
+    )
     matches = tuple(cast(list[SeasonMatch], match_result.scalars().all()))
     result_result = await db.execute(
-        select(SeasonMatchResult).where(SeasonMatchResult.season_id == season.id)
+        select(SeasonMatchResult).where(SeasonMatchResult.schedule_id == schedule.id)
     )
     results = tuple(cast(list[SeasonMatchResult], result_result.scalars().all()))
     return build_regular_season_standings(

@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Generator
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole, UserSession
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.seasons import playoffs as playoff_services
+from app.modules.seasons.models import (
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
+)
+from app.modules.seasons.playoffs import PlayoffBracketResult
+from app.modules.users.models import User, UserStatus
+
+
+class FakeDb:
+    pass
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Generator[None]:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def _user(**overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": "player@example.com",
+        "username": "player",
+        "display_name": "Player",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
+
+
+def _verified_context(
+    *,
+    roles: tuple[GlobalRole, ...] = (),
+    permissions: tuple[str, ...] = (),
+    user: User | None = None,
+) -> AuthenticatedSessionContext:
+    context_user = user or _user()
+    session = UserSession(
+        id=uuid.uuid4(),
+        user_id=context_user.id,
+        session_token_hash="sha256:session",
+        expires_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+    )
+    return AuthenticatedSessionContext(
+        user=context_user,
+        global_roles=roles,
+        permissions=permissions,
+        session=session,
+    )
+
+
+def _playoff_result(season_id: uuid.UUID) -> PlayoffBracketResult:
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        kind=SeasonScheduleKind.PLAYOFF,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+        published_at=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+    )
+    bracket = SeasonPlayoffBracket(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=schedule.id,
+        status=SeasonPlayoffBracketStatus.PUBLISHED,
+        size=6,
+        generated_at=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+        generated_by_user_id=uuid.uuid4(),
+        published_at=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+        published_by_user_id=uuid.uuid4(),
+    )
+    seed = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=1,
+        season_participant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        final_place=1,
+        final_label="Champion",
+    )
+    match = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Championship",
+        bracket_stage="championship",
+        player_one_seed_number=1,
+        player_one_user_id=seed.user_id,
+        winner_place=1,
+        loser_place=2,
+    )
+    return PlayoffBracketResult(
+        bracket=bracket,
+        schedule=schedule,
+        seeds=(seed,),
+        matches=(match,),
+        warnings=(),
+    )
+
+
+def test_generate_playoff_bracket_requires_playoff_write_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",)
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{uuid.uuid4()}/playoffs/generate", json={})
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_generate_playoff_bracket_returns_draft_bracket(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="commissioner")
+    season_id = uuid.uuid4()
+    result = _playoff_result(season_id)
+    result.bracket.status = SeasonPlayoffBracketStatus.DRAFT
+    result.schedule.status = SeasonScheduleStatus.DRAFT
+    result.schedule.published_at = None
+    calls: list[dict[str, object]] = []
+
+    async def fake_generate_playoff_bracket(
+        *args: object,
+        **kwargs: object,
+    ) -> PlayoffBracketResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(
+        playoff_services,
+        "generate_playoff_bracket",
+        fake_generate_playoff_bracket,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season_id}/playoffs/generate", json={})
+
+    assert response.status_code == 201
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
+    assert response.json()["playoff_bracket"]["status"] == "draft"
+    assert response.json()["playoff_bracket"]["size"] == 6
+    assert response.json()["playoff_bracket"]["schedule"]["kind"] == "playoff"
+    assert response.json()["playoff_bracket"]["seeds"][0]["final_label"] == "Champion"
+    assert response.json()["playoff_bracket"]["matches"][0]["label"] == "Championship"
+
+
+def test_adjust_playoff_seed_order_requires_playoff_write_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",)
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{uuid.uuid4()}/playoffs/draft/seeds",
+        json={"seed_user_ids": [str(uuid.uuid4()), str(uuid.uuid4())]},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_adjust_playoff_seed_order_returns_draft_bracket(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="commissioner")
+    season_id = uuid.uuid4()
+    result = _playoff_result(season_id)
+    result.bracket.status = SeasonPlayoffBracketStatus.DRAFT
+    result.schedule.status = SeasonScheduleStatus.DRAFT
+    seed_user_ids = (uuid.uuid4(), uuid.uuid4())
+    calls: list[dict[str, object]] = []
+
+    async def fake_adjust_draft_playoff_seeds(
+        *args: object,
+        **kwargs: object,
+    ) -> PlayoffBracketResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(
+        playoff_services,
+        "adjust_draft_playoff_seeds",
+        fake_adjust_draft_playoff_seeds,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season_id}/playoffs/draft/seeds",
+        json={"seed_user_ids": [str(user_id) for user_id in seed_user_ids]},
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["seed_user_ids"] == seed_user_ids
+    assert calls[0]["actor_user_id"] == actor.id
+    assert response.json()["playoff_bracket"]["status"] == "draft"
+
+
+def test_get_published_playoff_bracket_requires_playoff_read_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("standings.read",)
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{uuid.uuid4()}/playoffs")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_get_published_playoff_bracket_returns_bracket(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="member")
+    season_id = uuid.uuid4()
+    result = _playoff_result(season_id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_playoff_bracket(*args: object, **kwargs: object) -> PlayoffBracketResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(playoff_services, "get_playoff_bracket", fake_get_playoff_bracket)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/playoffs")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert response.json()["playoff_bracket"]["status"] == "published"
+
+
+def test_finalize_playoff_bracket_requires_lifecycle_write_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",)
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{uuid.uuid4()}/playoffs/finalize")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"

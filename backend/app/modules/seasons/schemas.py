@@ -17,11 +17,14 @@ from app.modules.seasons.models import (
     SeasonMatchStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracketStatus,
+    SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
     SeasonVisibility,
     WeekDay,
 )
+from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.seasons.results import (
     MatchResultContext,
     MatchResultScore,
@@ -888,10 +891,147 @@ class StandingsResponse(BaseModel):
         return cls(standings=[StandingRowResponse.from_row(row) for row in rows])
 
 
+class PlayoffGenerateRequest(BaseModel):
+    pass
+
+
+class PlayoffSeedAdjustmentRequest(BaseModel):
+    seed_user_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class PlayoffScheduleResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    kind: SeasonScheduleKind
+    status: SeasonScheduleStatus
+    version: int
+    published_at: datetime | None
+
+
+class PlayoffSeedResponse(BaseModel):
+    id: uuid.UUID
+    seed_number: int
+    user_id: uuid.UUID
+    season_participant_id: uuid.UUID
+    final_place: int | None
+    final_label: str | None
+
+
+class PlayoffMatchResponse(BaseModel):
+    id: uuid.UUID
+    round_number: int
+    match_number: int
+    label: str
+    bracket_stage: str
+    match_id: uuid.UUID | None
+    player_one_seed_number: int | None
+    player_one_user_id: uuid.UUID | None
+    player_two_seed_number: int | None
+    player_two_user_id: uuid.UUID | None
+    winner_user_id: uuid.UUID | None
+    loser_user_id: uuid.UUID | None
+    winner_place: int | None
+    loser_place: int | None
+
+
+class PlayoffBracketResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    status: SeasonPlayoffBracketStatus
+    size: int
+    schedule: PlayoffScheduleResponse
+    generated_at: datetime
+    generated_by_user_id: uuid.UUID
+    published_at: datetime | None
+    published_by_user_id: uuid.UUID | None
+    finalized_at: datetime | None
+    finalized_by_user_id: uuid.UUID | None
+    reopened_at: datetime | None
+    reopened_by_user_id: uuid.UUID | None
+    champion_user_id: uuid.UUID | None
+    seeds: list[PlayoffSeedResponse]
+    matches: list[PlayoffMatchResponse]
+    warnings: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def from_result(cls, result: PlayoffBracketResult) -> Self:
+        bracket = result.bracket
+        schedule = result.schedule
+        return cls(
+            id=bracket.id,
+            season_id=bracket.season_id,
+            status=bracket.status,
+            size=bracket.size,
+            schedule=PlayoffScheduleResponse(
+                id=schedule.id,
+                season_id=schedule.season_id,
+                kind=schedule.kind,
+                status=schedule.status,
+                version=schedule.version,
+                published_at=schedule.published_at,
+            ),
+            generated_at=bracket.generated_at,
+            generated_by_user_id=bracket.generated_by_user_id,
+            published_at=bracket.published_at,
+            published_by_user_id=bracket.published_by_user_id,
+            finalized_at=bracket.finalized_at,
+            finalized_by_user_id=bracket.finalized_by_user_id,
+            reopened_at=bracket.reopened_at,
+            reopened_by_user_id=bracket.reopened_by_user_id,
+            champion_user_id=bracket.champion_user_id,
+            seeds=[
+                PlayoffSeedResponse(
+                    id=seed.id,
+                    seed_number=seed.seed_number,
+                    user_id=seed.user_id,
+                    season_participant_id=seed.season_participant_id,
+                    final_place=seed.final_place,
+                    final_label=seed.final_label,
+                )
+                for seed in result.seeds
+            ],
+            matches=[
+                PlayoffMatchResponse(
+                    id=match.id,
+                    round_number=match.round_number,
+                    match_number=match.match_number,
+                    label=match.label,
+                    bracket_stage=match.bracket_stage,
+                    match_id=match.match_id,
+                    player_one_seed_number=match.player_one_seed_number,
+                    player_one_user_id=match.player_one_user_id,
+                    player_two_seed_number=match.player_two_seed_number,
+                    player_two_user_id=match.player_two_user_id,
+                    winner_user_id=match.winner_user_id,
+                    loser_user_id=match.loser_user_id,
+                    winner_place=match.winner_place,
+                    loser_place=match.loser_place,
+                )
+                for match in result.matches
+            ],
+            warnings=list(result.warnings),
+        )
+
+
+class PlayoffBracketEnvelope(BaseModel):
+    playoff_bracket: PlayoffBracketResponse
+
+    @classmethod
+    def from_result(cls, result: PlayoffBracketResult) -> Self:
+        return cls(playoff_bracket=PlayoffBracketResponse.from_result(result))
+
+
 __all__ = [
     "MatchResultEnvelope",
     "NotificationEnvelope",
     "NotificationsResponse",
+    "PlayoffBracketEnvelope",
+    "PlayoffGenerateRequest",
+    "PlayoffSeedAdjustmentRequest",
     "ResultForfeitRequest",
     "ResultResolutionRequest",
     "ResultSubmissionRequest",

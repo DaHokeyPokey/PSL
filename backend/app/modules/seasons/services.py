@@ -383,6 +383,8 @@ def _participant_removal_window_open(season: Season, *, now: datetime | None = N
 
 
 def _playoff_round_count(playoff_slots: int) -> int:
+    if playoff_slots == 6:
+        return 3
     return max(1, playoff_slots.bit_length() - 1)
 
 
@@ -425,7 +427,7 @@ def _publish_blockers(season: Season) -> tuple[str, ...]:
         blockers.append("regular_season_end_date_required")
     if season.playoff_start_date is None:
         blockers.append("playoff_start_date_required")
-    if season.playoff_slots not in {2, 4, 8, 16}:
+    if season.playoff_slots not in {2, 4, 6, 8}:
         blockers.append("valid_playoff_slots_required")
     if (
         season.season_start_date is not None
@@ -1021,10 +1023,10 @@ def _validate_settings(
             code="invalid_playoff_dates",
             message="Playoff end date must be on or after playoff start date.",
         )
-    if playoff_slots not in {2, 4, 8, 16}:
+    if playoff_slots not in {2, 4, 6, 8}:
         raise SeasonValidationError(
             code="invalid_playoff_slots",
-            message="Playoff slots must be 2, 4, 8, or 16.",
+            message="Playoff slots must be 2, 4, 6, or 8.",
         )
     if participant_limit < 1:
         raise SeasonValidationError(
