@@ -5,10 +5,13 @@ import {
   approveSeasonJoinRequest,
   archiveNotification,
   declineSeasonInvite,
+  denySeasonJoinRequest,
   listNotifications,
   loadSeason,
   loadSeasonParticipants,
   markNotificationRead,
+  archiveSeason,
+  publishSeason,
   removeSeasonParticipant,
   requestSeasonParticipation,
   searchSeasons,
@@ -34,9 +37,11 @@ function seasonEnvelope(): unknown {
       status: "draft",
       visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set_id: "set-1",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
+      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
@@ -50,7 +55,12 @@ function seasonEnvelope(): unknown {
       current_user_role: "commissioner",
       user_is_participant: true,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false
+      user_has_pending_join_request: false,
+      lifecycle_phase: "draft",
+      can_publish: true,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
     }
   };
 }
@@ -65,9 +75,48 @@ function participantResponse(): unknown {
         status: "active",
         joined_via: "join_request_approval",
         joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null
+        removed_at: null,
+        available_actions: ["remove"]
       }
     ],
+    pending_invites: [
+      {
+        id: "invite-2",
+        season_id: "season-1",
+        invitee: { id: "user-3", username: "invited", display_name: "Invited" },
+        invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        status: "pending",
+        expires_at: "2026-06-02T12:00:00Z",
+        sent_at: "2026-05-25T12:00:00Z",
+        resent_at: null,
+        accepted_at: null,
+        declined_at: null,
+        canceled_at: null,
+        available_actions: []
+      }
+    ],
+    pending_join_requests: [
+      {
+        id: "join-request-1",
+        season_id: "season-1",
+        requester: { id: "user-4", username: "requester", display_name: "Requester" },
+        status: "pending",
+        request_note: "I would like to join.",
+        decided_by_user_id: null,
+        decided_at: null,
+        decision_note: null,
+        available_actions: ["approve", "deny"]
+      }
+    ],
+    capabilities: {
+      can_invite_users: true,
+      can_request_join: false,
+      can_approve_join_requests: true,
+      can_deny_join_requests: true,
+      can_remove_participants: true,
+      join_request_cutoff_date: "2026-06-12",
+      join_request_cutoff_passed: false
+    },
     pagination: { limit: 50, offset: 0, has_more: false }
   };
 }
@@ -85,7 +134,8 @@ function inviteEnvelope(status = "pending"): unknown {
       resent_at: null,
       accepted_at: null,
       declined_at: null,
-      canceled_at: null
+      canceled_at: null,
+      available_actions: []
     }
   };
 }
@@ -100,7 +150,8 @@ function joinRequestEnvelope(status = "pending"): unknown {
       request_note: "I would like to join.",
       decided_by_user_id: null,
       decided_at: null,
-      decision_note: null
+      decision_note: null,
+      available_actions: status === "pending" ? ["approve", "deny"] : []
     }
   };
 }
@@ -128,7 +179,8 @@ describe("season API", () => {
               commissioner: { username: "commish", display_name: "Commissioner" },
               user_is_participant: false,
               user_has_pending_invite: false,
-              user_has_pending_join_request: false
+              user_has_pending_join_request: false,
+              available_actions: ["request_join"]
             }
           ],
           pagination: { limit: 10, offset: 0, has_more: false }
@@ -154,6 +206,7 @@ describe("season API", () => {
       })
     );
     expect(result.items[0]).toMatchObject({
+      availableActions: ["request_join"],
       name: "Friday Sealed",
       participantLimit: 8,
       userHasPendingJoinRequest: false
@@ -169,6 +222,7 @@ describe("season API", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
       .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("declined")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -179,6 +233,7 @@ describe("season API", () => {
       seasonStartDate: "2026-06-06",
       weekStartDay: "saturday",
       businessTimezone: "America/New_York",
+      joinPolicy: "request_to_join",
       seasonEndDate: "2026-08-29",
       playoffStartDate: "2026-09-05",
       playoffEndDate: "2026-09-12",
@@ -190,9 +245,14 @@ describe("season API", () => {
     });
     await sendSeasonInvite("season-1", "user-2");
     await approveSeasonJoinRequest("season-1", "join-request-1", "Approved.");
+    await denySeasonJoinRequest("season-1", "join-request-1", "Declined.");
     await removeSeasonParticipant("season-1", "user-2");
 
     expect(participants.items[0].joinedVia).toBe("join_request_approval");
+    expect(participants.items[0].availableActions).toContain("remove");
+    expect(participants.pendingInvites[0].invitee.displayName).toBe("Invited");
+    expect(participants.pendingJoinRequests[0].availableActions).toEqual(["approve", "deny"]);
+    expect(participants.capabilities.canInviteUsers).toBe(true);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "/api/v1/seasons/season-1",
@@ -221,8 +281,38 @@ describe("season API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
+      "/api/v1/seasons/season-1/join-requests/join-request-1/decline",
+      expect.objectContaining({
+        body: JSON.stringify({ decision_note: "Declined." }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
       "/api/v1/seasons/season-1/participants/user-2",
       expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("publishes and archives season lifecycle through scoped endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await publishSeason("season-1");
+    await archiveSeason("season-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/archive",
+      expect.objectContaining({ method: "POST" })
     );
   });
 

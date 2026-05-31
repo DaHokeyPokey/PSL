@@ -1,16 +1,22 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "../app/AppShell";
-import { AdminSyncPage } from "../features/admin/AdminSyncPage";
+import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
+import { AdminPortalPage } from "../features/admin/AdminPortalPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
 import { CardSearchPage } from "../features/cards/CardSearchPage";
+import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
 import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
 import { SeasonSearchPage } from "../features/seasons/SeasonSearchPage";
-import { RedirectAuthenticated, RequireAuthenticated, RequirePermission } from "./RouteGuards";
+import {
+  RedirectAuthenticated,
+  RequireAnyPermission,
+  RequireAuthenticated
+} from "./RouteGuards";
 
 export function AppRoutes() {
   return (
@@ -30,8 +36,17 @@ export function AppRoutes() {
           <Route path="seasons" element={<SeasonSearchPage />} />
           <Route path="seasons/:seasonId" element={<SeasonDetailPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          <Route element={<RequirePermission permission="scryfall_sync.read" />}>
-            <Route path="admin/scryfall-sync" element={<AdminSyncPage />} />
+          <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
+            <Route path="commissioner" element={<CommissionerPortalPage />} />
+            <Route path="commissioner/seasons/:seasonId" element={<CommissionerPortalPage />} />
+            <Route
+              path="commissioner/seasons/:seasonId/:section"
+              element={<CommissionerPortalPage />}
+            />
+          </Route>
+          <Route element={<RequireAnyPermission permissions={ADMIN_PORTAL_PERMISSIONS} />}>
+            <Route path="admin" element={<AdminPortalPage />} />
+            <Route path="admin/:section" element={<AdminPortalPage />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate replace to="/login" />} />

@@ -11,6 +11,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     SeasonInviteStatus,
+    SeasonJoinPolicy,
     SeasonJoinRequestStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -25,6 +26,7 @@ from app.modules.seasons.services import (
     SeasonJoinRequestMutationResult,
     SeasonParticipantResult,
     SeasonParticipantsPage,
+    SeasonParticipationCapabilities,
     SeasonSearchPage,
     SeasonSearchResult,
 )
@@ -59,22 +61,27 @@ class SeasonUserSummary(BaseModel):
 
 
 class SeasonSettingsRequest(BaseModel):
-    selected_set_id: uuid.UUID
-    season_start_date: date
+    selected_set_id: uuid.UUID | None = None
+    season_start_date: date | None = None
     week_start_day: WeekDay = WeekDay.SATURDAY
     business_timezone: str = Field(default="America/New_York", min_length=1, max_length=64)
-    season_end_date: date
+    join_policy: SeasonJoinPolicy = SeasonJoinPolicy.REQUEST_TO_JOIN
+    season_end_date: date | None = None
     playoff_start_date: date | None = None
     playoff_end_date: date | None = None
     playoff_slots: int = Field(default=4)
-    participant_limit: int = Field(ge=1)
+    participant_limit: int = Field(default=8, ge=1)
     deck_minimum_size: int = Field(default=40, ge=1)
     max_copies_per_card: int | None = Field(default=None, ge=1)
     visibility: SeasonVisibility = SeasonVisibility.PRIVATE
 
     @model_validator(mode="after")
     def validate_dates(self) -> Self:
-        if self.season_end_date < self.season_start_date:
+        if (
+            self.season_start_date is not None
+            and self.season_end_date is not None
+            and self.season_end_date < self.season_start_date
+        ):
             raise ValueError("Season end date must be on or after season start date.")
         if (
             self.playoff_start_date is not None
@@ -90,6 +97,8 @@ class SeasonSettingsRequest(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("Business timezone is required.")
+        if normalized != "America/New_York":
+            raise ValueError("Business timezone must be America/New_York.")
         return normalized
 
 
@@ -122,11 +131,13 @@ class SeasonDetailResponse(BaseModel):
     description: str | None
     status: SeasonStatus
     visibility: SeasonVisibility
-    selected_set: SeasonSelectedSetResponse
-    season_start_date: date
+    selected_set: SeasonSelectedSetResponse | None
+    selected_set_id: uuid.UUID | None
+    season_start_date: date | None
     week_start_day: WeekDay
     business_timezone: str
-    season_end_date: date
+    join_policy: SeasonJoinPolicy
+    season_end_date: date | None
     playoff_start_date: date | None
     playoff_end_date: date | None
     playoff_slots: int
@@ -140,24 +151,36 @@ class SeasonDetailResponse(BaseModel):
     user_is_participant: bool
     user_has_pending_invite: bool
     user_has_pending_join_request: bool
+    lifecycle_phase: str
+    can_publish: bool
+    publish_blockers: list[str]
+    can_archive: bool
+    auto_archive_due_at: date | None
 
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         season = result.season
+        selected_set = result.selected_set
         return cls(
             id=season.id,
             name=season.name,
             description=season.description,
-            status=season.status,
+            status=result.lifecycle.status,
             visibility=season.visibility,
-            selected_set=SeasonSelectedSetResponse(
-                id=result.selected_set.id,
-                code=result.selected_set.code,
-                name=result.selected_set.name,
+            selected_set=(
+                SeasonSelectedSetResponse(
+                    id=selected_set.id,
+                    code=selected_set.code,
+                    name=selected_set.name,
+                )
+                if selected_set is not None
+                else None
             ),
+            selected_set_id=season.selected_set_id,
             season_start_date=season.season_start_date,
             week_start_day=season.week_start_day,
             business_timezone=season.business_timezone,
+            join_policy=season.join_policy,
             season_end_date=season.season_end_date,
             playoff_start_date=season.playoff_start_date,
             playoff_end_date=season.playoff_end_date,
@@ -172,6 +195,11 @@ class SeasonDetailResponse(BaseModel):
             user_is_participant=result.user_is_participant,
             user_has_pending_invite=result.user_has_pending_invite,
             user_has_pending_join_request=result.user_has_pending_join_request,
+            lifecycle_phase=result.lifecycle.phase,
+            can_publish=result.lifecycle.can_publish,
+            publish_blockers=list(result.lifecycle.publish_blockers),
+            can_archive=result.lifecycle.can_archive,
+            auto_archive_due_at=result.lifecycle.auto_archive_due_at,
         )
 
 
@@ -197,10 +225,14 @@ class SeasonSearchItem(BaseModel):
     user_is_participant: bool
     user_has_pending_invite: bool
     user_has_pending_join_request: bool
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonSearchResult) -> Self:
         season = result.season
+        season_start_date = season.season_start_date
+        if season_start_date is None:
+            raise ValueError("Search seasons must have a start date.")
         return cls(
             id=season.id,
             name=season.name,
@@ -208,8 +240,8 @@ class SeasonSearchItem(BaseModel):
                 code=result.selected_set.code,
                 name=result.selected_set.name,
             ),
-            season_start_date=season.season_start_date,
-            status=season.status,
+            season_start_date=season_start_date,
+            status=result.lifecycle.status,
             active_participant_count=result.active_participant_count,
             participant_limit=season.participant_limit,
             commissioner=SeasonCommissionerSummary(
@@ -219,6 +251,7 @@ class SeasonSearchItem(BaseModel):
             user_is_participant=result.user_is_participant,
             user_has_pending_invite=result.user_has_pending_invite,
             user_has_pending_join_request=result.user_has_pending_join_request,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -264,6 +297,7 @@ class SeasonParticipantResponse(BaseModel):
     joined_via: str
     joined_at: datetime | None
     removed_at: datetime | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonParticipantResult) -> Self:
@@ -279,17 +313,53 @@ class SeasonParticipantResponse(BaseModel):
             joined_via=result.participant.joined_via,
             joined_at=result.participant.joined_at,
             removed_at=result.participant.removed_at,
+            available_actions=list(result.available_actions),
+        )
+
+
+class SeasonParticipationCapabilitiesResponse(BaseModel):
+    can_invite_users: bool
+    can_request_join: bool
+    can_approve_join_requests: bool
+    can_deny_join_requests: bool
+    can_remove_participants: bool
+    join_request_cutoff_date: date | None
+    join_request_cutoff_passed: bool
+
+    @classmethod
+    def from_capabilities(cls, capabilities: SeasonParticipationCapabilities) -> Self:
+        return cls(
+            can_invite_users=capabilities.can_invite_users,
+            can_request_join=capabilities.can_request_join,
+            can_approve_join_requests=capabilities.can_approve_join_requests,
+            can_deny_join_requests=capabilities.can_deny_join_requests,
+            can_remove_participants=capabilities.can_remove_participants,
+            join_request_cutoff_date=capabilities.join_request_cutoff_date,
+            join_request_cutoff_passed=capabilities.join_request_cutoff_passed,
         )
 
 
 class SeasonParticipantsResponse(BaseModel):
     items: list[SeasonParticipantResponse]
+    pending_invites: list[SeasonInviteResponse]
+    pending_join_requests: list[SeasonJoinRequestResponse]
+    capabilities: SeasonParticipationCapabilitiesResponse
     pagination: SearchPagination
 
     @classmethod
     def from_page(cls, page: SeasonParticipantsPage) -> Self:
         return cls(
             items=[SeasonParticipantResponse.from_result(result) for result in page.results],
+            pending_invites=[
+                SeasonInviteResponse.from_result(result) for result in page.pending_invites
+            ],
+            pending_join_requests=[
+                SeasonJoinRequestResponse.from_result(result)
+                for result in page.pending_join_requests
+            ],
+            capabilities=SeasonParticipationCapabilitiesResponse.from_capabilities(
+                page.capabilities
+            ),
             pagination=SearchPagination(
                 limit=page.limit,
                 offset=page.offset,
@@ -312,6 +382,7 @@ class SeasonInviteResponse(BaseModel):
     accepted_at: datetime | None
     declined_at: datetime | None
     canceled_at: datetime | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonInviteMutationResult) -> Self:
@@ -335,6 +406,7 @@ class SeasonInviteResponse(BaseModel):
             accepted_at=result.invite.accepted_at,
             declined_at=result.invite.declined_at,
             canceled_at=result.invite.canceled_at,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -365,6 +437,7 @@ class SeasonJoinRequestResponse(BaseModel):
     decided_by_user_id: uuid.UUID | None
     decided_at: datetime | None
     decision_note: str | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonJoinRequestMutationResult) -> Self:
@@ -386,6 +459,7 @@ class SeasonJoinRequestResponse(BaseModel):
             decided_by_user_id=result.join_request.decided_by_user_id,
             decided_at=result.join_request.decided_at,
             decision_note=result.join_request.decision_note,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -471,6 +545,7 @@ __all__ = [
     "SeasonJoinRequestCreateRequest",
     "SeasonJoinRequestDecisionRequest",
     "SeasonJoinRequestEnvelope",
+    "SeasonParticipationCapabilitiesResponse",
     "SeasonParticipantsResponse",
     "SeasonSearchResponse",
     "SeasonSettingsRequest",

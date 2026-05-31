@@ -36,9 +36,16 @@ class WeekDay(StrEnum):
 
 class SeasonStatus(StrEnum):
     DRAFT = "draft"
+    SCHEDULED = "scheduled"
     ACTIVE = "active"
     COMPLETED = "completed"
     ARCHIVED = "archived"
+
+
+class SeasonJoinPolicy(StrEnum):
+    INVITE_ONLY = "invite_only"
+    REQUEST_TO_JOIN = "request_to_join"
+    OPEN = "open"
 
 
 class SeasonVisibility(StrEnum):
@@ -100,7 +107,8 @@ class Season(Base):
     __table_args__ = (
         UniqueConstraint("slug", name="seasons_slug_uq"),
         CheckConstraint(
-            "season_end_date >= season_start_date",
+            "season_start_date IS NULL OR season_end_date IS NULL "
+            "OR season_end_date >= season_start_date",
             name="seasons_season_dates_ck",
         ),
         CheckConstraint(
@@ -144,12 +152,12 @@ class Season(Base):
         ForeignKey("users.id"),
         nullable=False,
     )
-    selected_set_id: Mapped[uuid.UUID] = mapped_column(
+    selected_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("scryfall_sets.id"),
-        nullable=False,
+        nullable=True,
     )
-    season_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    season_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     week_start_day: Mapped[WeekDay] = mapped_column(
         SqlEnum(WeekDay, name="week_day", values_callable=_enum_values),
         nullable=False,
@@ -162,7 +170,13 @@ class Season(Base):
         default="America/New_York",
         server_default="America/New_York",
     )
-    season_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    join_policy: Mapped[SeasonJoinPolicy] = mapped_column(
+        SqlEnum(SeasonJoinPolicy, name="season_join_policy", values_callable=_enum_values),
+        nullable=False,
+        default=SeasonJoinPolicy.REQUEST_TO_JOIN,
+        server_default=SeasonJoinPolicy.REQUEST_TO_JOIN.value,
+    )
+    season_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     playoff_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     playoff_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     playoff_slots: Mapped[int] = mapped_column(
@@ -188,6 +202,12 @@ class Season(Base):
         ForeignKey("users.id"),
         nullable=True,
     )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -200,6 +220,11 @@ class Season(Base):
         onupdate=func.now(),
     )
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
 
 
 class SeasonParticipant(Base):
@@ -588,6 +613,7 @@ __all__ = [
     "SeasonHistoryEvent",
     "SeasonInvite",
     "SeasonInviteStatus",
+    "SeasonJoinPolicy",
     "SeasonJoinRequest",
     "SeasonJoinRequestStatus",
     "SeasonParticipant",

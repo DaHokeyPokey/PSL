@@ -112,7 +112,7 @@ Most deck, match, standings, playoff, and audit-review product flows are approve
 - Backend: project setup, FastAPI skeleton, settings, structured errors, DB/Alembic foundation, users, sessions, account action tokens, local logged-email fallback, auth audit events, registration, verification, login/logout, `/auth/me`, and disabled/unverified enforcement.
 - Frontend: Vite/React/TypeScript setup, Bulma/app CSS, React Router, typed API client, app shell loading the `/api/v1/auth/me` current-user contract, route guards, login, signup, verification-required screen, logout, protected `/home`, and minimal authenticated home page.
 
-Story 001 tasks 001 through 008 are complete. Story 002 tasks 001 through 005 are complete. Story 003 tasks 001 through 005 are complete as historical context. Story 003A tasks 001 through 005 are complete. Story 004 tasks 001-004 are complete as historical context. Story 004A tasks 001-009 are complete. The later live profile/nav and `/cards` review is complete. Story V2-001 RBAC roles/permissions, Story V2-002 local seed users and roles, and Story V2-003 season-only cleanup are complete. Old Story 005-009 sessions are superseded by v2 planning and must not be used for implementation approval. The next gate is V2-004 season structure and portal foundations.
+Story 001 tasks 001 through 008 are complete. Story 002 tasks 001 through 005 are complete. Story 003 tasks 001 through 005 are complete as historical context. Story 003A tasks 001 through 005 are complete. Story 004 tasks 001-004 are complete as historical context. Story 004A tasks 001-009 are complete. The later live profile/nav and `/cards` review is complete. Story V2-001 RBAC roles/permissions, Story V2-002 local seed users and roles, and Story V2-003 season-only cleanup are complete. Old Story 005-009 sessions are superseded by v2 planning and must not be used for implementation approval. V2-004 season structure and portal foundation sessions are generated, Commissioner/Admin question sessions are accepted, and the next gate is approval or correction of V2-004 task 003 one-active-season/settings implementation scope.
 
 ## APIs and Contracts
 
@@ -330,7 +330,7 @@ The approved runtime direction is a Docker container running on a server, but Do
 
 ## Unknowns / TODOs
 
-- Generate, review, and approve V2-004 season structure and portal foundation sessions before portal implementation begins.
+- Approve or correct V2-004 task 003 one-active-season/settings implementation scope before source implementation begins; V2-004 portal/session planning and Commissioner/Admin question sessions are already complete.
 - Design and implement backend-owned notification summary/audience workflow for season, Commissioner, and Admin notifications; the current frontend grouping and unread badge are built on the existing notification list endpoint.
 - Add concrete setup, run, test, lint, typecheck, build, migration, and API documentation only after approved tasks create those commands or contracts.
 - Define production topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

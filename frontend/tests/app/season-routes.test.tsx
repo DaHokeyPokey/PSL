@@ -38,9 +38,11 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
       status: "draft",
       visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set_id: "set-1",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
+      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
@@ -54,12 +56,18 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
       current_user_role: role,
       user_is_participant: role !== null,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false
+      user_has_pending_join_request: false,
+      available_actions: role === null ? ["request_join"] : [],
+      lifecycle_phase: "draft",
+      can_publish: true,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
     }
   };
 }
 
-function participantsResponse(): unknown {
+function participantsResponse(canManage = true): unknown {
   return {
     items: [
       {
@@ -69,7 +77,8 @@ function participantsResponse(): unknown {
         status: "active",
         joined_via: "commissioner_action",
         joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null
+        removed_at: null,
+        available_actions: []
       },
       {
         id: "participant-2",
@@ -78,9 +87,52 @@ function participantsResponse(): unknown {
         status: "active",
         joined_via: "join_request_approval",
         joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null
+        removed_at: null,
+        available_actions: canManage ? ["remove"] : []
       }
     ],
+    pending_invites: canManage
+      ? [
+          {
+            id: "invite-2",
+            season_id: "season-1",
+            invitee: { id: "user-3", username: "invited", display_name: "Invited" },
+            invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            status: "pending",
+            expires_at: "2026-06-02T12:00:00Z",
+            sent_at: "2026-05-25T12:00:00Z",
+            resent_at: null,
+            accepted_at: null,
+            declined_at: null,
+            canceled_at: null,
+            available_actions: []
+          }
+        ]
+      : [],
+    pending_join_requests: canManage
+      ? [
+          {
+            id: "join-request-1",
+            season_id: "season-1",
+            requester: { id: "user-4", username: "requester", display_name: "Requester" },
+            status: "pending",
+            request_note: "I would like to join.",
+            decided_by_user_id: null,
+            decided_at: null,
+            decision_note: null,
+            available_actions: ["approve", "deny"]
+          }
+        ]
+      : [],
+    capabilities: {
+      can_invite_users: canManage,
+      can_request_join: false,
+      can_approve_join_requests: canManage,
+      can_deny_join_requests: canManage,
+      can_remove_participants: canManage,
+      join_request_cutoff_date: "2026-06-12",
+      join_request_cutoff_passed: false
+    },
     pagination: { limit: 50, offset: 0, has_more: false }
   };
 }
@@ -180,7 +232,8 @@ function inviteEnvelope(status = "pending"): unknown {
       resent_at: null,
       accepted_at: null,
       declined_at: null,
-      canceled_at: null
+      canceled_at: null,
+      available_actions: []
     }
   };
 }
@@ -195,7 +248,8 @@ function joinRequestEnvelope(status = "pending"): unknown {
       request_note: null,
       decided_by_user_id: null,
       decided_at: null,
-      decision_note: null
+      decision_note: null,
+      available_actions: status === "pending" ? ["approve", "deny"] : []
     }
   };
 }
@@ -250,7 +304,8 @@ describe("season routes", () => {
               commissioner: { username: "commish", display_name: "Commissioner" },
               user_is_participant: false,
               user_has_pending_invite: false,
-              user_has_pending_join_request: false
+              user_has_pending_join_request: false,
+              available_actions: ["request_join"]
             }
           ],
           pagination: { limit: 25, offset: 0, has_more: false }
@@ -282,7 +337,9 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("declined")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -293,8 +350,18 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Deck minimum size"));
     await user.type(screen.getByLabelText("Deck minimum size"), "45");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
+    await user.click(screen.getByRole("button", { name: "Deny Requester" }));
+    expect(await screen.findByText("Join request denied.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/join-requests/join-request-1/decline",
+      expect.objectContaining({ method: "POST" })
+    );
     await user.click(screen.getByRole("button", { name: "Remove Member" }));
 
     await waitFor(() => {
@@ -306,12 +373,49 @@ describe("season routes", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
   });
 
+  it("shows member current-season overview and honest future placeholders", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    const overviewHeading = screen.getByRole("heading", { name: "Current season overview" });
+    const overview = overviewHeading.closest("section");
+    expect(overview).not.toBeNull();
+
+    expect(within(overview as HTMLElement).getByText("2026-06-06 to 2026-08-29")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Weeks begin Saturday.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("4 single-elimination slots planned.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("No copy limit is configured.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("America/New_York")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByLabelText("Schedule placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByText(
+        "Schedule is not available yet. Pairings and match pages will appear here after scheduling work is implemented."
+      )
+    ).toBeTruthy();
+    expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByText(
+        "Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(screen.queryByText("Season history")).toBeNull();
+  });
+
   it("lets season participants browse selected-set cards and view card pools", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
       .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))

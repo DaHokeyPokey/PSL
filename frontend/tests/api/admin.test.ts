@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadScryfallSyncStatus, triggerScryfallSync } from "../../src/api/admin";
+import {
+  loadAdminRbacPermissions,
+  loadAdminRbacRoles,
+  loadScryfallSyncStatus,
+  triggerScryfallSync
+} from "../../src/api/admin";
 
 const originalFetch = globalThis.fetch;
 
@@ -16,7 +21,78 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Admin sync API", () => {
+describe("Admin API", () => {
+  it("loads Admin RBAC roles from the existing endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        roles: [
+          {
+            id: "role-1",
+            slug: "commissioner",
+            display_name: "Commissioner",
+            description: "Runs seasons.",
+            is_protected: false,
+            is_system: true,
+            is_default: false,
+            is_admin_role: false,
+            deleted_at: null,
+            permissions: ["season_settings.write"]
+          }
+        ]
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await loadAdminRbacRoles();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/rbac/roles",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(response.roles[0]).toEqual(
+      expect.objectContaining({
+        displayName: "Commissioner",
+        permissions: ["season_settings.write"],
+        slug: "commissioner"
+      })
+    );
+  });
+
+  it("loads Admin RBAC permissions from the existing endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        permissions: [
+          {
+            id: "permission-1",
+            module_name: "role_management",
+            action: "read",
+            permission_key: "role_management.read",
+            display_name: "Role Management Read",
+            description: "View roles.",
+            is_wildcard: false,
+            is_admin_only: true,
+            is_assignable: true
+          }
+        ]
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await loadAdminRbacPermissions();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/rbac/permissions",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(response.permissions[0]).toEqual(
+      expect.objectContaining({
+        displayName: "Role Management Read",
+        isAdminOnly: true,
+        permissionKey: "role_management.read"
+      })
+    );
+  });
+
   it("loads safe Scryfall sync status from the Admin endpoint", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({

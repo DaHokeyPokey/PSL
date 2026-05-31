@@ -3,7 +3,6 @@ import {
   Bell,
   Bug,
   Check,
-  Database,
   ExternalLink,
   LogOut,
   Moon,
@@ -27,7 +26,11 @@ import {
   markNotificationRead
 } from "../api/seasons";
 import type { SeasonNotification } from "../api/seasons";
-import { hasAnyPermission, hasPermission } from "../auth/permissions";
+import {
+  ADMIN_PORTAL_PERMISSIONS,
+  COMMISSIONER_PORTAL_PERMISSIONS,
+  hasAnyPermission,
+} from "../auth/permissions";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
@@ -106,9 +109,9 @@ export function AppShell() {
     }
   }
 
-  const canViewScryfallSync =
+  const canViewAdminPortal =
     session.status === "authenticated" &&
-    hasPermission(session.user.permissions, "scryfall_sync.read");
+    hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
 
   return (
     <AuthSessionContext.Provider value={authContext}>
@@ -141,10 +144,10 @@ export function AppShell() {
                   <span>Seasons</span>
                 </Link>
               ) : null}
-              {canViewScryfallSync ? (
-                <Link className="navbar-item" to="/admin/scryfall-sync">
-                  <Database aria-hidden="true" size={18} />
-                  <span>Scryfall sync</span>
+              {canViewAdminPortal ? (
+                <Link className="navbar-item" to="/admin">
+                  <ShieldCheck aria-hidden="true" size={18} />
+                  <span>Admin portal</span>
                 </Link>
               ) : null}
             </div>
@@ -212,6 +215,12 @@ function NavActions({
     const canViewAdminNotifications =
       session.status === "authenticated" &&
       hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
+    const canViewCommissionerPortal =
+      session.status === "authenticated" &&
+      hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
+    const canViewAdminPortal =
+      session.status === "authenticated" &&
+      hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -256,14 +265,28 @@ function NavActions({
                 <SlidersHorizontal aria-hidden="true" size={16} />
                 <span>Site settings</span>
               </button>
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <Trophy aria-hidden="true" size={16} />
-                <span>Commissioner portal</span>
-              </button>
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <ShieldCheck aria-hidden="true" size={16} />
-                <span>Admin portal</span>
-              </button>
+              {canViewCommissionerPortal ? (
+                <Link className="psl-profile-menu-item" role="menuitem" to="/commissioner">
+                  <Trophy aria-hidden="true" size={16} />
+                  <span>Commissioner portal</span>
+                </Link>
+              ) : (
+                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
+                  <Trophy aria-hidden="true" size={16} />
+                  <span>Commissioner portal</span>
+                </button>
+              )}
+              {canViewAdminPortal ? (
+                <Link className="psl-profile-menu-item" role="menuitem" to="/admin">
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  <span>Admin portal</span>
+                </Link>
+              ) : (
+                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  <span>Admin portal</span>
+                </button>
+              )}
               <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
                 <Bug aria-hidden="true" size={16} />
                 <span>Report a bug</span>

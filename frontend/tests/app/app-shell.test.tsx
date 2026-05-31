@@ -145,7 +145,7 @@ describe("AppShell", () => {
     });
   });
 
-  it("shows Scryfall sync navigation by permission instead of Admin role name", async () => {
+  it("shows Admin portal navigation by permission instead of Admin role name", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({
         user: {
@@ -166,9 +166,41 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "sync_operator" })).toBeTruthy();
     });
-    expect(screen.getByRole("link", { name: "Scryfall sync" }).getAttribute("href")).toBe(
-      "/admin/scryfall-sync"
+    expect(screen.getByRole("link", { name: "Admin portal" }).getAttribute("href")).toBe(
+      "/admin"
     );
+  });
+
+  it("links to the Commissioner portal for users with Commissioner permissions", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          user: {
+            id: "user-1",
+            email: "commissioner@example.test",
+            username: "commish",
+            display_name: "Commissioner",
+            email_verified: true,
+            disabled: false,
+            roles: ["member"],
+            permissions: ["season_settings.write"]
+          }
+        })
+      )
+      .mockResolvedValueOnce(emptyNotificationsResponse()) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "commish" })).toBeTruthy();
+    });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(
+      screen.getByRole("menuitem", { name: "Commissioner portal" }).getAttribute("href")
+    ).toBe("/commissioner");
   });
 
   it("groups admin notifications in the profile menu for users with Admin permissions", async () => {
@@ -201,6 +233,9 @@ describe("AppShell", () => {
     expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Admin notifications" })).toBeTruthy();
     expect(screen.getByText("Admin action required")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Admin portal" }).getAttribute("href")).toBe(
+      "/admin"
+    );
   });
 
   it("toggles light and dark mode from the profile menu", async () => {

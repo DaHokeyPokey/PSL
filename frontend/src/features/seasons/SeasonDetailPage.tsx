@@ -1,18 +1,42 @@
-import { Eye, MailPlus, Search } from "lucide-react";
+import {
+  Archive,
+  CalendarDays,
+  Check,
+  ClipboardList,
+  Eye,
+  MailPlus,
+  Rocket,
+  Search,
+  UserMinus,
+  X
+} from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
-import { CardSearchItem, CardSearchResponse, searchSelectedSetCards } from "../../api/cards";
+import {
+  CardSearchItem,
+  CardSearchResponse,
+  SetSearchItem,
+  SetSearchResponse,
+  searchSelectedSetCards,
+  searchSets
+} from "../../api/cards";
 import {
   SeasonDetail,
   SeasonInvite,
+  SeasonJoinRequest,
+  SeasonJoinPolicy,
   SeasonParticipant,
   SeasonParticipantsResponse,
   SeasonSettingsPayload,
   SeasonVisibility,
   WeekDay,
+  archiveSeason,
+  approveSeasonJoinRequest,
+  denySeasonJoinRequest,
   loadSeason,
   loadSeasonParticipants,
+  publishSeason,
   removeSeasonParticipant,
   sendSeasonInvite,
   updateSeasonSettings
@@ -23,9 +47,11 @@ import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
 import { safeSeasonError } from "./SeasonSearchPage";
 
 interface SeasonSettingsForm {
+  selectedSetId: string;
   seasonStartDate: string;
   weekStartDay: WeekDay;
   businessTimezone: string;
+  joinPolicy: SeasonJoinPolicy;
   seasonEndDate: string;
   playoffStartDate: string;
   playoffEndDate: string;
@@ -44,20 +70,27 @@ export function SeasonDetailPage() {
   const [participants, setParticipants] = useState<SeasonParticipantsResponse | null>(null);
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
   const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [setSearchQuery, setSetSearchQuery] = useState("");
+  const [setSearchResults, setSetSearchResults] = useState<SetSearchResponse | null>(null);
   const [poolReloadKey, setPoolReloadKey] = useState(0);
   const [inviteeUserId, setInviteeUserId] = useState("");
-  const [sentInvites, setSentInvites] = useState<SeasonInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isSearchingSelectedSet, setIsSearchingSelectedSet] = useState(false);
+  const [isSearchingSets, setIsSearchingSets] = useState(false);
   const [isSendingInvite, setIsSendingInvite] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
+  const [decidingJoinRequestId, setDecidingJoinRequestId] = useState<string | null>(null);
+  const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(null);
 
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || season?.currentUserRole === "commissioner";
   const canEditOwnPool = Boolean(currentUserId && season?.userIsParticipant);
+  const participationCapabilities = participants?.capabilities ?? null;
 
   useEffect(() => {
     if (!seasonId) {
@@ -74,6 +107,8 @@ export function SeasonDetailPage() {
           setSettingsForm(formFromSeason(loadedSeason));
           setParticipants(loadedParticipants);
           setSelectedSetResults(null);
+          setSetSearchQuery(setSearchLabel(loadedSeason));
+          setSetSearchResults(null);
           setError(null);
         }
       })
@@ -105,10 +140,13 @@ export function SeasonDetailPage() {
     try {
       const updatedSeason = await updateSeasonSettings(
         seasonId,
-        toSettingsPayload(settingsForm, season.selectedSetId)
+        toSettingsPayload(settingsForm)
       );
       setSeason(updatedSeason);
       setSettingsForm(formFromSeason(updatedSeason));
+      setSelectedSetResults(null);
+      setSetSearchQuery(setSearchLabel(updatedSeason));
+      setSetSearchResults(null);
       setSuccess("Season settings saved.");
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not save season settings."));
@@ -134,7 +172,22 @@ export function SeasonDetailPage() {
     setIsSendingInvite(true);
     try {
       const invite = await sendSeasonInvite(seasonId, normalizedInviteeUserId);
-      setSentInvites((current) => [invite, ...current.filter((item) => item.id !== invite.id)]);
+      setParticipants((current) =>
+        current
+          ? {
+              ...current,
+              pendingInvites: [
+                invite,
+                ...current.pendingInvites.filter((item) => item.id !== invite.id)
+              ]
+            }
+          : current
+      );
+      setSeason((current) =>
+        current
+          ? { ...current, pendingInviteCount: current.pendingInviteCount + 1 }
+          : current
+      );
       setInviteeUserId("");
       setSuccess("Invite sent.");
     } catch (caught) {
@@ -142,6 +195,66 @@ export function SeasonDetailPage() {
     } finally {
       setIsSendingInvite(false);
     }
+  }
+
+  async function handlePublishSeason() {
+    if (!seasonId) {
+      return;
+    }
+
+    setError(null);
+    setSuccess(null);
+    setIsPublishing(true);
+    try {
+      const updatedSeason = await publishSeason(seasonId);
+      setSeason(updatedSeason);
+      setSettingsForm(formFromSeason(updatedSeason));
+      setSetSearchQuery(setSearchLabel(updatedSeason));
+      setSuccess("Season published.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not publish this season."));
+    } finally {
+      setIsPublishing(false);
+    }
+  }
+
+  async function handleArchiveSeason() {
+    if (!seasonId) {
+      return;
+    }
+
+    setError(null);
+    setSuccess(null);
+    setIsArchiving(true);
+    try {
+      const updatedSeason = await archiveSeason(seasonId);
+      setSeason(updatedSeason);
+      setSettingsForm(formFromSeason(updatedSeason));
+      setSetSearchQuery(setSearchLabel(updatedSeason));
+      setSuccess("Season archived.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not archive this season."));
+    } finally {
+      setIsArchiving(false);
+    }
+  }
+
+  async function handleSetSearch() {
+    setError(null);
+    setIsSearchingSets(true);
+    try {
+      setSetSearchResults(await searchSets({ query: setSearchQuery }));
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not search Magic sets."));
+    } finally {
+      setIsSearchingSets(false);
+    }
+  }
+
+  function handleSelectSet(set: SetSearchItem) {
+    setSettingsForm((current) => (current ? { ...current, selectedSetId: set.id } : current));
+    setSetSearchQuery(`${set.name} (${set.code.toUpperCase()})`);
+    setSetSearchResults(null);
   }
 
   async function handleSelectedSetSearch(event: FormEvent<HTMLFormElement>) {
@@ -191,6 +304,7 @@ export function SeasonDetailPage() {
     }
     setError(null);
     setSuccess(null);
+    setRemovingParticipantId(participant.id);
     try {
       await removeSeasonParticipant(seasonId, participant.user.id);
       setParticipants((current) =>
@@ -198,9 +312,81 @@ export function SeasonDetailPage() {
           ? { ...current, items: current.items.filter((item) => item.id !== participant.id) }
           : current
       );
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              activeParticipantCount: Math.max(0, current.activeParticipantCount - 1)
+            }
+          : current
+      );
       setSuccess("Participant removed.");
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not remove this participant."));
+    } finally {
+      setRemovingParticipantId(null);
+    }
+  }
+
+  async function handleApproveJoinRequest(joinRequest: SeasonJoinRequest) {
+    if (!seasonId) {
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setDecidingJoinRequestId(joinRequest.id);
+    try {
+      await approveSeasonJoinRequest(seasonId, joinRequest.id);
+      setParticipants(await loadSeasonParticipants(seasonId));
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              activeParticipantCount: current.activeParticipantCount + 1,
+              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
+            }
+          : current
+      );
+      setSuccess("Join request approved.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not approve this join request."));
+    } finally {
+      setDecidingJoinRequestId(null);
+    }
+  }
+
+  async function handleDenyJoinRequest(joinRequest: SeasonJoinRequest) {
+    if (!seasonId) {
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setDecidingJoinRequestId(joinRequest.id);
+    try {
+      await denySeasonJoinRequest(seasonId, joinRequest.id);
+      setParticipants((current) =>
+        current
+          ? {
+              ...current,
+              pendingJoinRequests: current.pendingJoinRequests.filter(
+                (item) => item.id !== joinRequest.id
+              )
+            }
+          : current
+      );
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
+            }
+          : current
+      );
+      setSuccess("Join request denied.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not deny this join request."));
+    } finally {
+      setDecidingJoinRequestId(null);
     }
   }
 
@@ -231,6 +417,16 @@ export function SeasonDetailPage() {
         <h1>{season.name}</h1>
         {season.description ? <p>{season.description}</p> : null}
       </div>
+      {canManage ? (
+        <div className="buttons">
+          <Link
+            className="button is-light"
+            to={`/commissioner/seasons/${encodeURIComponent(season.id)}`}
+          >
+            Open Commissioner portal
+          </Link>
+        </div>
+      ) : null}
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {success ? (
@@ -240,84 +436,224 @@ export function SeasonDetailPage() {
       ) : null}
 
       <SeasonSummary season={season} />
-
-      <SelectedSetBrowser
-        canEditPool={canEditOwnPool}
-        isSearching={isSearchingSelectedSet}
-        onBrowse={handleBrowseSelectedSet}
-        onPoolQuantityError={handlePoolQuantityError}
-        onPoolQuantitySaved={handlePoolQuantitySaved}
-        onQueryChange={setSelectedSetQuery}
-        onSearch={handleSelectedSetSearch}
-        query={selectedSetQuery}
-        results={selectedSetResults}
-        season={season}
-      />
-
-      <SeasonCardPoolPanel
-        currentUserId={currentUserId}
-        participants={participants?.items ?? []}
-        reloadKey={poolReloadKey}
-        seasonId={season.id}
-      />
+      <CurrentSeasonOverview season={season} />
 
       {canManage ? (
-        <>
-          <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
-            <h2 className="title is-5">Settings</h2>
-            <SeasonSettingsFields form={settingsForm} onChange={setSettingsForm} />
-            <button className="button is-primary" disabled={isSavingSettings} type="submit">
-              {isSavingSettings ? "Saving settings" : "Save settings"}
-            </button>
-          </form>
-
-          <form className="box psl-tool-panel" onSubmit={handleSendInvite}>
-            <h2 className="title is-5">Invite participant</h2>
-            <div className="field">
-              <label className="label" htmlFor="invitee-user-id">
-                Invitee user id
-              </label>
-              <input
-                className="input"
-                id="invitee-user-id"
-                onChange={(event) => setInviteeUserId(event.target.value)}
-                placeholder="Existing user id"
-                value={inviteeUserId}
-              />
-            </div>
-            <button className="button is-primary" disabled={isSendingInvite} type="submit">
-              <MailPlus aria-hidden="true" size={18} />
-              <span>{isSendingInvite ? "Sending invite" : "Send invite"}</span>
-            </button>
-          </form>
-
-          <SentInvites invites={sentInvites} />
-        </>
+        <SeasonLifecycleActions
+          isArchiving={isArchiving}
+          isPublishing={isPublishing}
+          onArchive={handleArchiveSeason}
+          onPublish={handlePublishSeason}
+          season={season}
+        />
       ) : null}
 
+      {season.selectedSet ? (
+        <>
+          <SelectedSetBrowser
+            canEditPool={canEditOwnPool}
+            isSearching={isSearchingSelectedSet}
+            onBrowse={handleBrowseSelectedSet}
+            onPoolQuantityError={handlePoolQuantityError}
+            onPoolQuantitySaved={handlePoolQuantitySaved}
+            onQueryChange={setSelectedSetQuery}
+            onSearch={handleSelectedSetSearch}
+            query={selectedSetQuery}
+            results={selectedSetResults}
+            season={season}
+            selectedSet={season.selectedSet}
+          />
+
+          <SeasonCardPoolPanel
+            currentUserId={currentUserId}
+            participants={participants?.items ?? []}
+            reloadKey={poolReloadKey}
+            seasonId={season.id}
+          />
+        </>
+      ) : (
+        <MissingSelectedSetPanel />
+      )}
+
+      {canManage ? (
+        <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
+          <h2 className="title is-5">Settings</h2>
+          <SeasonSettingsFields
+            form={settingsForm}
+            isSearchingSets={isSearchingSets}
+            onChange={setSettingsForm}
+            onSearchSets={handleSetSearch}
+            onSelectSet={handleSelectSet}
+            onSetSearchQueryChange={setSetSearchQuery}
+            setSearchQuery={setSearchQuery}
+            setSearchResults={setSearchResults}
+          />
+          <button className="button is-primary" disabled={isSavingSettings} type="submit">
+            {isSavingSettings ? "Saving settings" : "Save settings"}
+          </button>
+        </form>
+      ) : null}
+
+      {participationCapabilities?.canInviteUsers ? (
+        <form className="box psl-tool-panel" onSubmit={handleSendInvite}>
+          <h2 className="title is-5">Invite participant</h2>
+          <div className="field">
+            <label className="label" htmlFor="invitee-user-id">
+              Invitee user id
+            </label>
+            <input
+              className="input"
+              id="invitee-user-id"
+              onChange={(event) => setInviteeUserId(event.target.value)}
+              placeholder="Existing user id"
+              value={inviteeUserId}
+            />
+          </div>
+          <button className="button is-primary" disabled={isSendingInvite} type="submit">
+            <MailPlus aria-hidden="true" size={18} />
+            <span>{isSendingInvite ? "Sending invite" : "Send invite"}</span>
+          </button>
+        </form>
+      ) : null}
+
+      <SeasonParticipationPanel
+        decidingJoinRequestId={decidingJoinRequestId}
+        onApproveJoinRequest={handleApproveJoinRequest}
+        onDenyJoinRequest={handleDenyJoinRequest}
+        pendingInvites={participants?.pendingInvites ?? []}
+        pendingJoinRequests={participants?.pendingJoinRequests ?? []}
+      />
+
       <SeasonParticipants
-        canManage={canManage}
         onRemove={handleRemoveParticipant}
         participants={participants?.items ?? []}
+        removingParticipantId={removingParticipantId}
       />
     </section>
   );
 }
 
+function CurrentSeasonOverview({ season }: { season: SeasonDetail }) {
+  return (
+    <section className="box psl-tool-panel psl-season-overview" aria-labelledby="season-overview-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="season-overview-heading">
+            Current season overview
+          </h2>
+          <p className="subtitle is-6">
+            {formatLifecyclePhase(season.lifecyclePhase)} season context
+          </p>
+        </div>
+        <span className="tag is-info is-light">{season.status}</span>
+      </div>
+
+      <div className="psl-season-overview-grid">
+        <SeasonOverviewItem
+          label="Regular season"
+          value={`${formatDateValue(season.seasonStartDate)} to ${formatDateValue(
+            season.seasonEndDate
+          )}`}
+          detail={`Weeks begin ${formatLifecyclePhase(season.weekStartDay)}.`}
+        />
+        <SeasonOverviewItem
+          label="Playoffs"
+          value={`${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
+            season.playoffEndDate
+          )}`}
+          detail={`${season.playoffSlots} single-elimination slots planned.`}
+        />
+        <SeasonOverviewItem
+          label="Deck rules"
+          value={`${season.deckMinimumSize} card minimum`}
+          detail={
+            season.maxCopiesPerCard === null
+              ? "No copy limit is configured."
+              : `${season.maxCopiesPerCard} copies per card.`
+          }
+        />
+        <SeasonOverviewItem
+          label="Rules timezone"
+          value={season.businessTimezone}
+          detail={`Join policy: ${formatJoinPolicy(season.joinPolicy)}.`}
+        />
+      </div>
+
+      <div className="psl-season-module-grid" aria-label="Future season modules">
+        <SeasonPlaceholderModule
+          icon={CalendarDays}
+          title="Schedule"
+          summary="Schedule is not available yet. Pairings and match pages will appear here after scheduling work is implemented."
+        />
+        <SeasonPlaceholderModule
+          icon={ClipboardList}
+          title="Decks"
+          summary="Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+        />
+      </div>
+    </section>
+  );
+}
+
+function SeasonOverviewItem({
+  detail,
+  label,
+  value
+}: {
+  detail: string;
+  label: string;
+  value: string;
+}) {
+  return (
+    <article className="psl-season-overview-item">
+      <p className="heading">{label}</p>
+      <p className="psl-season-overview-value">{value}</p>
+      <p>{detail}</p>
+    </article>
+  );
+}
+
+function SeasonPlaceholderModule({
+  icon: Icon,
+  summary,
+  title
+}: {
+  icon: typeof CalendarDays;
+  summary: string;
+  title: string;
+}) {
+  return (
+    <article className="psl-season-module-card" aria-label={`${title} placeholder`}>
+      <Icon aria-hidden="true" size={22} />
+      <div>
+        <h3 className="title is-6">{title}</h3>
+        <p>{summary}</p>
+      </div>
+    </article>
+  );
+}
+
 function SeasonSummary({ season }: { season: SeasonDetail }) {
+  const selectedSetLabel = season.selectedSet
+    ? `${season.selectedSet.name} (${season.selectedSet.code.toUpperCase()})`
+    : "Not selected";
   return (
     <article className="box psl-tool-panel">
       <div className="psl-detail-grid">
         <div>
           <p className="heading">Selected set</p>
-          <p>
-            {season.selectedSet.name} ({season.selectedSet.code.toUpperCase()})
-          </p>
+          <p>{selectedSetLabel}</p>
         </div>
         <div>
           <p className="heading">Season</p>
           <p>
-            {season.seasonStartDate} to {season.seasonEndDate}
+            {formatDateValue(season.seasonStartDate)} to {formatDateValue(season.seasonEndDate)}
+          </p>
+        </div>
+        <div>
+          <p className="heading">Lifecycle</p>
+          <p>
+            {formatLifecyclePhase(season.lifecyclePhase)} ({season.status})
           </p>
         </div>
         <div>
@@ -331,8 +667,87 @@ function SeasonSummary({ season }: { season: SeasonDetail }) {
           <p className="heading">Your role</p>
           <p>{season.currentUserRole ?? "participant"}</p>
         </div>
+        <div>
+          <p className="heading">Join policy</p>
+          <p>{formatJoinPolicy(season.joinPolicy)}</p>
+        </div>
       </div>
     </article>
+  );
+}
+
+function SeasonLifecycleActions({
+  isArchiving,
+  isPublishing,
+  onArchive,
+  onPublish,
+  season
+}: {
+  isArchiving: boolean;
+  isPublishing: boolean;
+  onArchive: () => void;
+  onPublish: () => void;
+  season: SeasonDetail;
+}) {
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="season-lifecycle-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="season-lifecycle-heading">
+            Lifecycle
+          </h2>
+          <p className="subtitle is-6">{formatLifecyclePhase(season.lifecyclePhase)}</p>
+        </div>
+        <div className="buttons">
+          {season.status === "draft" ? (
+            <button
+              className="button is-primary"
+              disabled={isPublishing || !season.canPublish}
+              onClick={onPublish}
+              type="button"
+            >
+              <Rocket aria-hidden="true" size={18} />
+              <span>{isPublishing ? "Publishing" : "Publish"}</span>
+            </button>
+          ) : null}
+          {season.status !== "archived" ? (
+            <button
+              className="button is-light"
+              disabled={isArchiving || !season.canArchive}
+              onClick={onArchive}
+              type="button"
+            >
+              <Archive aria-hidden="true" size={18} />
+              <span>{isArchiving ? "Archiving" : "Archive"}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {season.autoArchiveDueAt ? (
+        <p className="is-size-7">Auto-archive due {season.autoArchiveDueAt}</p>
+      ) : null}
+      {season.publishBlockers.length > 0 ? (
+        <div className="tags">
+          {season.publishBlockers.map((blocker) => (
+            <span className="tag is-warning is-light" key={blocker}>
+              {formatPublishBlocker(blocker)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function MissingSelectedSetPanel() {
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="selected-set-browser-heading">
+      <h2 className="title is-5" id="selected-set-browser-heading">
+        Selected set
+      </h2>
+      <div className="notification is-light">No Magic set selected.</div>
+    </section>
   );
 }
 
@@ -346,7 +761,8 @@ function SelectedSetBrowser({
   onSearch,
   query,
   results,
-  season
+  season,
+  selectedSet
 }: {
   canEditPool: boolean;
   isSearching: boolean;
@@ -358,6 +774,7 @@ function SelectedSetBrowser({
   query: string;
   results: CardSearchResponse | null;
   season: SeasonDetail;
+  selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
 }) {
   return (
     <section className="box psl-tool-panel" aria-labelledby="selected-set-browser-heading">
@@ -367,7 +784,7 @@ function SelectedSetBrowser({
             Selected set
           </h2>
           <p className="subtitle is-6">
-            {season.selectedSet.name} ({season.selectedSet.code.toUpperCase()})
+            {selectedSet.name} ({selectedSet.code.toUpperCase()})
           </p>
         </div>
         <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
@@ -474,10 +891,22 @@ function SelectedSetResults({
 
 function SeasonSettingsFields({
   form,
-  onChange
+  isSearchingSets,
+  onChange,
+  onSearchSets,
+  onSelectSet,
+  onSetSearchQueryChange,
+  setSearchQuery,
+  setSearchResults
 }: {
   form: SeasonSettingsForm;
+  isSearchingSets: boolean;
   onChange: (form: SeasonSettingsForm) => void;
+  onSearchSets: () => void;
+  onSelectSet: (set: SetSearchItem) => void;
+  onSetSearchQueryChange: (query: string) => void;
+  setSearchQuery: string;
+  setSearchResults: SetSearchResponse | null;
 }) {
   function update<Field extends keyof SeasonSettingsForm>(
     field: Field,
@@ -488,6 +917,66 @@ function SeasonSettingsFields({
 
   return (
     <>
+      <div className="columns">
+        <div className="column is-half">
+          <label className="label" htmlFor="season-set-search">
+            Magic set
+          </label>
+          <div className="field has-addons">
+            <div className="control is-expanded">
+              <input
+                className="input"
+                id="season-set-search"
+                onChange={(event) => onSetSearchQueryChange(event.target.value)}
+                placeholder="Search sets"
+                value={setSearchQuery}
+              />
+            </div>
+            <div className="control">
+              <button
+                className="button is-light"
+                disabled={isSearchingSets}
+                onClick={onSearchSets}
+                type="button"
+              >
+                <Search aria-hidden="true" size={18} />
+                <span>{isSearchingSets ? "Searching" : "Search"}</span>
+              </button>
+            </div>
+          </div>
+          <p className="help">Selected set: {form.selectedSetId || "None"}</p>
+          {setSearchResults ? (
+            <div className="buttons mt-2">
+              {setSearchResults.items.map((set) => (
+                <button
+                  className="button is-small is-light"
+                  key={set.id}
+                  onClick={() => onSelectSet(set)}
+                  type="button"
+                >
+                  {set.name} ({set.code.toUpperCase()})
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="join-policy">
+            Join policy
+          </label>
+          <div className="select is-fullwidth">
+            <select
+              id="join-policy"
+              onChange={(event) => update("joinPolicy", event.target.value as SeasonJoinPolicy)}
+              value={form.joinPolicy}
+            >
+              <option value="request_to_join">Request to join</option>
+              <option value="invite_only">Invite only</option>
+              <option value="open">Open</option>
+            </select>
+          </div>
+        </div>
+      </div>
       <div className="columns">
         <div className="column">
           <label className="label" htmlFor="season-start-date">
@@ -810,39 +1299,104 @@ function poolImageUri(entry: CardPoolEntry, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function SentInvites({ invites }: { invites: SeasonInvite[] }) {
-  if (invites.length === 0) {
-    return null;
-  }
-
+function SeasonParticipationPanel({
+  decidingJoinRequestId,
+  onApproveJoinRequest,
+  onDenyJoinRequest,
+  pendingInvites,
+  pendingJoinRequests
+}: {
+  decidingJoinRequestId: string | null;
+  onApproveJoinRequest: (joinRequest: SeasonJoinRequest) => void;
+  onDenyJoinRequest: (joinRequest: SeasonJoinRequest) => void;
+  pendingInvites: SeasonInvite[];
+  pendingJoinRequests: SeasonJoinRequest[];
+}) {
   return (
-    <div className="psl-result-list">
-      {invites.map((invite) => (
-        <article
-          aria-label="Sent invite"
-          className="box psl-result-item"
-          key={invite.id}
-          role="region"
-        >
-          <div>
-            <h2 className="title is-5">{invite.invitee.displayName ?? invite.invitee.username}</h2>
-            <p className="subtitle is-6">Status: {invite.status}</p>
-            <p>Expires {formatDateTime(invite.expiresAt)}</p>
-          </div>
-        </article>
-      ))}
-    </div>
+    <section className="box psl-tool-panel">
+      <h2 className="title is-5">Participation requests</h2>
+      {pendingInvites.length === 0 && pendingJoinRequests.length === 0 ? (
+        <div className="notification is-light">No pending participation requests.</div>
+      ) : null}
+      {pendingInvites.length > 0 ? (
+        <div className="psl-result-list">
+          {pendingInvites.map((invite) => (
+            <article
+              aria-label="Pending invitation"
+              className="box psl-result-item"
+              key={invite.id}
+              role="region"
+            >
+              <div>
+                <h3 className="title is-6">
+                  {invite.invitee.displayName ?? invite.invitee.username}
+                </h3>
+                <p className="subtitle is-6">Invited by {invite.invitedBy.displayName ?? invite.invitedBy.username}</p>
+                <p>Expires {formatDateTime(invite.expiresAt)}</p>
+              </div>
+              <span className="tag is-warning is-light">{invite.status}</span>
+            </article>
+          ))}
+        </div>
+      ) : null}
+      {pendingJoinRequests.length > 0 ? (
+        <div className="psl-result-list">
+          {pendingJoinRequests.map((joinRequest) => {
+            const requesterLabel =
+              joinRequest.requester?.displayName ?? joinRequest.requester?.username ?? "Requester";
+            const isDeciding = decidingJoinRequestId === joinRequest.id;
+            return (
+              <article
+                aria-label={`Join request from ${requesterLabel}`}
+                className="box psl-result-item"
+                key={joinRequest.id}
+                role="region"
+              >
+                <div>
+                  <h3 className="title is-6">{requesterLabel}</h3>
+                  {joinRequest.requestNote ? <p>{joinRequest.requestNote}</p> : null}
+                </div>
+                <div className="buttons">
+                  {joinRequest.availableActions.includes("approve") ? (
+                    <button
+                      className="button is-small is-success"
+                      disabled={isDeciding}
+                      onClick={() => onApproveJoinRequest(joinRequest)}
+                      type="button"
+                    >
+                      <Check aria-hidden="true" size={16} />
+                      <span>Approve {requesterLabel}</span>
+                    </button>
+                  ) : null}
+                  {joinRequest.availableActions.includes("deny") ? (
+                    <button
+                      className="button is-small is-danger is-light"
+                      disabled={isDeciding}
+                      onClick={() => onDenyJoinRequest(joinRequest)}
+                      type="button"
+                    >
+                      <X aria-hidden="true" size={16} />
+                      <span>Deny {requesterLabel}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
 function SeasonParticipants({
-  canManage,
   onRemove,
-  participants
+  participants,
+  removingParticipantId
 }: {
-  canManage: boolean;
   onRemove: (participant: SeasonParticipant) => void;
   participants: SeasonParticipant[];
+  removingParticipantId: string | null;
 }) {
   if (participants.length === 0) {
     return <div className="notification is-light">No active season participants found.</div>;
@@ -858,30 +1412,34 @@ function SeasonParticipants({
               <th>User</th>
               <th>Role</th>
               <th>Status</th>
-              {canManage ? <th>Actions</th> : null}
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {participants.map((participant) => (
-              <tr key={participant.id}>
-                <td>{participant.user.displayName ?? participant.user.username}</td>
-                <td>{participant.role}</td>
-                <td>{participant.status}</td>
-                {canManage ? (
+            {participants.map((participant) => {
+              const participantLabel = participant.user.displayName ?? participant.user.username;
+              const canRemove = participant.availableActions.includes("remove");
+              return (
+                <tr key={participant.id}>
+                  <td>{participantLabel}</td>
+                  <td>{participant.role}</td>
+                  <td>{participant.status}</td>
                   <td>
-                    {participant.role === "commissioner" ? null : (
+                    {canRemove ? (
                       <button
                         className="button is-small is-danger is-light"
+                        disabled={removingParticipantId === participant.id}
                         onClick={() => onRemove(participant)}
                         type="button"
                       >
-                        Remove {participant.user.displayName ?? participant.user.username}
+                        <UserMinus aria-hidden="true" size={16} />
+                        <span>Remove {participantLabel}</span>
                       </button>
-                    )}
+                    ) : null}
                   </td>
-                ) : null}
-              </tr>
-            ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -907,25 +1465,31 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
   return {
     businessTimezone: season.businessTimezone,
     deckMinimumSize: String(season.deckMinimumSize),
+    joinPolicy: season.joinPolicy,
     maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
     participantLimit: String(season.participantLimit),
     playoffEndDate: season.playoffEndDate ?? "",
     playoffSlots: String(season.playoffSlots),
     playoffStartDate: season.playoffStartDate ?? "",
-    seasonEndDate: season.seasonEndDate,
-    seasonStartDate: season.seasonStartDate,
+    seasonEndDate: season.seasonEndDate ?? "",
+    seasonStartDate: season.seasonStartDate ?? "",
+    selectedSetId: season.selectedSetId ?? "",
     visibility: season.visibility,
     weekStartDay: season.weekStartDay
   };
 }
 
-function toSettingsPayload(
-  form: SeasonSettingsForm,
-  selectedSetId: string
-): SeasonSettingsPayload {
+function setSearchLabel(season: SeasonDetail): string {
+  return season.selectedSet
+    ? `${season.selectedSet.name} (${season.selectedSet.code.toUpperCase()})`
+    : "";
+}
+
+function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
   return {
     businessTimezone: form.businessTimezone.trim() || "America/New_York",
     deckMinimumSize: numberField(form.deckMinimumSize, 40),
+    joinPolicy: form.joinPolicy,
     maxCopiesPerCard: form.maxCopiesPerCard.trim()
       ? numberField(form.maxCopiesPerCard, 1)
       : null,
@@ -933,9 +1497,9 @@ function toSettingsPayload(
     playoffEndDate: form.playoffEndDate || null,
     playoffSlots: numberField(form.playoffSlots, 4),
     playoffStartDate: form.playoffStartDate || null,
-    seasonEndDate: form.seasonEndDate,
-    seasonStartDate: form.seasonStartDate,
-    selectedSetId,
+    seasonEndDate: form.seasonEndDate || null,
+    seasonStartDate: form.seasonStartDate || null,
+    selectedSetId: form.selectedSetId || null,
     visibility: form.visibility,
     weekStartDay: form.weekStartDay
   };
@@ -952,4 +1516,27 @@ function formatDateTime(value: string): string {
     return value;
   }
   return parsed.toLocaleString();
+}
+
+function formatDateValue(value: string | null): string {
+  return value ?? "Not set";
+}
+
+function formatJoinPolicy(value: SeasonJoinPolicy): string {
+  return {
+    invite_only: "Invite only",
+    open: "Open",
+    request_to_join: "Request to join"
+  }[value];
+}
+
+function formatLifecyclePhase(value: string): string {
+  return value
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatPublishBlocker(value: string): string {
+  return formatLifecyclePhase(value.replace(/_required$/, ""));
 }

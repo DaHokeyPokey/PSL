@@ -1,3 +1,18 @@
+export const COMMISSIONER_PORTAL_PERMISSIONS = [
+  "season_lifecycle.write",
+  "season_overview.write",
+  "season_settings.write",
+  "season_invites.write"
+];
+
+export const ADMIN_PORTAL_PERMISSIONS = [
+  "audit.read",
+  "role_management.read",
+  "scryfall_sync.read",
+  "site_health.read",
+  "user_management.read"
+];
+
 export function hasPermission(permissions: readonly string[], requiredPermission: string): boolean {
   const normalizedRequired = normalizePermission(requiredPermission);
   const requiredParts = splitPermission(normalizedRequired);

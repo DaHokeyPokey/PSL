@@ -1,7 +1,7 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
-import { hasPermission } from "../auth/permissions";
+import { hasAnyPermission, hasPermission } from "../auth/permissions";
 
 export function RequireAuthenticated() {
   const session = useAuthSession();
@@ -64,6 +64,24 @@ export function RequirePermission({ permission }: { permission: string }) {
   }
 
   if (!hasPermission(session.user.permissions, permission)) {
+    return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
+  }
+
+  return <Outlet />;
+}
+
+export function RequireAnyPermission({ permissions }: { permissions: readonly string[] }) {
+  const session = useAuthSession();
+
+  if (session.status === "loading") {
+    return <RouteStatus message="Checking your PSL session..." />;
+  }
+
+  if (session.status !== "authenticated") {
+    return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
+  }
+
+  if (!hasAnyPermission(session.user.permissions, permissions)) {
     return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
   }
 

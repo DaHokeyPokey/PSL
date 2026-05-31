@@ -3,6 +3,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     SeasonInviteStatus,
+    SeasonJoinPolicy,
     SeasonJoinRequestStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -48,9 +49,15 @@ def test_season_enums_match_approved_beta_states() -> None:
     }
     assert {status.value for status in SeasonStatus} == {
         "draft",
+        "scheduled",
         "active",
         "completed",
         "archived",
+    }
+    assert {policy.value for policy in SeasonJoinPolicy} == {
+        "invite_only",
+        "request_to_join",
+        "open",
     }
     assert {visibility.value for visibility in SeasonVisibility} == {
         "public",
@@ -95,16 +102,20 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
 
     assert "seasons_slug_uq" in _constraint_names("seasons")
     assert seasons.c.created_by_user_id.nullable is False
-    assert seasons.c.selected_set_id.nullable is False
-    assert seasons.c.season_start_date.nullable is False
+    assert seasons.c.selected_set_id.nullable is True
+    assert seasons.c.season_start_date.nullable is True
     assert seasons.c.week_start_day.nullable is False
     assert seasons.c.business_timezone.nullable is False
-    assert seasons.c.season_end_date.nullable is False
+    assert seasons.c.join_policy.nullable is False
+    assert seasons.c.season_end_date.nullable is True
     assert seasons.c.playoff_slots.nullable is False
     assert seasons.c.participant_limit.nullable is False
     assert seasons.c.deck_minimum_size.nullable is False
     assert seasons.c.max_copies_per_card.nullable is True
     assert seasons.c.regular_season_finalized_by_user_id.nullable is True
+    assert seasons.c.published_at.nullable is True
+    assert seasons.c.published_by_user_id.nullable is True
+    assert seasons.c.archived_by_user_id.nullable is True
 
     assert {
         "seasons_season_dates_ck",
