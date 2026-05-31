@@ -5,6 +5,7 @@ from datetime import date, datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -78,6 +79,19 @@ class SeasonJoinRequestStatus(StrEnum):
     APPROVED = "approved"
     DECLINED = "declined"
     CANCELED = "canceled"
+
+
+class SeasonScheduleStatus(StrEnum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    REPLACED = "replaced"
+
+
+class SeasonMatchStatus(StrEnum):
+    SCHEDULED = "scheduled"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    FORFEIT = "forfeit"
 
 
 class NotificationType(StrEnum):
@@ -413,6 +427,262 @@ class SeasonJoinRequest(Base):
     )
 
 
+class SeasonSchedule(Base):
+    __tablename__ = "season_schedules"
+    __table_args__ = (
+        CheckConstraint("version > 0", name="season_schedules_version_ck"),
+        Index("season_schedules_season_status_idx", "season_id", "status"),
+        Index(
+            "season_schedules_active_draft_uq",
+            "season_id",
+            unique=True,
+            postgresql_where=text("status = 'draft'"),
+        ),
+        Index(
+            "season_schedules_published_uq",
+            "season_id",
+            unique=True,
+            postgresql_where=text("status = 'published'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    status: Mapped[SeasonScheduleStatus] = mapped_column(
+        SqlEnum(
+            SeasonScheduleStatus,
+            name="season_schedule_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonScheduleStatus.DRAFT,
+        server_default=SeasonScheduleStatus.DRAFT.value,
+    )
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class SeasonScheduleParticipant(Base):
+    __tablename__ = "season_schedule_participants"
+    __table_args__ = (
+        UniqueConstraint(
+            "schedule_id",
+            "season_participant_id",
+            name="season_schedule_participants_schedule_participant_uq",
+        ),
+        UniqueConstraint(
+            "schedule_id",
+            "user_id",
+            name="season_schedule_participants_schedule_user_uq",
+        ),
+        CheckConstraint("display_order > 0", name="season_schedule_participants_order_ck"),
+        Index("season_schedule_participants_schedule_idx", "schedule_id"),
+        Index("season_schedule_participants_user_idx", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    season_participant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_participants.id"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonScheduleRound(Base):
+    __tablename__ = "season_schedule_rounds"
+    __table_args__ = (
+        UniqueConstraint(
+            "schedule_id",
+            "round_number",
+            name="season_schedule_rounds_schedule_round_uq",
+        ),
+        CheckConstraint("round_number > 0", name="season_schedule_rounds_round_number_ck"),
+        Index("season_schedule_rounds_schedule_idx", "schedule_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    round_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonMatch(Base):
+    __tablename__ = "season_matches"
+    __table_args__ = (
+        CheckConstraint(
+            "("
+            "is_bye = true "
+            "AND bye_participant_id IS NOT NULL "
+            "AND bye_user_id IS NOT NULL "
+            "AND player_one_participant_id IS NULL "
+            "AND player_two_participant_id IS NULL "
+            "AND player_one_user_id IS NULL "
+            "AND player_two_user_id IS NULL"
+            ") OR ("
+            "is_bye = false "
+            "AND bye_participant_id IS NULL "
+            "AND bye_user_id IS NULL "
+            "AND player_one_participant_id IS NOT NULL "
+            "AND player_two_participant_id IS NOT NULL "
+            "AND player_one_user_id IS NOT NULL "
+            "AND player_two_user_id IS NOT NULL "
+            "AND player_one_user_id <> player_two_user_id"
+            ")",
+            name="season_matches_pair_or_bye_ck",
+        ),
+        Index("season_matches_season_status_idx", "season_id", "status"),
+        Index("season_matches_schedule_round_idx", "schedule_id", "round_id"),
+        Index("season_matches_player_one_idx", "player_one_user_id"),
+        Index("season_matches_player_two_idx", "player_two_user_id"),
+        Index("season_matches_bye_user_idx", "bye_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedule_rounds.id"),
+        nullable=False,
+    )
+    status: Mapped[SeasonMatchStatus] = mapped_column(
+        SqlEnum(SeasonMatchStatus, name="season_match_status", values_callable=_enum_values),
+        nullable=False,
+        default=SeasonMatchStatus.SCHEDULED,
+        server_default=SeasonMatchStatus.SCHEDULED.value,
+    )
+    is_bye: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    player_one_participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_participants.id"),
+        nullable=True,
+    )
+    player_two_participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_participants.id"),
+        nullable=True,
+    )
+    player_one_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    player_two_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    bye_participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_participants.id"),
+        nullable=True,
+    )
+    bye_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    agreed_match_time_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    agreed_match_time_set_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    result_activity_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
@@ -616,9 +886,15 @@ __all__ = [
     "SeasonJoinPolicy",
     "SeasonJoinRequest",
     "SeasonJoinRequestStatus",
+    "SeasonMatch",
+    "SeasonMatchStatus",
     "SeasonParticipant",
     "SeasonParticipantRole",
     "SeasonParticipantStatus",
+    "SeasonSchedule",
+    "SeasonScheduleParticipant",
+    "SeasonScheduleRound",
+    "SeasonScheduleStatus",
     "SeasonStatus",
     "SeasonVisibility",
     "SeasonWeeklySnapshot",
