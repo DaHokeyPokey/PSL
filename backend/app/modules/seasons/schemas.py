@@ -26,6 +26,7 @@ from app.modules.seasons.services import (
     SeasonJoinRequestMutationResult,
     SeasonParticipantResult,
     SeasonParticipantsPage,
+    SeasonParticipationCapabilities,
     SeasonSearchPage,
     SeasonSearchResult,
 )
@@ -224,6 +225,7 @@ class SeasonSearchItem(BaseModel):
     user_is_participant: bool
     user_has_pending_invite: bool
     user_has_pending_join_request: bool
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonSearchResult) -> Self:
@@ -249,6 +251,7 @@ class SeasonSearchItem(BaseModel):
             user_is_participant=result.user_is_participant,
             user_has_pending_invite=result.user_has_pending_invite,
             user_has_pending_join_request=result.user_has_pending_join_request,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -294,6 +297,7 @@ class SeasonParticipantResponse(BaseModel):
     joined_via: str
     joined_at: datetime | None
     removed_at: datetime | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonParticipantResult) -> Self:
@@ -309,17 +313,53 @@ class SeasonParticipantResponse(BaseModel):
             joined_via=result.participant.joined_via,
             joined_at=result.participant.joined_at,
             removed_at=result.participant.removed_at,
+            available_actions=list(result.available_actions),
+        )
+
+
+class SeasonParticipationCapabilitiesResponse(BaseModel):
+    can_invite_users: bool
+    can_request_join: bool
+    can_approve_join_requests: bool
+    can_deny_join_requests: bool
+    can_remove_participants: bool
+    join_request_cutoff_date: date | None
+    join_request_cutoff_passed: bool
+
+    @classmethod
+    def from_capabilities(cls, capabilities: SeasonParticipationCapabilities) -> Self:
+        return cls(
+            can_invite_users=capabilities.can_invite_users,
+            can_request_join=capabilities.can_request_join,
+            can_approve_join_requests=capabilities.can_approve_join_requests,
+            can_deny_join_requests=capabilities.can_deny_join_requests,
+            can_remove_participants=capabilities.can_remove_participants,
+            join_request_cutoff_date=capabilities.join_request_cutoff_date,
+            join_request_cutoff_passed=capabilities.join_request_cutoff_passed,
         )
 
 
 class SeasonParticipantsResponse(BaseModel):
     items: list[SeasonParticipantResponse]
+    pending_invites: list[SeasonInviteResponse]
+    pending_join_requests: list[SeasonJoinRequestResponse]
+    capabilities: SeasonParticipationCapabilitiesResponse
     pagination: SearchPagination
 
     @classmethod
     def from_page(cls, page: SeasonParticipantsPage) -> Self:
         return cls(
             items=[SeasonParticipantResponse.from_result(result) for result in page.results],
+            pending_invites=[
+                SeasonInviteResponse.from_result(result) for result in page.pending_invites
+            ],
+            pending_join_requests=[
+                SeasonJoinRequestResponse.from_result(result)
+                for result in page.pending_join_requests
+            ],
+            capabilities=SeasonParticipationCapabilitiesResponse.from_capabilities(
+                page.capabilities
+            ),
             pagination=SearchPagination(
                 limit=page.limit,
                 offset=page.offset,
@@ -342,6 +382,7 @@ class SeasonInviteResponse(BaseModel):
     accepted_at: datetime | None
     declined_at: datetime | None
     canceled_at: datetime | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonInviteMutationResult) -> Self:
@@ -365,6 +406,7 @@ class SeasonInviteResponse(BaseModel):
             accepted_at=result.invite.accepted_at,
             declined_at=result.invite.declined_at,
             canceled_at=result.invite.canceled_at,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -395,6 +437,7 @@ class SeasonJoinRequestResponse(BaseModel):
     decided_by_user_id: uuid.UUID | None
     decided_at: datetime | None
     decision_note: str | None
+    available_actions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: SeasonJoinRequestMutationResult) -> Self:
@@ -416,6 +459,7 @@ class SeasonJoinRequestResponse(BaseModel):
             decided_by_user_id=result.join_request.decided_by_user_id,
             decided_at=result.join_request.decided_at,
             decision_note=result.join_request.decision_note,
+            available_actions=list(result.available_actions),
         )
 
 
@@ -501,6 +545,7 @@ __all__ = [
     "SeasonJoinRequestCreateRequest",
     "SeasonJoinRequestDecisionRequest",
     "SeasonJoinRequestEnvelope",
+    "SeasonParticipationCapabilitiesResponse",
     "SeasonParticipantsResponse",
     "SeasonSearchResponse",
     "SeasonSettingsRequest",

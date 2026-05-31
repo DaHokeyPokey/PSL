@@ -8,6 +8,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
+from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.audit.models import AuditOutcome
@@ -101,6 +102,7 @@ class SeasonSearchResult:
     user_has_pending_invite: bool
     user_has_pending_join_request: bool
     lifecycle: SeasonLifecycleState
+    available_actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -115,11 +117,26 @@ class SeasonSearchPage:
 class SeasonParticipantResult:
     participant: SeasonParticipant
     user: User
+    available_actions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SeasonParticipationCapabilities:
+    can_invite_users: bool
+    can_request_join: bool
+    can_approve_join_requests: bool
+    can_deny_join_requests: bool
+    can_remove_participants: bool
+    join_request_cutoff_date: date | None
+    join_request_cutoff_passed: bool
 
 
 @dataclass(frozen=True)
 class SeasonParticipantsPage:
     results: list[SeasonParticipantResult]
+    pending_invites: list[SeasonInviteMutationResult]
+    pending_join_requests: list[SeasonJoinRequestMutationResult]
+    capabilities: SeasonParticipationCapabilities
     limit: int
     offset: int
     has_more: bool
@@ -133,6 +150,7 @@ class SeasonInviteMutationResult:
     actor: User
     raw_invite_token: str = field(default="", repr=False)
     email_preview: SeasonInviteEmailPreview | None = field(default=None, repr=False)
+    available_actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,6 +160,7 @@ class SeasonJoinRequestMutationResult:
     requester: User | None
     actor: User | None
     participant: SeasonParticipant | None = None
+    available_actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -257,6 +276,24 @@ class SeasonJoinRequestValidationError(SeasonServiceError):
         super().__init__(status_code=status_code, code=code, message=message)
 
 
+class SeasonParticipationWindowError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="participation_window_closed",
+            message="Season participation is closed.",
+        )
+
+
+class SeasonParticipantRemovalWindowError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="participant_removal_window_closed",
+            message="Participants can only be removed before the season starts.",
+        )
+
+
 class NotificationNotFoundError(SeasonServiceError):
     def __init__(self) -> None:
         super().__init__(
@@ -288,6 +325,54 @@ def _normalize_note(value: str | None) -> str | None:
 def _business_today(now: datetime | None = None) -> date:
     timestamp = now or utc_now()
     return timestamp.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
+def _week_day_index(week_day: WeekDay) -> int:
+    return {
+        WeekDay.MONDAY: 0,
+        WeekDay.TUESDAY: 1,
+        WeekDay.WEDNESDAY: 2,
+        WeekDay.THURSDAY: 3,
+        WeekDay.FRIDAY: 4,
+        WeekDay.SATURDAY: 5,
+        WeekDay.SUNDAY: 6,
+    }[week_day]
+
+
+def _first_week_join_cutoff_date(season: Season) -> date | None:
+    if season.season_start_date is None:
+        return None
+    days_until_next_week_start = (
+        _week_day_index(season.week_start_day) - season.season_start_date.weekday()
+    ) % 7
+    if days_until_next_week_start == 0:
+        days_until_next_week_start = 7
+    return season.season_start_date + timedelta(days=days_until_next_week_start - 1)
+
+
+def _join_request_cutoff_passed(season: Season, *, now: datetime | None = None) -> bool:
+    cutoff_date = _first_week_join_cutoff_date(season)
+    return cutoff_date is not None and _business_today(now) > cutoff_date
+
+
+def _season_participation_window_open(season: Season, *, now: datetime | None = None) -> bool:
+    lifecycle = _lifecycle_state(season, now=now)
+    if lifecycle.phase in {"draft", "scheduled"}:
+        return True
+    if lifecycle.phase == "regular_season":
+        return not _join_request_cutoff_passed(season, now=now)
+    return False
+
+
+def _season_accepts_join_requests(season: Season, *, now: datetime | None = None) -> bool:
+    return (
+        season.join_policy is SeasonJoinPolicy.REQUEST_TO_JOIN
+        and _season_participation_window_open(season, now=now)
+    )
+
+
+def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
+    return season.season_start_date is None or _business_today(now) < season.season_start_date
 
 
 def _playoff_round_count(playoff_slots: int) -> int:
@@ -493,6 +578,63 @@ async def _load_pending_join_requests(
     return list(result.scalars().all())
 
 
+async def _load_pending_invite_results(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+) -> list[SeasonInviteMutationResult]:
+    invitee_user = aliased(User)
+    invited_by_user = aliased(User)
+    result = await db.execute(
+        select(SeasonInvite, invitee_user, invited_by_user)
+        .join(invitee_user, SeasonInvite.invitee_user_id == invitee_user.id)
+        .join(invited_by_user, SeasonInvite.invited_by_user_id == invited_by_user.id)
+        .where(
+            SeasonInvite.season_id == season.id,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+        .order_by(SeasonInvite.sent_at.asc(), invitee_user.username.asc())
+    )
+    rows = cast(list[tuple[SeasonInvite, User, User]], result.all())
+    return [
+        SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=invited_by,
+        )
+        for invite, invitee, invited_by in rows
+    ]
+
+
+async def _load_pending_join_request_results(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    available_actions: tuple[str, ...] = (),
+) -> list[SeasonJoinRequestMutationResult]:
+    result = await db.execute(
+        select(SeasonJoinRequest, User)
+        .join(User, SeasonJoinRequest.requester_user_id == User.id)
+        .where(
+            SeasonJoinRequest.season_id == season.id,
+            SeasonJoinRequest.status == SeasonJoinRequestStatus.PENDING,
+        )
+        .order_by(SeasonJoinRequest.created_at.asc(), User.username.asc())
+    )
+    rows = cast(list[tuple[SeasonJoinRequest, User]], result.all())
+    return [
+        SeasonJoinRequestMutationResult(
+            join_request=join_request,
+            season=season,
+            requester=requester,
+            actor=None,
+            available_actions=available_actions,
+        )
+        for join_request, requester in rows
+    ]
+
+
 async def _load_active_participant(
     db: SeasonDbSession,
     *,
@@ -646,6 +788,89 @@ async def _require_commissioner_or_admin(
     ):
         raise SeasonForbiddenError()
     return actor_participant
+
+
+def _join_request_available_actions(*, can_decide: bool) -> tuple[str, ...]:
+    return ("approve", "deny") if can_decide else ()
+
+
+def _participant_available_actions(
+    *,
+    participant: SeasonParticipant,
+    actor_is_admin: bool,
+    can_remove_participants: bool,
+) -> tuple[str, ...]:
+    if not can_remove_participants or participant.status is not SeasonParticipantStatus.ACTIVE:
+        return ()
+    if participant.role is SeasonParticipantRole.COMMISSIONER and not actor_is_admin:
+        return ()
+    return ("remove",)
+
+
+def _search_available_actions(
+    *,
+    season: Season,
+    actor_is_participant: bool,
+    actor_has_pending_invite: bool,
+    actor_has_pending_join_request: bool,
+    active_participant_count: int,
+    now: datetime | None = None,
+) -> tuple[str, ...]:
+    if (
+        actor_is_participant
+        or actor_has_pending_invite
+        or actor_has_pending_join_request
+        or active_participant_count >= season.participant_limit
+        or not _season_accepts_join_requests(season, now=now)
+    ):
+        return ()
+    return ("request_join",)
+
+
+async def _participation_capabilities(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_participant: SeasonParticipant | None,
+    actor_is_admin: bool,
+    active_participant_count: int,
+    now: datetime | None = None,
+) -> SeasonParticipationCapabilities:
+    actor_can_manage = actor_is_admin or (
+        actor_participant is not None
+        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    )
+    actor_has_pending_invite = await _has_pending_invite(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    )
+    actor_has_pending_join_request = await _has_pending_join_request(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    )
+    participation_window_open = _season_participation_window_open(season, now=now)
+    can_request_join = bool(
+        not actor_can_manage
+        and actor_participant is None
+        and not actor_has_pending_invite
+        and not actor_has_pending_join_request
+        and active_participant_count < season.participant_limit
+        and _season_accepts_join_requests(season, now=now)
+    )
+    can_decide_join_requests = actor_can_manage
+    return SeasonParticipationCapabilities(
+        can_invite_users=actor_can_manage and participation_window_open,
+        can_request_join=can_request_join,
+        can_approve_join_requests=can_decide_join_requests,
+        can_deny_join_requests=can_decide_join_requests,
+        can_remove_participants=actor_can_manage
+        and _participant_removal_window_open(season, now=now),
+        join_request_cutoff_date=_first_week_join_cutoff_date(season),
+        join_request_cutoff_passed=_join_request_cutoff_passed(season, now=now),
+    )
 
 
 def _build_invite_action_url(*, invite_base_url: str, raw_invite_token: str) -> str:
@@ -1026,26 +1251,36 @@ async def search_seasons(
     results: list[SeasonSearchResult] = []
     for season, selected_set, commissioner in page_rows:
         active_participants = await _load_active_participants(db, season_id=season.id)
+        user_is_participant = any(
+            participant.user_id == actor_user_id for participant in active_participants
+        )
+        user_has_pending_invite = await _has_pending_invite(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+        )
+        user_has_pending_join_request = await _has_pending_join_request(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+        )
         results.append(
             SeasonSearchResult(
                 season=season,
                 selected_set=selected_set,
                 commissioner=commissioner,
                 active_participant_count=len(active_participants),
-                user_is_participant=any(
-                    participant.user_id == actor_user_id for participant in active_participants
-                ),
-                user_has_pending_invite=await _has_pending_invite(
-                    db,
-                    season_id=season.id,
-                    user_id=actor_user_id,
-                ),
-                user_has_pending_join_request=await _has_pending_join_request(
-                    db,
-                    season_id=season.id,
-                    user_id=actor_user_id,
-                ),
+                user_is_participant=user_is_participant,
+                user_has_pending_invite=user_has_pending_invite,
+                user_has_pending_join_request=user_has_pending_join_request,
                 lifecycle=_lifecycle_state(season),
+                available_actions=_search_available_actions(
+                    season=season,
+                    actor_is_participant=user_is_participant,
+                    actor_has_pending_invite=user_has_pending_invite,
+                    actor_has_pending_join_request=user_has_pending_join_request,
+                    active_participant_count=len(active_participants),
+                ),
             )
         )
     return SeasonSearchPage(
@@ -1428,12 +1663,45 @@ async def list_season_participants(
     limit: int,
     offset: int,
 ) -> SeasonParticipantsPage:
+    timestamp = utc_now()
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise SeasonNotFoundError()
-    participant = await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
-    if participant is None and not _is_admin(actor_global_roles):
+    actor_is_admin = _is_admin(actor_global_roles)
+    actor_participant = await _load_active_participant(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    )
+    if actor_participant is None and not actor_is_admin:
         raise SeasonNotFoundError()
+    active_participants = await _load_active_participants(db, season_id=season.id)
+    capabilities = await _participation_capabilities(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_participant=actor_participant,
+        actor_is_admin=actor_is_admin,
+        active_participant_count=len(active_participants),
+        now=timestamp,
+    )
+    pending_invites = (
+        await _load_pending_invite_results(db, season=season)
+        if capabilities.can_invite_users
+        else []
+    )
+    pending_join_requests = (
+        await _load_pending_join_request_results(
+            db,
+            season=season,
+            available_actions=_join_request_available_actions(
+                can_decide=capabilities.can_approve_join_requests
+                and capabilities.can_deny_join_requests
+            ),
+        )
+        if capabilities.can_approve_join_requests or capabilities.can_deny_join_requests
+        else []
+    )
     result = await db.execute(
         select(SeasonParticipant, User)
         .join(User, SeasonParticipant.user_id == User.id)
@@ -1446,9 +1714,20 @@ async def list_season_participants(
     page_rows = rows[:limit]
     return SeasonParticipantsPage(
         results=[
-            SeasonParticipantResult(participant=participant_row, user=user)
+            SeasonParticipantResult(
+                participant=participant_row,
+                user=user,
+                available_actions=_participant_available_actions(
+                    participant=participant_row,
+                    actor_is_admin=actor_is_admin,
+                    can_remove_participants=capabilities.can_remove_participants,
+                ),
+            )
             for participant_row, user in page_rows
         ],
+        pending_invites=pending_invites,
+        pending_join_requests=pending_join_requests,
+        capabilities=capabilities,
         limit=limit,
         offset=offset,
         has_more=len(rows) > limit,
@@ -1476,6 +1755,8 @@ async def remove_season_participant(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        if not _participant_removal_window_open(season, now=timestamp):
+            raise SeasonParticipantRemovalWindowError()
         participant = await _load_active_participant(
             db,
             season_id=season.id,
@@ -1529,6 +1810,8 @@ async def send_season_invite(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        if not _season_participation_window_open(season, now=timestamp):
+            raise SeasonParticipationWindowError()
         invitee = await _load_user(db, user_id=invitee_user_id)
         actor = await _load_user(db, user_id=actor_user_id)
         if invitee is None or actor is None:
@@ -1633,6 +1916,8 @@ async def accept_season_invite(
         season = await _load_season_for_update(db, season_id=invite.season_id)
         if season is None:
             raise InvalidSeasonInviteTokenError()
+        if not _season_participation_window_open(season, now=timestamp):
+            raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
         if len(active_participants) >= season.participant_limit:
             await write_audit_event(
@@ -1775,12 +2060,27 @@ async def request_season_participation(
         season = await _load_season(db, season_id=season_id)
         if season is None:
             raise SeasonNotFoundError()
-        if await _load_active_participant(db, season_id=season.id, user_id=actor_user_id):
+        if season.join_policy is not SeasonJoinPolicy.REQUEST_TO_JOIN:
+            raise SeasonJoinRequestValidationError(
+                code="join_requests_disabled",
+                message="Join requests are not enabled for this season.",
+                status_code=409,
+            )
+        if not _season_accepts_join_requests(season, now=timestamp):
+            raise SeasonJoinRequestValidationError(
+                code="join_request_window_closed",
+                message="Join requests are closed for this season.",
+                status_code=409,
+            )
+        active_participants = await _load_active_participants(db, season_id=season.id)
+        if any(participant.user_id == actor_user_id for participant in active_participants):
             raise SeasonJoinRequestValidationError(
                 code="already_participating",
                 message="User is already a season participant.",
                 status_code=409,
             )
+        if len(active_participants) >= season.participant_limit:
+            raise SeasonInviteCapacityError()
         if await _load_pending_join_request_for_user(
             db,
             season_id=season.id,
@@ -1872,6 +2172,8 @@ async def approve_season_join_request(
                 message="Join request is not pending.",
                 status_code=409,
             )
+        if not _season_participation_window_open(season, now=timestamp):
+            raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
         if len(active_participants) >= season.participant_limit:
             raise SeasonInviteCapacityError()
@@ -1932,6 +2234,82 @@ async def approve_season_join_request(
             requester=requester,
             actor=None,
             participant=participant,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def decline_season_join_request(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    join_request_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    decision_note: str | None = None,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonJoinRequestMutationResult:
+    timestamp = now or utc_now()
+    try:
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        join_request = await _load_join_request(db, join_request_id=join_request_id)
+        requester = (
+            await _load_user(db, user_id=join_request.requester_user_id)
+            if join_request is not None
+            else None
+        )
+        if join_request is None or join_request.season_id != season.id or requester is None:
+            raise SeasonJoinRequestNotFoundError()
+        if join_request.status is not SeasonJoinRequestStatus.PENDING:
+            raise SeasonJoinRequestValidationError(
+                code="join_request_not_pending",
+                message="Join request is not pending.",
+                status_code=409,
+            )
+        join_request.status = SeasonJoinRequestStatus.DECLINED
+        join_request.decided_by_user_id = actor_user_id
+        join_request.decided_at = timestamp
+        join_request.decision_note = _normalize_note(decision_note)
+        await db.flush()
+        await _notify_user(
+            db,
+            user_id=requester.id,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.JOIN_REQUEST_DECLINED,
+            title=f"Join request declined: {season.name}",
+            body=f"Your request to join {season.name} was declined.",
+            resource_type="season_join_request",
+            resource_id=join_request.id,
+            metadata={"season_name": season.name},
+        )
+        await write_audit_event(
+            db,
+            action="join_request.decline",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_join_request",
+            resource_id=join_request.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"requester_user_id": str(requester.id)},
+        )
+        await db.commit()
+        return SeasonJoinRequestMutationResult(
+            join_request=join_request,
+            season=season,
+            requester=requester,
+            actor=None,
         )
     except Exception:
         await db.rollback()
@@ -2026,6 +2404,9 @@ __all__ = [
     "SeasonLifecycleState",
     "SeasonNotFoundError",
     "SeasonParticipantResult",
+    "SeasonParticipantRemovalWindowError",
+    "SeasonParticipationCapabilities",
+    "SeasonParticipationWindowError",
     "SeasonParticipantsPage",
     "SeasonSearchPage",
     "SeasonSearchResult",
@@ -2039,6 +2420,7 @@ __all__ = [
     "create_season",
     "derive_playoff_end_date",
     "decline_season_invite",
+    "decline_season_join_request",
     "get_season_detail",
     "list_notifications",
     "list_season_participants",

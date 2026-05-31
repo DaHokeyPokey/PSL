@@ -57,6 +57,7 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
       user_is_participant: role !== null,
       user_has_pending_invite: false,
       user_has_pending_join_request: false,
+      available_actions: role === null ? ["request_join"] : [],
       lifecycle_phase: "draft",
       can_publish: true,
       publish_blockers: [],
@@ -66,7 +67,7 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
   };
 }
 
-function participantsResponse(): unknown {
+function participantsResponse(canManage = true): unknown {
   return {
     items: [
       {
@@ -76,7 +77,8 @@ function participantsResponse(): unknown {
         status: "active",
         joined_via: "commissioner_action",
         joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null
+        removed_at: null,
+        available_actions: []
       },
       {
         id: "participant-2",
@@ -85,9 +87,52 @@ function participantsResponse(): unknown {
         status: "active",
         joined_via: "join_request_approval",
         joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null
+        removed_at: null,
+        available_actions: canManage ? ["remove"] : []
       }
     ],
+    pending_invites: canManage
+      ? [
+          {
+            id: "invite-2",
+            season_id: "season-1",
+            invitee: { id: "user-3", username: "invited", display_name: "Invited" },
+            invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            status: "pending",
+            expires_at: "2026-06-02T12:00:00Z",
+            sent_at: "2026-05-25T12:00:00Z",
+            resent_at: null,
+            accepted_at: null,
+            declined_at: null,
+            canceled_at: null,
+            available_actions: []
+          }
+        ]
+      : [],
+    pending_join_requests: canManage
+      ? [
+          {
+            id: "join-request-1",
+            season_id: "season-1",
+            requester: { id: "user-4", username: "requester", display_name: "Requester" },
+            status: "pending",
+            request_note: "I would like to join.",
+            decided_by_user_id: null,
+            decided_at: null,
+            decision_note: null,
+            available_actions: ["approve", "deny"]
+          }
+        ]
+      : [],
+    capabilities: {
+      can_invite_users: canManage,
+      can_request_join: false,
+      can_approve_join_requests: canManage,
+      can_deny_join_requests: canManage,
+      can_remove_participants: canManage,
+      join_request_cutoff_date: "2026-06-12",
+      join_request_cutoff_passed: false
+    },
     pagination: { limit: 50, offset: 0, has_more: false }
   };
 }
@@ -187,7 +232,8 @@ function inviteEnvelope(status = "pending"): unknown {
       resent_at: null,
       accepted_at: null,
       declined_at: null,
-      canceled_at: null
+      canceled_at: null,
+      available_actions: []
     }
   };
 }
@@ -202,7 +248,8 @@ function joinRequestEnvelope(status = "pending"): unknown {
       request_note: null,
       decided_by_user_id: null,
       decided_at: null,
-      decision_note: null
+      decision_note: null,
+      available_actions: status === "pending" ? ["approve", "deny"] : []
     }
   };
 }
@@ -257,7 +304,8 @@ describe("season routes", () => {
               commissioner: { username: "commish", display_name: "Commissioner" },
               user_is_participant: false,
               user_has_pending_invite: false,
-              user_has_pending_join_request: false
+              user_has_pending_join_request: false,
+              available_actions: ["request_join"]
             }
           ],
           pagination: { limit: 25, offset: 0, has_more: false }
@@ -291,6 +339,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("declined")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -306,6 +355,13 @@ describe("season routes", () => {
     expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
+    await user.click(screen.getByRole("button", { name: "Deny Requester" }));
+    expect(await screen.findByText("Join request denied.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/join-requests/join-request-1/decline",
+      expect.objectContaining({ method: "POST" })
+    );
     await user.click(screen.getByRole("button", { name: "Remove Member" }));
 
     await waitFor(() => {
@@ -322,7 +378,7 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
       .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))

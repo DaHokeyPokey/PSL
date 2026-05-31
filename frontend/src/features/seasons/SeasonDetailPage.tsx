@@ -1,4 +1,4 @@
-import { Archive, Eye, MailPlus, Rocket, Search } from "lucide-react";
+import { Archive, Check, Eye, MailPlus, Rocket, Search, UserMinus, X } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 
@@ -13,6 +13,7 @@ import {
 import {
   SeasonDetail,
   SeasonInvite,
+  SeasonJoinRequest,
   SeasonJoinPolicy,
   SeasonParticipant,
   SeasonParticipantsResponse,
@@ -20,6 +21,8 @@ import {
   SeasonVisibility,
   WeekDay,
   archiveSeason,
+  approveSeasonJoinRequest,
+  denySeasonJoinRequest,
   loadSeason,
   loadSeasonParticipants,
   publishSeason,
@@ -60,7 +63,6 @@ export function SeasonDetailPage() {
   const [setSearchResults, setSetSearchResults] = useState<SetSearchResponse | null>(null);
   const [poolReloadKey, setPoolReloadKey] = useState(0);
   const [inviteeUserId, setInviteeUserId] = useState("");
-  const [sentInvites, setSentInvites] = useState<SeasonInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -70,11 +72,14 @@ export function SeasonDetailPage() {
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [decidingJoinRequestId, setDecidingJoinRequestId] = useState<string | null>(null);
+  const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(null);
 
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || season?.currentUserRole === "commissioner";
   const canEditOwnPool = Boolean(currentUserId && season?.userIsParticipant);
+  const participationCapabilities = participants?.capabilities ?? null;
 
   useEffect(() => {
     if (!seasonId) {
@@ -156,7 +161,22 @@ export function SeasonDetailPage() {
     setIsSendingInvite(true);
     try {
       const invite = await sendSeasonInvite(seasonId, normalizedInviteeUserId);
-      setSentInvites((current) => [invite, ...current.filter((item) => item.id !== invite.id)]);
+      setParticipants((current) =>
+        current
+          ? {
+              ...current,
+              pendingInvites: [
+                invite,
+                ...current.pendingInvites.filter((item) => item.id !== invite.id)
+              ]
+            }
+          : current
+      );
+      setSeason((current) =>
+        current
+          ? { ...current, pendingInviteCount: current.pendingInviteCount + 1 }
+          : current
+      );
       setInviteeUserId("");
       setSuccess("Invite sent.");
     } catch (caught) {
@@ -273,6 +293,7 @@ export function SeasonDetailPage() {
     }
     setError(null);
     setSuccess(null);
+    setRemovingParticipantId(participant.id);
     try {
       await removeSeasonParticipant(seasonId, participant.user.id);
       setParticipants((current) =>
@@ -280,9 +301,81 @@ export function SeasonDetailPage() {
           ? { ...current, items: current.items.filter((item) => item.id !== participant.id) }
           : current
       );
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              activeParticipantCount: Math.max(0, current.activeParticipantCount - 1)
+            }
+          : current
+      );
       setSuccess("Participant removed.");
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not remove this participant."));
+    } finally {
+      setRemovingParticipantId(null);
+    }
+  }
+
+  async function handleApproveJoinRequest(joinRequest: SeasonJoinRequest) {
+    if (!seasonId) {
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setDecidingJoinRequestId(joinRequest.id);
+    try {
+      await approveSeasonJoinRequest(seasonId, joinRequest.id);
+      setParticipants(await loadSeasonParticipants(seasonId));
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              activeParticipantCount: current.activeParticipantCount + 1,
+              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
+            }
+          : current
+      );
+      setSuccess("Join request approved.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not approve this join request."));
+    } finally {
+      setDecidingJoinRequestId(null);
+    }
+  }
+
+  async function handleDenyJoinRequest(joinRequest: SeasonJoinRequest) {
+    if (!seasonId) {
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setDecidingJoinRequestId(joinRequest.id);
+    try {
+      await denySeasonJoinRequest(seasonId, joinRequest.id);
+      setParticipants((current) =>
+        current
+          ? {
+              ...current,
+              pendingJoinRequests: current.pendingJoinRequests.filter(
+                (item) => item.id !== joinRequest.id
+              )
+            }
+          : current
+      );
+      setSeason((current) =>
+        current
+          ? {
+              ...current,
+              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
+            }
+          : current
+      );
+      setSuccess("Join request denied.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not deny this join request."));
+    } finally {
+      setDecidingJoinRequestId(null);
     }
   }
 
@@ -361,52 +454,58 @@ export function SeasonDetailPage() {
       )}
 
       {canManage ? (
-        <>
-          <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
-            <h2 className="title is-5">Settings</h2>
-            <SeasonSettingsFields
-              form={settingsForm}
-              isSearchingSets={isSearchingSets}
-              onChange={setSettingsForm}
-              onSearchSets={handleSetSearch}
-              onSelectSet={handleSelectSet}
-              onSetSearchQueryChange={setSetSearchQuery}
-              setSearchQuery={setSearchQuery}
-              setSearchResults={setSearchResults}
-            />
-            <button className="button is-primary" disabled={isSavingSettings} type="submit">
-              {isSavingSettings ? "Saving settings" : "Save settings"}
-            </button>
-          </form>
-
-          <form className="box psl-tool-panel" onSubmit={handleSendInvite}>
-            <h2 className="title is-5">Invite participant</h2>
-            <div className="field">
-              <label className="label" htmlFor="invitee-user-id">
-                Invitee user id
-              </label>
-              <input
-                className="input"
-                id="invitee-user-id"
-                onChange={(event) => setInviteeUserId(event.target.value)}
-                placeholder="Existing user id"
-                value={inviteeUserId}
-              />
-            </div>
-            <button className="button is-primary" disabled={isSendingInvite} type="submit">
-              <MailPlus aria-hidden="true" size={18} />
-              <span>{isSendingInvite ? "Sending invite" : "Send invite"}</span>
-            </button>
-          </form>
-
-          <SentInvites invites={sentInvites} />
-        </>
+        <form className="box psl-tool-panel" onSubmit={handleSaveSettings}>
+          <h2 className="title is-5">Settings</h2>
+          <SeasonSettingsFields
+            form={settingsForm}
+            isSearchingSets={isSearchingSets}
+            onChange={setSettingsForm}
+            onSearchSets={handleSetSearch}
+            onSelectSet={handleSelectSet}
+            onSetSearchQueryChange={setSetSearchQuery}
+            setSearchQuery={setSearchQuery}
+            setSearchResults={setSearchResults}
+          />
+          <button className="button is-primary" disabled={isSavingSettings} type="submit">
+            {isSavingSettings ? "Saving settings" : "Save settings"}
+          </button>
+        </form>
       ) : null}
 
+      {participationCapabilities?.canInviteUsers ? (
+        <form className="box psl-tool-panel" onSubmit={handleSendInvite}>
+          <h2 className="title is-5">Invite participant</h2>
+          <div className="field">
+            <label className="label" htmlFor="invitee-user-id">
+              Invitee user id
+            </label>
+            <input
+              className="input"
+              id="invitee-user-id"
+              onChange={(event) => setInviteeUserId(event.target.value)}
+              placeholder="Existing user id"
+              value={inviteeUserId}
+            />
+          </div>
+          <button className="button is-primary" disabled={isSendingInvite} type="submit">
+            <MailPlus aria-hidden="true" size={18} />
+            <span>{isSendingInvite ? "Sending invite" : "Send invite"}</span>
+          </button>
+        </form>
+      ) : null}
+
+      <SeasonParticipationPanel
+        decidingJoinRequestId={decidingJoinRequestId}
+        onApproveJoinRequest={handleApproveJoinRequest}
+        onDenyJoinRequest={handleDenyJoinRequest}
+        pendingInvites={participants?.pendingInvites ?? []}
+        pendingJoinRequests={participants?.pendingJoinRequests ?? []}
+      />
+
       <SeasonParticipants
-        canManage={canManage}
         onRemove={handleRemoveParticipant}
         participants={participants?.items ?? []}
+        removingParticipantId={removingParticipantId}
       />
     </section>
   );
@@ -1078,39 +1177,104 @@ function poolImageUri(entry: CardPoolEntry, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function SentInvites({ invites }: { invites: SeasonInvite[] }) {
-  if (invites.length === 0) {
-    return null;
-  }
-
+function SeasonParticipationPanel({
+  decidingJoinRequestId,
+  onApproveJoinRequest,
+  onDenyJoinRequest,
+  pendingInvites,
+  pendingJoinRequests
+}: {
+  decidingJoinRequestId: string | null;
+  onApproveJoinRequest: (joinRequest: SeasonJoinRequest) => void;
+  onDenyJoinRequest: (joinRequest: SeasonJoinRequest) => void;
+  pendingInvites: SeasonInvite[];
+  pendingJoinRequests: SeasonJoinRequest[];
+}) {
   return (
-    <div className="psl-result-list">
-      {invites.map((invite) => (
-        <article
-          aria-label="Sent invite"
-          className="box psl-result-item"
-          key={invite.id}
-          role="region"
-        >
-          <div>
-            <h2 className="title is-5">{invite.invitee.displayName ?? invite.invitee.username}</h2>
-            <p className="subtitle is-6">Status: {invite.status}</p>
-            <p>Expires {formatDateTime(invite.expiresAt)}</p>
-          </div>
-        </article>
-      ))}
-    </div>
+    <section className="box psl-tool-panel">
+      <h2 className="title is-5">Participation requests</h2>
+      {pendingInvites.length === 0 && pendingJoinRequests.length === 0 ? (
+        <div className="notification is-light">No pending participation requests.</div>
+      ) : null}
+      {pendingInvites.length > 0 ? (
+        <div className="psl-result-list">
+          {pendingInvites.map((invite) => (
+            <article
+              aria-label="Pending invitation"
+              className="box psl-result-item"
+              key={invite.id}
+              role="region"
+            >
+              <div>
+                <h3 className="title is-6">
+                  {invite.invitee.displayName ?? invite.invitee.username}
+                </h3>
+                <p className="subtitle is-6">Invited by {invite.invitedBy.displayName ?? invite.invitedBy.username}</p>
+                <p>Expires {formatDateTime(invite.expiresAt)}</p>
+              </div>
+              <span className="tag is-warning is-light">{invite.status}</span>
+            </article>
+          ))}
+        </div>
+      ) : null}
+      {pendingJoinRequests.length > 0 ? (
+        <div className="psl-result-list">
+          {pendingJoinRequests.map((joinRequest) => {
+            const requesterLabel =
+              joinRequest.requester?.displayName ?? joinRequest.requester?.username ?? "Requester";
+            const isDeciding = decidingJoinRequestId === joinRequest.id;
+            return (
+              <article
+                aria-label={`Join request from ${requesterLabel}`}
+                className="box psl-result-item"
+                key={joinRequest.id}
+                role="region"
+              >
+                <div>
+                  <h3 className="title is-6">{requesterLabel}</h3>
+                  {joinRequest.requestNote ? <p>{joinRequest.requestNote}</p> : null}
+                </div>
+                <div className="buttons">
+                  {joinRequest.availableActions.includes("approve") ? (
+                    <button
+                      className="button is-small is-success"
+                      disabled={isDeciding}
+                      onClick={() => onApproveJoinRequest(joinRequest)}
+                      type="button"
+                    >
+                      <Check aria-hidden="true" size={16} />
+                      <span>Approve {requesterLabel}</span>
+                    </button>
+                  ) : null}
+                  {joinRequest.availableActions.includes("deny") ? (
+                    <button
+                      className="button is-small is-danger is-light"
+                      disabled={isDeciding}
+                      onClick={() => onDenyJoinRequest(joinRequest)}
+                      type="button"
+                    >
+                      <X aria-hidden="true" size={16} />
+                      <span>Deny {requesterLabel}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
 function SeasonParticipants({
-  canManage,
   onRemove,
-  participants
+  participants,
+  removingParticipantId
 }: {
-  canManage: boolean;
   onRemove: (participant: SeasonParticipant) => void;
   participants: SeasonParticipant[];
+  removingParticipantId: string | null;
 }) {
   if (participants.length === 0) {
     return <div className="notification is-light">No active season participants found.</div>;
@@ -1126,30 +1290,34 @@ function SeasonParticipants({
               <th>User</th>
               <th>Role</th>
               <th>Status</th>
-              {canManage ? <th>Actions</th> : null}
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {participants.map((participant) => (
-              <tr key={participant.id}>
-                <td>{participant.user.displayName ?? participant.user.username}</td>
-                <td>{participant.role}</td>
-                <td>{participant.status}</td>
-                {canManage ? (
+            {participants.map((participant) => {
+              const participantLabel = participant.user.displayName ?? participant.user.username;
+              const canRemove = participant.availableActions.includes("remove");
+              return (
+                <tr key={participant.id}>
+                  <td>{participantLabel}</td>
+                  <td>{participant.role}</td>
+                  <td>{participant.status}</td>
                   <td>
-                    {participant.role === "commissioner" ? null : (
+                    {canRemove ? (
                       <button
                         className="button is-small is-danger is-light"
+                        disabled={removingParticipantId === participant.id}
                         onClick={() => onRemove(participant)}
                         type="button"
                       >
-                        Remove {participant.user.displayName ?? participant.user.username}
+                        <UserMinus aria-hidden="true" size={16} />
+                        <span>Remove {participantLabel}</span>
                       </button>
-                    )}
+                    ) : null}
                   </td>
-                ) : null}
-              </tr>
-            ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

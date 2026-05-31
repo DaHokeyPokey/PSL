@@ -480,4 +480,32 @@ async def approve_season_join_request(
     return SeasonJoinRequestEnvelope.from_result(result)
 
 
+@router.post(
+    "/{season_id}/join-requests/{join_request_id}/decline",
+    response_model=SeasonJoinRequestEnvelope,
+)
+async def decline_season_join_request(
+    season_id: uuid.UUID,
+    join_request_id: uuid.UUID,
+    payload: SeasonJoinRequestDecisionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonJoinRequestEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.decline_season_join_request(
+            db,
+            season_id=season_id,
+            join_request_id=join_request_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            decision_note=payload.decision_note,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonJoinRequestEnvelope.from_result(result)
+
+
 __all__ = ["router"]

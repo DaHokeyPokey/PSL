@@ -18,7 +18,11 @@ from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonJoinPolicy,
+    SeasonJoinRequest,
+    SeasonJoinRequestStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -29,7 +33,12 @@ from app.modules.seasons.models import (
 from app.modules.seasons.services import (
     CreatedSeasonResult,
     SeasonDetailResult,
+    SeasonInviteMutationResult,
+    SeasonJoinRequestMutationResult,
     SeasonLifecycleState,
+    SeasonParticipantResult,
+    SeasonParticipantsPage,
+    SeasonParticipationCapabilities,
     create_season,
 )
 from app.modules.users.models import User, UserStatus
@@ -312,6 +321,166 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     }
     assert "token" not in response.text
     assert "password" not in response.text
+
+
+def test_list_participants_returns_capabilities_pending_items_and_actions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    member = _user(username="member", display_name="Member")
+    requester = _user(username="requester", display_name="Requester")
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id)
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="join_request_approval",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=member.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:invite",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    join_request = SeasonJoinRequest(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        requester_user_id=requester.id,
+        status=SeasonJoinRequestStatus.PENDING,
+        request_note="I would like to join.",
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_participants(*args: object, **kwargs: object) -> SeasonParticipantsPage:
+        calls.append({"args": args, **kwargs})
+        return SeasonParticipantsPage(
+            results=[
+                SeasonParticipantResult(
+                    participant=participant,
+                    user=member,
+                    available_actions=("remove",),
+                )
+            ],
+            pending_invites=[
+                SeasonInviteMutationResult(
+                    invite=invite,
+                    season=season,
+                    invitee=member,
+                    actor=commissioner,
+                )
+            ],
+            pending_join_requests=[
+                SeasonJoinRequestMutationResult(
+                    join_request=join_request,
+                    season=season,
+                    requester=requester,
+                    actor=None,
+                    available_actions=("approve", "deny"),
+                )
+            ],
+            capabilities=SeasonParticipationCapabilities(
+                can_invite_users=True,
+                can_request_join=False,
+                can_approve_join_requests=True,
+                can_deny_join_requests=True,
+                can_remove_participants=True,
+                join_request_cutoff_date=date(2026, 6, 12),
+                join_request_cutoff_passed=False,
+            ),
+            limit=50,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(season_services, "list_season_participants", fake_list_participants)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=commissioner)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season.id}/participants")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season.id
+    assert response.json() == {
+        "items": [
+            {
+                "id": str(participant.id),
+                "user": {
+                    "id": str(member.id),
+                    "username": "member",
+                    "display_name": "Member",
+                },
+                "role": "member",
+                "status": "active",
+                "joined_via": "join_request_approval",
+                "joined_at": "2026-05-25T12:00:00Z",
+                "removed_at": None,
+                "available_actions": ["remove"],
+            }
+        ],
+        "pending_invites": [
+            {
+                "id": str(invite.id),
+                "season_id": str(season.id),
+                "invitee": {
+                    "id": str(member.id),
+                    "username": "member",
+                    "display_name": "Member",
+                },
+                "invited_by": {
+                    "id": str(commissioner.id),
+                    "username": "commish",
+                    "display_name": "Player",
+                },
+                "status": "pending",
+                "expires_at": "2026-06-01T12:00:00Z",
+                "sent_at": "2026-05-25T12:00:00Z",
+                "resent_at": None,
+                "accepted_at": None,
+                "declined_at": None,
+                "canceled_at": None,
+                "available_actions": [],
+            }
+        ],
+        "pending_join_requests": [
+            {
+                "id": str(join_request.id),
+                "season_id": str(season.id),
+                "requester": {
+                    "id": str(requester.id),
+                    "username": "requester",
+                    "display_name": "Requester",
+                },
+                "status": "pending",
+                "request_note": "I would like to join.",
+                "decided_by_user_id": None,
+                "decided_at": None,
+                "decision_note": None,
+                "available_actions": ["approve", "deny"],
+            }
+        ],
+        "capabilities": {
+            "can_invite_users": True,
+            "can_request_join": False,
+            "can_approve_join_requests": True,
+            "can_deny_join_requests": True,
+            "can_remove_participants": True,
+            "join_request_cutoff_date": "2026-06-12",
+            "join_request_cutoff_passed": False,
+        },
+        "pagination": {"limit": 50, "offset": 0, "has_more": False},
+    }
+    assert "token" not in response.text
 
 
 def test_create_season_adds_creator_commissioner_participant_and_audit_event() -> None:

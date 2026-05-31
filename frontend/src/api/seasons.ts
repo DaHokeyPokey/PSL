@@ -101,6 +101,7 @@ export interface SeasonSearchItem {
   userIsParticipant: boolean;
   userHasPendingInvite: boolean;
   userHasPendingJoinRequest: boolean;
+  availableActions: string[];
 }
 
 export interface SeasonSearchResponse {
@@ -116,10 +117,24 @@ export interface SeasonParticipant {
   joinedVia: string;
   joinedAt: string | null;
   removedAt: string | null;
+  availableActions: string[];
+}
+
+export interface SeasonParticipationCapabilities {
+  canInviteUsers: boolean;
+  canRequestJoin: boolean;
+  canApproveJoinRequests: boolean;
+  canDenyJoinRequests: boolean;
+  canRemoveParticipants: boolean;
+  joinRequestCutoffDate: string | null;
+  joinRequestCutoffPassed: boolean;
 }
 
 export interface SeasonParticipantsResponse {
   items: SeasonParticipant[];
+  pendingInvites: SeasonInvite[];
+  pendingJoinRequests: SeasonJoinRequest[];
+  capabilities: SeasonParticipationCapabilities;
   pagination: SearchPagination;
 }
 
@@ -135,6 +150,7 @@ export interface SeasonInvite {
   acceptedAt: string | null;
   declinedAt: string | null;
   canceledAt: string | null;
+  availableActions: string[];
 }
 
 export interface SeasonJoinRequest {
@@ -146,6 +162,7 @@ export interface SeasonJoinRequest {
   decidedByUserId: string | null;
   decidedAt: string | null;
   decisionNote: string | null;
+  availableActions: string[];
 }
 
 export interface SeasonNotification {
@@ -238,6 +255,9 @@ export async function loadSeasonParticipants(
   const body = requireRecord(response, "Invalid season participants response.");
   return {
     items: readArray(body, "items").map(normalizeSeasonParticipant),
+    pendingInvites: readArray(body, "pending_invites").map(normalizeInvite),
+    pendingJoinRequests: readArray(body, "pending_join_requests").map(normalizeJoinRequest),
+    capabilities: normalizeParticipationCapabilities(body.capabilities),
     pagination: normalizePagination(body.pagination)
   };
 }
@@ -288,6 +308,23 @@ export async function approveSeasonJoinRequest(
     `/seasons/${encodeURIComponent(seasonId)}/join-requests/${encodeURIComponent(
       joinRequestId
     )}/approve`,
+    {
+      body: { decision_note: decisionNote?.trim() || null },
+      method: "POST"
+    }
+  );
+  return normalizeJoinRequestEnvelope(response);
+}
+
+export async function denySeasonJoinRequest(
+  seasonId: string,
+  joinRequestId: string,
+  decisionNote: string | null = null
+): Promise<SeasonJoinRequest> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/join-requests/${encodeURIComponent(
+      joinRequestId
+    )}/decline`,
     {
       body: { decision_note: decisionNote?.trim() || null },
       method: "POST"
@@ -457,7 +494,8 @@ function normalizeSeasonSearchItem(value: unknown): SeasonSearchItem {
     },
     userIsParticipant: readBoolean(item, "user_is_participant"),
     userHasPendingInvite: readBoolean(item, "user_has_pending_invite"),
-    userHasPendingJoinRequest: readBoolean(item, "user_has_pending_join_request")
+    userHasPendingJoinRequest: readBoolean(item, "user_has_pending_join_request"),
+    availableActions: readOptionalStringArray(item, "available_actions")
   };
 }
 
@@ -474,13 +512,31 @@ function normalizeSeasonParticipant(value: unknown): SeasonParticipant {
     ) as SeasonParticipantStatus,
     joinedVia: readString(participant, "joined_via", "Invalid season participants response."),
     joinedAt: readNullableString(participant, "joined_at"),
-    removedAt: readNullableString(participant, "removed_at")
+    removedAt: readNullableString(participant, "removed_at"),
+    availableActions: readOptionalStringArray(participant, "available_actions")
+  };
+}
+
+function normalizeParticipationCapabilities(value: unknown): SeasonParticipationCapabilities {
+  const capabilities = requireRecord(value, "Invalid season participants response.");
+  return {
+    canInviteUsers: readBoolean(capabilities, "can_invite_users"),
+    canRequestJoin: readBoolean(capabilities, "can_request_join"),
+    canApproveJoinRequests: readBoolean(capabilities, "can_approve_join_requests"),
+    canDenyJoinRequests: readBoolean(capabilities, "can_deny_join_requests"),
+    canRemoveParticipants: readBoolean(capabilities, "can_remove_participants"),
+    joinRequestCutoffDate: readNullableString(capabilities, "join_request_cutoff_date"),
+    joinRequestCutoffPassed: readBoolean(capabilities, "join_request_cutoff_passed")
   };
 }
 
 function normalizeInviteEnvelope(response: unknown): SeasonInvite {
   const body = requireRecord(response, "Invalid season invite response.");
-  const invite = requireRecord(body.invite, "Invalid season invite response.");
+  return normalizeInvite(body.invite);
+}
+
+function normalizeInvite(value: unknown): SeasonInvite {
+  const invite = requireRecord(value, "Invalid season invite response.");
   return {
     id: readString(invite, "id", "Invalid season invite response."),
     seasonId: readString(invite, "season_id", "Invalid season invite response."),
@@ -492,7 +548,8 @@ function normalizeInviteEnvelope(response: unknown): SeasonInvite {
     resentAt: readNullableString(invite, "resent_at"),
     acceptedAt: readNullableString(invite, "accepted_at"),
     declinedAt: readNullableString(invite, "declined_at"),
-    canceledAt: readNullableString(invite, "canceled_at")
+    canceledAt: readNullableString(invite, "canceled_at"),
+    availableActions: readOptionalStringArray(invite, "available_actions")
   };
 }
 
@@ -518,7 +575,8 @@ function normalizeJoinRequest(value: unknown): SeasonJoinRequest {
     requestNote: readNullableString(joinRequest, "request_note"),
     decidedByUserId: readNullableString(joinRequest, "decided_by_user_id"),
     decidedAt: readNullableString(joinRequest, "decided_at"),
-    decisionNote: readNullableString(joinRequest, "decision_note")
+    decisionNote: readNullableString(joinRequest, "decision_note"),
+    availableActions: readOptionalStringArray(joinRequest, "available_actions")
   };
 }
 
@@ -596,6 +654,10 @@ function readArray(value: Record<string, unknown>, field: string): unknown[] {
 
 function readStringArray(value: Record<string, unknown>, field: string): string[] {
   return readArray(value, field).filter((item): item is string => typeof item === "string");
+}
+
+function readOptionalStringArray(value: Record<string, unknown>, field: string): string[] {
+  return readStringArray(value, field);
 }
 
 function readString(value: Record<string, unknown>, field: string, errorMessage: string): string {

@@ -49,7 +49,15 @@ export function SeasonSearchPage() {
           ? {
               ...current,
               items: current.items.map((item) =>
-                item.id === season.id ? { ...item, userHasPendingJoinRequest: true } : item
+                item.id === season.id
+                  ? {
+                      ...item,
+                      availableActions: item.availableActions.filter(
+                        (action) => action !== "request_join"
+                      ),
+                      userHasPendingJoinRequest: true
+                    }
+                  : item
               )
             }
           : current
@@ -162,9 +170,7 @@ function SeasonSearchResults({
                 View {season.name}
               </Link>
             ) : null}
-            {!season.userIsParticipant &&
-            !season.userHasPendingInvite &&
-            !season.userHasPendingJoinRequest ? (
+            {season.availableActions.includes("request_join") ? (
               <button
                 className="button is-small is-primary"
                 disabled={joiningSeasonId === season.id}
