@@ -119,7 +119,7 @@ Backend authorization remains authoritative. Frontend permission checks are user
 
 Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed.
 
-Live review handoff: the profile/nav, `/cards`, RBAC, local seed, and season-only cleanup passes are complete. Remaining work routes through approved v2 task sessions, with V2-004 season structure and portal foundations next.
+Live review handoff: the profile/nav, `/cards`, RBAC, local seed, and season-only cleanup passes are complete. V2-004 season structure and portal foundation sessions are generated, Commissioner/Admin question sessions are accepted, and remaining work routes through task-specific v2 approvals starting with V2-004 task 003 one-active-season/settings.
 
 ## Frontend areas
 

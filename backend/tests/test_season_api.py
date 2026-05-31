@@ -18,6 +18,7 @@ from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
     Season,
+    SeasonJoinPolicy,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -28,6 +29,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.services import (
     CreatedSeasonResult,
     SeasonDetailResult,
+    SeasonLifecycleState,
     create_season,
 )
 from app.modules.users.models import User, UserStatus
@@ -108,6 +110,7 @@ def _user(**overrides: object) -> User:
 def _verified_context(
     *,
     roles: tuple[GlobalRole, ...] = (),
+    permissions: tuple[str, ...] = (),
     user: User | None = None,
 ) -> AuthenticatedSessionContext:
     context_user = user or _user()
@@ -117,7 +120,12 @@ def _verified_context(
         session_token_hash="sha256:session",
         expires_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
     )
-    return AuthenticatedSessionContext(user=context_user, global_roles=roles, session=session)
+    return AuthenticatedSessionContext(
+        user=context_user,
+        global_roles=roles,
+        permissions=permissions,
+        session=session,
+    )
 
 
 def _set_record(**overrides: object) -> ScryfallSet:
@@ -148,6 +156,7 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
         "season_start_date": date(2026, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
         "business_timezone": "America/New_York",
+        "join_policy": SeasonJoinPolicy.REQUEST_TO_JOIN,
         "season_end_date": date(2026, 8, 31),
         "playoff_start_date": date(2026, 9, 7),
         "playoff_end_date": date(2026, 9, 14),
@@ -184,7 +193,7 @@ def test_legacy_league_routes_are_not_exposed() -> None:
     assert response.json()["error"]["code"] == "not_found"
 
 
-def test_season_create_requires_admin() -> None:
+def test_season_create_requires_settings_write_permission() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
@@ -192,7 +201,7 @@ def test_season_create_requires_admin() -> None:
     response = client.post("/api/v1/seasons", json={})
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "admin_required"
+    assert response.json()["error"]["code"] == "permission_required"
 
 
 def test_season_create_returns_participant_detail_and_safe_fields(
@@ -217,6 +226,14 @@ def test_season_create_returns_participant_detail_and_safe_fields(
                 user_is_participant=True,
                 user_has_pending_invite=False,
                 user_has_pending_join_request=False,
+                lifecycle=SeasonLifecycleState(
+                    status=SeasonStatus.DRAFT,
+                    phase="draft",
+                    can_publish=True,
+                    publish_blockers=(),
+                    can_archive=False,
+                    auto_archive_due_at=None,
+                ),
             )
         )
 
@@ -224,6 +241,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,),
+        permissions=("season_settings.write",),
         user=admin,
     )
     client = TestClient(app)
@@ -236,6 +254,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "selected_set_id": str(set_record.id),
             "season_start_date": "2026-06-01",
             "season_end_date": "2026-08-31",
+            "join_policy": "request_to_join",
             "playoff_start_date": "2026-09-07",
             "playoff_end_date": "2026-09-14",
             "playoff_slots": 4,
@@ -252,6 +271,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     assert calls[0]["visibility"] is SeasonVisibility.PUBLIC
     assert calls[0]["week_start_day"] is WeekDay.SATURDAY
     assert calls[0]["business_timezone"] == "America/New_York"
+    assert calls[0]["join_policy"] is SeasonJoinPolicy.REQUEST_TO_JOIN
     assert response.json() == {
         "season": {
             "id": str(season.id),
@@ -264,9 +284,11 @@ def test_season_create_returns_participant_detail_and_safe_fields(
                 "code": "tst",
                 "name": "Test Set",
             },
+            "selected_set_id": str(set_record.id),
             "season_start_date": "2026-06-01",
             "week_start_day": "saturday",
             "business_timezone": "America/New_York",
+            "join_policy": "request_to_join",
             "season_end_date": "2026-08-31",
             "playoff_start_date": "2026-09-07",
             "playoff_end_date": "2026-09-14",
@@ -281,6 +303,11 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "user_is_participant": True,
             "user_has_pending_invite": False,
             "user_has_pending_join_request": False,
+            "lifecycle_phase": "draft",
+            "can_publish": True,
+            "publish_blockers": [],
+            "can_archive": False,
+            "auto_archive_due_at": None,
         }
     }
     assert "token" not in response.text
@@ -310,6 +337,7 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
             visibility=SeasonVisibility.PUBLIC,
             week_start_day=WeekDay.SATURDAY,
             business_timezone="America/New_York",
+            join_policy=SeasonJoinPolicy.REQUEST_TO_JOIN,
             request_id="request-123",
         )
     )

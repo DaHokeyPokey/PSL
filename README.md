@@ -21,7 +21,7 @@ Progressive Sealed League (PSL) is a planned Magic: The Gathering season web app
 - Frontend auth/app-shell/card-search/season/card-pool foundation exists: npm/Vite/React/TypeScript tooling, package lockfile, typed auth/card/Admin/season/vault API clients using the same-origin `/api/v1` backend contract, local Vite `/api/v1` proxying, app shell, login/signup/verification-required pages, `/verify-email` token URL scrubbing, logout through the avatar menu, protected `/home` redirecting to `/profile`, protected `/profile`, protected `/cards`, protected `/admin/scryfall-sync`, protected `/seasons`, protected `/seasons/:seasonId` with selected-set browsing and card-pool quantity/view controls, protected `/season-invites`, public/protected route guards, permission-based Scryfall sync gates, Bulma/app CSS, live walkthrough profile/nav/card polish, and frontend tests.
 - `.codex-agent/schema/psl.dbml` is a reconciled DBML-first PostgreSQL planning artifact.
 - No password reset UI, backend-backed profile/account dashboard UI, deck/match/standing/playoff UI, backend user-search endpoint, backend invite-list endpoint, scheduler startup wiring, production runtime config, or deployment config exists yet.
-- Old Story 005-009 sessions are superseded by v2 planning and must not be used for implementation approval. The next approval gate is V2-004 season structure and portal foundations.
+- Old Story 005-009 sessions are superseded by v2 planning and must not be used for implementation approval. V2-004 season structure and portal foundation sessions are generated, Commissioner/Admin question sessions are accepted, and the next approval gate is V2-004 task 003 one-active-season/settings implementation scope.
 
 ## Project Layout
 
@@ -99,5 +99,5 @@ Do not hardcode or commit secrets, credentials, tokens, database URLs, Scryfall 
 
 ## Known Unknowns
 
-- User approval of the next specific v2 task/session before additional implementation begins. The next gate is V2-004 season structure and portal foundations, starting with the Commissioner/Admin portal question sessions.
+- User approval of the next specific v2 task/session before additional implementation begins. The next gate is V2-004 task 003 one-active-season/settings implementation scope; Commissioner/Admin portal question sessions are already accepted.
 - Production server/container topology for backend, frontend serving, PostgreSQL, Redis, and Cloudflare Email Service configuration.

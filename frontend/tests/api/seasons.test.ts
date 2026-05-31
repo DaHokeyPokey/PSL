@@ -9,6 +9,8 @@ import {
   loadSeason,
   loadSeasonParticipants,
   markNotificationRead,
+  archiveSeason,
+  publishSeason,
   removeSeasonParticipant,
   requestSeasonParticipation,
   searchSeasons,
@@ -34,9 +36,11 @@ function seasonEnvelope(): unknown {
       status: "draft",
       visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set_id: "set-1",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
+      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
@@ -50,7 +54,12 @@ function seasonEnvelope(): unknown {
       current_user_role: "commissioner",
       user_is_participant: true,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false
+      user_has_pending_join_request: false,
+      lifecycle_phase: "draft",
+      can_publish: true,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
     }
   };
 }
@@ -179,6 +188,7 @@ describe("season API", () => {
       seasonStartDate: "2026-06-06",
       weekStartDay: "saturday",
       businessTimezone: "America/New_York",
+      joinPolicy: "request_to_join",
       seasonEndDate: "2026-08-29",
       playoffStartDate: "2026-09-05",
       playoffEndDate: "2026-09-12",
@@ -223,6 +233,28 @@ describe("season API", () => {
       6,
       "/api/v1/seasons/season-1/participants/user-2",
       expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("publishes and archives season lifecycle through scoped endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await publishSeason("season-1");
+    await archiveSeason("season-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/archive",
+      expect.objectContaining({ method: "POST" })
     );
   });
 

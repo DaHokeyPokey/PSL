@@ -38,9 +38,11 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
       status: "draft",
       visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set_id: "set-1",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
+      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
@@ -54,7 +56,12 @@ function seasonEnvelope(role: "commissioner" | "member" | null = "commissioner")
       current_user_role: role,
       user_is_participant: role !== null,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false
+      user_has_pending_join_request: false,
+      lifecycle_phase: "draft",
+      can_publish: true,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
     }
   };
 }
@@ -282,6 +289,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -293,6 +301,9 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Deck minimum size"));
     await user.type(screen.getByLabelText("Deck minimum size"), "45");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
     await user.click(screen.getByRole("button", { name: "Remove Member" }));

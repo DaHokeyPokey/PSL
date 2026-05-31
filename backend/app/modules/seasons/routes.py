@@ -11,7 +11,7 @@ from app.db.session import get_db_session
 from app.modules.auth.dependencies import (
     get_email_sender,
     request_context_from_request,
-    require_admin_user,
+    require_permission,
     require_verified_user,
 )
 from app.modules.auth.email import EmailSender
@@ -88,7 +88,7 @@ def _notification_status_filter(raw_status: str) -> NotificationStatus | None:
 async def create_season(
     payload: SeasonCreateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: season_services.SeasonDbSession = Depends(get_db_session),
 ) -> SeasonEnvelope:
     request_context = request_context_from_request(request)
@@ -110,6 +110,7 @@ async def create_season(
             visibility=payload.visibility,
             week_start_day=payload.week_start_day,
             business_timezone=payload.business_timezone,
+            join_policy=payload.join_policy,
             request_id=request_context.request_id,
         )
     except season_services.SeasonServiceError as exc:
@@ -310,6 +311,7 @@ async def update_season_settings(
             season_start_date=payload.season_start_date,
             week_start_day=payload.week_start_day,
             business_timezone=payload.business_timezone,
+            join_policy=payload.join_policy,
             season_end_date=payload.season_end_date,
             playoff_start_date=payload.playoff_start_date,
             playoff_end_date=payload.playoff_end_date,
@@ -318,6 +320,48 @@ async def update_season_settings(
             deck_minimum_size=payload.deck_minimum_size,
             max_copies_per_card=payload.max_copies_per_card,
             visibility=payload.visibility,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/publish", response_model=SeasonEnvelope)
+async def publish_season(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.publish_season(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/archive", response_model=SeasonEnvelope)
+async def archive_season(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.archive_season(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             request_id=request_context.request_id,
         )
     except season_services.SeasonServiceError as exc:

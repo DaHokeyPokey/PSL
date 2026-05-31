@@ -210,9 +210,11 @@ def _build_season_snapshot(season: Season) -> dict[str, object]:
         "name": season.name,
         "status": season.status.value,
         "visibility": season.visibility.value,
-        "selected_set_id": str(season.selected_set_id),
-        "season_start_date": season.season_start_date.isoformat(),
-        "season_end_date": season.season_end_date.isoformat(),
+        "selected_set_id": str(season.selected_set_id) if season.selected_set_id else None,
+        "season_start_date": (
+            season.season_start_date.isoformat() if season.season_start_date else None
+        ),
+        "season_end_date": season.season_end_date.isoformat() if season.season_end_date else None,
         "week_start_day": season.week_start_day.value,
         "business_timezone": season.business_timezone,
     }
@@ -279,6 +281,11 @@ async def capture_weekly_snapshot(
         season = await _load_season(db, season_id=season_id)
         if season is None:
             raise SnapshotNotFoundError()
+        if season.season_start_date is None:
+            raise SnapshotValidationError(
+                code="snapshot_season_start_required",
+                message="Season start date is required for snapshot.",
+            )
 
         window = calculate_completed_week_window(
             season_start_date=season.season_start_date,
