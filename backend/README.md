@@ -34,11 +34,12 @@ Current status:
 - Story V2-001 adds DB-backed RBAC with `roles`, `module_permissions`, `role_permissions`, and `user_roles`; shared backend permission helpers/dependencies; Admin role/permission APIs; and local Admin bootstrap catalog sync.
 - Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
+- Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260530_0008`.
+- The local development database has been migrated through `20260531_0009`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -72,6 +73,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_s
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_season_schema.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
@@ -80,7 +82,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_adm
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current Story 004A backend season commands cover season schema, season create/search/settings APIs, participants, invites, join requests, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current Story 004A/V2-004 backend season commands cover season schema, season create/search/settings APIs, publish/archive lifecycle, participants, invites, join requests, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
 
 ## Auth Service Foundation
 
@@ -149,7 +151,7 @@ Story V2-001 replaced the old global-role persistence table with DB-backed RBAC:
 
 Verified active users receive the protected `member` role after email verification. Login can repair missing `member` assignments for active verified legacy users with audit. Admin bootstrap runs catalog sync before granting protected `admin`.
 
-`backend/app/modules/auth/dependencies.py` exposes `require_permission("<permission>")` for future modules. RBAC grants action capability only; ownership, season participation, season status, and explicit Admin override behavior remain service-level checks.
+`backend/app/modules/auth/dependencies.py` exposes `require_permission("<permission>")` for module routes such as season lifecycle actions. RBAC grants action capability only; ownership, season participation, season status, and explicit Admin override behavior remain service-level checks.
 
 ## Admin RBAC API
 
@@ -225,16 +227,18 @@ Story 004A task 005 moved the active competitive model to season scope and added
 - `SeasonJoinRequest` for user-requested season participation and commissioner approval/decline decisions.
 - `Notification` for per-user in-app notifications with safe JSON metadata and optional season, actor, and resource references.
 
-Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain.
+Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain. Revision `20260531_0009` makes season setup fields nullable for drafts and adds lifecycle, join-policy, publish/archive, and finalization metadata used by V2-004.
 
 ## Season APIs, Invites, Join Requests, and Notifications
 
 Story 004A task 005 added active season routes under the configured API prefix, currently `/api/v1`:
 
-- `POST /api/v1/seasons` - creates a season for a verified global Admin and makes the creator a commissioner.
+- `POST /api/v1/seasons` - creates a draft season for a verified user with `season_settings.write` and makes the creator a commissioner.
 - `GET /api/v1/seasons/search` - returns limited season search fields to verified users.
 - `GET /api/v1/seasons/{season_id}` - returns participant/Admin season detail.
 - `PUT /api/v1/seasons/{season_id}/settings` - updates season settings for commissioners/Admins.
+- `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no published lifecycle conflict exists.
+- `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
 - `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins.
@@ -242,11 +246,16 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
 - `POST /api/v1/seasons/{season_id}/join-requests` - creates a join request for a verified user.
 - `POST /api/v1/seasons/{season_id}/join-requests/{join_request_id}/approve` - approves a join request and directly creates/reactivates the season participant.
+- `POST /api/v1/seasons/{season_id}/join-requests/{join_request_id}/decline` - declines a pending join request.
 - `GET /api/v1/seasons/notifications` - returns the current user's notifications.
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 
-Season search intentionally omits participant-only details such as descriptions, deck settings, selected set IDs, participant lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin, except season creation currently requires global Admin.
+Season search intentionally omits participant-only details such as descriptions, deck settings, selected set IDs, participant lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin. Season create, publish, and archive routes also require the appropriate RBAC permission (`season_settings.write` or `season_lifecycle.write`) before service-level ownership/Admin checks run.
+
+Draft seasons can be saved with incomplete setup fields. Publishing requires a selected Magic set, start date, regular season end date, week start day, invite/join policy, and playoff settings. Published lifecycle seasons are blocked from overlapping another published lifecycle season from season start through playoff end plus the one-week archive grace window. V2-004 enforces PSL rules in `America/New_York`; future member timezone preferences are display-only and not implemented yet. Selected set and date mutability are restricted after publish or after the relevant dates pass. Playoff end date is derived from playoff start date and power-of-two playoff slots when needed. Effective lifecycle state is date-driven and can report scheduled, active, pre-playoffs, playoffs, archive-ready, archive-overdue, or archived behavior without adding a background scheduler.
+
+Participants and pending invitations/join requests are returned with capability/action metadata so frontend controls do not hardcode one permanent participation flow. Join requests are allowed only when the season policy permits them and the first season week has not closed in Eastern time. Participant removal is limited to the pre-start window in V2-004; post-start removal remains future scheduling work.
 
 Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
@@ -289,6 +298,7 @@ Refined beta backend scope:
 - Password policy is 12-128 characters with Argon2id hashes, generic login errors, basic throttling/rate limiting where practical, and common-password/context/pattern checks.
 - Admin support for marking email verified and resending verification emails.
 - Admin season creation, season search, participant-only season pages, commissioner settings, commissioner-sent invites, and user join requests.
+- Draft publish/archive lifecycle behavior with one-current-season conflict checks, Eastern-time week boundaries, and first-week join cutoffs.
 - In-app notifications for invites, invite outcomes, disputes, and reminders.
 - First-class Scryfall set/card storage with Admin manual sync and once-daily scheduled sync, one-sync-at-a-time coordination, transient retry/backoff up to 3 attempts, safe status/errors, partial-failure preservation of existing data, and successful-sync cache namespace invalidation if caching exists.
 - Season-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities, participants/Admins can browse the season selected set, participants/Admins can view safe pool data, and Story 004A frontend work added quantity/view controls.
@@ -306,7 +316,7 @@ Not approved yet:
 - Additional backend implementation outside an approved task session.
 - Backend dependency, package, or lockfile changes outside an approved task session.
 - Production runtime configuration files.
-- Schema outside the approved auth/audit, Scryfall persistence, season persistence, season card-pool, and season snapshot/history migration slices.
+- Schema outside the approved auth/audit, Scryfall persistence, season persistence/lifecycle, season card-pool, and season snapshot/history migration slices.
 - Scheduler wiring or additional non-auth domain tests outside approved task scope.
 - Public Admin bootstrap endpoints, hardcoded Admin credentials, or committed bootstrap secrets.
 
@@ -453,3 +463,16 @@ $env:PYTHONPATH='.'; uv run mypy app tests
 ```
 
 Results: Alembic `current` reported `20260530_0008 (head)`, Alembic `check` found no new upgrade operations, focused auth/season/card-pool/card-search/app tests passed with 88 tests and 1 known Starlette/FastAPI 422 deprecation warning, Ruff passed, and mypy passed with no issues in 75 source files.
+
+Story V2-004 season structure and portal foundations validation/docs closeout:
+
+```powershell
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic current
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
+$env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run ruff check app tests
+$env:PYTHONPATH='.'; $env:UV_CACHE_DIR='uv-cache'; uv run mypy app tests
+$env:PYTHONPATH='.'; uv run pytest
+```
+
+Results: focused season/RBAC/Admin/auth tests passed with 92 tests and 1 known Starlette/FastAPI 422 deprecation warning. Alembic `current` reported `20260531_0009 (head)`, and Alembic `check` found no new upgrade operations. Ruff passed. Mypy passed with no issues in 77 source files. Full backend pytest passed with 164 tests and 1 known warning after updating the route-exposure scanner to inspect nested `require_permission(...)` dependencies.

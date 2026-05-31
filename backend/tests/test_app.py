@@ -1,8 +1,18 @@
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
+
+
+def _dependency_calls(dependant: Dependant) -> set[object]:
+    calls: set[object] = set()
+    for dependency in dependant.dependencies:
+        if dependency.call is not None:
+            calls.add(dependency.call)
+        calls.update(_dependency_calls(dependency))
+    return calls
 
 
 def test_healthz() -> None:
@@ -55,7 +65,7 @@ def test_non_auth_api_routes_require_verified_or_admin_user() -> None:
         if any(route.path.startswith(prefix) for prefix in allowed_public_api_prefixes):
             continue
 
-        dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
+        dependency_calls = _dependency_calls(route.dependant)
         if dependency_calls.isdisjoint(protected_dependency_calls):
             methods = ",".join(sorted(route.methods or []))
             unprotected_routes.append(f"{methods} {route.path}")
