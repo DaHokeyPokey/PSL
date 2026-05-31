@@ -1,4 +1,5 @@
 export const COMMISSIONER_PORTAL_PERMISSIONS = [
+  "playoffs.write",
   "season_lifecycle.write",
   "season_overview.write",
   "season_settings.write",

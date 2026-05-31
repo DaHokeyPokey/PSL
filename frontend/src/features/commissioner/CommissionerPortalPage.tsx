@@ -8,6 +8,7 @@ import {
   Gauge,
   History,
   Settings,
+  Trophy,
   Users,
   XCircle
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   loadSeason,
   loadSeasonParticipants
 } from "../../api/seasons";
+import { CommissionerPlayoffSection } from "../playoffs/PlayoffViews";
 import { CommissionerDisputesSection } from "../results/ResultsViews";
 import { CommissionerScheduleSection } from "../schedule/ScheduleViews";
 
@@ -33,6 +35,7 @@ type CommissionerSection =
   | "disputes"
   | "overview"
   | "participants"
+  | "playoffs"
   | "schedule"
   | "settings";
 
@@ -46,12 +49,13 @@ const PORTAL_SECTIONS: Array<{
   { icon: Users, key: "participants", label: "Participants" },
   { icon: CalendarDays, key: "schedule", label: "Schedule" },
   { icon: ClipboardList, key: "disputes", label: "Disputes" },
+  { icon: Trophy, key: "playoffs", label: "Playoffs" },
   { icon: Archive, key: "archives", label: "Archives" }
 ];
 
 const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
 const COMMISSIONER_PORTAL_PATH_PATTERN =
-  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|schedule|settings))?$/;
+  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|playoffs|schedule|settings))?$/;
 
 export function CommissionerPortalPage() {
   const { seasonId, section } = useParams();
@@ -269,6 +273,15 @@ function PortalSection({
     return <CommissionerDisputesSection season={context.season} />;
   }
 
+  if (activeSection === "playoffs") {
+    return (
+      <CommissionerPlayoffSection
+        participants={context.participants?.items ?? []}
+        season={context.season}
+      />
+    );
+  }
+
   if (activeSection === "archives") {
     return <ArchivesSection season={context.season} />;
   }
@@ -386,6 +399,7 @@ function OverviewSection({
           <QuickLink section="archives" season={season} title="Archives" />
           <QuickLink section="schedule" season={season} title="Schedule" />
           <QuickLink section="disputes" season={season} title="Disputes" />
+          <QuickLink section="playoffs" season={season} title="Playoffs" />
         </div>
       </section>
 
@@ -778,6 +792,7 @@ function normalizeSection(value: string | undefined): CommissionerSection {
     value === "archives" ||
     value === "disputes" ||
     value === "participants" ||
+    value === "playoffs" ||
     value === "schedule" ||
     value === "settings"
   ) {

@@ -240,6 +240,72 @@ function standingsEnvelope(): unknown {
   };
 }
 
+function playoffBracketEnvelope(status: "finalized" | "published" = "published"): unknown {
+  const finalized = status === "finalized";
+  return {
+    playoff_bracket: {
+      id: "bracket-1",
+      season_id: "season-1",
+      status,
+      size: 4,
+      schedule: {
+        id: "playoff-schedule-1",
+        season_id: "season-1",
+        kind: "playoff",
+        status: "published",
+        version: 1,
+        published_at: "2026-09-05T12:00:00Z"
+      },
+      generated_at: "2026-09-01T12:00:00Z",
+      generated_by_user_id: "user-1",
+      published_at: "2026-09-05T12:00:00Z",
+      published_by_user_id: "user-1",
+      finalized_at: finalized ? "2026-09-20T12:00:00Z" : null,
+      finalized_by_user_id: finalized ? "user-1" : null,
+      reopened_at: null,
+      reopened_by_user_id: null,
+      champion_user_id: finalized ? "user-1" : null,
+      seeds: [
+        {
+          id: "seed-1",
+          seed_number: 1,
+          user_id: "user-1",
+          season_participant_id: "participant-1",
+          final_place: finalized ? 1 : null,
+          final_label: finalized ? "Champion" : null
+        },
+        {
+          id: "seed-2",
+          seed_number: 2,
+          user_id: "user-2",
+          season_participant_id: "participant-2",
+          final_place: finalized ? 2 : null,
+          final_label: finalized ? "Runner-up" : null
+        }
+      ],
+      matches: [
+        {
+          id: "playoff-match-1",
+          round_number: 2,
+          match_number: 3,
+          label: "Championship",
+          bracket_stage: "championship",
+          match_id: "match-5",
+          player_one_seed_number: 1,
+          player_one_user_id: "user-1",
+          player_two_seed_number: 2,
+          player_two_user_id: "user-2",
+          winner_user_id: finalized ? "user-1" : null,
+          loser_user_id: finalized ? "user-2" : null,
+          winner_place: 1,
+          loser_place: 2
+        }
+      ],
+      warnings: []
+    }
+  };
+}
+
 function matchEnvelope(agreedTime: string | null): unknown {
   return {
     match: {
@@ -469,7 +535,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -498,6 +565,8 @@ describe("season routes", () => {
     expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Rank" })).toBeTruthy();
     expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Power ranking" })).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("5")).toBeTruthy();
+    expect(await within(overview as HTMLElement).findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Championship")).toBeTruthy();
     expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
     expect(
       within(overview as HTMLElement).getByText(
@@ -507,6 +576,28 @@ describe("season routes", () => {
     expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(screen.queryByText("Season history")).toBeNull();
+  });
+
+  it("shows finalized playoff placements to season members without manager controls", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "completed")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
+    expect(screen.getByText("Runner-up: Member")).toBeTruthy();
+    expect(screen.getByText("Championship")).toBeTruthy();
+    expect(screen.getByText("Commissioner vs Member")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Generate playoff bracket" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finalize season" })).toBeNull();
   });
 
   it("renders the match shell and lets participants update agreed match time", async () => {

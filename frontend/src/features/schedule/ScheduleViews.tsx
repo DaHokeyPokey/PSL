@@ -15,13 +15,16 @@ import { Link, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
+  PlayoffMatch,
   SeasonDetail,
   SeasonParticipant,
   SeasonSchedule,
   ScheduleMatch,
   ScheduleValidation,
   generateDraftSchedule,
+  loadPlayoffBracket,
   loadSeason,
+  loadSeasonParticipants,
   loadSeasonSchedule,
   publishSeasonSchedule,
   replaceDraftSchedule,
@@ -451,11 +454,14 @@ export function SeasonMatchPage() {
     setIsLoading(true);
     setError(null);
     void Promise.all([loadSeason(seasonId), loadSeasonSchedule(seasonId, "published")])
-      .then(([loadedSeason, loadedSchedule]) => {
+      .then(async ([loadedSeason, loadedSchedule]) => {
+        let loadedMatch = loadedSchedule.matches.find((item) => item.id === matchId) ?? null;
+        if (!loadedMatch) {
+          loadedMatch = await loadPlayoffScheduleMatch(seasonId, matchId);
+        }
         if (!isMounted) {
           return;
         }
-        const loadedMatch = loadedSchedule.matches.find((item) => item.id === matchId) ?? null;
         setSeason(loadedSeason);
         setSchedule(loadedSchedule);
         setMatch(loadedMatch);
@@ -838,6 +844,66 @@ async function loadOptionalSchedule(
     }
     throw error;
   }
+}
+
+async function loadPlayoffScheduleMatch(
+  seasonId: string,
+  matchId: string
+): Promise<ScheduleMatch | null> {
+  try {
+    const [bracket, participants] = await Promise.all([
+      loadPlayoffBracket(seasonId),
+      loadSeasonParticipants(seasonId)
+    ]);
+    const playoffMatch = bracket.matches.find((match) => match.matchId === matchId);
+    return playoffMatch ? scheduleMatchFromPlayoffMatch(playoffMatch, participants.items) : null;
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "playoff_not_found") {
+      return null;
+    }
+    throw caught;
+  }
+}
+
+function scheduleMatchFromPlayoffMatch(
+  match: PlayoffMatch,
+  participants: SeasonParticipant[]
+): ScheduleMatch {
+  return {
+    agreedMatchTimeAt: null,
+    agreedMatchTimeSetByUserId: null,
+    byePlayer: null,
+    id: match.matchId ?? match.id,
+    isBye: false,
+    playerOne: playerFromUserId(match.playerOneUserId, participants),
+    playerTwo: playerFromUserId(match.playerTwoUserId, participants),
+    roundLabel: match.label,
+    roundNumber: match.roundNumber,
+    roundStartDate: null,
+    status: match.winnerUserId ? "completed" : "scheduled"
+  };
+}
+
+function playerFromUserId(
+  userId: string | null,
+  participants: SeasonParticipant[]
+): ScheduleMatch["playerOne"] {
+  if (!userId) {
+    return null;
+  }
+  const participant = participants.find((item) => item.user.id === userId);
+  if (!participant) {
+    return {
+      displayName: null,
+      id: userId,
+      username: "player"
+    };
+  }
+  return {
+    displayName: participant.user.displayName,
+    id: participant.user.id,
+    username: participant.user.username
+  };
 }
 
 function draftRowsFromSchedule(schedule: SeasonSchedule): DraftRow[] {

@@ -54,7 +54,7 @@ const THEME_STORAGE_KEY = "psl-theme";
 const PROFILE_MENU_CLOSE_DELAY_MS = 120;
 const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
 const COMMISSIONER_PORTAL_PATH_PATTERN =
-  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|schedule|settings))?$/;
+  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|playoffs|schedule|settings))?$/;
 
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });

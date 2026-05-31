@@ -42,6 +42,7 @@ import {
 } from "../../api/seasons";
 import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
@@ -437,7 +438,11 @@ export function SeasonDetailPage() {
       ) : null}
 
       <SeasonSummary season={season} />
-      <CurrentSeasonOverview currentUserId={currentUserId} season={season} />
+      <CurrentSeasonOverview
+        currentUserId={currentUserId}
+        participants={participants?.items ?? []}
+        season={season}
+      />
 
       {canManage ? (
         <SeasonLifecycleActions
@@ -536,9 +541,11 @@ export function SeasonDetailPage() {
 
 function CurrentSeasonOverview({
   currentUserId,
+  participants,
   season
 }: {
   currentUserId: string | null;
+  participants: SeasonParticipant[];
   season: SeasonDetail;
 }) {
   return (
@@ -589,6 +596,7 @@ function CurrentSeasonOverview({
       <div className="psl-season-module-grid" aria-label="Future season modules">
         <MemberSchedulePanel currentUserId={currentUserId} season={season} />
         <SeasonStandingsPanel season={season} />
+        <MemberPlayoffPanel participants={participants} season={season} />
         <SeasonPlaceholderModule
           icon={ClipboardList}
           title="Decks"

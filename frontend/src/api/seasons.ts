@@ -17,6 +17,8 @@ export type SeasonMatchResultStatus =
   | "pending";
 export type SeasonScheduleStatus = "draft" | "published" | "replaced";
 export type SeasonScheduleView = "draft" | "published";
+export type SeasonScheduleKind = "playoff" | "regular_season";
+export type PlayoffBracketStatus = "draft" | "finalized" | "published";
 export type CommissionerSeasonFocusKind = "current" | "upcoming" | "latest_completed" | "none";
 export type NotificationType =
   | "invite_capacity_failed"
@@ -295,6 +297,61 @@ export interface StandingRow {
   powerRanking: string;
 }
 
+export interface PlayoffSchedule {
+  id: string;
+  seasonId: string;
+  kind: SeasonScheduleKind;
+  status: SeasonScheduleStatus;
+  version: number;
+  publishedAt: string | null;
+}
+
+export interface PlayoffSeed {
+  id: string;
+  seedNumber: number;
+  userId: string;
+  seasonParticipantId: string;
+  finalPlace: number | null;
+  finalLabel: string | null;
+}
+
+export interface PlayoffMatch {
+  id: string;
+  roundNumber: number;
+  matchNumber: number;
+  label: string;
+  bracketStage: string;
+  matchId: string | null;
+  playerOneSeedNumber: number | null;
+  playerOneUserId: string | null;
+  playerTwoSeedNumber: number | null;
+  playerTwoUserId: string | null;
+  winnerUserId: string | null;
+  loserUserId: string | null;
+  winnerPlace: number | null;
+  loserPlace: number | null;
+}
+
+export interface PlayoffBracket {
+  id: string;
+  seasonId: string;
+  status: PlayoffBracketStatus;
+  size: number;
+  schedule: PlayoffSchedule;
+  generatedAt: string;
+  generatedByUserId: string;
+  publishedAt: string | null;
+  publishedByUserId: string | null;
+  finalizedAt: string | null;
+  finalizedByUserId: string | null;
+  reopenedAt: string | null;
+  reopenedByUserId: string | null;
+  championUserId: string | null;
+  seeds: PlayoffSeed[];
+  matches: PlayoffMatch[];
+  warnings: string[];
+}
+
 export interface ScheduleDraftMatchPayload {
   roundNumber: number;
   playerOneUserId: string;
@@ -559,6 +616,60 @@ export async function loadSeasonStandings(seasonId: string): Promise<StandingRow
   const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/standings`);
   const body = requireRecord(response, "Invalid standings response.");
   return readArray(body, "standings").map(normalizeStandingRow);
+}
+
+export async function loadPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/playoffs`);
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function generatePlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/generate`,
+    {
+      body: {},
+      method: "POST"
+    }
+  );
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function adjustDraftPlayoffSeeds(
+  seasonId: string,
+  seedUserIds: string[]
+): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/draft/seeds`,
+    {
+      body: { seed_user_ids: seedUserIds },
+      method: "PUT"
+    }
+  );
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function publishPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/publish`,
+    { method: "POST" }
+  );
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function finalizePlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/finalize`,
+    { method: "POST" }
+  );
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function reopenPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/reopen`,
+    { method: "POST" }
+  );
+  return normalizePlayoffBracketEnvelope(response);
 }
 
 export async function loadSeasonParticipants(
@@ -1026,6 +1137,94 @@ function normalizeStandingRow(value: unknown): StandingRow {
     gameWins: readNumber(row, "game_wins", "Invalid standings response."),
     totalPoints: readNumber(row, "total_points", "Invalid standings response."),
     powerRanking: readString(row, "power_ranking", "Invalid standings response.")
+  };
+}
+
+function normalizePlayoffBracketEnvelope(response: unknown): PlayoffBracket {
+  const body = requireRecord(response, "Invalid playoff bracket response.");
+  return normalizePlayoffBracket(body.playoff_bracket);
+}
+
+function normalizePlayoffBracket(value: unknown): PlayoffBracket {
+  const bracket = requireRecord(value, "Invalid playoff bracket response.");
+  return {
+    id: readString(bracket, "id", "Invalid playoff bracket response."),
+    seasonId: readString(bracket, "season_id", "Invalid playoff bracket response."),
+    status: readString(
+      bracket,
+      "status",
+      "Invalid playoff bracket response."
+    ) as PlayoffBracketStatus,
+    size: readNumber(bracket, "size", "Invalid playoff bracket response."),
+    schedule: normalizePlayoffSchedule(bracket.schedule),
+    generatedAt: readString(bracket, "generated_at", "Invalid playoff bracket response."),
+    generatedByUserId: readString(
+      bracket,
+      "generated_by_user_id",
+      "Invalid playoff bracket response."
+    ),
+    publishedAt: readNullableString(bracket, "published_at"),
+    publishedByUserId: readNullableString(bracket, "published_by_user_id"),
+    finalizedAt: readNullableString(bracket, "finalized_at"),
+    finalizedByUserId: readNullableString(bracket, "finalized_by_user_id"),
+    reopenedAt: readNullableString(bracket, "reopened_at"),
+    reopenedByUserId: readNullableString(bracket, "reopened_by_user_id"),
+    championUserId: readNullableString(bracket, "champion_user_id"),
+    seeds: readArray(bracket, "seeds").map(normalizePlayoffSeed),
+    matches: readArray(bracket, "matches").map(normalizePlayoffMatch),
+    warnings: readOptionalStringArray(bracket, "warnings")
+  };
+}
+
+function normalizePlayoffSchedule(value: unknown): PlayoffSchedule {
+  const schedule = requireRecord(value, "Invalid playoff bracket response.");
+  return {
+    id: readString(schedule, "id", "Invalid playoff bracket response."),
+    seasonId: readString(schedule, "season_id", "Invalid playoff bracket response."),
+    kind: readString(schedule, "kind", "Invalid playoff bracket response.") as SeasonScheduleKind,
+    status: readString(
+      schedule,
+      "status",
+      "Invalid playoff bracket response."
+    ) as SeasonScheduleStatus,
+    version: readNumber(schedule, "version", "Invalid playoff bracket response."),
+    publishedAt: readNullableString(schedule, "published_at")
+  };
+}
+
+function normalizePlayoffSeed(value: unknown): PlayoffSeed {
+  const seed = requireRecord(value, "Invalid playoff bracket response.");
+  return {
+    id: readString(seed, "id", "Invalid playoff bracket response."),
+    seedNumber: readNumber(seed, "seed_number", "Invalid playoff bracket response."),
+    userId: readString(seed, "user_id", "Invalid playoff bracket response."),
+    seasonParticipantId: readString(
+      seed,
+      "season_participant_id",
+      "Invalid playoff bracket response."
+    ),
+    finalPlace: readNullableNumber(seed, "final_place"),
+    finalLabel: readNullableString(seed, "final_label")
+  };
+}
+
+function normalizePlayoffMatch(value: unknown): PlayoffMatch {
+  const match = requireRecord(value, "Invalid playoff bracket response.");
+  return {
+    id: readString(match, "id", "Invalid playoff bracket response."),
+    roundNumber: readNumber(match, "round_number", "Invalid playoff bracket response."),
+    matchNumber: readNumber(match, "match_number", "Invalid playoff bracket response."),
+    label: readString(match, "label", "Invalid playoff bracket response."),
+    bracketStage: readString(match, "bracket_stage", "Invalid playoff bracket response."),
+    matchId: readNullableString(match, "match_id"),
+    playerOneSeedNumber: readNullableNumber(match, "player_one_seed_number"),
+    playerOneUserId: readNullableString(match, "player_one_user_id"),
+    playerTwoSeedNumber: readNullableNumber(match, "player_two_seed_number"),
+    playerTwoUserId: readNullableString(match, "player_two_user_id"),
+    winnerUserId: readNullableString(match, "winner_user_id"),
+    loserUserId: readNullableString(match, "loser_user_id"),
+    winnerPlace: readNullableNumber(match, "winner_place"),
+    loserPlace: readNullableNumber(match, "loser_place")
   };
 }
 

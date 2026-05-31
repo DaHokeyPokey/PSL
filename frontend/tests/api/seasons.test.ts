@@ -2,14 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   acceptSeasonInvite,
+  adjustDraftPlayoffSeeds,
   approveSeasonJoinRequest,
   archiveNotification,
   declineSeasonInvite,
   denySeasonJoinRequest,
+  finalizePlayoffBracket,
   generateDraftSchedule,
+  generatePlayoffBracket,
   listNotifications,
   loadCommissionerSeasonFocus,
   loadMatchResult,
+  loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeason,
   loadSeasonParticipants,
@@ -18,10 +22,12 @@ import {
   archiveSeason,
   cancelMatch,
   forfeitMatch,
+  publishPlayoffBracket,
   publishSeasonSchedule,
   publishSeason,
   removeSeasonParticipant,
   replaceDraftSchedule,
+  reopenPlayoffBracket,
   resetMatchResult,
   resolveMatchResult,
   requestSeasonParticipation,
@@ -215,6 +221,87 @@ function standingsEnvelope(): unknown {
         power_ranking: "-"
       }
     ]
+  };
+}
+
+function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "published"): unknown {
+  return {
+    playoff_bracket: {
+      id: "bracket-1",
+      season_id: "season-1",
+      status,
+      size: 6,
+      schedule: {
+        id: "playoff-schedule-1",
+        season_id: "season-1",
+        kind: "playoff",
+        status: status === "draft" ? "draft" : "published",
+        version: 1,
+        published_at: status === "draft" ? null : "2026-09-05T12:00:00Z"
+      },
+      generated_at: "2026-09-01T12:00:00Z",
+      generated_by_user_id: "user-1",
+      published_at: status === "draft" ? null : "2026-09-05T12:00:00Z",
+      published_by_user_id: status === "draft" ? null : "user-1",
+      finalized_at: status === "finalized" ? "2026-09-20T12:00:00Z" : null,
+      finalized_by_user_id: status === "finalized" ? "user-1" : null,
+      reopened_at: null,
+      reopened_by_user_id: null,
+      champion_user_id: status === "finalized" ? "user-1" : null,
+      seeds: [
+        {
+          id: "seed-1",
+          seed_number: 1,
+          user_id: "user-1",
+          season_participant_id: "participant-1",
+          final_place: status === "finalized" ? 1 : null,
+          final_label: status === "finalized" ? "Champion" : null
+        },
+        {
+          id: "seed-2",
+          seed_number: 2,
+          user_id: "user-2",
+          season_participant_id: "participant-2",
+          final_place: status === "finalized" ? 2 : null,
+          final_label: status === "finalized" ? "Runner-up" : null
+        }
+      ],
+      matches: [
+        {
+          id: "playoff-match-1",
+          round_number: 1,
+          match_number: 1,
+          label: "Quarterfinal 1",
+          bracket_stage: "championship",
+          match_id: "match-1",
+          player_one_seed_number: 3,
+          player_one_user_id: "user-3",
+          player_two_seed_number: 6,
+          player_two_user_id: "user-6",
+          winner_user_id: "user-3",
+          loser_user_id: "user-6",
+          winner_place: null,
+          loser_place: null
+        },
+        {
+          id: "playoff-match-5",
+          round_number: 3,
+          match_number: 5,
+          label: "Championship",
+          bracket_stage: "championship",
+          match_id: "match-5",
+          player_one_seed_number: 1,
+          player_one_user_id: "user-1",
+          player_two_seed_number: 2,
+          player_two_user_id: "user-2",
+          winner_user_id: status === "finalized" ? "user-1" : null,
+          loser_user_id: status === "finalized" ? "user-2" : null,
+          winner_place: 1,
+          loser_place: 2
+        }
+      ],
+      warnings: ["six_player_first_round_byes"]
+    }
   };
 }
 
@@ -625,6 +712,75 @@ describe("season API", () => {
       7,
       "/api/v1/seasons/season-1/standings",
       expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("loads and mutates playoff brackets through scoped playoff endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft"), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const loaded = await loadPlayoffBracket("season-1");
+    await generatePlayoffBracket("season-1");
+    await adjustDraftPlayoffSeeds("season-1", ["user-2", "user-1"]);
+    await publishPlayoffBracket("season-1");
+    const finalized = await finalizePlayoffBracket("season-1");
+    await reopenPlayoffBracket("season-1");
+
+    expect(loaded.size).toBe(6);
+    expect(loaded.schedule.kind).toBe("playoff");
+    expect(loaded.matches[1]).toMatchObject({
+      label: "Championship",
+      playerOneSeedNumber: 1,
+      playerTwoSeedNumber: 2
+    });
+    expect(finalized.championUserId).toBe("user-1");
+    expect(finalized.seeds[0]).toMatchObject({
+      finalLabel: "Champion",
+      finalPlace: 1,
+      seedNumber: 1
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/playoffs",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/playoffs/generate",
+      expect.objectContaining({
+        body: JSON.stringify({}),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/playoffs/draft/seeds",
+      expect.objectContaining({
+        body: JSON.stringify({ seed_user_ids: ["user-2", "user-1"] }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/playoffs/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/playoffs/finalize",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/playoffs/reopen",
+      expect.objectContaining({ method: "POST" })
     );
   });
 
