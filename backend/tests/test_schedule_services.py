@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 
 from app.modules.audit.models import AuditLog
 from app.modules.seasons.models import (
+    Notification,
     Season,
     SeasonMatch,
     SeasonMatchStatus,
@@ -13,6 +14,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonSchedule,
+    SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
     SeasonVisibility,
@@ -22,9 +24,12 @@ from app.modules.seasons.schedules import (
     ScheduleByeDraft,
     ScheduleMatchDraft,
     create_or_replace_draft_schedule,
+    generate_round_robin_draft,
     published_match_edit_blockers,
+    set_agreed_match_time,
     validate_round_robin_schedule,
 )
+from app.modules.users.models import User, UserStatus
 
 
 class FakeScheduleSession:
@@ -37,6 +42,10 @@ class FakeScheduleSession:
     def add(self, value: object) -> None:
         self.added.append(value)
 
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        del statement
+        raise AssertionError("Unexpected query in fake schedule session.")
+
     async def flush(self) -> None:
         self.flush_count += 1
 
@@ -45,6 +54,38 @@ class FakeScheduleSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class FakeScalarResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
+
+class FakeExecuteResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self._values)
+
+
+class FakeScheduleQuerySession(FakeScheduleSession):
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        super().__init__()
+        self.execute_results = execute_results
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        del statement
+        return FakeExecuteResult(self.execute_results.pop(0))
 
 
 def _season(actor_user_id: uuid.UUID, **overrides: object) -> Season:
@@ -69,6 +110,20 @@ def _season(actor_user_id: uuid.UUID, **overrides: object) -> Season:
     }
     values.update(overrides)
     return Season(**values)
+
+
+def _user(**overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": "player@example.com",
+        "username": "player",
+        "display_name": "Player",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
 
 
 def _participant(season_id: uuid.UUID, user_id: uuid.UUID, index: int) -> SeasonParticipant:
@@ -114,6 +169,23 @@ def test_validate_round_robin_schedule_accepts_odd_count_with_non_scoring_byes()
     assert validation.is_valid is True
     assert validation.expected_rounds == 3
     assert validation.blockers == ()
+
+
+def test_generate_round_robin_draft_creates_valid_odd_count_schedule_with_byes() -> None:
+    players = tuple(uuid.uuid4() for _ in range(5))
+
+    generated = generate_round_robin_draft(participant_user_ids=players)
+    validation = validate_round_robin_schedule(
+        participant_user_ids=players,
+        matches=generated.matches,
+        byes=generated.byes,
+    )
+
+    assert validation.is_valid is True
+    assert validation.expected_rounds == 5
+    assert len(generated.matches) == 10
+    assert len(generated.byes) == 5
+    assert {bye.user_id for bye in generated.byes} == set(players)
 
 
 def test_validate_round_robin_schedule_detects_invalid_pairings_and_byes() -> None:
@@ -264,3 +336,80 @@ def test_published_match_edit_blockers_reject_result_activity_and_resolved_state
         round_start_date=date(2099, 5, 1),
         now=datetime(2099, 5, 2, tzinfo=UTC),
     )
+
+
+def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:
+    actor = _user(username="player-one")
+    opponent = _user(username="player-two", display_name="Player Two")
+    commissioner = _user(username="commish", display_name="Commissioner")
+    admin = _user(username="admin", display_name="Admin")
+    season = _season(actor.id, status=SeasonStatus.SCHEDULED)
+    actor_participant = _participant(season.id, actor.id, 1)
+    opponent_participant = _participant(season.id, opponent.id, 2)
+    commissioner_participant = _participant(season.id, commissioner.id, 0)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=actor_participant.id,
+        player_two_participant_id=opponent_participant.id,
+        player_one_user_id=actor.id,
+        player_two_user_id=opponent.id,
+    )
+    agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [actor_participant],
+            [schedule],
+            [match],
+            [actor_participant, opponent_participant, commissioner_participant],
+            [admin],
+            [round_record],
+            [opponent, actor],
+        ]
+    )
+
+    result = asyncio.run(
+        set_agreed_match_time(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            agreed_match_time_at=agreed_time,
+            request_id="request-123",
+        )
+    )
+
+    assert result.match.agreed_match_time_at == agreed_time
+    assert result.match.agreed_match_time_set_by_user_id == actor.id
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id for notification in notifications} == {
+        opponent.id,
+        commissioner.id,
+        admin.id,
+    }
+    assert all(notification.resource_id == match.id for notification in notifications)
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_logs[0].action == "schedule.agreed_time_change"
+    assert audit_logs[0].season_id == season.id
+    assert audit_logs[0].request_id == "request-123"
+    assert db.commit_count == 1
+    assert db.rollback_count == 0

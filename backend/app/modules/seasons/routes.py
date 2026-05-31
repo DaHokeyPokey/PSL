@@ -19,11 +19,19 @@ from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.schemas import CardSearchResponse
+from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
     NotificationEnvelope,
     NotificationsResponse,
+    ScheduleAgreedMatchTimeRequest,
+    ScheduleDraftGenerationRequest,
+    ScheduleDraftReplaceRequest,
+    ScheduleEnvelope,
+    ScheduleMatchEnvelope,
+    SchedulePublishedMatchEditRequest,
+    ScheduleValidationEnvelope,
     SeasonCreateRequest,
     SeasonEnvelope,
     SeasonInviteCreateRequest,
@@ -63,6 +71,10 @@ def _raise_api_error(exc: season_services.SeasonServiceError) -> NoReturn:
 
 
 def _raise_card_api_error(exc: card_services.SelectedSetBrowseServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_schedule_api_error(exc: schedule_services.ScheduleServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
@@ -290,6 +302,205 @@ async def list_season_participants(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return SeasonParticipantsResponse.from_page(page)
+
+
+@router.get("/{season_id}/schedule", response_model=ScheduleEnvelope)
+async def get_schedule(
+    season_id: uuid.UUID,
+    view: Annotated[str, Query(pattern="^(published|draft)$")] = "published",
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.read")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleEnvelope:
+    try:
+        result = await schedule_services.get_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            include_draft=view == "draft",
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/schedule/draft", response_model=ScheduleEnvelope)
+async def replace_draft_schedule(
+    season_id: uuid.UUID,
+    payload: ScheduleDraftReplaceRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.replace_manual_draft_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            matches=tuple(match.to_draft() for match in payload.matches),
+            byes=tuple(
+                schedule_services.ScheduleByeDraft(
+                    round_number=bye.round_number,
+                    user_id=bye.user_id,
+                )
+                for bye in payload.byes
+            ),
+            replace_existing=payload.replace_existing,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/schedule/draft/generate",
+    response_model=ScheduleEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def generate_draft_schedule(
+    season_id: uuid.UUID,
+    payload: ScheduleDraftGenerationRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.generate_draft_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            replace_existing=payload.replace_existing,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/schedule/draft/shuffle",
+    response_model=ScheduleEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def shuffle_draft_schedule(
+    season_id: uuid.UUID,
+    payload: ScheduleDraftGenerationRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.shuffle_draft_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            replace_existing=payload.replace_existing,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/schedule/draft/validation", response_model=ScheduleValidationEnvelope)
+async def validate_draft_schedule(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleValidationEnvelope:
+    try:
+        result = await schedule_services.validate_draft_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleValidationEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/schedule/publish", response_model=ScheduleEnvelope)
+async def publish_schedule(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.publish_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/schedule/matches/{match_id}", response_model=ScheduleMatchEnvelope)
+async def edit_published_match(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: SchedulePublishedMatchEditRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleMatchEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.edit_published_match(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            round_number=payload.round_number,
+            player_one_user_id=payload.player_one_user_id,
+            player_two_user_id=payload.player_two_user_id,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleMatchEnvelope.from_result(result)
+
+
+@router.put(
+    "/{season_id}/schedule/matches/{match_id}/agreed-time",
+    response_model=ScheduleMatchEnvelope,
+)
+async def set_agreed_match_time(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ScheduleAgreedMatchTimeRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.read")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleMatchEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.set_agreed_match_time(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            agreed_match_time_at=payload.agreed_match_time_at,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleMatchEnvelope.from_result(result)
 
 
 @router.put("/{season_id}/settings", response_model=SeasonEnvelope)

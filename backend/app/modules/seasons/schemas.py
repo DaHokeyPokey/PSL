@@ -13,11 +13,19 @@ from app.modules.seasons.models import (
     SeasonInviteStatus,
     SeasonJoinPolicy,
     SeasonJoinRequestStatus,
+    SeasonMatchStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonVisibility,
     WeekDay,
+)
+from app.modules.seasons.schedules import (
+    ScheduleMatchDraft,
+    ScheduleMatchResult,
+    ScheduleResult,
+    ScheduleValidationResult,
 )
 from app.modules.seasons.services import (
     NotificationPage,
@@ -534,9 +542,201 @@ class NotificationEnvelope(BaseModel):
         return cls(notification=NotificationResponse.from_notification(notification))
 
 
+class ScheduleDraftMatchRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    player_one_user_id: uuid.UUID
+    player_two_user_id: uuid.UUID
+
+    def to_draft(self) -> ScheduleMatchDraft:
+        return ScheduleMatchDraft(
+            round_number=self.round_number,
+            player_one_user_id=self.player_one_user_id,
+            player_two_user_id=self.player_two_user_id,
+        )
+
+
+class ScheduleDraftByeRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    user_id: uuid.UUID
+
+
+class ScheduleDraftReplaceRequest(BaseModel):
+    replace_existing: bool = False
+    matches: list[ScheduleDraftMatchRequest] = Field(default_factory=list)
+    byes: list[ScheduleDraftByeRequest] = Field(default_factory=list)
+
+
+class ScheduleDraftGenerationRequest(BaseModel):
+    replace_existing: bool = False
+
+
+class SchedulePublishedMatchEditRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    player_one_user_id: uuid.UUID
+    player_two_user_id: uuid.UUID
+
+
+class ScheduleAgreedMatchTimeRequest(BaseModel):
+    agreed_match_time_at: datetime | None = None
+
+
+class ScheduleValidationResponse(BaseModel):
+    is_valid: bool
+    blockers: list[str]
+    expected_rounds: int
+    expected_pairings: int
+
+    @classmethod
+    def from_result(cls, result: ScheduleValidationResult) -> Self:
+        return cls(
+            is_valid=result.is_valid,
+            blockers=list(result.blockers),
+            expected_rounds=result.expected_rounds,
+            expected_pairings=result.expected_pairings,
+        )
+
+
+class ScheduleValidationEnvelope(BaseModel):
+    validation: ScheduleValidationResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleValidationResult) -> Self:
+        return cls(validation=ScheduleValidationResponse.from_result(result))
+
+
+class ScheduleRoundResponse(BaseModel):
+    id: uuid.UUID
+    round_number: int
+    label: str
+    round_start_date: date | None
+
+
+class SchedulePlayerResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class ScheduleMatchResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    round_number: int
+    round_label: str
+    round_start_date: date | None
+    status: SeasonMatchStatus
+    is_bye: bool
+    player_one: SchedulePlayerResponse | None
+    player_two: SchedulePlayerResponse | None
+    bye_player: SchedulePlayerResponse | None
+    agreed_match_time_at: datetime | None
+    agreed_match_time_set_by_user_id: uuid.UUID | None
+
+    @classmethod
+    def from_result(cls, result: ScheduleMatchResult) -> Self:
+        return cls(
+            id=result.match.id,
+            round_number=result.round.round_number,
+            round_label=result.round.label,
+            round_start_date=result.round.round_start_date,
+            status=result.match.status,
+            is_bye=result.match.is_bye,
+            player_one=(
+                SchedulePlayerResponse(
+                    id=result.player_one.id,
+                    username=result.player_one.username,
+                    display_name=result.player_one.display_name,
+                )
+                if result.player_one is not None
+                else None
+            ),
+            player_two=(
+                SchedulePlayerResponse(
+                    id=result.player_two.id,
+                    username=result.player_two.username,
+                    display_name=result.player_two.display_name,
+                )
+                if result.player_two is not None
+                else None
+            ),
+            bye_player=(
+                SchedulePlayerResponse(
+                    id=result.bye_player.id,
+                    username=result.bye_player.username,
+                    display_name=result.bye_player.display_name,
+                )
+                if result.bye_player is not None
+                else None
+            ),
+            agreed_match_time_at=result.match.agreed_match_time_at,
+            agreed_match_time_set_by_user_id=result.match.agreed_match_time_set_by_user_id,
+        )
+
+
+class ScheduleResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    status: SeasonScheduleStatus
+    version: int
+    published_at: datetime | None
+    rounds: list[ScheduleRoundResponse]
+    matches: list[ScheduleMatchResponse]
+    validation: ScheduleValidationResponse
+    warnings: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def from_result(cls, result: ScheduleResult) -> Self:
+        return cls(
+            id=result.schedule.id,
+            season_id=result.schedule.season_id,
+            status=result.schedule.status,
+            version=result.schedule.version,
+            published_at=result.schedule.published_at,
+            rounds=[
+                ScheduleRoundResponse(
+                    id=round_record.id,
+                    round_number=round_record.round_number,
+                    label=round_record.label,
+                    round_start_date=round_record.round_start_date,
+                )
+                for round_record in result.rounds
+            ],
+            matches=[ScheduleMatchResponse.from_result(match) for match in result.matches],
+            validation=ScheduleValidationResponse.from_result(result.validation),
+            warnings=list(result.warnings),
+        )
+
+
+class ScheduleEnvelope(BaseModel):
+    schedule: ScheduleResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleResult) -> Self:
+        return cls(schedule=ScheduleResponse.from_result(result))
+
+
+class ScheduleMatchEnvelope(BaseModel):
+    match: ScheduleMatchResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleMatchResult) -> Self:
+        return cls(match=ScheduleMatchResponse.from_result(result))
+
+
 __all__ = [
     "NotificationEnvelope",
     "NotificationsResponse",
+    "ScheduleAgreedMatchTimeRequest",
+    "ScheduleDraftByeRequest",
+    "ScheduleDraftGenerationRequest",
+    "ScheduleDraftMatchRequest",
+    "ScheduleDraftReplaceRequest",
+    "ScheduleEnvelope",
+    "ScheduleMatchEnvelope",
+    "SchedulePublishedMatchEditRequest",
+    "ScheduleValidationEnvelope",
     "SeasonCreateRequest",
     "SeasonEnvelope",
     "SeasonInviteCreateRequest",

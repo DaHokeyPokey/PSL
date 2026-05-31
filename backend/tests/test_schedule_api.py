@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Generator
+from datetime import UTC, date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole, UserSession
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.seasons import schedules as schedule_services
+from app.modules.seasons.models import (
+    SeasonMatch,
+    SeasonMatchStatus,
+    SeasonSchedule,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
+)
+from app.modules.seasons.schedules import (
+    ScheduleMatchResult,
+    ScheduleResult,
+    ScheduleValidationResult,
+)
+from app.modules.users.models import User, UserStatus
+
+
+class FakeDb:
+    pass
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Generator[None]:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def _user(**overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": "player@example.com",
+        "username": "player",
+        "display_name": "Player",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
+
+
+def _verified_context(
+    *,
+    roles: tuple[GlobalRole, ...] = (),
+    permissions: tuple[str, ...] = (),
+    user: User | None = None,
+) -> AuthenticatedSessionContext:
+    context_user = user or _user()
+    session = UserSession(
+        id=uuid.uuid4(),
+        user_id=context_user.id,
+        session_token_hash="sha256:session",
+        expires_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+    )
+    return AuthenticatedSessionContext(
+        user=context_user,
+        global_roles=roles,
+        permissions=permissions,
+        session=session,
+    )
+
+
+def _schedule_result(season_id: uuid.UUID) -> ScheduleResult:
+    player_one = _user(username="player-one", display_name="Player One")
+    player_two = _user(username="player-two", display_name="Player Two")
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        status=SeasonScheduleStatus.DRAFT,
+        version=2,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=player_one.id,
+        player_two_user_id=player_two.id,
+    )
+    return ScheduleResult(
+        schedule=schedule,
+        rounds=(round_record,),
+        matches=(
+            ScheduleMatchResult(
+                match=match,
+                round=round_record,
+                player_one=player_one,
+                player_two=player_two,
+                bye_player=None,
+            ),
+        ),
+        validation=ScheduleValidationResult(
+            is_valid=True,
+            blockers=(),
+            expected_rounds=1,
+            expected_pairings=1,
+        ),
+        warnings=("existing_draft_replaced",),
+    )
+
+
+def test_generate_schedule_requires_schedule_write_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.read",)
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{uuid.uuid4()}/schedule/draft/generate",
+        json={"replace_existing": True},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_generate_schedule_returns_draft_response_and_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="admin")
+    season_id = uuid.uuid4()
+    result = _schedule_result(season_id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_generate_draft_schedule(*args: object, **kwargs: object) -> ScheduleResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(schedule_services, "generate_draft_schedule", fake_generate_draft_schedule)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("schedule.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{season_id}/schedule/draft/generate",
+        json={"replace_existing": True},
+    )
+
+    assert response.status_code == 201
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == (GlobalRole.ADMIN,)
+    assert calls[0]["replace_existing"] is True
+    player_one = result.matches[0].player_one
+    player_two = result.matches[0].player_two
+    assert player_one is not None
+    assert player_two is not None
+    assert response.json() == {
+        "schedule": {
+            "id": str(result.schedule.id),
+            "season_id": str(season_id),
+            "status": "draft",
+            "version": 2,
+            "published_at": None,
+            "rounds": [
+                {
+                    "id": str(result.rounds[0].id),
+                    "round_number": 1,
+                    "label": "Round 1",
+                    "round_start_date": "2099-06-01",
+                }
+            ],
+            "matches": [
+                {
+                    "id": str(result.matches[0].match.id),
+                    "round_number": 1,
+                    "round_label": "Round 1",
+                    "round_start_date": "2099-06-01",
+                    "status": "scheduled",
+                    "is_bye": False,
+                    "player_one": {
+                        "id": str(player_one.id),
+                        "username": "player-one",
+                        "display_name": "Player One",
+                    },
+                    "player_two": {
+                        "id": str(player_two.id),
+                        "username": "player-two",
+                        "display_name": "Player Two",
+                    },
+                    "bye_player": None,
+                    "agreed_match_time_at": None,
+                    "agreed_match_time_set_by_user_id": None,
+                }
+            ],
+            "validation": {
+                "is_valid": True,
+                "blockers": [],
+                "expected_rounds": 1,
+                "expected_pairings": 1,
+            },
+            "warnings": ["existing_draft_replaced"],
+        }
+    }
+
+
+def test_member_can_set_agreed_match_time_with_schedule_read_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="player-one")
+    season_id = uuid.uuid4()
+    result = _schedule_result(season_id).matches[0]
+    result.match.agreed_match_time_at = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    result.match.agreed_match_time_set_by_user_id = actor.id
+    calls: list[dict[str, object]] = []
+
+    async def fake_set_agreed_match_time(*args: object, **kwargs: object) -> ScheduleMatchResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(schedule_services, "set_agreed_match_time", fake_set_agreed_match_time)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season_id}/schedule/matches/{result.match.id}/agreed-time",
+        json={"agreed_match_time_at": "2099-06-02T23:00:00Z"},
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["match_id"] == result.match.id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
+    assert calls[0]["agreed_match_time_at"] == datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    assert response.json()["match"]["agreed_match_time_at"] == "2099-06-02T23:00:00Z"
+
+
+def test_publish_schedule_maps_validation_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="commish")
+    season_id = uuid.uuid4()
+
+    async def fake_publish_schedule(*args: object, **kwargs: object) -> ScheduleResult:
+        del args, kwargs
+        raise schedule_services.ScheduleValidationError(
+            ("missing_pairing",),
+            code="schedule_publish_blocked",
+            message="Schedule cannot be published until it is a valid round robin.",
+        )
+
+    monkeypatch.setattr(schedule_services, "publish_schedule", fake_publish_schedule)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season_id}/schedule/publish")
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "schedule_publish_blocked",
+            "message": "Schedule cannot be published until it is a valid round robin.",
+        }
+    }
