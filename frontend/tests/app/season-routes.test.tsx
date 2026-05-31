@@ -373,6 +373,43 @@ describe("season routes", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
   });
 
+  it("shows member current-season overview and honest future placeholders", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    const overviewHeading = screen.getByRole("heading", { name: "Current season overview" });
+    const overview = overviewHeading.closest("section");
+    expect(overview).not.toBeNull();
+
+    expect(within(overview as HTMLElement).getByText("2026-06-06 to 2026-08-29")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Weeks begin Saturday.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("4 single-elimination slots planned.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("No copy limit is configured.")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("America/New_York")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByLabelText("Schedule placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByText(
+        "Schedule is not available yet. Pairings and match pages will appear here after scheduling work is implemented."
+      )
+    ).toBeTruthy();
+    expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByText(
+        "Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(screen.queryByText("Season history")).toBeNull();
+  });
+
   it("lets season participants browse selected-set cards and view card pools", async () => {
     const fetchMock = vi
       .fn()

@@ -1,4 +1,15 @@
-import { Archive, Check, Eye, MailPlus, Rocket, Search, UserMinus, X } from "lucide-react";
+import {
+  Archive,
+  CalendarDays,
+  Check,
+  ClipboardList,
+  Eye,
+  MailPlus,
+  Rocket,
+  Search,
+  UserMinus,
+  X
+} from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -425,6 +436,7 @@ export function SeasonDetailPage() {
       ) : null}
 
       <SeasonSummary season={season} />
+      <CurrentSeasonOverview season={season} />
 
       {canManage ? (
         <SeasonLifecycleActions
@@ -518,6 +530,106 @@ export function SeasonDetailPage() {
         removingParticipantId={removingParticipantId}
       />
     </section>
+  );
+}
+
+function CurrentSeasonOverview({ season }: { season: SeasonDetail }) {
+  return (
+    <section className="box psl-tool-panel psl-season-overview" aria-labelledby="season-overview-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="season-overview-heading">
+            Current season overview
+          </h2>
+          <p className="subtitle is-6">
+            {formatLifecyclePhase(season.lifecyclePhase)} season context
+          </p>
+        </div>
+        <span className="tag is-info is-light">{season.status}</span>
+      </div>
+
+      <div className="psl-season-overview-grid">
+        <SeasonOverviewItem
+          label="Regular season"
+          value={`${formatDateValue(season.seasonStartDate)} to ${formatDateValue(
+            season.seasonEndDate
+          )}`}
+          detail={`Weeks begin ${formatLifecyclePhase(season.weekStartDay)}.`}
+        />
+        <SeasonOverviewItem
+          label="Playoffs"
+          value={`${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
+            season.playoffEndDate
+          )}`}
+          detail={`${season.playoffSlots} single-elimination slots planned.`}
+        />
+        <SeasonOverviewItem
+          label="Deck rules"
+          value={`${season.deckMinimumSize} card minimum`}
+          detail={
+            season.maxCopiesPerCard === null
+              ? "No copy limit is configured."
+              : `${season.maxCopiesPerCard} copies per card.`
+          }
+        />
+        <SeasonOverviewItem
+          label="Rules timezone"
+          value={season.businessTimezone}
+          detail={`Join policy: ${formatJoinPolicy(season.joinPolicy)}.`}
+        />
+      </div>
+
+      <div className="psl-season-module-grid" aria-label="Future season modules">
+        <SeasonPlaceholderModule
+          icon={CalendarDays}
+          title="Schedule"
+          summary="Schedule is not available yet. Pairings and match pages will appear here after scheduling work is implemented."
+        />
+        <SeasonPlaceholderModule
+          icon={ClipboardList}
+          title="Decks"
+          summary="Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+        />
+      </div>
+    </section>
+  );
+}
+
+function SeasonOverviewItem({
+  detail,
+  label,
+  value
+}: {
+  detail: string;
+  label: string;
+  value: string;
+}) {
+  return (
+    <article className="psl-season-overview-item">
+      <p className="heading">{label}</p>
+      <p className="psl-season-overview-value">{value}</p>
+      <p>{detail}</p>
+    </article>
+  );
+}
+
+function SeasonPlaceholderModule({
+  icon: Icon,
+  summary,
+  title
+}: {
+  icon: typeof CalendarDays;
+  summary: string;
+  title: string;
+}) {
+  return (
+    <article className="psl-season-module-card" aria-label={`${title} placeholder`}>
+      <Icon aria-hidden="true" size={22} />
+      <div>
+        <h3 className="title is-6">{title}</h3>
+        <p>{summary}</p>
+      </div>
+    </article>
   );
 }
 
