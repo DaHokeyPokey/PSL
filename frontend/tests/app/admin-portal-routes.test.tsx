@@ -117,6 +117,7 @@ function renderAt(path: string) {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -132,6 +133,10 @@ describe("Admin portal routes", () => {
   });
 
   it("renders Admin sections and the Commissioner portal link for permitted Admins", async () => {
+    window.localStorage.setItem(
+      "psl-last-commissioner-portal-path",
+      "/commissioner/seasons/season-1/schedule"
+    );
     const fetchMock = vi.fn(async () =>
       verifiedUserResponse([
         "audit.read",
@@ -148,7 +153,7 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Admin portal" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Commissioner portal" }).getAttribute("href")).toBe(
-      "/commissioner"
+      "/commissioner/seasons/season-1/schedule"
     );
     const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
     expect(within(sectionNav).getByRole("link", { name: "Users" }).getAttribute("href")).toBe(

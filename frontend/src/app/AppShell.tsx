@@ -52,6 +52,9 @@ type PslTheme = "dark" | "light";
 
 const THEME_STORAGE_KEY = "psl-theme";
 const PROFILE_MENU_CLOSE_DELAY_MS = 120;
+const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
+const COMMISSIONER_PORTAL_PATH_PATTERN =
+  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|schedule|settings))?$/;
 
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
@@ -112,6 +115,12 @@ export function AppShell() {
   const canViewAdminPortal =
     session.status === "authenticated" &&
     hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
+  const canViewCommissionerPortal =
+    session.status === "authenticated" &&
+    hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
+  const commissionerPortalPath = canViewCommissionerPortal
+    ? readStoredCommissionerPortalPath() ?? "/commissioner"
+    : "/commissioner";
 
   return (
     <AuthSessionContext.Provider value={authContext}>
@@ -138,10 +147,10 @@ export function AppShell() {
                   <span>Cards</span>
                 </Link>
               ) : null}
-              {session.status === "authenticated" ? (
-                <Link className="navbar-item" to="/seasons">
+              {canViewCommissionerPortal ? (
+                <Link className="navbar-item" to={commissionerPortalPath}>
                   <Trophy aria-hidden="true" size={18} />
-                  <span>Seasons</span>
+                  <span>Commissioner portal</span>
                 </Link>
               ) : null}
               {canViewAdminPortal ? (
@@ -221,6 +230,7 @@ function NavActions({
     const canViewAdminPortal =
       session.status === "authenticated" &&
       hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
+    const commissionerPortalPath = readStoredCommissionerPortalPath() ?? "/commissioner";
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -266,7 +276,7 @@ function NavActions({
                 <span>Site settings</span>
               </button>
               {canViewCommissionerPortal ? (
-                <Link className="psl-profile-menu-item" role="menuitem" to="/commissioner">
+                <Link className="psl-profile-menu-item" role="menuitem" to={commissionerPortalPath}>
                   <Trophy aria-hidden="true" size={16} />
                   <span>Commissioner portal</span>
                 </Link>
@@ -339,6 +349,15 @@ function readStoredTheme(): PslTheme {
     return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
   } catch {
     return "dark";
+  }
+}
+
+function readStoredCommissionerPortalPath(): string | null {
+  try {
+    const storedPath = window.localStorage.getItem(LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY);
+    return storedPath && COMMISSIONER_PORTAL_PATH_PATTERN.test(storedPath) ? storedPath : null;
+  } catch {
+    return null;
   }
 }
 

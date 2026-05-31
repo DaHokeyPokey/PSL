@@ -8,6 +8,10 @@ export type SeasonParticipantStatus = "active" | "banned" | "removed";
 export type SeasonInviteStatus = "accepted" | "canceled" | "declined" | "expired" | "pending";
 export type SeasonJoinRequestStatus = "approved" | "canceled" | "declined" | "pending";
 export type NotificationStatus = "archived" | "read" | "unread";
+export type SeasonMatchStatus = "cancelled" | "completed" | "forfeit" | "scheduled";
+export type SeasonScheduleStatus = "draft" | "published" | "replaced";
+export type SeasonScheduleView = "draft" | "published";
+export type CommissionerSeasonFocusKind = "current" | "upcoming" | "latest_completed" | "none";
 export type NotificationType =
   | "invite_capacity_failed"
   | "invite_declined"
@@ -109,6 +113,11 @@ export interface SeasonSearchResponse {
   pagination: SearchPagination;
 }
 
+export interface CommissionerSeasonFocusResponse {
+  focus: CommissionerSeasonFocusKind;
+  season: SeasonDetail | null;
+}
+
 export interface SeasonParticipant {
   id: string;
   user: SeasonUserSummary;
@@ -186,6 +195,69 @@ export interface NotificationsResponse {
   pagination: SearchPagination;
 }
 
+export interface ScheduleValidation {
+  isValid: boolean;
+  blockers: string[];
+  expectedRounds: number;
+  expectedPairings: number;
+}
+
+export interface ScheduleRound {
+  id: string;
+  roundNumber: number;
+  label: string;
+  roundStartDate: string | null;
+}
+
+export interface SchedulePlayer {
+  id: string;
+  username: string;
+  displayName: string | null;
+}
+
+export interface ScheduleMatch {
+  id: string;
+  roundNumber: number;
+  roundLabel: string;
+  roundStartDate: string | null;
+  status: SeasonMatchStatus;
+  isBye: boolean;
+  playerOne: SchedulePlayer | null;
+  playerTwo: SchedulePlayer | null;
+  byePlayer: SchedulePlayer | null;
+  agreedMatchTimeAt: string | null;
+  agreedMatchTimeSetByUserId: string | null;
+}
+
+export interface SeasonSchedule {
+  id: string;
+  seasonId: string;
+  status: SeasonScheduleStatus;
+  version: number;
+  publishedAt: string | null;
+  rounds: ScheduleRound[];
+  matches: ScheduleMatch[];
+  validation: ScheduleValidation;
+  warnings: string[];
+}
+
+export interface ScheduleDraftMatchPayload {
+  roundNumber: number;
+  playerOneUserId: string;
+  playerTwoUserId: string;
+}
+
+export interface ScheduleDraftByePayload {
+  roundNumber: number;
+  userId: string;
+}
+
+export interface ReplaceDraftSchedulePayload {
+  byes: ScheduleDraftByePayload[];
+  matches: ScheduleDraftMatchPayload[];
+  replaceExisting: boolean;
+}
+
 export interface SeasonSearchRequest {
   query: string;
   limit?: number;
@@ -211,6 +283,19 @@ export async function searchSeasons({
   return {
     items: readArray(body, "items").map(normalizeSeasonSearchItem),
     pagination: normalizePagination(body.pagination)
+  };
+}
+
+export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonFocusResponse> {
+  const response = await apiFetch<unknown>("/seasons/commissioner-focus");
+  const body = requireRecord(response, "Invalid commissioner season focus response.");
+  return {
+    focus: readString(
+      body,
+      "focus",
+      "Invalid commissioner season focus response."
+    ) as CommissionerSeasonFocusKind,
+    season: body.season === null ? null : normalizeSeasonDetail(body.season)
   };
 }
 
@@ -242,6 +327,99 @@ export async function archiveSeason(seasonId: string): Promise<SeasonDetail> {
     method: "POST"
   });
   return normalizeSeasonEnvelope(response);
+}
+
+export async function loadSeasonSchedule(
+  seasonId: string,
+  view: SeasonScheduleView = "published"
+): Promise<SeasonSchedule> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule?view=${encodeURIComponent(view)}`
+  );
+  return normalizeScheduleEnvelope(response);
+}
+
+export async function replaceDraftSchedule(
+  seasonId: string,
+  payload: ReplaceDraftSchedulePayload
+): Promise<SeasonSchedule> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/schedule/draft`, {
+    body: {
+      byes: payload.byes.map((bye) => ({
+        round_number: bye.roundNumber,
+        user_id: bye.userId
+      })),
+      matches: payload.matches.map((match) => ({
+        player_one_user_id: match.playerOneUserId,
+        player_two_user_id: match.playerTwoUserId,
+        round_number: match.roundNumber
+      })),
+      replace_existing: payload.replaceExisting
+    },
+    method: "PUT"
+  });
+  return normalizeScheduleEnvelope(response);
+}
+
+export async function generateDraftSchedule(
+  seasonId: string,
+  replaceExisting = false
+): Promise<SeasonSchedule> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/generate`,
+    {
+      body: { replace_existing: replaceExisting },
+      method: "POST"
+    }
+  );
+  return normalizeScheduleEnvelope(response);
+}
+
+export async function shuffleDraftSchedule(
+  seasonId: string,
+  replaceExisting = false
+): Promise<SeasonSchedule> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/shuffle`,
+    {
+      body: { replace_existing: replaceExisting },
+      method: "POST"
+    }
+  );
+  return normalizeScheduleEnvelope(response);
+}
+
+export async function validateDraftSchedule(seasonId: string): Promise<ScheduleValidation> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/validation`
+  );
+  const body = requireRecord(response, "Invalid schedule validation response.");
+  return normalizeScheduleValidation(body.validation);
+}
+
+export async function publishSeasonSchedule(seasonId: string): Promise<SeasonSchedule> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/schedule/publish`, {
+    method: "POST"
+  });
+  return normalizeScheduleEnvelope(response);
+}
+
+export async function setScheduleAgreedTime(
+  seasonId: string,
+  matchId: string,
+  agreedMatchTimeAt: string | null
+): Promise<ScheduleMatch> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(
+      matchId
+    )}/agreed-time`,
+    {
+      body: { agreed_match_time_at: agreedMatchTimeAt },
+      method: "PUT"
+    }
+  );
+  const body = requireRecord(response, "Invalid schedule match response.");
+  return normalizeScheduleMatch(body.match);
 }
 
 export async function loadSeasonParticipants(
@@ -601,6 +779,78 @@ function normalizeNotification(value: unknown): SeasonNotification {
     readAt: readNullableString(notification, "read_at"),
     archivedAt: readNullableString(notification, "archived_at"),
     createdAt: readNullableString(notification, "created_at")
+  };
+}
+
+function normalizeScheduleEnvelope(response: unknown): SeasonSchedule {
+  const body = requireRecord(response, "Invalid schedule response.");
+  return normalizeSchedule(body.schedule);
+}
+
+function normalizeSchedule(value: unknown): SeasonSchedule {
+  const schedule = requireRecord(value, "Invalid schedule response.");
+  return {
+    id: readString(schedule, "id", "Invalid schedule response."),
+    seasonId: readString(schedule, "season_id", "Invalid schedule response."),
+    status: readString(schedule, "status", "Invalid schedule response.") as SeasonScheduleStatus,
+    version: readNumber(schedule, "version", "Invalid schedule response."),
+    publishedAt: readNullableString(schedule, "published_at"),
+    rounds: readArray(schedule, "rounds").map(normalizeScheduleRound),
+    matches: readArray(schedule, "matches").map(normalizeScheduleMatch),
+    validation: normalizeScheduleValidation(schedule.validation),
+    warnings: readOptionalStringArray(schedule, "warnings")
+  };
+}
+
+function normalizeScheduleRound(value: unknown): ScheduleRound {
+  const round = requireRecord(value, "Invalid schedule response.");
+  return {
+    id: readString(round, "id", "Invalid schedule response."),
+    roundNumber: readNumber(round, "round_number", "Invalid schedule response."),
+    label: readString(round, "label", "Invalid schedule response."),
+    roundStartDate: readNullableString(round, "round_start_date")
+  };
+}
+
+function normalizeScheduleMatch(value: unknown): ScheduleMatch {
+  const match = requireRecord(value, "Invalid schedule response.");
+  return {
+    id: readString(match, "id", "Invalid schedule response."),
+    roundNumber: readNumber(match, "round_number", "Invalid schedule response."),
+    roundLabel: readString(match, "round_label", "Invalid schedule response."),
+    roundStartDate: readNullableString(match, "round_start_date"),
+    status: readString(match, "status", "Invalid schedule response.") as SeasonMatchStatus,
+    isBye: readBoolean(match, "is_bye"),
+    playerOne: normalizeNullableSchedulePlayer(match.player_one),
+    playerTwo: normalizeNullableSchedulePlayer(match.player_two),
+    byePlayer: normalizeNullableSchedulePlayer(match.bye_player),
+    agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id")
+  };
+}
+
+function normalizeNullableSchedulePlayer(value: unknown): SchedulePlayer | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  return {
+    id: readString(value, "id", "Invalid schedule response."),
+    username: readString(value, "username", "Invalid schedule response."),
+    displayName: readNullableString(value, "display_name")
+  };
+}
+
+function normalizeScheduleValidation(value: unknown): ScheduleValidation {
+  const validation = requireRecord(value, "Invalid schedule validation response.");
+  return {
+    isValid: readBoolean(validation, "is_valid"),
+    blockers: readStringArray(validation, "blockers"),
+    expectedRounds: readNumber(validation, "expected_rounds", "Invalid schedule validation response."),
+    expectedPairings: readNumber(
+      validation,
+      "expected_pairings",
+      "Invalid schedule validation response."
+    )
   };
 }
 

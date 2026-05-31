@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -44,6 +44,7 @@ PUBLISHED_LIFECYCLE_STATUSES = (
     SeasonStatus.ACTIVE,
     SeasonStatus.COMPLETED,
 )
+CommissionerSeasonFocusKind = Literal["current", "upcoming", "latest_completed", "none"]
 
 
 class SeasonDbSession(Protocol):
@@ -90,6 +91,12 @@ class SeasonDetailResult:
 @dataclass(frozen=True)
 class CreatedSeasonResult:
     detail: SeasonDetailResult
+
+
+@dataclass(frozen=True)
+class CommissionerSeasonFocusResult:
+    focus: CommissionerSeasonFocusKind
+    detail: SeasonDetailResult | None
 
 
 @dataclass(frozen=True)
@@ -1291,6 +1298,82 @@ async def search_seasons(
     )
 
 
+def _season_completion_date(season: Season) -> date:
+    if season.playoff_end_date is not None:
+        return season.playoff_end_date
+    if season.playoff_start_date is not None:
+        return derive_playoff_end_date(
+            playoff_start_date=season.playoff_start_date,
+            playoff_slots=season.playoff_slots,
+        )
+    return season.season_end_date or season.season_start_date or date.min
+
+
+def _choose_commissioner_focus(
+    seasons: list[Season],
+) -> tuple[CommissionerSeasonFocusKind, Season] | None:
+    current: list[Season] = []
+    upcoming: list[Season] = []
+    completed: list[Season] = []
+
+    for season in seasons:
+        lifecycle = _lifecycle_state(season)
+        if lifecycle.status is SeasonStatus.ACTIVE:
+            current.append(season)
+        elif lifecycle.status is SeasonStatus.SCHEDULED:
+            upcoming.append(season)
+        elif lifecycle.status in {SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED}:
+            completed.append(season)
+
+    if current:
+        return "current", max(current, key=lambda season: season.season_start_date or date.min)
+    if upcoming:
+        return "upcoming", min(upcoming, key=lambda season: season.season_start_date or date.max)
+    if completed:
+        return "latest_completed", max(completed, key=_season_completion_date)
+    return None
+
+
+async def get_commissioner_season_focus(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+) -> CommissionerSeasonFocusResult:
+    result = await db.execute(
+        select(Season)
+        .join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+        .where(Season.status != SeasonStatus.DRAFT)
+    )
+    seasons = cast(list[Season], result.scalars().all())
+    chosen = _choose_commissioner_focus(seasons)
+    if chosen is None:
+        return CommissionerSeasonFocusResult(focus="none", detail=None)
+
+    focus, season = chosen
+    selected_set = (
+        await _load_allowed_set(db, set_id=season.selected_set_id)
+        if season.selected_set_id is not None
+        else None
+    )
+    if season.selected_set_id is not None and selected_set is None:
+        raise SelectedSetNotFoundError()
+    return CommissionerSeasonFocusResult(
+        focus=focus,
+        detail=await _build_detail_result(
+            db,
+            season=season,
+            selected_set=selected_set,
+            actor_user_id=actor_user_id,
+        ),
+    )
+
+
 async def get_season_detail(
     db: SeasonDbSession,
     *,
@@ -2390,6 +2473,7 @@ __all__ = [
     "NotificationPage",
     "SeasonCapacityError",
     "SeasonConflictError",
+    "CommissionerSeasonFocusResult",
     "SeasonDbSession",
     "SeasonDetailResult",
     "SeasonForbiddenError",
@@ -2421,6 +2505,7 @@ __all__ = [
     "derive_playoff_end_date",
     "decline_season_invite",
     "decline_season_join_request",
+    "get_commissioner_season_focus",
     "get_season_detail",
     "list_notifications",
     "list_season_participants",

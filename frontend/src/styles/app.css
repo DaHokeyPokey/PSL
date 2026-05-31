@@ -1924,6 +1924,128 @@ a:focus-visible {
   gap: 0.75rem;
 }
 
+.psl-schedule-action-row,
+.psl-schedule-editor-list,
+.psl-schedule-round-list,
+.psl-schedule-match-list,
+.psl-match-shell {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.psl-schedule-action-row {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, max-content));
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.psl-schedule-replace-check {
+  display: block;
+  margin-top: 0.85rem;
+  color: var(--psl-text-muted);
+}
+
+.psl-schedule-validation {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-schedule-validation div {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.psl-schedule-validation p,
+.psl-schedule-validation ul {
+  margin: 0;
+}
+
+.psl-schedule-validation ul {
+  padding-left: 1.25rem;
+}
+
+.psl-schedule-editor-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 8rem) minmax(5rem, 7rem) repeat(2, minmax(10rem, 1fr)) auto;
+  align-items: end;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-schedule-row-action {
+  align-self: end;
+}
+
+.psl-schedule-round {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-schedule-round .title {
+  margin: 0;
+}
+
+.psl-schedule-match {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-schedule-match.is-own-match {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+}
+
+.psl-schedule-match p {
+  margin: 0;
+}
+
+.psl-schedule-match-title {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+}
+
+.psl-schedule-match-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.psl-season-schedule-card {
+  grid-column: span 2;
+}
+
+.psl-season-schedule-content {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+}
+
+.psl-match-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+
 .psl-admin-page {
   min-width: 0;
 }
@@ -2228,5 +2350,23 @@ a:focus-visible {
 
   .psl-commissioner-sidebar-item {
     min-height: 2.75rem;
+  }
+
+  .psl-schedule-action-row,
+  .psl-schedule-editor-row,
+  .psl-schedule-match {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-schedule-match {
+    display: grid;
+  }
+
+  .psl-schedule-match-actions {
+    justify-content: flex-start;
+  }
+
+  .psl-season-schedule-card {
+    grid-column: auto;
   }
 }

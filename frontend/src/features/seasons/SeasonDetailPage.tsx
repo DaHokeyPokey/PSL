@@ -1,6 +1,5 @@
 import {
   Archive,
-  CalendarDays,
   Check,
   ClipboardList,
   Eye,
@@ -43,8 +42,9 @@ import {
 } from "../../api/seasons";
 import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { MemberSchedulePanel } from "../schedule/ScheduleViews";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
-import { safeSeasonError } from "./SeasonSearchPage";
+import { safeSeasonError } from "./seasonErrors";
 
 interface SeasonSettingsForm {
   selectedSetId: string;
@@ -436,7 +436,7 @@ export function SeasonDetailPage() {
       ) : null}
 
       <SeasonSummary season={season} />
-      <CurrentSeasonOverview season={season} />
+      <CurrentSeasonOverview currentUserId={currentUserId} season={season} />
 
       {canManage ? (
         <SeasonLifecycleActions
@@ -533,7 +533,13 @@ export function SeasonDetailPage() {
   );
 }
 
-function CurrentSeasonOverview({ season }: { season: SeasonDetail }) {
+function CurrentSeasonOverview({
+  currentUserId,
+  season
+}: {
+  currentUserId: string | null;
+  season: SeasonDetail;
+}) {
   return (
     <section className="box psl-tool-panel psl-season-overview" aria-labelledby="season-overview-heading">
       <div className="psl-section-header">
@@ -580,11 +586,7 @@ function CurrentSeasonOverview({ season }: { season: SeasonDetail }) {
       </div>
 
       <div className="psl-season-module-grid" aria-label="Future season modules">
-        <SeasonPlaceholderModule
-          icon={CalendarDays}
-          title="Schedule"
-          summary="Schedule is not available yet. Pairings and match pages will appear here after scheduling work is implemented."
-        />
+        <MemberSchedulePanel currentUserId={currentUserId} season={season} />
         <SeasonPlaceholderModule
           icon={ClipboardList}
           title="Decks"
@@ -618,7 +620,7 @@ function SeasonPlaceholderModule({
   summary,
   title
 }: {
-  icon: typeof CalendarDays;
+  icon: typeof ClipboardList;
   summary: string;
   title: string;
 }) {

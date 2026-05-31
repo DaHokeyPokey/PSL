@@ -112,13 +112,13 @@ The app shell shows the Scryfall sync navigation item for users whose current se
 
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
-- Season search at `/seasons` calls `GET /api/v1/seasons/search` and shows limited fields for verified users.
+- The legacy `/seasons` browser route redirects to `/profile`; season discovery/search belongs in the user profile or archive surfaces, not standalone navigation.
 - Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, publish/archive, and join-request controls only when permitted by the current user role/capability data.
 - Season detail shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, and honest Schedule/Decks placeholders that do not link to unfinished features.
 - Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
 - Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
-- The Commissioner portal at `/commissioner` and `/commissioner/seasons/:seasonId/:section` is permission-gated by season-management permissions and provides Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections. Schedule and Disputes are honest placeholders in V2-004. Archives shows the focused season's archive/snapshot state only; a full prior-season archive list needs backend list support in future work.
+- The Commissioner portal at `/commissioner` and `/commissioner/seasons/:seasonId/:section` is permission-gated by season-management permissions, appears in primary navigation for permitted users, and provides Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections. The base `/commissioner` landing asks the backend for the current user's season-commissioner focus, preferring current, then upcoming published, then latest completed/archived seasons. Disputes are an honest placeholder until the approved disputes slice. Archives shows the focused season's archive/snapshot state only; a full prior-season archive list needs backend list support in future work.
 - The Admin portal at `/admin` and `/admin/:section` is permission-gated by Admin permissions and provides Users, Roles & Permissions, Scryfall Sync, Health, and Audit sections. Roles & Permissions reads the existing RBAC catalog APIs. Users, Health, and Audit remain honest placeholders because safe backend list/status/audit feed endpoints are not implemented in this slice.
 - Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
 - The authenticated avatar menu lazily loads unread current-user notifications from `GET /api/v1/seasons/notifications`, shows an unread badge, groups notifications into season, Commissioner, and Admin sections where current backend data allows, and supports mark-read/archive plus join-request approval actions.
@@ -159,7 +159,7 @@ Refined beta frontend scope:
 
 - Auth screens for self-registration, email verification, login, password reset, password change, and current-user loading.
 - Profile dashboard with season invite notifications, upcoming match context, result reminders, card-pool summaries, and deck shortcuts.
-- Season search showing limited information to verified users.
+- Profile-owned season discovery/search and season history surfaces.
 - Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
 - Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, join-request approvals, schedule generation/edit/publish, result overrides, and dispute resolution.
 - Selected-set card browsing and season-scoped card-pool quantity entry.

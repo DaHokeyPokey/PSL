@@ -6,17 +6,25 @@ import {
   archiveNotification,
   declineSeasonInvite,
   denySeasonJoinRequest,
+  generateDraftSchedule,
   listNotifications,
+  loadCommissionerSeasonFocus,
+  loadSeasonSchedule,
   loadSeason,
   loadSeasonParticipants,
   markNotificationRead,
   archiveSeason,
+  publishSeasonSchedule,
   publishSeason,
   removeSeasonParticipant,
+  replaceDraftSchedule,
   requestSeasonParticipation,
   searchSeasons,
   sendSeasonInvite,
-  updateSeasonSettings
+  setScheduleAgreedTime,
+  shuffleDraftSchedule,
+  updateSeasonSettings,
+  validateDraftSchedule
 } from "../../src/api/seasons";
 
 const originalFetch = globalThis.fetch;
@@ -121,6 +129,48 @@ function participantResponse(): unknown {
   };
 }
 
+function scheduleEnvelope(status = "draft"): unknown {
+  return {
+    schedule: {
+      id: "schedule-1",
+      season_id: "season-1",
+      status,
+      version: 1,
+      published_at: status === "published" ? "2026-06-01T12:00:00Z" : null,
+      rounds: [
+        {
+          id: "round-1",
+          round_number: 1,
+          label: "Week 1",
+          round_start_date: "2026-06-06"
+        }
+      ],
+      matches: [
+        {
+          id: "match-1",
+          round_number: 1,
+          round_label: "Week 1",
+          round_start_date: "2026-06-06",
+          status: "scheduled",
+          is_bye: false,
+          player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          player_two: { id: "user-2", username: "member", display_name: "Member" },
+          bye_player: null,
+          agreed_match_time_at: null,
+          agreed_match_time_set_by_user_id: null
+        }
+      ],
+      validation: {
+        is_valid: true,
+        blockers: [],
+        expected_rounds: 1,
+        expected_pairings: 1
+      },
+      warnings: status === "draft" ? ["existing_draft_replaced"] : []
+    }
+  };
+}
+
 function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
@@ -212,6 +262,26 @@ describe("season API", () => {
       userHasPendingJoinRequest: false
     });
     expect(joinRequest.status).toBe("pending");
+  });
+
+  it("loads the Commissioner season focus through the scoped endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        focus: "upcoming",
+        season: (seasonEnvelope() as { season: unknown }).season
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await loadCommissionerSeasonFocus();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/commissioner-focus",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(result.focus).toBe("upcoming");
+    expect(result.season?.name).toBe("Friday Sealed");
+    expect(result.season?.currentUserRole).toBe("commissioner");
   });
 
   it("loads and mutates commissioner season resources through scoped endpoints", async () => {
@@ -313,6 +383,131 @@ describe("season API", () => {
       2,
       "/api/v1/seasons/season-1/archive",
       expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("loads and mutates season schedules through scoped schedule endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          validation: {
+            is_valid: true,
+            blockers: [],
+            expected_rounds: 1,
+            expected_pairings: 1
+          }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            id: "match-1",
+            round_number: 1,
+            round_label: "Week 1",
+            round_start_date: "2026-06-06",
+            status: "scheduled",
+            is_bye: false,
+            player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            player_two: { id: "user-2", username: "member", display_name: "Member" },
+            bye_player: null,
+            agreed_match_time_at: "2026-06-07T20:00:00Z",
+            agreed_match_time_set_by_user_id: "user-1"
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const published = await loadSeasonSchedule("season-1", "published");
+    await replaceDraftSchedule("season-1", {
+      byes: [],
+      matches: [
+        {
+          playerOneUserId: "user-1",
+          playerTwoUserId: "user-2",
+          roundNumber: 1
+        }
+      ],
+      replaceExisting: true
+    });
+    await generateDraftSchedule("season-1", true);
+    await shuffleDraftSchedule("season-1", true);
+    const validation = await validateDraftSchedule("season-1");
+    await publishSeasonSchedule("season-1");
+    const match = await setScheduleAgreedTime(
+      "season-1",
+      "match-1",
+      "2026-06-07T20:00:00Z"
+    );
+
+    expect(published.matches[0]).toMatchObject({
+      playerOne: { displayName: "Commissioner" },
+      roundLabel: "Week 1",
+      status: "scheduled"
+    });
+    expect(validation.isValid).toBe(true);
+    expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/schedule?view=published",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/schedule/draft",
+      expect.objectContaining({
+        body: JSON.stringify({
+          byes: [],
+          matches: [
+            {
+              player_one_user_id: "user-1",
+              player_two_user_id: "user-2",
+              round_number: 1
+            }
+          ],
+          replace_existing: true
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/schedule/draft/generate",
+      expect.objectContaining({
+        body: JSON.stringify({ replace_existing: true }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/schedule/draft/shuffle",
+      expect.objectContaining({
+        body: JSON.stringify({ replace_existing: true }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/schedule/draft/validation",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/schedule/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+      expect.objectContaining({
+        body: JSON.stringify({ agreed_match_time_at: "2026-06-07T20:00:00Z" }),
+        method: "PUT"
+      })
     );
   });
 

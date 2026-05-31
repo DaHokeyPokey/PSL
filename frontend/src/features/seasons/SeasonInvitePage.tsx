@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { acceptSeasonInvite, declineSeasonInvite } from "../../api/seasons";
-import { safeSeasonError } from "./SeasonSearchPage";
+import { safeSeasonError } from "./seasonErrors";
 
 type InviteActionState = "accepted" | "declined" | "idle";
 

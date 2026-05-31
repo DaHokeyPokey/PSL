@@ -123,7 +123,8 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Profile" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Seasons" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Seasons" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Commissioner portal" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Scryfall sync" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
 
@@ -172,6 +173,10 @@ describe("AppShell", () => {
   });
 
   it("links to the Commissioner portal for users with Commissioner permissions", async () => {
+    window.localStorage.setItem(
+      "psl-last-commissioner-portal-path",
+      "/commissioner/seasons/season-1/schedule"
+    );
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce(
@@ -196,11 +201,14 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "commish" })).toBeTruthy();
     });
+    expect(screen.getByRole("link", { name: "Commissioner portal" }).getAttribute("href")).toBe(
+      "/commissioner/seasons/season-1/schedule"
+    );
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
 
     expect(
       screen.getByRole("menuitem", { name: "Commissioner portal" }).getAttribute("href")
-    ).toBe("/commissioner");
+    ).toBe("/commissioner/seasons/season-1/schedule");
   });
 
   it("groups admin notifications in the profile menu for users with Admin permissions", async () => {

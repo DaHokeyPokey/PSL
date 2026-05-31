@@ -23,6 +23,7 @@ from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
+    CommissionerSeasonFocusResponse,
     NotificationEnvelope,
     NotificationsResponse,
     ScheduleAgreedMatchTimeRequest,
@@ -146,6 +147,21 @@ async def search_seasons(
         offset=offset,
     )
     return SeasonSearchResponse.from_page(page)
+
+
+@router.get("/commissioner-focus", response_model=CommissionerSeasonFocusResponse)
+async def get_commissioner_season_focus(
+    context: AuthenticatedSessionContext = Depends(require_permission("season_overview.read")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> CommissionerSeasonFocusResponse:
+    try:
+        result = await season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=context.user.id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return CommissionerSeasonFocusResponse.from_result(result)
 
 
 @router.get("/{season_id}/selected-set/cards", response_model=CardSearchResponse)

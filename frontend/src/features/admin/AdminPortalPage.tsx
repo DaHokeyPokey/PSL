@@ -73,6 +73,10 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
   }
 ];
 
+const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
+const COMMISSIONER_PORTAL_PATH_PATTERN =
+  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|schedule|settings))?$/;
+
 export function AdminPortalPage() {
   const { section } = useParams();
   const session = useAuthSession();
@@ -83,6 +87,7 @@ export function AdminPortalPage() {
   const canViewCommissionerPortal =
     session.status === "authenticated" &&
     hasAnyPermission(permissions, COMMISSIONER_PORTAL_PERMISSIONS);
+  const commissionerPortalPath = readStoredCommissionerPortalPath() ?? "/commissioner";
   const ActiveSectionIcon = activeSection.icon;
 
   return (
@@ -93,7 +98,7 @@ export function AdminPortalPage() {
           <h1>Admin portal</h1>
         </div>
         {canViewCommissionerPortal ? (
-          <Link className="button is-light" to="/commissioner">
+          <Link className="button is-light" to={commissionerPortalPath}>
             <Trophy aria-hidden="true" size={18} />
             <span>Commissioner portal</span>
           </Link>
@@ -400,4 +405,13 @@ function safeAdminPortalError(error: unknown): string {
     return error.userMessage;
   }
   return "We could not load Admin portal data.";
+}
+
+function readStoredCommissionerPortalPath(): string | null {
+  try {
+    const storedPath = window.localStorage.getItem(LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY);
+    return storedPath && COMMISSIONER_PORTAL_PATH_PATTERN.test(storedPath) ? storedPath : null;
+  } catch {
+    return null;
+  }
 }

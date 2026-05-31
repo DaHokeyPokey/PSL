@@ -132,6 +132,48 @@ function participantsResponse(): unknown {
   };
 }
 
+function scheduleEnvelope(status = "draft"): unknown {
+  return {
+    schedule: {
+      id: "schedule-1",
+      season_id: "season-1",
+      status,
+      version: 1,
+      published_at: status === "published" ? "2026-06-01T12:00:00Z" : null,
+      rounds: [
+        {
+          id: "round-1",
+          round_number: 1,
+          label: "Week 1",
+          round_start_date: "2026-06-06"
+        }
+      ],
+      matches: [
+        {
+          id: "match-1",
+          round_number: 1,
+          round_label: "Week 1",
+          round_start_date: "2026-06-06",
+          status: "scheduled",
+          is_bye: false,
+          player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          player_two: { id: "user-2", username: "member", display_name: "Member" },
+          bye_player: null,
+          agreed_match_time_at: null,
+          agreed_match_time_set_by_user_id: null
+        }
+      ],
+      validation: {
+        is_valid: true,
+        blockers: [],
+        expected_rounds: 1,
+        expected_pairings: 1
+      },
+      warnings: []
+    }
+  };
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -142,6 +184,7 @@ function renderAt(path: string) {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -156,20 +199,22 @@ describe("Commissioner portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a no-current-season banner on the Commissioner overview landing", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]));
+  it("keeps the Commissioner overview landing without season browsing", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(jsonResponse({ focus: "none", season: null }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
 
     expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "No current season" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "No current season" })).toBeTruthy();
     expect(
-      screen.getByText("There is no published current season for the Commissioner portal to show.")
+      screen.getByText(
+        "No active, upcoming, or archived Commissioner season is available for this workspace."
+      )
     ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Find seasons" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Find a season" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Find a season" })).toBeNull();
     const sidePanel = screen.getByLabelText("Commissioner portal sections");
     expect(within(sidePanel).getByRole("link", { name: "Overview" })).toBeTruthy();
     expect(
@@ -180,15 +225,72 @@ describe("Commissioner portal routes", () => {
       (within(sidePanel).getByRole("button", { name: "Participants" }) as HTMLButtonElement)
         .disabled
     ).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Search seasons")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Browse seasons" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("renders the portal overview, sections, and honest future-module placeholders", async () => {
+  it("loads the Commissioner focus season from the base landing", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          focus: "upcoming",
+          season: (seasonEnvelope("scheduled") as { season: unknown }).season
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getByText("2/8 active")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "No current season" })).toBeNull();
+    const sidePanel = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(sidePanel).getByRole("link", { name: "Season Settings" }).getAttribute("href")
+    ).toBe("/commissioner/seasons/season-1/settings");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("restores the last season-specific Commissioner workspace from the base landing", async () => {
+    window.localStorage.setItem(
+      "psl-last-commissioner-portal-path",
+      "/commissioner/seasons/season-1/schedule"
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Schedule management" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Open match Commissioner vs Member" })).toBeTruthy();
+    expect(screen.queryByLabelText("Search seasons")).toBeNull();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  it("renders the portal overview, sections, and schedule management surface", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -229,7 +331,12 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("Requester")).toBeTruthy();
 
     await user.click(within(sidePanel).getByRole("link", { name: "Schedule" }));
-    expect(await screen.findByText("Schedule tools are not available in V2-004.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Schedule management" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Generate draft" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Shuffle draft" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Publish schedule" })).toBeTruthy();
+    expect(screen.getByText("Publish ready")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open match Commissioner vs Member" })).toBeTruthy();
 
     await user.click(within(sidePanel).getByRole("link", { name: "Disputes" }));
     expect(await screen.findByText("Dispute resolution is not available in V2-004.")).toBeTruthy();
@@ -238,7 +345,7 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("No archived seasons are available in this portal view.")).toBeTruthy();
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
   });
 });

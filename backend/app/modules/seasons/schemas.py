@@ -28,6 +28,7 @@ from app.modules.seasons.schedules import (
     ScheduleValidationResult,
 )
 from app.modules.seasons.services import (
+    CommissionerSeasonFocusResult,
     NotificationPage,
     SeasonDetailResult,
     SeasonInviteMutationResult,
@@ -217,6 +218,22 @@ class SeasonEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         return cls(season=SeasonDetailResponse.from_result(result))
+
+
+class CommissionerSeasonFocusResponse(BaseModel):
+    focus: str
+    season: SeasonDetailResponse | None
+
+    @classmethod
+    def from_result(cls, result: CommissionerSeasonFocusResult) -> Self:
+        return cls(
+            focus=result.focus,
+            season=(
+                SeasonDetailResponse.from_result(result.detail)
+                if result.detail is not None
+                else None
+            ),
+        )
 
 
 class SeasonSearchItem(BaseModel):
@@ -737,6 +754,7 @@ __all__ = [
     "ScheduleMatchEnvelope",
     "SchedulePublishedMatchEditRequest",
     "ScheduleValidationEnvelope",
+    "CommissionerSeasonFocusResponse",
     "SeasonCreateRequest",
     "SeasonEnvelope",
     "SeasonInviteCreateRequest",
