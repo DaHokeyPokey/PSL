@@ -1,0 +1,498 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, date, datetime
+
+from app.modules.audit.models import AuditLog
+from app.modules.seasons.models import (
+    Notification,
+    NotificationType,
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleStatus,
+    SeasonStatus,
+    SeasonVisibility,
+    WeekDay,
+)
+from app.modules.seasons.results import (
+    MatchResultScore,
+    build_regular_season_standings,
+    submit_match_result,
+)
+from app.modules.users.models import User, UserStatus
+
+
+class FakeScalarResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
+
+class FakeExecuteResult:
+    def __init__(self, values: list[object]) -> None:
+        self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
+
+    def scalars(self) -> FakeScalarResult:
+        return FakeScalarResult(self._values)
+
+
+class FakeResultsSession:
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        self.execute_results = execute_results
+        self.added: list[object] = []
+        self.flush_count = 0
+        self.commit_count = 0
+        self.rollback_count = 0
+
+    def add(self, value: object) -> None:
+        self.added.append(value)
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        del statement
+        return FakeExecuteResult(self.execute_results.pop(0))
+
+    async def flush(self) -> None:
+        self.flush_count += 1
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
+
+
+def _user(**overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": "player@example.com",
+        "username": "player",
+        "display_name": "Player",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
+
+
+def _season(actor_user_id: uuid.UUID, **overrides: object) -> Season:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "name": "Season One",
+        "description": None,
+        "status": SeasonStatus.SCHEDULED,
+        "visibility": SeasonVisibility.PRIVATE,
+        "created_by_user_id": actor_user_id,
+        "selected_set_id": uuid.uuid4(),
+        "season_start_date": date(2099, 6, 1),
+        "week_start_day": WeekDay.SATURDAY,
+        "business_timezone": "America/New_York",
+        "season_end_date": date(2099, 8, 31),
+        "playoff_start_date": date(2099, 9, 7),
+        "playoff_end_date": None,
+        "playoff_slots": 4,
+        "participant_limit": 8,
+        "deck_minimum_size": 40,
+        "max_copies_per_card": None,
+    }
+    values.update(overrides)
+    return Season(**values)
+
+
+def _participant(
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role: SeasonParticipantRole = SeasonParticipantRole.MEMBER,
+) -> SeasonParticipant:
+    return SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        user_id=user_id,
+        role=role,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+
+
+def _published_schedule(season_id: uuid.UUID) -> SeasonSchedule:
+    return SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+
+
+def _match(
+    *,
+    season: Season,
+    schedule: SeasonSchedule,
+    player_one: SeasonParticipant,
+    player_two: SeasonParticipant,
+) -> SeasonMatch:
+    return SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=player_one.id,
+        player_two_participant_id=player_two.id,
+        player_one_user_id=player_one.user_id,
+        player_two_user_id=player_two.user_id,
+    )
+
+
+def _submission(
+    *,
+    season: Season,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+    user_id: uuid.UUID,
+    winner_user_id: uuid.UUID,
+    player_one_game_wins: int,
+    player_two_game_wins: int,
+    note: str | None = None,
+) -> SeasonResultSubmission:
+    return SeasonResultSubmission(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        user_id=user_id,
+        attempt_number=1,
+        winner_user_id=winner_user_id,
+        player_one_game_wins=player_one_game_wins,
+        player_two_game_wins=player_two_game_wins,
+        note=note,
+        submitted_at=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+    )
+
+
+def test_first_result_submission_stays_private_and_does_not_complete_match() -> None:
+    actor = _user(username="player-one")
+    opponent = _user(username="player-two")
+    season = _season(actor.id)
+    schedule = _published_schedule(season.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=actor_participant,
+        player_two=opponent_participant,
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [schedule],
+            [match],
+            [actor_participant],
+            [],
+            [],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        submit_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=actor.id,
+                player_one_game_wins=2,
+                player_two_game_wins=1,
+            ),
+            note="Close match.",
+            request_id="request-123",
+            now=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    created_result = next(item for item in db.added if isinstance(item, SeasonMatchResult))
+    submission = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    assert result.result is created_result
+    assert result.result.status is SeasonMatchResultStatus.PENDING
+    assert result.visible_submissions == (submission,)
+    assert result.all_submissions == (submission,)
+    assert submission.note == "Close match."
+    assert match.status is SeasonMatchStatus.SCHEDULED
+    assert match.result_activity_started_at == datetime(2099, 6, 2, 12, 0, tzinfo=UTC)
+    assert [item for item in db.added if isinstance(item, Notification)] == []
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["match.result_submit"]
+    assert audit_logs[0].request_id == "request-123"
+    assert db.commit_count == 1
+
+
+def test_matching_second_submission_auto_confirms_and_notifies() -> None:
+    actor = _user(username="player-two")
+    opponent = _user(username="player-one")
+    commissioner = _user(username="commish")
+    admin = _user(username="admin")
+    season = _season(actor.id)
+    schedule = _published_schedule(season.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+    commissioner_participant = _participant(
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=opponent_participant,
+        player_two=actor_participant,
+    )
+    existing_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+    first_submission = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=opponent.id,
+        winner_user_id=opponent.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [schedule],
+            [match],
+            [actor_participant],
+            [existing_result],
+            [],
+            [first_submission],
+            [actor_participant, opponent_participant, commissioner_participant],
+            [admin],
+        ]
+    )
+
+    result = asyncio.run(
+        submit_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=opponent.id,
+                player_one_game_wins=2,
+                player_two_game_wins=1,
+            ),
+            note=None,
+            request_id="request-456",
+            now=datetime(2099, 6, 2, 13, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.result is existing_result
+    assert existing_result.status is SeasonMatchResultStatus.CONFIRMED
+    assert existing_result.winner_user_id == opponent.id
+    assert existing_result.player_one_game_wins == 2
+    assert existing_result.player_two_game_wins == 1
+    assert match.status is SeasonMatchStatus.COMPLETED
+    assert {submission.user_id for submission in result.visible_submissions} == {
+        actor.id,
+        opponent.id,
+    }
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id for notification in notifications} == {
+        opponent.id,
+        commissioner.id,
+        admin.id,
+    }
+    assert {notification.type for notification in notifications} == {NotificationType.SYSTEM}
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == [
+        "match.result_submit",
+        "match.result_auto_confirm",
+    ]
+    assert db.commit_count == 1
+
+
+def test_mismatched_second_submission_creates_visible_dispute() -> None:
+    actor = _user(username="player-two")
+    opponent = _user(username="player-one")
+    commissioner = _user(username="commish")
+    season = _season(actor.id)
+    schedule = _published_schedule(season.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+    commissioner_participant = _participant(
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=opponent_participant,
+        player_two=actor_participant,
+    )
+    existing_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+    first_submission = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=opponent.id,
+        winner_user_id=opponent.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+        note="I won.",
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [schedule],
+            [match],
+            [actor_participant],
+            [existing_result],
+            [],
+            [first_submission],
+            [actor_participant, opponent_participant, commissioner_participant],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        submit_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=actor.id,
+                player_one_game_wins=1,
+                player_two_game_wins=2,
+            ),
+            note="I won this one.",
+            request_id="request-789",
+            now=datetime(2099, 6, 2, 14, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.result.status is SeasonMatchResultStatus.DISPUTED
+    assert result.result.winner_user_id is None
+    assert match.status is SeasonMatchStatus.SCHEDULED
+    assert {submission.user_id for submission in result.visible_submissions} == {
+        actor.id,
+        opponent.id,
+    }
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id for notification in notifications} == {
+        opponent.id,
+        commissioner.id,
+    }
+    assert {notification.type for notification in notifications} == {NotificationType.MATCH_DISPUTE}
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
+
+
+def test_regular_season_standings_use_confirmed_results_only_and_points_formula() -> None:
+    alice = _user(username="alice", display_name="Alice")
+    bob = _user(username="bob", display_name="Bob")
+    carol = _user(username="carol", display_name="Carol")
+    season_id = uuid.uuid4()
+    participants = (
+        (_participant(season_id=season_id, user_id=alice.id), alice),
+        (_participant(season_id=season_id, user_id=bob.id), bob),
+        (_participant(season_id=season_id, user_id=carol.id), carol),
+    )
+    first_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=uuid.uuid4(),
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_user_id=alice.id,
+        player_two_user_id=bob.id,
+    )
+    second_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=uuid.uuid4(),
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=alice.id,
+        player_two_user_id=carol.id,
+    )
+    confirmed = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=first_match.schedule_id,
+        match_id=first_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=alice.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    disputed = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=second_match.schedule_id,
+        match_id=second_match.id,
+        status=SeasonMatchResultStatus.DISPUTED,
+        attempt_number=1,
+        winner_user_id=carol.id,
+        player_one_game_wins=0,
+        player_two_game_wins=2,
+    )
+
+    rows = build_regular_season_standings(
+        participants=participants,
+        matches=(first_match, second_match),
+        results=(confirmed, disputed),
+    )
+
+    standings_summary = [
+        (row.rank, row.user.username, row.match_record, row.game_wins, row.total_points)
+        for row in rows
+    ]
+    assert standings_summary == [
+        (1, "alice", "1-0", 2, 5),
+        (2, "bob", "0-1", 1, 1),
+        (3, "carol", "0-0", 0, 0),
+    ]
+    assert all(row.power_ranking == "-" for row in rows)

@@ -19,13 +19,18 @@ from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.schemas import CardSearchResponse
+from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
     CommissionerSeasonFocusResponse,
+    MatchResultEnvelope,
     NotificationEnvelope,
     NotificationsResponse,
+    ResultForfeitRequest,
+    ResultResolutionRequest,
+    ResultSubmissionRequest,
     ScheduleAgreedMatchTimeRequest,
     ScheduleDraftGenerationRequest,
     ScheduleDraftReplaceRequest,
@@ -44,6 +49,7 @@ from app.modules.seasons.schemas import (
     SeasonParticipantsResponse,
     SeasonSearchResponse,
     SeasonSettingsRequest,
+    StandingsResponse,
 )
 
 router = APIRouter(prefix="/seasons", tags=["seasons"])
@@ -76,6 +82,10 @@ def _raise_card_api_error(exc: card_services.SelectedSetBrowseServiceError) -> N
 
 
 def _raise_schedule_api_error(exc: schedule_services.ScheduleServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_result_api_error(exc: result_services.ResultServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
@@ -517,6 +527,186 @@ async def set_agreed_match_time(
     except schedule_services.ScheduleServiceError as exc:
         _raise_schedule_api_error(exc)
     return ScheduleMatchEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result-submissions",
+    response_model=MatchResultEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultSubmissionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.submit_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            score=payload.to_score(),
+            note=payload.note,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.get(
+    "/{season_id}/matches/{match_id}/result",
+    response_model=MatchResultEnvelope,
+)
+async def get_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.read")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    try:
+        result = await result_services.get_match_result_context(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/resolve",
+    response_model=MatchResultEnvelope,
+)
+async def resolve_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultResolutionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.resolve_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            submission_id=payload.submission_id,
+            score=payload.to_score(),
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/reset",
+    response_model=MatchResultEnvelope,
+)
+async def reset_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.reset_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/forfeit",
+    response_model=MatchResultEnvelope,
+)
+async def forfeit_match(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultForfeitRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.forfeit_match(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            winner_user_id=payload.winner_user_id,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/cancel",
+    response_model=MatchResultEnvelope,
+)
+async def cancel_match(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.cancel_match(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.get("/{season_id}/standings", response_model=StandingsResponse)
+async def list_standings(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("standings.read")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> StandingsResponse:
+    try:
+        rows = await result_services.get_regular_season_standings(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return StandingsResponse.from_rows(rows)
 
 
 @router.put("/{season_id}/settings", response_model=SeasonEnvelope)

@@ -94,6 +94,14 @@ class SeasonMatchStatus(StrEnum):
     FORFEIT = "forfeit"
 
 
+class SeasonMatchResultStatus(StrEnum):
+    PENDING = "pending"
+    DISPUTED = "disputed"
+    CONFIRMED = "confirmed"
+    FORFEIT = "forfeit"
+    CANCELLED = "cancelled"
+
+
 class NotificationType(StrEnum):
     SEASON_INVITE = "season_invite"
     SEASON_JOIN_REQUEST = "season_join_request"
@@ -683,6 +691,154 @@ class SeasonMatch(Base):
     )
 
 
+class SeasonResultSubmission(Base):
+    __tablename__ = "season_result_submissions"
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id",
+            "user_id",
+            "attempt_number",
+            name="season_result_submissions_match_user_attempt_uq",
+        ),
+        CheckConstraint("attempt_number > 0", name="season_result_submissions_attempt_ck"),
+        CheckConstraint(
+            "player_one_game_wins IN (0, 1, 2) "
+            "AND player_two_game_wins IN (0, 1, 2) "
+            "AND player_one_game_wins + player_two_game_wins IN (2, 3)",
+            name="season_result_submissions_score_ck",
+        ),
+        Index(
+            "season_result_submissions_match_attempt_idx",
+            "match_id",
+            "attempt_number",
+        ),
+        Index("season_result_submissions_user_idx", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_matches.id"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    attempt_number: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    winner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    player_one_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
+    player_two_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonMatchResult(Base):
+    __tablename__ = "season_match_results"
+    __table_args__ = (
+        UniqueConstraint("match_id", name="season_match_results_match_uq"),
+        CheckConstraint("attempt_number > 0", name="season_match_results_attempt_ck"),
+        CheckConstraint(
+            "("
+            "status IN ('pending', 'disputed', 'cancelled') "
+            "AND winner_user_id IS NULL "
+            "AND player_one_game_wins IS NULL "
+            "AND player_two_game_wins IS NULL"
+            ") OR ("
+            "status IN ('confirmed', 'forfeit') "
+            "AND winner_user_id IS NOT NULL "
+            "AND player_one_game_wins IS NOT NULL "
+            "AND player_two_game_wins IS NOT NULL"
+            ")",
+            name="season_match_results_resolution_ck",
+        ),
+        Index("season_match_results_season_status_idx", "season_id", "status"),
+        Index("season_match_results_match_idx", "match_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_matches.id"),
+        nullable=False,
+    )
+    status: Mapped[SeasonMatchResultStatus] = mapped_column(
+        SqlEnum(
+            SeasonMatchResultStatus,
+            name="season_match_result_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonMatchResultStatus.PENDING,
+        server_default=SeasonMatchResultStatus.PENDING.value,
+    )
+    attempt_number: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    winner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    player_one_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    player_two_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_source: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
@@ -887,10 +1043,13 @@ __all__ = [
     "SeasonJoinRequest",
     "SeasonJoinRequestStatus",
     "SeasonMatch",
+    "SeasonMatchResult",
+    "SeasonMatchResultStatus",
     "SeasonMatchStatus",
     "SeasonParticipant",
     "SeasonParticipantRole",
     "SeasonParticipantStatus",
+    "SeasonResultSubmission",
     "SeasonSchedule",
     "SeasonScheduleParticipant",
     "SeasonScheduleRound",

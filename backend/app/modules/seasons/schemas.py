@@ -13,6 +13,7 @@ from app.modules.seasons.models import (
     SeasonInviteStatus,
     SeasonJoinPolicy,
     SeasonJoinRequestStatus,
+    SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -20,6 +21,11 @@ from app.modules.seasons.models import (
     SeasonStatus,
     SeasonVisibility,
     WeekDay,
+)
+from app.modules.seasons.results import (
+    MatchResultContext,
+    MatchResultScore,
+    StandingRow,
 )
 from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
@@ -742,9 +748,153 @@ class ScheduleMatchEnvelope(BaseModel):
         return cls(match=ScheduleMatchResponse.from_result(result))
 
 
+class ResultSubmissionRequest(BaseModel):
+    winner_user_id: uuid.UUID
+    player_one_game_wins: int = Field(ge=0, le=2)
+    player_two_game_wins: int = Field(ge=0, le=2)
+    note: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    def to_score(self) -> MatchResultScore:
+        return MatchResultScore(
+            winner_user_id=self.winner_user_id,
+            player_one_game_wins=self.player_one_game_wins,
+            player_two_game_wins=self.player_two_game_wins,
+        )
+
+
+class ResultResolutionRequest(BaseModel):
+    submission_id: uuid.UUID | None = None
+    winner_user_id: uuid.UUID | None = None
+    player_one_game_wins: int | None = Field(default=None, ge=0, le=2)
+    player_two_game_wins: int | None = Field(default=None, ge=0, le=2)
+
+    def to_score(self) -> MatchResultScore | None:
+        if (
+            self.winner_user_id is None
+            or self.player_one_game_wins is None
+            or self.player_two_game_wins is None
+        ):
+            return None
+        return MatchResultScore(
+            winner_user_id=self.winner_user_id,
+            player_one_game_wins=self.player_one_game_wins,
+            player_two_game_wins=self.player_two_game_wins,
+        )
+
+
+class ResultForfeitRequest(BaseModel):
+    winner_user_id: uuid.UUID
+
+
+class ResultSubmissionResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    winner_user_id: uuid.UUID
+    player_one_game_wins: int
+    player_two_game_wins: int
+    note: str | None
+    submitted_at: datetime
+
+
+class MatchResultResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    match_id: uuid.UUID
+    status: SeasonMatchResultStatus
+    winner_user_id: uuid.UUID | None
+    player_one_game_wins: int | None
+    player_two_game_wins: int | None
+    attempt_number: int
+    submissions: list[ResultSubmissionResponse]
+
+    @classmethod
+    def from_context(cls, context: MatchResultContext) -> Self:
+        result = context.result
+        return cls(
+            id=result.id,
+            match_id=result.match_id,
+            status=result.status,
+            winner_user_id=result.winner_user_id,
+            player_one_game_wins=result.player_one_game_wins,
+            player_two_game_wins=result.player_two_game_wins,
+            attempt_number=result.attempt_number,
+            submissions=[
+                ResultSubmissionResponse(
+                    id=submission.id,
+                    user_id=submission.user_id,
+                    winner_user_id=submission.winner_user_id,
+                    player_one_game_wins=submission.player_one_game_wins,
+                    player_two_game_wins=submission.player_two_game_wins,
+                    note=submission.note,
+                    submitted_at=submission.submitted_at,
+                )
+                for submission in context.visible_submissions
+            ],
+        )
+
+
+class MatchResultEnvelope(BaseModel):
+    result: MatchResultResponse
+
+    @classmethod
+    def from_context(cls, context: MatchResultContext) -> Self:
+        return cls(result=MatchResultResponse.from_context(context))
+
+
+class StandingsMemberResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class StandingRowResponse(BaseModel):
+    rank: int
+    member: StandingsMemberResponse
+    match_record: str
+    game_wins: int
+    total_points: int
+    power_ranking: str
+
+    @classmethod
+    def from_row(cls, row: StandingRow) -> Self:
+        return cls(
+            rank=row.rank,
+            member=StandingsMemberResponse(
+                id=row.user.id,
+                username=row.user.username,
+                display_name=row.user.display_name,
+            ),
+            match_record=row.match_record,
+            game_wins=row.game_wins,
+            total_points=row.total_points,
+            power_ranking=row.power_ranking,
+        )
+
+
+class StandingsResponse(BaseModel):
+    standings: list[StandingRowResponse]
+
+    @classmethod
+    def from_rows(cls, rows: tuple[StandingRow, ...]) -> Self:
+        return cls(standings=[StandingRowResponse.from_row(row) for row in rows])
+
+
 __all__ = [
+    "MatchResultEnvelope",
     "NotificationEnvelope",
     "NotificationsResponse",
+    "ResultForfeitRequest",
+    "ResultResolutionRequest",
+    "ResultSubmissionRequest",
     "ScheduleAgreedMatchTimeRequest",
     "ScheduleDraftByeRequest",
     "ScheduleDraftGenerationRequest",
@@ -767,4 +917,5 @@ __all__ = [
     "SeasonParticipantsResponse",
     "SeasonSearchResponse",
     "SeasonSettingsRequest",
+    "StandingsResponse",
 ]
