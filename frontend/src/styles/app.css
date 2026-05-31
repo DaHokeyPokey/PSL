@@ -1878,6 +1878,146 @@ a:focus-visible {
   gap: 0.75rem;
 }
 
+.psl-admin-page {
+  min-width: 0;
+}
+
+.psl-admin-header,
+.psl-admin-focus {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.psl-admin-header h1,
+.psl-admin-focus h2 {
+  margin-bottom: 0;
+  color: var(--psl-text-strong);
+}
+
+.psl-admin-workspace {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.psl-admin-sidebar {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.4rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-admin-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--psl-text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.psl-admin-sidebar-item:hover,
+.psl-admin-sidebar-item:focus-visible,
+.psl-admin-sidebar-item.is-active {
+  background: var(--psl-surface-soft);
+  color: var(--psl-cream);
+}
+
+.psl-admin-sidebar-item:disabled {
+  color: var(--psl-text-muted);
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.psl-admin-content,
+.psl-admin-section-stack,
+.psl-admin-role-list,
+.psl-admin-permission-modules {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-admin-panel,
+.psl-admin-focus {
+  padding: 1rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-admin-panel .title,
+.psl-admin-panel .subtitle,
+.psl-admin-focus .title {
+  margin-bottom: 0.35rem;
+}
+
+.psl-admin-panel p {
+  margin: 0;
+  color: var(--psl-text-muted);
+}
+
+.psl-admin-panel-header,
+.psl-admin-role-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-admin-role-item,
+.psl-admin-permission-module {
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-admin-role-item {
+  display: grid;
+}
+
+.psl-admin-role-item h4,
+.psl-admin-permission-module h4 {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1rem;
+}
+
+.psl-admin-role-tags,
+.psl-admin-role-permissions,
+.psl-admin-permission-module .tags {
+  margin-bottom: 0;
+}
+
+.psl-admin-role-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.psl-admin-status,
+.psl-admin-empty {
+  color: var(--psl-text-muted);
+}
+
 @media (max-width: 768px) {
   .psl-navbar .navbar-menu {
     display: block;
@@ -2005,6 +2145,30 @@ a:focus-visible {
 
   .psl-commissioner-workspace {
     grid-template-columns: 1fr;
+  }
+
+  .psl-admin-header,
+  .psl-admin-focus,
+  .psl-admin-panel-header,
+  .psl-admin-role-item {
+    display: grid;
+  }
+
+  .psl-admin-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-admin-sidebar {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-admin-sidebar-item {
+    min-height: 2.75rem;
+  }
+
+  .psl-admin-role-tags {
+    justify-content: flex-start;
   }
 
   .psl-commissioner-sidebar {

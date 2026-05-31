@@ -12,6 +12,14 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
 
 export function AdminSyncPage() {
+  return (
+    <section className="section psl-page-section">
+      <AdminSyncPanel />
+    </section>
+  );
+}
+
+export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } = {}) {
   const session = useAuthSession();
   const canViewSync =
     session.status === "authenticated" &&
@@ -69,20 +77,20 @@ export function AdminSyncPage() {
 
   if (!canViewSync) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-warning is-light">
-          You do not have permission to view this page.
-        </div>
-      </section>
+      <div className="notification is-warning is-light">
+        You do not have permission to view this page.
+      </div>
     );
   }
 
   return (
-    <section className="section psl-page-section">
-      <div className="content">
-        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>
-        <h1>Scryfall sync</h1>
-      </div>
+    <>
+      {showHeader ? (
+        <div className="content">
+          <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>
+          <h1>Scryfall sync</h1>
+        </div>
+      ) : null}
 
       <div className="box psl-tool-panel">
         <div className="level">
@@ -110,7 +118,7 @@ export function AdminSyncPage() {
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       <SyncRunDetails run={status?.latestRun ?? null} />
-    </section>
+    </>
   );
 }
 

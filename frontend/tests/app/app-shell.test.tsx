@@ -145,7 +145,7 @@ describe("AppShell", () => {
     });
   });
 
-  it("shows Scryfall sync navigation by permission instead of Admin role name", async () => {
+  it("shows Admin portal navigation by permission instead of Admin role name", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({
         user: {
@@ -166,8 +166,8 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "sync_operator" })).toBeTruthy();
     });
-    expect(screen.getByRole("link", { name: "Scryfall sync" }).getAttribute("href")).toBe(
-      "/admin/scryfall-sync"
+    expect(screen.getByRole("link", { name: "Admin portal" }).getAttribute("href")).toBe(
+      "/admin"
     );
   });
 
@@ -233,6 +233,9 @@ describe("AppShell", () => {
     expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Admin notifications" })).toBeTruthy();
     expect(screen.getByText("Admin action required")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Admin portal" }).getAttribute("href")).toBe(
+      "/admin"
+    );
   });
 
   it("toggles light and dark mode from the profile menu", async () => {
