@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
-  Trophy,
   UserCheck
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,11 +25,7 @@ import {
   markNotificationRead
 } from "../api/seasons";
 import type { SeasonNotification } from "../api/seasons";
-import {
-  ADMIN_PORTAL_PERMISSIONS,
-  COMMISSIONER_PORTAL_PERMISSIONS,
-  hasAnyPermission,
-} from "../auth/permissions";
+import { hasAnyPermission } from "../auth/permissions";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
@@ -52,9 +47,6 @@ type PslTheme = "dark" | "light";
 
 const THEME_STORAGE_KEY = "psl-theme";
 const PROFILE_MENU_CLOSE_DELAY_MS = 120;
-const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
-const COMMISSIONER_PORTAL_PATH_PATTERN =
-  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|playoffs|schedule|settings))?$/;
 
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
@@ -112,23 +104,13 @@ export function AppShell() {
     }
   }
 
-  const canViewAdminPortal =
-    session.status === "authenticated" &&
-    hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-  const canViewCommissionerPortal =
-    session.status === "authenticated" &&
-    hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
-  const commissionerPortalPath = canViewCommissionerPortal
-    ? readStoredCommissionerPortalPath() ?? "/commissioner"
-    : "/commissioner";
-
   return (
     <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
         <header className="navbar psl-navbar" aria-label="main navigation">
           <div className="navbar-brand">
             {session.status === "authenticated" ? (
-              <Link className="navbar-item psl-brand" aria-label="PSL" to="/profile">
+              <Link className="navbar-item psl-brand" aria-label="PSL" to="/home">
                 <ShieldCheck aria-hidden="true" size={22} />
                 <span>PSL</span>
               </Link>
@@ -142,22 +124,16 @@ export function AppShell() {
           <nav className="navbar-menu is-active">
             <div className="navbar-start">
               {session.status === "authenticated" ? (
-                <Link className="navbar-item" to="/cards">
-                  <Search aria-hidden="true" size={18} />
-                  <span>Cards</span>
-                </Link>
-              ) : null}
-              {canViewCommissionerPortal ? (
-                <Link className="navbar-item" to={commissionerPortalPath}>
-                  <Trophy aria-hidden="true" size={18} />
-                  <span>Commissioner portal</span>
-                </Link>
-              ) : null}
-              {canViewAdminPortal ? (
-                <Link className="navbar-item" to="/admin">
-                  <ShieldCheck aria-hidden="true" size={18} />
-                  <span>Admin portal</span>
-                </Link>
+                <>
+                  <Link className="navbar-item" to="/home">
+                    <ShieldCheck aria-hidden="true" size={18} />
+                    <span>Home</span>
+                  </Link>
+                  <Link className="navbar-item" to="/cards">
+                    <Search aria-hidden="true" size={18} />
+                    <span>Cards</span>
+                  </Link>
+                </>
               ) : null}
             </div>
             <div className="navbar-end">
@@ -224,13 +200,6 @@ function NavActions({
     const canViewAdminNotifications =
       session.status === "authenticated" &&
       hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
-    const canViewCommissionerPortal =
-      session.status === "authenticated" &&
-      hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
-    const canViewAdminPortal =
-      session.status === "authenticated" &&
-      hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-    const commissionerPortalPath = readStoredCommissionerPortalPath() ?? "/commissioner";
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -275,28 +244,6 @@ function NavActions({
                 <SlidersHorizontal aria-hidden="true" size={16} />
                 <span>Site settings</span>
               </button>
-              {canViewCommissionerPortal ? (
-                <Link className="psl-profile-menu-item" role="menuitem" to={commissionerPortalPath}>
-                  <Trophy aria-hidden="true" size={16} />
-                  <span>Commissioner portal</span>
-                </Link>
-              ) : (
-                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                  <Trophy aria-hidden="true" size={16} />
-                  <span>Commissioner portal</span>
-                </button>
-              )}
-              {canViewAdminPortal ? (
-                <Link className="psl-profile-menu-item" role="menuitem" to="/admin">
-                  <ShieldCheck aria-hidden="true" size={16} />
-                  <span>Admin portal</span>
-                </Link>
-              ) : (
-                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                  <ShieldCheck aria-hidden="true" size={16} />
-                  <span>Admin portal</span>
-                </button>
-              )}
               <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
                 <Bug aria-hidden="true" size={16} />
                 <span>Report a bug</span>
@@ -349,15 +296,6 @@ function readStoredTheme(): PslTheme {
     return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
   } catch {
     return "dark";
-  }
-}
-
-function readStoredCommissionerPortalPath(): string | null {
-  try {
-    const storedPath = window.localStorage.getItem(LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY);
-    return storedPath && COMMISSIONER_PORTAL_PATH_PATTERN.test(storedPath) ? storedPath : null;
-  } catch {
-    return null;
   }
 }
 

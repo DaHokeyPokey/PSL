@@ -116,7 +116,7 @@ describe("auth route behavior", () => {
     expect(screen.getByText(/pending@example\.test/i)).toBeTruthy();
   });
 
-  it("submits the login form and navigates to profile without global session status", async () => {
+  it("submits the login form and navigates to home without global session status", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
@@ -132,8 +132,9 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Progressive Sealed League" })).toBeTruthy();
     });
+    expect(screen.getByText("Welcome back, Season Player.")).toBeTruthy();
     expect(screen.queryByText("Signed in as Season Player")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();

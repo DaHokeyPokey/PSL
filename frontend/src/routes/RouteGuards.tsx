@@ -38,7 +38,7 @@ export function RedirectAuthenticated() {
   }
 
   if (session.status === "authenticated") {
-    return <Navigate replace to="/profile" />;
+    return <Navigate replace to="/home" />;
   }
 
   if (session.status === "unverified") {

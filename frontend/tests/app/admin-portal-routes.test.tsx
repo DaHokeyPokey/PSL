@@ -132,7 +132,7 @@ describe("Admin portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("renders Admin sections and the Commissioner portal link for permitted Admins", async () => {
+  it("renders Admin sections without a Commissioner portal header link", async () => {
     window.localStorage.setItem(
       "psl-last-commissioner-portal-path",
       "/commissioner/seasons/season-1/schedule"
@@ -156,9 +156,7 @@ describe("Admin portal routes", () => {
     if (!(adminHeader instanceof HTMLElement)) {
       throw new Error("Admin portal header was not rendered.");
     }
-    expect(
-      within(adminHeader).getByRole("link", { name: "Commissioner portal" }).getAttribute("href")
-    ).toBe("/commissioner/seasons/season-1/schedule");
+    expect(within(adminHeader).queryByRole("link", { name: "Commissioner portal" })).toBeNull();
     const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
     expect(within(sectionNav).getByRole("link", { name: "Users" }).getAttribute("href")).toBe(
       "/admin"
@@ -193,10 +191,12 @@ describe("Admin portal routes", () => {
     renderAt("/admin/roles-permissions");
 
     expect(await screen.findByRole("heading", { name: "Roles & Permissions" })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "Admin" })).toBeTruthy();
-    expect(screen.getAllByText("role_management.read").length).toBeGreaterThan(0);
+    expect(await screen.findByText("role_management.read")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Role" })).toBeTruthy();
+    expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
     expect(screen.getAllByText("scryfall_sync.write").length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "Role Management" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Module" })).toBeTruthy();
+    expect(screen.getByText("Role Management")).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/admin/rbac/roles",

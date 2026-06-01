@@ -473,13 +473,13 @@ afterEach(() => {
 });
 
 describe("season routes", () => {
-  it("redirects the removed season search route to the user profile", async () => {
+  it("redirects the removed season search route to the home page", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons");
 
-    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Progressive Sealed League" })).toBeTruthy();
     expect(screen.queryByLabelText("Search seasons")).toBeNull();
     expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
