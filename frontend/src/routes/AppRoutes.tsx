@@ -8,10 +8,11 @@ import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
 import { CardSearchPage } from "../features/cards/CardSearchPage";
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
+import { HomePage } from "../features/home/HomePage";
 import { ProfilePage } from "../features/profile/ProfilePage";
+import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
 import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
-import { SeasonSearchPage } from "../features/seasons/SeasonSearchPage";
 import {
   RedirectAuthenticated,
   RequireAnyPermission,
@@ -30,11 +31,12 @@ export function AppRoutes() {
         <Route path="verification-required" element={<VerificationRequiredPage />} />
         <Route path="verify-email" element={<VerificationRequiredPage />} />
         <Route element={<RequireAuthenticated />}>
-          <Route path="home" element={<Navigate replace to="/profile" />} />
+          <Route path="home" element={<HomePage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="cards" element={<CardSearchPage />} />
-          <Route path="seasons" element={<SeasonSearchPage />} />
+          <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId" element={<SeasonDetailPage />} />
+          <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
           <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
             <Route path="commissioner" element={<CommissionerPortalPage />} />

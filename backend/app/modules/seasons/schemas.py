@@ -13,13 +13,31 @@ from app.modules.seasons.models import (
     SeasonInviteStatus,
     SeasonJoinPolicy,
     SeasonJoinRequestStatus,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracketStatus,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonVisibility,
     WeekDay,
 )
+from app.modules.seasons.playoffs import PlayoffBracketResult
+from app.modules.seasons.results import (
+    MatchResultContext,
+    MatchResultScore,
+    StandingRow,
+)
+from app.modules.seasons.schedules import (
+    ScheduleMatchDraft,
+    ScheduleMatchResult,
+    ScheduleResult,
+    ScheduleValidationResult,
+)
 from app.modules.seasons.services import (
+    CommissionerSeasonFocusResult,
     NotificationPage,
     SeasonDetailResult,
     SeasonInviteMutationResult,
@@ -209,6 +227,22 @@ class SeasonEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         return cls(season=SeasonDetailResponse.from_result(result))
+
+
+class CommissionerSeasonFocusResponse(BaseModel):
+    focus: str
+    season: SeasonDetailResponse | None
+
+    @classmethod
+    def from_result(cls, result: CommissionerSeasonFocusResult) -> Self:
+        return cls(
+            focus=result.focus,
+            season=(
+                SeasonDetailResponse.from_result(result.detail)
+                if result.detail is not None
+                else None
+            ),
+        )
 
 
 class SeasonSearchItem(BaseModel):
@@ -534,9 +568,483 @@ class NotificationEnvelope(BaseModel):
         return cls(notification=NotificationResponse.from_notification(notification))
 
 
+class ScheduleDraftMatchRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    player_one_user_id: uuid.UUID
+    player_two_user_id: uuid.UUID
+
+    def to_draft(self) -> ScheduleMatchDraft:
+        return ScheduleMatchDraft(
+            round_number=self.round_number,
+            player_one_user_id=self.player_one_user_id,
+            player_two_user_id=self.player_two_user_id,
+        )
+
+
+class ScheduleDraftByeRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    user_id: uuid.UUID
+
+
+class ScheduleDraftReplaceRequest(BaseModel):
+    replace_existing: bool = False
+    matches: list[ScheduleDraftMatchRequest] = Field(default_factory=list)
+    byes: list[ScheduleDraftByeRequest] = Field(default_factory=list)
+
+
+class ScheduleDraftGenerationRequest(BaseModel):
+    replace_existing: bool = False
+
+
+class SchedulePublishedMatchEditRequest(BaseModel):
+    round_number: int = Field(ge=1)
+    player_one_user_id: uuid.UUID
+    player_two_user_id: uuid.UUID
+
+
+class ScheduleAgreedMatchTimeRequest(BaseModel):
+    agreed_match_time_at: datetime | None = None
+
+
+class ScheduleValidationResponse(BaseModel):
+    is_valid: bool
+    blockers: list[str]
+    expected_rounds: int
+    expected_pairings: int
+
+    @classmethod
+    def from_result(cls, result: ScheduleValidationResult) -> Self:
+        return cls(
+            is_valid=result.is_valid,
+            blockers=list(result.blockers),
+            expected_rounds=result.expected_rounds,
+            expected_pairings=result.expected_pairings,
+        )
+
+
+class ScheduleValidationEnvelope(BaseModel):
+    validation: ScheduleValidationResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleValidationResult) -> Self:
+        return cls(validation=ScheduleValidationResponse.from_result(result))
+
+
+class ScheduleRoundResponse(BaseModel):
+    id: uuid.UUID
+    round_number: int
+    label: str
+    round_start_date: date | None
+
+
+class SchedulePlayerResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class ScheduleMatchResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    round_number: int
+    round_label: str
+    round_start_date: date | None
+    status: SeasonMatchStatus
+    is_bye: bool
+    player_one: SchedulePlayerResponse | None
+    player_two: SchedulePlayerResponse | None
+    bye_player: SchedulePlayerResponse | None
+    agreed_match_time_at: datetime | None
+    agreed_match_time_set_by_user_id: uuid.UUID | None
+
+    @classmethod
+    def from_result(cls, result: ScheduleMatchResult) -> Self:
+        return cls(
+            id=result.match.id,
+            round_number=result.round.round_number,
+            round_label=result.round.label,
+            round_start_date=result.round.round_start_date,
+            status=result.match.status,
+            is_bye=result.match.is_bye,
+            player_one=(
+                SchedulePlayerResponse(
+                    id=result.player_one.id,
+                    username=result.player_one.username,
+                    display_name=result.player_one.display_name,
+                )
+                if result.player_one is not None
+                else None
+            ),
+            player_two=(
+                SchedulePlayerResponse(
+                    id=result.player_two.id,
+                    username=result.player_two.username,
+                    display_name=result.player_two.display_name,
+                )
+                if result.player_two is not None
+                else None
+            ),
+            bye_player=(
+                SchedulePlayerResponse(
+                    id=result.bye_player.id,
+                    username=result.bye_player.username,
+                    display_name=result.bye_player.display_name,
+                )
+                if result.bye_player is not None
+                else None
+            ),
+            agreed_match_time_at=result.match.agreed_match_time_at,
+            agreed_match_time_set_by_user_id=result.match.agreed_match_time_set_by_user_id,
+        )
+
+
+class ScheduleResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    status: SeasonScheduleStatus
+    version: int
+    published_at: datetime | None
+    rounds: list[ScheduleRoundResponse]
+    matches: list[ScheduleMatchResponse]
+    validation: ScheduleValidationResponse
+    warnings: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def from_result(cls, result: ScheduleResult) -> Self:
+        return cls(
+            id=result.schedule.id,
+            season_id=result.schedule.season_id,
+            status=result.schedule.status,
+            version=result.schedule.version,
+            published_at=result.schedule.published_at,
+            rounds=[
+                ScheduleRoundResponse(
+                    id=round_record.id,
+                    round_number=round_record.round_number,
+                    label=round_record.label,
+                    round_start_date=round_record.round_start_date,
+                )
+                for round_record in result.rounds
+            ],
+            matches=[ScheduleMatchResponse.from_result(match) for match in result.matches],
+            validation=ScheduleValidationResponse.from_result(result.validation),
+            warnings=list(result.warnings),
+        )
+
+
+class ScheduleEnvelope(BaseModel):
+    schedule: ScheduleResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleResult) -> Self:
+        return cls(schedule=ScheduleResponse.from_result(result))
+
+
+class ScheduleMatchEnvelope(BaseModel):
+    match: ScheduleMatchResponse
+
+    @classmethod
+    def from_result(cls, result: ScheduleMatchResult) -> Self:
+        return cls(match=ScheduleMatchResponse.from_result(result))
+
+
+class ResultSubmissionRequest(BaseModel):
+    winner_user_id: uuid.UUID
+    player_one_game_wins: int = Field(ge=0, le=2)
+    player_two_game_wins: int = Field(ge=0, le=2)
+    note: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    def to_score(self) -> MatchResultScore:
+        return MatchResultScore(
+            winner_user_id=self.winner_user_id,
+            player_one_game_wins=self.player_one_game_wins,
+            player_two_game_wins=self.player_two_game_wins,
+        )
+
+
+class ResultResolutionRequest(BaseModel):
+    submission_id: uuid.UUID | None = None
+    winner_user_id: uuid.UUID | None = None
+    player_one_game_wins: int | None = Field(default=None, ge=0, le=2)
+    player_two_game_wins: int | None = Field(default=None, ge=0, le=2)
+
+    def to_score(self) -> MatchResultScore | None:
+        if (
+            self.winner_user_id is None
+            or self.player_one_game_wins is None
+            or self.player_two_game_wins is None
+        ):
+            return None
+        return MatchResultScore(
+            winner_user_id=self.winner_user_id,
+            player_one_game_wins=self.player_one_game_wins,
+            player_two_game_wins=self.player_two_game_wins,
+        )
+
+
+class ResultForfeitRequest(BaseModel):
+    winner_user_id: uuid.UUID
+
+
+class ResultSubmissionResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    winner_user_id: uuid.UUID
+    player_one_game_wins: int
+    player_two_game_wins: int
+    note: str | None
+    submitted_at: datetime
+
+
+class MatchResultResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    match_id: uuid.UUID
+    status: SeasonMatchResultStatus
+    winner_user_id: uuid.UUID | None
+    player_one_game_wins: int | None
+    player_two_game_wins: int | None
+    attempt_number: int
+    submissions: list[ResultSubmissionResponse]
+
+    @classmethod
+    def from_context(cls, context: MatchResultContext) -> Self:
+        result = context.result
+        return cls(
+            id=result.id,
+            match_id=result.match_id,
+            status=result.status,
+            winner_user_id=result.winner_user_id,
+            player_one_game_wins=result.player_one_game_wins,
+            player_two_game_wins=result.player_two_game_wins,
+            attempt_number=result.attempt_number,
+            submissions=[
+                ResultSubmissionResponse(
+                    id=submission.id,
+                    user_id=submission.user_id,
+                    winner_user_id=submission.winner_user_id,
+                    player_one_game_wins=submission.player_one_game_wins,
+                    player_two_game_wins=submission.player_two_game_wins,
+                    note=submission.note,
+                    submitted_at=submission.submitted_at,
+                )
+                for submission in context.visible_submissions
+            ],
+        )
+
+
+class MatchResultEnvelope(BaseModel):
+    result: MatchResultResponse
+
+    @classmethod
+    def from_context(cls, context: MatchResultContext) -> Self:
+        return cls(result=MatchResultResponse.from_context(context))
+
+
+class StandingsMemberResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class StandingRowResponse(BaseModel):
+    rank: int
+    member: StandingsMemberResponse
+    match_record: str
+    game_wins: int
+    total_points: int
+    power_ranking: str
+
+    @classmethod
+    def from_row(cls, row: StandingRow) -> Self:
+        return cls(
+            rank=row.rank,
+            member=StandingsMemberResponse(
+                id=row.user.id,
+                username=row.user.username,
+                display_name=row.user.display_name,
+            ),
+            match_record=row.match_record,
+            game_wins=row.game_wins,
+            total_points=row.total_points,
+            power_ranking=row.power_ranking,
+        )
+
+
+class StandingsResponse(BaseModel):
+    standings: list[StandingRowResponse]
+
+    @classmethod
+    def from_rows(cls, rows: tuple[StandingRow, ...]) -> Self:
+        return cls(standings=[StandingRowResponse.from_row(row) for row in rows])
+
+
+class PlayoffGenerateRequest(BaseModel):
+    pass
+
+
+class PlayoffSeedAdjustmentRequest(BaseModel):
+    seed_user_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class PlayoffScheduleResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    kind: SeasonScheduleKind
+    status: SeasonScheduleStatus
+    version: int
+    published_at: datetime | None
+
+
+class PlayoffSeedResponse(BaseModel):
+    id: uuid.UUID
+    seed_number: int
+    user_id: uuid.UUID
+    season_participant_id: uuid.UUID
+    final_place: int | None
+    final_label: str | None
+
+
+class PlayoffMatchResponse(BaseModel):
+    id: uuid.UUID
+    round_number: int
+    match_number: int
+    label: str
+    bracket_stage: str
+    match_id: uuid.UUID | None
+    player_one_seed_number: int | None
+    player_one_user_id: uuid.UUID | None
+    player_two_seed_number: int | None
+    player_two_user_id: uuid.UUID | None
+    winner_user_id: uuid.UUID | None
+    loser_user_id: uuid.UUID | None
+    winner_place: int | None
+    loser_place: int | None
+
+
+class PlayoffBracketResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    season_id: uuid.UUID
+    status: SeasonPlayoffBracketStatus
+    size: int
+    schedule: PlayoffScheduleResponse
+    generated_at: datetime
+    generated_by_user_id: uuid.UUID
+    published_at: datetime | None
+    published_by_user_id: uuid.UUID | None
+    finalized_at: datetime | None
+    finalized_by_user_id: uuid.UUID | None
+    reopened_at: datetime | None
+    reopened_by_user_id: uuid.UUID | None
+    champion_user_id: uuid.UUID | None
+    seeds: list[PlayoffSeedResponse]
+    matches: list[PlayoffMatchResponse]
+    warnings: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def from_result(cls, result: PlayoffBracketResult) -> Self:
+        bracket = result.bracket
+        schedule = result.schedule
+        return cls(
+            id=bracket.id,
+            season_id=bracket.season_id,
+            status=bracket.status,
+            size=bracket.size,
+            schedule=PlayoffScheduleResponse(
+                id=schedule.id,
+                season_id=schedule.season_id,
+                kind=schedule.kind,
+                status=schedule.status,
+                version=schedule.version,
+                published_at=schedule.published_at,
+            ),
+            generated_at=bracket.generated_at,
+            generated_by_user_id=bracket.generated_by_user_id,
+            published_at=bracket.published_at,
+            published_by_user_id=bracket.published_by_user_id,
+            finalized_at=bracket.finalized_at,
+            finalized_by_user_id=bracket.finalized_by_user_id,
+            reopened_at=bracket.reopened_at,
+            reopened_by_user_id=bracket.reopened_by_user_id,
+            champion_user_id=bracket.champion_user_id,
+            seeds=[
+                PlayoffSeedResponse(
+                    id=seed.id,
+                    seed_number=seed.seed_number,
+                    user_id=seed.user_id,
+                    season_participant_id=seed.season_participant_id,
+                    final_place=seed.final_place,
+                    final_label=seed.final_label,
+                )
+                for seed in result.seeds
+            ],
+            matches=[
+                PlayoffMatchResponse(
+                    id=match.id,
+                    round_number=match.round_number,
+                    match_number=match.match_number,
+                    label=match.label,
+                    bracket_stage=match.bracket_stage,
+                    match_id=match.match_id,
+                    player_one_seed_number=match.player_one_seed_number,
+                    player_one_user_id=match.player_one_user_id,
+                    player_two_seed_number=match.player_two_seed_number,
+                    player_two_user_id=match.player_two_user_id,
+                    winner_user_id=match.winner_user_id,
+                    loser_user_id=match.loser_user_id,
+                    winner_place=match.winner_place,
+                    loser_place=match.loser_place,
+                )
+                for match in result.matches
+            ],
+            warnings=list(result.warnings),
+        )
+
+
+class PlayoffBracketEnvelope(BaseModel):
+    playoff_bracket: PlayoffBracketResponse
+
+    @classmethod
+    def from_result(cls, result: PlayoffBracketResult) -> Self:
+        return cls(playoff_bracket=PlayoffBracketResponse.from_result(result))
+
+
 __all__ = [
+    "MatchResultEnvelope",
     "NotificationEnvelope",
     "NotificationsResponse",
+    "PlayoffBracketEnvelope",
+    "PlayoffGenerateRequest",
+    "PlayoffSeedAdjustmentRequest",
+    "ResultForfeitRequest",
+    "ResultResolutionRequest",
+    "ResultSubmissionRequest",
+    "ScheduleAgreedMatchTimeRequest",
+    "ScheduleDraftByeRequest",
+    "ScheduleDraftGenerationRequest",
+    "ScheduleDraftMatchRequest",
+    "ScheduleDraftReplaceRequest",
+    "ScheduleEnvelope",
+    "ScheduleMatchEnvelope",
+    "SchedulePublishedMatchEditRequest",
+    "ScheduleValidationEnvelope",
+    "CommissionerSeasonFocusResponse",
     "SeasonCreateRequest",
     "SeasonEnvelope",
     "SeasonInviteCreateRequest",
@@ -549,4 +1057,5 @@ __all__ = [
     "SeasonParticipantsResponse",
     "SeasonSearchResponse",
     "SeasonSettingsRequest",
+    "StandingsResponse",
 ]

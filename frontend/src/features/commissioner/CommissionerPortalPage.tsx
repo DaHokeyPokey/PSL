@@ -8,11 +8,12 @@ import {
   Gauge,
   History,
   Settings,
+  Trophy,
   Users,
   XCircle
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, NavLink, useParams } from "react-router-dom";
+import { Link, Navigate, NavLink, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -21,15 +22,20 @@ import {
   SeasonJoinRequest,
   SeasonParticipant,
   SeasonParticipantsResponse,
+  loadCommissionerSeasonFocus,
   loadSeason,
   loadSeasonParticipants
 } from "../../api/seasons";
+import { CommissionerPlayoffSection } from "../playoffs/PlayoffViews";
+import { CommissionerDisputesSection } from "../results/ResultsViews";
+import { CommissionerScheduleSection } from "../schedule/ScheduleViews";
 
 type CommissionerSection =
   | "archives"
   | "disputes"
   | "overview"
   | "participants"
+  | "playoffs"
   | "schedule"
   | "settings";
 
@@ -43,8 +49,13 @@ const PORTAL_SECTIONS: Array<{
   { icon: Users, key: "participants", label: "Participants" },
   { icon: CalendarDays, key: "schedule", label: "Schedule" },
   { icon: ClipboardList, key: "disputes", label: "Disputes" },
+  { icon: Trophy, key: "playoffs", label: "Playoffs" },
   { icon: Archive, key: "archives", label: "Archives" }
 ];
+
+const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
+const COMMISSIONER_PORTAL_PATH_PATTERN =
+  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|playoffs|schedule|settings))?$/;
 
 export function CommissionerPortalPage() {
   const { seasonId, section } = useParams();
@@ -52,13 +63,10 @@ export function CommissionerPortalPage() {
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [participants, setParticipants] = useState<SeasonParticipantsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(Boolean(seasonId));
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (!seasonId) {
-      setSeason(null);
-      setParticipants(null);
-      setError(null);
+    if (!seasonId && readStoredCommissionerPortalPath()) {
       setIsLoading(false);
       return;
     }
@@ -66,15 +74,34 @@ export function CommissionerPortalPage() {
     let isMounted = true;
     setIsLoading(true);
     setError(null);
-    void Promise.all([loadSeason(seasonId), loadSeasonParticipants(seasonId)])
-      .then(([loadedSeason, loadedParticipants]) => {
+    const loadPortal = async () => {
+      if (seasonId) {
+        const [loadedSeason, loadedParticipants] = await Promise.all([
+          loadSeason(seasonId),
+          loadSeasonParticipants(seasonId)
+        ]);
+        return { participants: loadedParticipants, season: loadedSeason };
+      }
+
+      const focus = await loadCommissionerSeasonFocus();
+      if (focus.season === null) {
+        return { participants: null, season: null };
+      }
+      const loadedParticipants = await loadSeasonParticipants(focus.season.id);
+      return { participants: loadedParticipants, season: focus.season };
+    };
+
+    void loadPortal()
+      .then((loaded) => {
         if (isMounted) {
-          setSeason(loadedSeason);
-          setParticipants(loadedParticipants);
+          setSeason(loaded.season);
+          setParticipants(loaded.participants);
         }
       })
       .catch((caught) => {
         if (isMounted) {
+          setSeason(null);
+          setParticipants(null);
           setError(safePortalError(caught, "We could not load this Commissioner portal."));
         }
       })
@@ -89,6 +116,14 @@ export function CommissionerPortalPage() {
     };
   }, [seasonId]);
 
+  useEffect(() => {
+    if (seasonId && season) {
+      storeCommissionerPortalPath(seasonId, activeSection);
+    } else if (season) {
+      storeCommissionerPortalPath(season.id, activeSection);
+    }
+  }, [activeSection, season, seasonId]);
+
   const context = useMemo(
     () => ({
       participants,
@@ -96,6 +131,12 @@ export function CommissionerPortalPage() {
     }),
     [participants, season]
   );
+  const storedCommissionerPath = seasonId ? null : readStoredCommissionerPortalPath();
+  const focusedSeasonId = seasonId ?? season?.id;
+
+  if (storedCommissionerPath) {
+    return <Navigate replace to={storedCommissionerPath} />;
+  }
 
   return (
     <section className="section psl-page-section psl-commissioner-page">
@@ -111,8 +152,8 @@ export function CommissionerPortalPage() {
       <div className="psl-commissioner-workspace">
         <PortalSidePanel
           activeSection={activeSection}
-          hasSeason={Boolean(seasonId)}
-          seasonId={seasonId}
+          hasSeason={Boolean(focusedSeasonId)}
+          seasonId={focusedSeasonId}
         />
         <main className="psl-commissioner-content">
           {isLoading ? (
@@ -120,7 +161,11 @@ export function CommissionerPortalPage() {
               Loading Commissioner portal...
             </div>
           ) : (
-            <PortalSection activeSection={activeSection} context={context} seasonId={seasonId} />
+            <PortalSection
+              activeSection={activeSection}
+              context={context}
+              seasonId={focusedSeasonId}
+            />
           )}
         </main>
       </div>
@@ -217,20 +262,22 @@ function PortalSection({
 
   if (activeSection === "schedule") {
     return (
-      <PlaceholderSection
-        icon={CalendarDays}
-        title="Schedule"
-        summary="Schedule tools are not available in V2-004."
+      <CommissionerScheduleSection
+        participants={context.participants?.items ?? []}
+        season={context.season}
       />
     );
   }
 
   if (activeSection === "disputes") {
+    return <CommissionerDisputesSection season={context.season} />;
+  }
+
+  if (activeSection === "playoffs") {
     return (
-      <PlaceholderSection
-        icon={ClipboardList}
-        title="Disputes"
-        summary="Dispute resolution is not available in V2-004."
+      <CommissionerPlayoffSection
+        participants={context.participants?.items ?? []}
+        season={context.season}
       />
     );
   }
@@ -249,17 +296,21 @@ function PortalSection({
 
 function NoSeasonSelected() {
   return (
-    <section
-      className="notification is-info is-light psl-commissioner-empty-state"
-      aria-labelledby="commissioner-no-current-season-heading"
-    >
-      <div>
-        <h2 className="title is-4" id="commissioner-no-current-season-heading">
-          No current season
-        </h2>
-        <p>There is no published current season for the Commissioner portal to show.</p>
-      </div>
-    </section>
+    <div className="psl-commissioner-section-stack">
+      <section
+        className="notification is-info is-light psl-commissioner-empty-state"
+        aria-labelledby="commissioner-no-current-season-heading"
+      >
+        <div>
+          <h2 className="title is-4" id="commissioner-no-current-season-heading">
+            No current season
+          </h2>
+          <p>
+            No active, upcoming, or archived Commissioner season is available for this workspace.
+          </p>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -348,6 +399,7 @@ function OverviewSection({
           <QuickLink section="archives" season={season} title="Archives" />
           <QuickLink section="schedule" season={season} title="Schedule" />
           <QuickLink section="disputes" season={season} title="Disputes" />
+          <QuickLink section="playoffs" season={season} title="Playoffs" />
         </div>
       </section>
 
@@ -740,12 +792,38 @@ function normalizeSection(value: string | undefined): CommissionerSection {
     value === "archives" ||
     value === "disputes" ||
     value === "participants" ||
+    value === "playoffs" ||
     value === "schedule" ||
     value === "settings"
   ) {
     return value;
   }
   return "overview";
+}
+
+function buildCommissionerPortalPath(seasonId: string, section: CommissionerSection): string {
+  const seasonPath = `/commissioner/seasons/${encodeURIComponent(seasonId)}`;
+  return section === "overview" ? seasonPath : `${seasonPath}/${section}`;
+}
+
+function storeCommissionerPortalPath(seasonId: string, section: CommissionerSection) {
+  try {
+    window.localStorage.setItem(
+      LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY,
+      buildCommissionerPortalPath(seasonId, section)
+    );
+  } catch {
+    // Restoring the last workspace is a navigation convenience.
+  }
+}
+
+function readStoredCommissionerPortalPath(): string | null {
+  try {
+    const storedPath = window.localStorage.getItem(LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY);
+    return storedPath && COMMISSIONER_PORTAL_PATH_PATTERN.test(storedPath) ? storedPath : null;
+  } catch {
+    return null;
+  }
 }
 
 function selectedSetLabel(season: SeasonDetail): string {

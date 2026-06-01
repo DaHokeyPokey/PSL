@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
-  Trophy,
   UserCheck
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,11 +25,7 @@ import {
   markNotificationRead
 } from "../api/seasons";
 import type { SeasonNotification } from "../api/seasons";
-import {
-  ADMIN_PORTAL_PERMISSIONS,
-  COMMISSIONER_PORTAL_PERMISSIONS,
-  hasAnyPermission,
-} from "../auth/permissions";
+import { hasAnyPermission } from "../auth/permissions";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
@@ -109,17 +104,13 @@ export function AppShell() {
     }
   }
 
-  const canViewAdminPortal =
-    session.status === "authenticated" &&
-    hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-
   return (
     <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
         <header className="navbar psl-navbar" aria-label="main navigation">
           <div className="navbar-brand">
             {session.status === "authenticated" ? (
-              <Link className="navbar-item psl-brand" aria-label="PSL" to="/profile">
+              <Link className="navbar-item psl-brand" aria-label="PSL" to="/home">
                 <ShieldCheck aria-hidden="true" size={22} />
                 <span>PSL</span>
               </Link>
@@ -133,22 +124,16 @@ export function AppShell() {
           <nav className="navbar-menu is-active">
             <div className="navbar-start">
               {session.status === "authenticated" ? (
-                <Link className="navbar-item" to="/cards">
-                  <Search aria-hidden="true" size={18} />
-                  <span>Cards</span>
-                </Link>
-              ) : null}
-              {session.status === "authenticated" ? (
-                <Link className="navbar-item" to="/seasons">
-                  <Trophy aria-hidden="true" size={18} />
-                  <span>Seasons</span>
-                </Link>
-              ) : null}
-              {canViewAdminPortal ? (
-                <Link className="navbar-item" to="/admin">
-                  <ShieldCheck aria-hidden="true" size={18} />
-                  <span>Admin portal</span>
-                </Link>
+                <>
+                  <Link className="navbar-item" to="/home">
+                    <ShieldCheck aria-hidden="true" size={18} />
+                    <span>Home</span>
+                  </Link>
+                  <Link className="navbar-item" to="/cards">
+                    <Search aria-hidden="true" size={18} />
+                    <span>Cards</span>
+                  </Link>
+                </>
               ) : null}
             </div>
             <div className="navbar-end">
@@ -215,12 +200,6 @@ function NavActions({
     const canViewAdminNotifications =
       session.status === "authenticated" &&
       hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
-    const canViewCommissionerPortal =
-      session.status === "authenticated" &&
-      hasAnyPermission(session.user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
-    const canViewAdminPortal =
-      session.status === "authenticated" &&
-      hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
 
     return (
       <div className="navbar-item psl-navbar-actions">
@@ -265,28 +244,6 @@ function NavActions({
                 <SlidersHorizontal aria-hidden="true" size={16} />
                 <span>Site settings</span>
               </button>
-              {canViewCommissionerPortal ? (
-                <Link className="psl-profile-menu-item" role="menuitem" to="/commissioner">
-                  <Trophy aria-hidden="true" size={16} />
-                  <span>Commissioner portal</span>
-                </Link>
-              ) : (
-                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                  <Trophy aria-hidden="true" size={16} />
-                  <span>Commissioner portal</span>
-                </button>
-              )}
-              {canViewAdminPortal ? (
-                <Link className="psl-profile-menu-item" role="menuitem" to="/admin">
-                  <ShieldCheck aria-hidden="true" size={16} />
-                  <span>Admin portal</span>
-                </Link>
-              ) : (
-                <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                  <ShieldCheck aria-hidden="true" size={16} />
-                  <span>Admin portal</span>
-                </button>
-              )}
               <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
                 <Bug aria-hidden="true" size={16} />
                 <span>Report a bug</span>

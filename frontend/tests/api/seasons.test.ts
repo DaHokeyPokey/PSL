@@ -2,21 +2,42 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   acceptSeasonInvite,
+  adjustDraftPlayoffSeeds,
   approveSeasonJoinRequest,
   archiveNotification,
   declineSeasonInvite,
   denySeasonJoinRequest,
+  finalizePlayoffBracket,
+  generateDraftSchedule,
+  generatePlayoffBracket,
   listNotifications,
+  loadCommissionerSeasonFocus,
+  loadMatchResult,
+  loadPlayoffBracket,
+  loadSeasonSchedule,
   loadSeason,
   loadSeasonParticipants,
+  loadSeasonStandings,
   markNotificationRead,
   archiveSeason,
+  cancelMatch,
+  forfeitMatch,
+  publishPlayoffBracket,
+  publishSeasonSchedule,
   publishSeason,
   removeSeasonParticipant,
+  replaceDraftSchedule,
+  reopenPlayoffBracket,
+  resetMatchResult,
+  resolveMatchResult,
   requestSeasonParticipation,
   searchSeasons,
   sendSeasonInvite,
-  updateSeasonSettings
+  setScheduleAgreedTime,
+  shuffleDraftSchedule,
+  submitMatchResult,
+  updateSeasonSettings,
+  validateDraftSchedule
 } from "../../src/api/seasons";
 
 const originalFetch = globalThis.fetch;
@@ -121,6 +142,169 @@ function participantResponse(): unknown {
   };
 }
 
+function scheduleEnvelope(status = "draft"): unknown {
+  return {
+    schedule: {
+      id: "schedule-1",
+      season_id: "season-1",
+      status,
+      version: 1,
+      published_at: status === "published" ? "2026-06-01T12:00:00Z" : null,
+      rounds: [
+        {
+          id: "round-1",
+          round_number: 1,
+          label: "Week 1",
+          round_start_date: "2026-06-06"
+        }
+      ],
+      matches: [
+        {
+          id: "match-1",
+          round_number: 1,
+          round_label: "Week 1",
+          round_start_date: "2026-06-06",
+          status: "scheduled",
+          is_bye: false,
+          player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          player_two: { id: "user-2", username: "member", display_name: "Member" },
+          bye_player: null,
+          agreed_match_time_at: null,
+          agreed_match_time_set_by_user_id: null
+        }
+      ],
+      validation: {
+        is_valid: true,
+        blockers: [],
+        expected_rounds: 1,
+        expected_pairings: 1
+      },
+      warnings: status === "draft" ? ["existing_draft_replaced"] : []
+    }
+  };
+}
+
+function matchResultEnvelope(status = "pending"): unknown {
+  return {
+    result: {
+      id: "result-1",
+      match_id: "match-1",
+      status,
+      winner_user_id: status === "cancelled" ? null : "user-1",
+      player_one_game_wins: status === "cancelled" ? null : 2,
+      player_two_game_wins: status === "cancelled" ? null : 1,
+      attempt_number: 1,
+      submissions: [
+        {
+          id: "submission-1",
+          user_id: "user-1",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: "Close games.",
+          submitted_at: "2026-06-07T20:30:00Z"
+        }
+      ]
+    }
+  };
+}
+
+function standingsEnvelope(): unknown {
+  return {
+    standings: [
+      {
+        rank: 1,
+        member: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        match_record: "1-0",
+        game_wins: 2,
+        total_points: 5,
+        power_ranking: "-"
+      }
+    ]
+  };
+}
+
+function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "published"): unknown {
+  return {
+    playoff_bracket: {
+      id: "bracket-1",
+      season_id: "season-1",
+      status,
+      size: 6,
+      schedule: {
+        id: "playoff-schedule-1",
+        season_id: "season-1",
+        kind: "playoff",
+        status: status === "draft" ? "draft" : "published",
+        version: 1,
+        published_at: status === "draft" ? null : "2026-09-05T12:00:00Z"
+      },
+      generated_at: "2026-09-01T12:00:00Z",
+      generated_by_user_id: "user-1",
+      published_at: status === "draft" ? null : "2026-09-05T12:00:00Z",
+      published_by_user_id: status === "draft" ? null : "user-1",
+      finalized_at: status === "finalized" ? "2026-09-20T12:00:00Z" : null,
+      finalized_by_user_id: status === "finalized" ? "user-1" : null,
+      reopened_at: null,
+      reopened_by_user_id: null,
+      champion_user_id: status === "finalized" ? "user-1" : null,
+      seeds: [
+        {
+          id: "seed-1",
+          seed_number: 1,
+          user_id: "user-1",
+          season_participant_id: "participant-1",
+          final_place: status === "finalized" ? 1 : null,
+          final_label: status === "finalized" ? "Champion" : null
+        },
+        {
+          id: "seed-2",
+          seed_number: 2,
+          user_id: "user-2",
+          season_participant_id: "participant-2",
+          final_place: status === "finalized" ? 2 : null,
+          final_label: status === "finalized" ? "Runner-up" : null
+        }
+      ],
+      matches: [
+        {
+          id: "playoff-match-1",
+          round_number: 1,
+          match_number: 1,
+          label: "Quarterfinal 1",
+          bracket_stage: "championship",
+          match_id: "match-1",
+          player_one_seed_number: 3,
+          player_one_user_id: "user-3",
+          player_two_seed_number: 6,
+          player_two_user_id: "user-6",
+          winner_user_id: "user-3",
+          loser_user_id: "user-6",
+          winner_place: null,
+          loser_place: null
+        },
+        {
+          id: "playoff-match-5",
+          round_number: 3,
+          match_number: 5,
+          label: "Championship",
+          bracket_stage: "championship",
+          match_id: "match-5",
+          player_one_seed_number: 1,
+          player_one_user_id: "user-1",
+          player_two_seed_number: 2,
+          player_two_user_id: "user-2",
+          winner_user_id: status === "finalized" ? "user-1" : null,
+          loser_user_id: status === "finalized" ? "user-2" : null,
+          winner_place: 1,
+          loser_place: 2
+        }
+      ],
+      warnings: ["six_player_first_round_byes"]
+    }
+  };
+}
+
 function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
@@ -212,6 +396,26 @@ describe("season API", () => {
       userHasPendingJoinRequest: false
     });
     expect(joinRequest.status).toBe("pending");
+  });
+
+  it("loads the Commissioner season focus through the scoped endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        focus: "upcoming",
+        season: (seasonEnvelope() as { season: unknown }).season
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await loadCommissionerSeasonFocus();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/commissioner-focus",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(result.focus).toBe("upcoming");
+    expect(result.season?.name).toBe("Friday Sealed");
+    expect(result.season?.currentUserRole).toBe("commissioner");
   });
 
   it("loads and mutates commissioner season resources through scoped endpoints", async () => {
@@ -312,6 +516,270 @@ describe("season API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "/api/v1/seasons/season-1/archive",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("loads and mutates season schedules through scoped schedule endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          validation: {
+            is_valid: true,
+            blockers: [],
+            expected_rounds: 1,
+            expected_pairings: 1
+          }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            id: "match-1",
+            round_number: 1,
+            round_label: "Week 1",
+            round_start_date: "2026-06-06",
+            status: "scheduled",
+            is_bye: false,
+            player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            player_two: { id: "user-2", username: "member", display_name: "Member" },
+            bye_player: null,
+            agreed_match_time_at: "2026-06-07T20:00:00Z",
+            agreed_match_time_set_by_user_id: "user-1"
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const published = await loadSeasonSchedule("season-1", "published");
+    await replaceDraftSchedule("season-1", {
+      byes: [],
+      matches: [
+        {
+          playerOneUserId: "user-1",
+          playerTwoUserId: "user-2",
+          roundNumber: 1
+        }
+      ],
+      replaceExisting: true
+    });
+    await generateDraftSchedule("season-1", true);
+    await shuffleDraftSchedule("season-1", true);
+    const validation = await validateDraftSchedule("season-1");
+    await publishSeasonSchedule("season-1");
+    const match = await setScheduleAgreedTime(
+      "season-1",
+      "match-1",
+      "2026-06-07T20:00:00Z"
+    );
+
+    expect(published.matches[0]).toMatchObject({
+      playerOne: { displayName: "Commissioner" },
+      roundLabel: "Week 1",
+      status: "scheduled"
+    });
+    expect(validation.isValid).toBe(true);
+    expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/schedule?view=published",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/schedule/draft",
+      expect.objectContaining({
+        body: JSON.stringify({
+          byes: [],
+          matches: [
+            {
+              player_one_user_id: "user-1",
+              player_two_user_id: "user-2",
+              round_number: 1
+            }
+          ],
+          replace_existing: true
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/schedule/draft/generate",
+      expect.objectContaining({
+        body: JSON.stringify({ replace_existing: true }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/schedule/draft/shuffle",
+      expect.objectContaining({
+        body: JSON.stringify({ replace_existing: true }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/schedule/draft/validation",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/schedule/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+      expect.objectContaining({
+        body: JSON.stringify({ agreed_match_time_at: "2026-06-07T20:00:00Z" }),
+        method: "PUT"
+      })
+    );
+  });
+
+  it("loads and mutates result and standings endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending"), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("confirmed")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("forfeit")))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("cancelled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const loadedResult = await loadMatchResult("season-1", "match-1");
+    const submitted = await submitMatchResult("season-1", "match-1", {
+      winnerUserId: "user-1",
+      playerOneGameWins: 2,
+      playerTwoGameWins: 1,
+      note: "Close games."
+    });
+    await resolveMatchResult("season-1", "match-1", { submissionId: "submission-1" });
+    await resetMatchResult("season-1", "match-1");
+    await forfeitMatch("season-1", "match-1", { winnerUserId: "user-1" });
+    const cancelled = await cancelMatch("season-1", "match-1");
+    const standings = await loadSeasonStandings("season-1");
+
+    expect(loadedResult.submissions[0]).toMatchObject({
+      note: "Close games.",
+      userId: "user-1"
+    });
+    expect(submitted.status).toBe("pending");
+    expect(cancelled.status).toBe("cancelled");
+    expect(standings[0]).toMatchObject({
+      gameWins: 2,
+      matchRecord: "1-0",
+      powerRanking: "-",
+      totalPoints: 5
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/matches/match-1/result",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+      expect.objectContaining({
+        body: JSON.stringify({
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: "Close games."
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/matches/match-1/result/resolve",
+      expect.objectContaining({
+        body: JSON.stringify({ submission_id: "submission-1" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/standings",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("loads and mutates playoff brackets through scoped playoff endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft"), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const loaded = await loadPlayoffBracket("season-1");
+    await generatePlayoffBracket("season-1");
+    await adjustDraftPlayoffSeeds("season-1", ["user-2", "user-1"]);
+    await publishPlayoffBracket("season-1");
+    const finalized = await finalizePlayoffBracket("season-1");
+    await reopenPlayoffBracket("season-1");
+
+    expect(loaded.size).toBe(6);
+    expect(loaded.schedule.kind).toBe("playoff");
+    expect(loaded.matches[1]).toMatchObject({
+      label: "Championship",
+      playerOneSeedNumber: 1,
+      playerTwoSeedNumber: 2
+    });
+    expect(finalized.championUserId).toBe("user-1");
+    expect(finalized.seeds[0]).toMatchObject({
+      finalLabel: "Champion",
+      finalPlace: 1,
+      seedNumber: 1
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/playoffs",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/playoffs/generate",
+      expect.objectContaining({
+        body: JSON.stringify({}),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/playoffs/draft/seeds",
+      expect.objectContaining({
+        body: JSON.stringify({ seed_user_ids: ["user-2", "user-1"] }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/playoffs/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/playoffs/finalize",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/playoffs/reopen",
       expect.objectContaining({ method: "POST" })
     );
   });

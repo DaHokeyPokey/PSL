@@ -1,0 +1,1298 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cmp_to_key
+from typing import Any, Protocol, cast
+
+from sqlalchemy import select
+
+from app.core.security import utc_now
+from app.modules.audit.models import AuditOutcome
+from app.modules.audit.service import write_audit_event
+from app.modules.auth.models import GlobalRole, Role, UserRole
+from app.modules.seasons.models import (
+    Notification,
+    NotificationStatus,
+    NotificationType,
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
+)
+from app.modules.users.models import User, UserStatus
+
+
+class ResultDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def execute(self, statement: Any) -> Any:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
+
+    async def rollback(self) -> None:
+        pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchResultScore:
+    winner_user_id: uuid.UUID
+    player_one_game_wins: int
+    player_two_game_wins: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchResultContext:
+    result: SeasonMatchResult
+    all_submissions: tuple[SeasonResultSubmission, ...]
+    visible_submissions: tuple[SeasonResultSubmission, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class StandingRow:
+    rank: int
+    user: User
+    match_wins: int
+    match_losses: int
+    game_wins: int
+    total_points: int
+    power_ranking: str = "-"
+
+    @property
+    def match_record(self) -> str:
+        return f"{self.match_wins}-{self.match_losses}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _StandingAccumulator:
+    user: User
+    match_wins: int = 0
+    match_losses: int = 0
+    game_wins: int = 0
+
+    @property
+    def total_points(self) -> int:
+        return (self.match_wins * 3) + self.game_wins
+
+
+class ResultServiceError(Exception):
+    def __init__(self, *, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class ResultNotFoundError(ResultServiceError):
+    def __init__(self) -> None:
+        super().__init__(status_code=404, code="result_not_found", message="Result not found.")
+
+
+class ResultForbiddenError(ResultServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=403,
+            code="result_permission_denied",
+            message="Result permission denied.",
+        )
+
+
+class ResultValidationError(ResultServiceError, ValueError):
+    def __init__(
+        self,
+        blockers: tuple[str, ...],
+        *,
+        code: str = "result_validation_failed",
+        message: str = "Result validation failed.",
+    ) -> None:
+        ResultServiceError.__init__(self, status_code=422, code=code, message=message)
+        self.blockers = blockers
+
+
+def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
+    return GlobalRole.ADMIN in global_roles
+
+
+def _score_tuple(score: MatchResultScore) -> tuple[uuid.UUID, int, int]:
+    return (score.winner_user_id, score.player_one_game_wins, score.player_two_game_wins)
+
+
+def _submission_score(submission: SeasonResultSubmission) -> MatchResultScore:
+    return MatchResultScore(
+        winner_user_id=submission.winner_user_id,
+        player_one_game_wins=submission.player_one_game_wins,
+        player_two_game_wins=submission.player_two_game_wins,
+    )
+
+
+def _validate_score(*, match: SeasonMatch, score: MatchResultScore) -> None:
+    if match.is_bye:
+        raise ResultValidationError(("bye_not_result_eligible",))
+    if match.player_one_user_id is None or match.player_two_user_id is None:
+        raise ResultValidationError(("match_players_required",))
+    if score.winner_user_id not in {match.player_one_user_id, match.player_two_user_id}:
+        raise ResultValidationError(("winner_must_be_match_participant",))
+    valid_scores = {(2, 0), (2, 1), (0, 2), (1, 2)}
+    score_pair = (score.player_one_game_wins, score.player_two_game_wins)
+    if score_pair not in valid_scores:
+        raise ResultValidationError(("invalid_best_of_three_score",))
+    if score.winner_user_id == match.player_one_user_id and score.player_one_game_wins != 2:
+        raise ResultValidationError(("winner_score_mismatch",))
+    if score.winner_user_id == match.player_two_user_id and score.player_two_game_wins != 2:
+        raise ResultValidationError(("winner_score_mismatch",))
+
+
+def _visible_submissions(
+    *,
+    result: SeasonMatchResult,
+    submissions: tuple[SeasonResultSubmission, ...],
+    actor_user_id: uuid.UUID,
+    actor_is_manager: bool,
+) -> tuple[SeasonResultSubmission, ...]:
+    if actor_is_manager or result.status in {
+        SeasonMatchResultStatus.CONFIRMED,
+        SeasonMatchResultStatus.DISPUTED,
+        SeasonMatchResultStatus.FORFEIT,
+        SeasonMatchResultStatus.CANCELLED,
+    }:
+        return submissions
+    return tuple(submission for submission in submissions if submission.user_id == actor_user_id)
+
+
+async def _load_season(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    for_update: bool = False,
+) -> Season | None:
+    statement = select(Season).where(Season.id == season_id)
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
+    return cast(Season | None, result.scalars().first())
+
+
+async def _load_published_schedule(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
+) -> SeasonSchedule | None:
+    result = await db.execute(
+        select(SeasonSchedule).where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == kind,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return cast(SeasonSchedule | None, result.scalars().first())
+
+
+async def _load_schedule(
+    db: ResultDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> SeasonSchedule | None:
+    result = await db.execute(select(SeasonSchedule).where(SeasonSchedule.id == schedule_id))
+    return cast(SeasonSchedule | None, result.scalars().first())
+
+
+async def _load_match(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    for_update: bool = False,
+) -> SeasonMatch | None:
+    statement = select(SeasonMatch).where(
+        SeasonMatch.id == match_id,
+        SeasonMatch.season_id == season_id,
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
+    return cast(SeasonMatch | None, result.scalars().first())
+
+
+async def _load_active_participant(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> SeasonParticipant | None:
+    result = await db.execute(
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+    )
+    return cast(SeasonParticipant | None, result.scalars().first())
+
+
+async def _load_active_participants(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> tuple[SeasonParticipant, ...]:
+    result = await db.execute(
+        select(SeasonParticipant)
+        .where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+        .order_by(SeasonParticipant.joined_at.asc(), SeasonParticipant.id.asc())
+    )
+    return tuple(cast(list[SeasonParticipant], result.scalars().all()))
+
+
+async def _load_match_result(
+    db: ResultDbSession,
+    *,
+    match_id: uuid.UUID,
+    for_update: bool = False,
+) -> SeasonMatchResult | None:
+    statement = select(SeasonMatchResult).where(SeasonMatchResult.match_id == match_id)
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
+    return cast(SeasonMatchResult | None, result.scalars().first())
+
+
+async def _load_user_submission(
+    db: ResultDbSession,
+    *,
+    match_id: uuid.UUID,
+    user_id: uuid.UUID,
+    attempt_number: int,
+) -> SeasonResultSubmission | None:
+    result = await db.execute(
+        select(SeasonResultSubmission).where(
+            SeasonResultSubmission.match_id == match_id,
+            SeasonResultSubmission.user_id == user_id,
+            SeasonResultSubmission.attempt_number == attempt_number,
+        )
+    )
+    return cast(SeasonResultSubmission | None, result.scalars().first())
+
+
+async def _load_attempt_submissions(
+    db: ResultDbSession,
+    *,
+    match_id: uuid.UUID,
+    attempt_number: int,
+) -> tuple[SeasonResultSubmission, ...]:
+    result = await db.execute(
+        select(SeasonResultSubmission)
+        .where(
+            SeasonResultSubmission.match_id == match_id,
+            SeasonResultSubmission.attempt_number == attempt_number,
+        )
+        .order_by(SeasonResultSubmission.submitted_at.asc(), SeasonResultSubmission.id.asc())
+    )
+    return tuple(cast(list[SeasonResultSubmission], result.scalars().all()))
+
+
+async def _load_submission_by_id(
+    db: ResultDbSession,
+    *,
+    submission_id: uuid.UUID,
+    match_id: uuid.UUID,
+    attempt_number: int,
+) -> SeasonResultSubmission | None:
+    result = await db.execute(
+        select(SeasonResultSubmission).where(
+            SeasonResultSubmission.id == submission_id,
+            SeasonResultSubmission.match_id == match_id,
+            SeasonResultSubmission.attempt_number == attempt_number,
+        )
+    )
+    return cast(SeasonResultSubmission | None, result.scalars().first())
+
+
+def _require_match_participant(match: SeasonMatch, *, actor_user_id: uuid.UUID) -> None:
+    if actor_user_id not in {match.player_one_user_id, match.player_two_user_id}:
+        raise ResultForbiddenError()
+
+
+async def _require_member_or_admin(
+    db: ResultDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonParticipant | None:
+    participant = await _load_active_participant(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    )
+    if participant is None and not _is_admin(actor_global_roles):
+        raise ResultNotFoundError()
+    return participant
+
+
+async def _require_manager_or_admin(
+    db: ResultDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonParticipant | None:
+    participant = await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    if _is_admin(actor_global_roles):
+        return participant
+    if participant is None or participant.role is not SeasonParticipantRole.COMMISSIONER:
+        raise ResultForbiddenError()
+    return participant
+
+
+async def _load_active_manager_user_ids(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    active_participants = await _load_active_participants(db, season_id=season_id)
+    manager_user_ids = {
+        participant.user_id
+        for participant in active_participants
+        if participant.role is SeasonParticipantRole.COMMISSIONER
+    }
+    result = await db.execute(
+        select(User)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            Role.is_admin_role.is_(True),
+            UserRole.revoked_at.is_(None),
+            User.status == UserStatus.ACTIVE,
+        )
+    )
+    admin_users = cast(list[User], result.scalars().all())
+    manager_user_ids.update(user.id for user in admin_users)
+    return manager_user_ids
+
+
+async def _notify_user(
+    db: ResultDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    notification_type: NotificationType,
+    title: str,
+    body: str | None,
+    match_id: uuid.UUID,
+    metadata: dict[str, object],
+) -> None:
+    db.add(
+        Notification(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            type=notification_type,
+            status=NotificationStatus.UNREAD,
+            title=title,
+            body=body,
+            resource_type="season_match",
+            resource_id=match_id,
+            metadata_json=metadata,
+        )
+    )
+    await db.flush()
+
+
+async def _notify_match_recipients(
+    db: ResultDbSession,
+    *,
+    season: Season,
+    match: SeasonMatch,
+    actor_user_id: uuid.UUID,
+    notification_type: NotificationType,
+    title: str,
+    body: str,
+    metadata: dict[str, object],
+) -> None:
+    if match.player_one_user_id is None or match.player_two_user_id is None:
+        raise ResultValidationError(("match_players_required",))
+    recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
+    recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
+    recipient_user_ids.discard(actor_user_id)
+    for user_id in sorted(recipient_user_ids, key=str):
+        await _notify_user(
+            db,
+            user_id=user_id,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            notification_type=notification_type,
+            title=title,
+            body=body,
+            match_id=match.id,
+            metadata=metadata,
+        )
+
+
+def _create_pending_result(
+    *,
+    season: Season,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+) -> SeasonMatchResult:
+    return SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+
+
+def _apply_confirmed_score(
+    *,
+    result: SeasonMatchResult,
+    match: SeasonMatch,
+    score: MatchResultScore,
+    actor_user_id: uuid.UUID | None,
+    status: SeasonMatchResultStatus,
+    source: str,
+    timestamp: Any,
+) -> None:
+    result.status = status
+    result.winner_user_id = score.winner_user_id
+    result.player_one_game_wins = score.player_one_game_wins
+    result.player_two_game_wins = score.player_two_game_wins
+    result.resolved_by_user_id = actor_user_id
+    result.resolved_at = timestamp
+    result.resolution_source = source
+    match.status = (
+        SeasonMatchStatus.FORFEIT
+        if status is SeasonMatchResultStatus.FORFEIT
+        else SeasonMatchStatus.COMPLETED
+    )
+
+
+def _clear_result_resolution(result: SeasonMatchResult) -> None:
+    result.winner_user_id = None
+    result.player_one_game_wins = None
+    result.player_two_game_wins = None
+    result.resolved_by_user_id = None
+    result.resolved_at = None
+    result.resolution_source = None
+
+
+async def _advance_playoff_if_needed(
+    db: ResultDbSession,
+    *,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+    actor_user_id: uuid.UUID | None,
+    request_id: str | None,
+    timestamp: datetime,
+) -> None:
+    if schedule.kind is not SeasonScheduleKind.PLAYOFF:
+        return
+    from app.modules.seasons.playoffs import advance_playoff_match_result
+
+    await advance_playoff_match_result(
+        db,
+        match_id=match.id,
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+        now=timestamp,
+        commit=False,
+    )
+
+
+async def submit_match_result(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    score: MatchResultScore,
+    note: str | None = None,
+    request_id: str | None = None,
+    now: Any | None = None,
+) -> MatchResultContext:
+    try:
+        timestamp = now or utc_now()
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ResultNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            match_id=match_id,
+            for_update=True,
+        )
+        if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ResultNotFoundError()
+        await _require_member_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        _require_match_participant(match, actor_user_id=actor_user_id)
+        _validate_score(match=match, score=score)
+        if match.status is not SeasonMatchStatus.SCHEDULED:
+            raise ResultValidationError(("match_not_open_for_submission",))
+
+        result = await _load_match_result(db, match_id=match.id, for_update=True)
+        if result is None:
+            result = _create_pending_result(season=season, schedule=schedule, match=match)
+            db.add(result)
+        if result.status is not SeasonMatchResultStatus.PENDING:
+            raise ResultValidationError(("match_result_not_open_for_submission",))
+        existing_submission = await _load_user_submission(
+            db,
+            match_id=match.id,
+            user_id=actor_user_id,
+            attempt_number=result.attempt_number,
+        )
+        if existing_submission is not None:
+            raise ResultValidationError(("submitted_result_locked",))
+        existing_submissions = await _load_attempt_submissions(
+            db,
+            match_id=match.id,
+            attempt_number=result.attempt_number,
+        )
+        submission = SeasonResultSubmission(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            match_id=match.id,
+            user_id=actor_user_id,
+            attempt_number=result.attempt_number,
+            winner_user_id=score.winner_user_id,
+            player_one_game_wins=score.player_one_game_wins,
+            player_two_game_wins=score.player_two_game_wins,
+            note=note,
+            submitted_at=timestamp,
+        )
+        db.add(submission)
+        match.result_activity_started_at = match.result_activity_started_at or timestamp
+        all_submissions = tuple((*existing_submissions, submission))
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="match.result_submit",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "match_id": str(match.id),
+                "attempt_number": result.attempt_number,
+            },
+        )
+
+        if len(all_submissions) >= 2:
+            first_score = _score_tuple(_submission_score(all_submissions[0]))
+            submitted_score = _score_tuple(score)
+            if first_score == submitted_score:
+                _apply_confirmed_score(
+                    result=result,
+                    match=match,
+                    score=score,
+                    actor_user_id=None,
+                    status=SeasonMatchResultStatus.CONFIRMED,
+                    source="auto_confirm",
+                    timestamp=timestamp,
+                )
+                await _notify_match_recipients(
+                    db,
+                    season=season,
+                    match=match,
+                    actor_user_id=actor_user_id,
+                    notification_type=NotificationType.SYSTEM,
+                    title="Match result confirmed",
+                    body=f"A match result was confirmed for {season.name}.",
+                    metadata={"match_id": str(match.id), "result_status": "confirmed"},
+                )
+                await write_audit_event(
+                    db,
+                    action="match.result_auto_confirm",
+                    outcome=AuditOutcome.SUCCEEDED,
+                    actor_user_id=None,
+                    resource_type="season_match",
+                    resource_id=match.id,
+                    season_id=season.id,
+                    request_id=request_id,
+                    metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+                )
+                await _advance_playoff_if_needed(
+                    db,
+                    schedule=schedule,
+                    match=match,
+                    actor_user_id=None,
+                    request_id=request_id,
+                    timestamp=timestamp,
+                )
+            else:
+                result.status = SeasonMatchResultStatus.DISPUTED
+                _clear_result_resolution(result)
+                await _notify_match_recipients(
+                    db,
+                    season=season,
+                    match=match,
+                    actor_user_id=actor_user_id,
+                    notification_type=NotificationType.MATCH_DISPUTE,
+                    title="Match result dispute",
+                    body=f"A match result dispute needs review for {season.name}.",
+                    metadata={"match_id": str(match.id), "result_status": "disputed"},
+                )
+                await write_audit_event(
+                    db,
+                    action="dispute.create",
+                    outcome=AuditOutcome.SUCCEEDED,
+                    actor_user_id=actor_user_id,
+                    resource_type="season_match",
+                    resource_id=match.id,
+                    season_id=season.id,
+                    request_id=request_id,
+                    metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+                )
+
+        await db.commit()
+        actor_is_manager = False
+        return MatchResultContext(
+            result=result,
+            all_submissions=all_submissions,
+            visible_submissions=_visible_submissions(
+                result=result,
+                submissions=all_submissions,
+                actor_user_id=actor_user_id,
+                actor_is_manager=actor_is_manager,
+            ),
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def get_match_result_context(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> MatchResultContext:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise ResultNotFoundError()
+    match = await _load_match(db, season_id=season.id, match_id=match_id)
+    if match is None:
+        raise ResultNotFoundError()
+    schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+    if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+        raise ResultNotFoundError()
+    actor_participant = await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    result = await _load_match_result(db, match_id=match.id)
+    if result is None:
+        raise ResultNotFoundError()
+    submissions = await _load_attempt_submissions(
+        db,
+        match_id=match.id,
+        attempt_number=result.attempt_number,
+    )
+    actor_is_manager = _is_admin(actor_global_roles) or (
+        actor_participant is not None
+        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    )
+    return MatchResultContext(
+        result=result,
+        all_submissions=submissions,
+        visible_submissions=_visible_submissions(
+            result=result,
+            submissions=submissions,
+            actor_user_id=actor_user_id,
+            actor_is_manager=actor_is_manager,
+        ),
+    )
+
+
+async def resolve_match_result(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    score: MatchResultScore | None = None,
+    submission_id: uuid.UUID | None = None,
+    request_id: str | None = None,
+    now: Any | None = None,
+) -> MatchResultContext:
+    try:
+        timestamp = now or utc_now()
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ResultNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            match_id=match_id,
+            for_update=True,
+        )
+        if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ResultNotFoundError()
+        await _require_manager_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        result = await _load_match_result(db, match_id=match.id, for_update=True)
+        if result is None:
+            result = _create_pending_result(season=season, schedule=schedule, match=match)
+            db.add(result)
+        if submission_id is not None:
+            submission = await _load_submission_by_id(
+                db,
+                submission_id=submission_id,
+                match_id=match.id,
+                attempt_number=result.attempt_number,
+            )
+            if submission is None:
+                raise ResultValidationError(("submission_not_found",))
+            score = _submission_score(submission)
+        if score is None:
+            raise ResultValidationError(("resolution_score_required",))
+        _validate_score(match=match, score=score)
+        _apply_confirmed_score(
+            result=result,
+            match=match,
+            score=score,
+            actor_user_id=actor_user_id,
+            status=SeasonMatchResultStatus.CONFIRMED,
+            source="submission_chosen" if submission_id is not None else "corrected",
+            timestamp=timestamp,
+        )
+        submissions = await _load_attempt_submissions(
+            db,
+            match_id=match.id,
+            attempt_number=result.attempt_number,
+        )
+        await db.flush()
+        await _notify_match_recipients(
+            db,
+            season=season,
+            match=match,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.SYSTEM,
+            title="Match result resolved",
+            body=f"A match result was resolved for {season.name}.",
+            metadata={"match_id": str(match.id), "result_status": result.status.value},
+        )
+        await write_audit_event(
+            db,
+            action="dispute.resolve" if submission_id is not None else "match.result_correct",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+        )
+        await _advance_playoff_if_needed(
+            db,
+            schedule=schedule,
+            match=match,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await db.commit()
+        return MatchResultContext(
+            result=result,
+            all_submissions=submissions,
+            visible_submissions=submissions,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def reset_match_result(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    request_id: str | None = None,
+    now: Any | None = None,
+) -> MatchResultContext:
+    try:
+        timestamp = now or utc_now()
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ResultNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            match_id=match_id,
+            for_update=True,
+        )
+        if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ResultNotFoundError()
+        await _require_manager_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        result = await _load_match_result(db, match_id=match.id, for_update=True)
+        if result is None:
+            result = _create_pending_result(season=season, schedule=schedule, match=match)
+            db.add(result)
+        result.status = SeasonMatchResultStatus.PENDING
+        result.attempt_number += 1
+        _clear_result_resolution(result)
+        match.status = SeasonMatchStatus.SCHEDULED
+        match.result_activity_started_at = timestamp
+        await db.flush()
+        await _notify_match_recipients(
+            db,
+            season=season,
+            match=match,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.SYSTEM,
+            title="Match result reset",
+            body=f"A match result was reset for {season.name}.",
+            metadata={"match_id": str(match.id), "result_status": "pending"},
+        )
+        await write_audit_event(
+            db,
+            action="dispute.reset",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+        )
+        await db.commit()
+        return MatchResultContext(result=result, all_submissions=(), visible_submissions=())
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def forfeit_match(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    winner_user_id: uuid.UUID,
+    request_id: str | None = None,
+    now: Any | None = None,
+) -> MatchResultContext:
+    timestamp = now or utc_now()
+    season = await _load_season(db, season_id=season_id, for_update=True)
+    if season is None:
+        raise ResultNotFoundError()
+    match = await _load_match(
+        db,
+        season_id=season.id,
+        match_id=match_id,
+        for_update=True,
+    )
+    if match is None:
+        raise ResultNotFoundError()
+    schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+    if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+        raise ResultNotFoundError()
+    await _require_manager_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    if winner_user_id == match.player_one_user_id:
+        score = MatchResultScore(
+            winner_user_id=winner_user_id,
+            player_one_game_wins=2,
+            player_two_game_wins=0,
+        )
+    elif winner_user_id == match.player_two_user_id:
+        score = MatchResultScore(
+            winner_user_id=winner_user_id,
+            player_one_game_wins=0,
+            player_two_game_wins=2,
+        )
+    else:
+        raise ResultValidationError(("winner_must_be_match_participant",))
+    return await _resolve_without_submission(
+        db,
+        season=season,
+        schedule=schedule,
+        match=match,
+        score=score,
+        actor_user_id=actor_user_id,
+        status=SeasonMatchResultStatus.FORFEIT,
+        source="forfeit",
+        audit_action="match.result_forfeit",
+        request_id=request_id,
+        timestamp=timestamp,
+    )
+
+
+async def cancel_match(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    request_id: str | None = None,
+    now: Any | None = None,
+) -> MatchResultContext:
+    try:
+        timestamp = now or utc_now()
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ResultNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            match_id=match_id,
+            for_update=True,
+        )
+        if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ResultNotFoundError()
+        await _require_manager_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        result = await _load_match_result(db, match_id=match.id, for_update=True)
+        if result is None:
+            result = _create_pending_result(season=season, schedule=schedule, match=match)
+            db.add(result)
+        result.status = SeasonMatchResultStatus.CANCELLED
+        _clear_result_resolution(result)
+        result.resolved_by_user_id = actor_user_id
+        result.resolved_at = timestamp
+        result.resolution_source = "cancelled"
+        match.status = SeasonMatchStatus.CANCELLED
+        submissions = await _load_attempt_submissions(
+            db,
+            match_id=match.id,
+            attempt_number=result.attempt_number,
+        )
+        await db.flush()
+        await _notify_match_recipients(
+            db,
+            season=season,
+            match=match,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.SYSTEM,
+            title="Match cancelled",
+            body=f"A match was cancelled for {season.name}.",
+            metadata={"match_id": str(match.id), "result_status": "cancelled"},
+        )
+        await write_audit_event(
+            db,
+            action="match.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+        )
+        await db.commit()
+        return MatchResultContext(
+            result=result,
+            all_submissions=submissions,
+            visible_submissions=submissions,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def _resolve_without_submission(
+    db: ResultDbSession,
+    *,
+    season: Season,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+    score: MatchResultScore,
+    actor_user_id: uuid.UUID,
+    status: SeasonMatchResultStatus,
+    source: str,
+    audit_action: str,
+    request_id: str | None,
+    timestamp: Any,
+) -> MatchResultContext:
+    try:
+        result = await _load_match_result(db, match_id=match.id, for_update=True)
+        if result is None:
+            result = SeasonMatchResult(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                schedule_id=match.schedule_id,
+                match_id=match.id,
+                status=SeasonMatchResultStatus.PENDING,
+                attempt_number=1,
+            )
+            db.add(result)
+        _validate_score(match=match, score=score)
+        _apply_confirmed_score(
+            result=result,
+            match=match,
+            score=score,
+            actor_user_id=actor_user_id,
+            status=status,
+            source=source,
+            timestamp=timestamp,
+        )
+        submissions = await _load_attempt_submissions(
+            db,
+            match_id=match.id,
+            attempt_number=result.attempt_number,
+        )
+        await db.flush()
+        await _notify_match_recipients(
+            db,
+            season=season,
+            match=match,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.SYSTEM,
+            title="Match result updated",
+            body=f"A match result was updated for {season.name}.",
+            metadata={"match_id": str(match.id), "result_status": result.status.value},
+        )
+        await write_audit_event(
+            db,
+            action=audit_action,
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
+        )
+        await _advance_playoff_if_needed(
+            db,
+            schedule=schedule,
+            match=match,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await db.commit()
+        return MatchResultContext(
+            result=result,
+            all_submissions=submissions,
+            visible_submissions=submissions,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+def build_regular_season_standings(
+    *,
+    participants: tuple[tuple[SeasonParticipant, User], ...],
+    matches: tuple[SeasonMatch, ...],
+    results: tuple[SeasonMatchResult, ...],
+) -> tuple[StandingRow, ...]:
+    accumulators = {
+        participant.user_id: _StandingAccumulator(user=user)
+        for participant, user in participants
+        if participant.status is SeasonParticipantStatus.ACTIVE
+    }
+    matches_by_id = {match.id: match for match in matches}
+    head_to_head_winners: dict[tuple[uuid.UUID, uuid.UUID], uuid.UUID] = {}
+
+    for result in results:
+        if result.status is SeasonMatchResultStatus.CANCELLED:
+            continue
+        if result.status not in {
+            SeasonMatchResultStatus.CONFIRMED,
+            SeasonMatchResultStatus.FORFEIT,
+        }:
+            continue
+        match = matches_by_id.get(result.match_id)
+        if match is None or match.player_one_user_id is None or match.player_two_user_id is None:
+            continue
+        if (
+            result.winner_user_id is None
+            or result.player_one_game_wins is None
+            or result.player_two_game_wins is None
+        ):
+            continue
+        player_one = accumulators.get(match.player_one_user_id)
+        player_two = accumulators.get(match.player_two_user_id)
+        if player_one is None or player_two is None:
+            continue
+        accumulators[match.player_one_user_id] = _StandingAccumulator(
+            user=player_one.user,
+            match_wins=player_one.match_wins
+            + (1 if result.winner_user_id == match.player_one_user_id else 0),
+            match_losses=player_one.match_losses
+            + (1 if result.winner_user_id == match.player_two_user_id else 0),
+            game_wins=player_one.game_wins + result.player_one_game_wins,
+        )
+        accumulators[match.player_two_user_id] = _StandingAccumulator(
+            user=player_two.user,
+            match_wins=player_two.match_wins
+            + (1 if result.winner_user_id == match.player_two_user_id else 0),
+            match_losses=player_two.match_losses
+            + (1 if result.winner_user_id == match.player_one_user_id else 0),
+            game_wins=player_two.game_wins + result.player_two_game_wins,
+        )
+        pair_key = tuple(sorted((match.player_one_user_id, match.player_two_user_id), key=str))
+        head_to_head_winners[cast(tuple[uuid.UUID, uuid.UUID], pair_key)] = result.winner_user_id
+
+    def compare(left: _StandingAccumulator, right: _StandingAccumulator) -> int:
+        base_left = (left.total_points, left.match_wins, left.game_wins)
+        base_right = (right.total_points, right.match_wins, right.game_wins)
+        if base_left != base_right:
+            return -1 if base_left > base_right else 1
+        pair_key = tuple(sorted((left.user.id, right.user.id), key=str))
+        winner = head_to_head_winners.get(cast(tuple[uuid.UUID, uuid.UUID], pair_key))
+        if winner == left.user.id:
+            return -1
+        if winner == right.user.id:
+            return 1
+        if left.user.username < right.user.username:
+            return -1
+        if left.user.username > right.user.username:
+            return 1
+        return 0
+
+    sorted_accumulators = sorted(accumulators.values(), key=cmp_to_key(compare))
+    return tuple(
+        StandingRow(
+            rank=index + 1,
+            user=accumulator.user,
+            match_wins=accumulator.match_wins,
+            match_losses=accumulator.match_losses,
+            game_wins=accumulator.game_wins,
+            total_points=accumulator.total_points,
+        )
+        for index, accumulator in enumerate(sorted_accumulators)
+    )
+
+
+async def get_regular_season_standings(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> tuple[StandingRow, ...]:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise ResultNotFoundError()
+    await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    participant_result = await db.execute(
+        select(SeasonParticipant, User)
+        .join(User, SeasonParticipant.user_id == User.id)
+        .where(
+            SeasonParticipant.season_id == season.id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+        .order_by(User.username.asc())
+    )
+    participants = tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all()))
+    schedule = await _load_published_schedule(
+        db,
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+    )
+    if schedule is None:
+        raise ResultNotFoundError()
+    match_result = await db.execute(
+        select(SeasonMatch).where(SeasonMatch.schedule_id == schedule.id)
+    )
+    matches = tuple(cast(list[SeasonMatch], match_result.scalars().all()))
+    result_result = await db.execute(
+        select(SeasonMatchResult).where(SeasonMatchResult.schedule_id == schedule.id)
+    )
+    results = tuple(cast(list[SeasonMatchResult], result_result.scalars().all()))
+    return build_regular_season_standings(
+        participants=participants,
+        matches=matches,
+        results=results,
+    )
+
+
+__all__ = [
+    "MatchResultContext",
+    "MatchResultScore",
+    "ResultDbSession",
+    "ResultForbiddenError",
+    "ResultNotFoundError",
+    "ResultServiceError",
+    "ResultValidationError",
+    "StandingRow",
+    "build_regular_season_standings",
+    "cancel_match",
+    "forfeit_match",
+    "get_match_result_context",
+    "get_regular_season_standings",
+    "reset_match_result",
+    "resolve_match_result",
+    "submit_match_result",
+]

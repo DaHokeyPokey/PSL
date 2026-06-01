@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Generator
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole, UserSession
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.seasons import results as result_services
+from app.modules.seasons.models import (
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonResultSubmission,
+)
+from app.modules.seasons.results import MatchResultContext, MatchResultScore, StandingRow
+from app.modules.users.models import User, UserStatus
+
+
+class FakeDb:
+    pass
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Generator[None]:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def _user(**overrides: object) -> User:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "email": "player@example.com",
+        "username": "player",
+        "display_name": "Player",
+        "password_hash": "$argon2id$hash",
+        "status": UserStatus.ACTIVE,
+        "email_verified_at": datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return User(**values)
+
+
+def _verified_context(
+    *,
+    roles: tuple[GlobalRole, ...] = (),
+    permissions: tuple[str, ...] = (),
+    user: User | None = None,
+) -> AuthenticatedSessionContext:
+    context_user = user or _user()
+    session = UserSession(
+        id=uuid.uuid4(),
+        user_id=context_user.id,
+        session_token_hash="sha256:session",
+        expires_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+    )
+    return AuthenticatedSessionContext(
+        user=context_user,
+        global_roles=roles,
+        permissions=permissions,
+        session=session,
+    )
+
+
+def _result_context(
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor: User,
+) -> MatchResultContext:
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=uuid.uuid4(),
+        match_id=match_id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+    submission = SeasonResultSubmission(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=result.schedule_id,
+        match_id=match_id,
+        user_id=actor.id,
+        attempt_number=1,
+        winner_user_id=actor.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+        note="Close match.",
+        submitted_at=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+    )
+    return MatchResultContext(
+        result=result,
+        all_submissions=(submission,),
+        visible_submissions=(submission,),
+    )
+
+
+def test_submit_result_requires_results_write_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("results.read",)
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result-submissions",
+        json={
+            "winner_user_id": str(uuid.uuid4()),
+            "player_one_game_wins": 2,
+            "player_two_game_wins": 1,
+            "note": "Close match.",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_submit_result_returns_privacy_filtered_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="player-one")
+    season_id = uuid.uuid4()
+    match_id = uuid.uuid4()
+    context = _result_context(season_id=season_id, match_id=match_id, actor=actor)
+    calls: list[dict[str, object]] = []
+
+    async def fake_submit_match_result(*args: object, **kwargs: object) -> MatchResultContext:
+        calls.append({"args": args, **kwargs})
+        return context
+
+    monkeypatch.setattr(result_services, "submit_match_result", fake_submit_match_result)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("results.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions",
+        json={
+            "winner_user_id": str(actor.id),
+            "player_one_game_wins": 2,
+            "player_two_game_wins": 1,
+            "note": "Close match.",
+        },
+    )
+
+    assert response.status_code == 201
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["match_id"] == match_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
+    assert calls[0]["score"] == MatchResultScore(
+        winner_user_id=actor.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    assert response.json() == {
+        "result": {
+            "id": str(context.result.id),
+            "match_id": str(match_id),
+            "status": "pending",
+            "winner_user_id": None,
+            "player_one_game_wins": None,
+            "player_two_game_wins": None,
+            "attempt_number": 1,
+            "submissions": [
+                {
+                    "id": str(context.visible_submissions[0].id),
+                    "user_id": str(actor.id),
+                    "winner_user_id": str(actor.id),
+                    "player_one_game_wins": 2,
+                    "player_two_game_wins": 1,
+                    "note": "Close match.",
+                    "submitted_at": "2099-06-02T12:00:00Z",
+                }
+            ],
+        }
+    }
+
+
+def test_list_standings_requires_standings_read_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("results.read",)
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{uuid.uuid4()}/standings")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="viewer")
+    season_id = uuid.uuid4()
+    alice = _user(username="alice", display_name="Alice")
+    row = StandingRow(
+        rank=1,
+        user=alice,
+        match_wins=1,
+        match_losses=0,
+        game_wins=2,
+        total_points=5,
+        power_ranking="-",
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_standings(*args: object, **kwargs: object) -> tuple[StandingRow, ...]:
+        calls.append({"args": args, **kwargs})
+        return (row,)
+
+    monkeypatch.setattr(result_services, "get_regular_season_standings", fake_get_standings)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("standings.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/standings")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
+    assert response.json() == {
+        "standings": [
+            {
+                "rank": 1,
+                "member": {
+                    "id": str(alice.id),
+                    "username": "alice",
+                    "display_name": "Alice",
+                },
+                "match_record": "1-0",
+                "game_wins": 2,
+                "total_points": 5,
+                "power_ranking": "-",
+            }
+        ]
+    }

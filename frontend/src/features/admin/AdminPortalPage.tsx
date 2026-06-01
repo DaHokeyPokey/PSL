@@ -3,7 +3,6 @@ import {
   ClipboardList,
   Database,
   ShieldCheck,
-  Trophy,
   UserCog,
   Users
 } from "lucide-react";
@@ -18,11 +17,7 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import {
-  COMMISSIONER_PORTAL_PERMISSIONS,
-  hasAnyPermission,
-  hasPermission
-} from "../../auth/permissions";
+import { hasPermission } from "../../auth/permissions";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
 type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
@@ -80,9 +75,6 @@ export function AdminPortalPage() {
   const activeSection = resolveActiveSection(section, permissions);
   const canViewActiveSection =
     session.status === "authenticated" && hasPermission(permissions, activeSection.permission);
-  const canViewCommissionerPortal =
-    session.status === "authenticated" &&
-    hasAnyPermission(permissions, COMMISSIONER_PORTAL_PERMISSIONS);
   const ActiveSectionIcon = activeSection.icon;
 
   return (
@@ -92,17 +84,6 @@ export function AdminPortalPage() {
           <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>
           <h1>Admin portal</h1>
         </div>
-        {canViewCommissionerPortal ? (
-          <Link className="button is-light" to="/commissioner">
-            <Trophy aria-hidden="true" size={18} />
-            <span>Commissioner portal</span>
-          </Link>
-        ) : (
-          <button className="button is-light" disabled type="button">
-            <Trophy aria-hidden="true" size={18} />
-            <span>Commissioner portal</span>
-          </button>
-        )}
       </div>
 
       <div className="psl-admin-workspace">
@@ -240,8 +221,6 @@ function RolesPermissionsSection() {
     };
   }, []);
 
-  const permissionsByModule = groupPermissionsByModule(permissions);
-
   return (
     <div className="psl-admin-section-stack">
       {isLoading ? (
@@ -258,10 +237,30 @@ function RolesPermissionsSection() {
           </div>
         </div>
         {roles.length > 0 ? (
-          <div className="psl-admin-role-list">
-            {roles.map((role) => (
-              <RoleItem key={role.id} role={role} />
-            ))}
+          <div className="table-container psl-admin-rbac-table-wrap">
+            <table className="table is-fullwidth psl-admin-rbac-table">
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Slug</th>
+                  <th>Flags</th>
+                  <th>Permissions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((role) => (
+                  <tr key={role.id}>
+                    <td>
+                      <strong>{role.displayName}</strong>
+                      {role.description ? <span>{role.description}</span> : null}
+                    </td>
+                    <td>{role.slug}</td>
+                    <td>{formatRoleFlags(role)}</td>
+                    <td>{role.permissions.length > 0 ? role.permissions.join(", ") : "None"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <p className="psl-admin-empty">No roles returned.</p>
@@ -275,53 +274,37 @@ function RolesPermissionsSection() {
             <p className="subtitle is-6">{permissions.length} permissions</p>
           </div>
         </div>
-        {permissionsByModule.length > 0 ? (
-          <div className="psl-admin-permission-modules">
-            {permissionsByModule.map(([moduleName, modulePermissions]) => (
-              <section className="psl-admin-permission-module" key={moduleName}>
-                <h4>{formatModuleName(moduleName)}</h4>
-                <div className="tags">
-                  {modulePermissions.map((permission) => (
-                    <span className="tag" key={permission.id}>
-                      {permission.permissionKey}
-                    </span>
-                  ))}
-                </div>
-              </section>
-            ))}
+        {permissions.length > 0 ? (
+          <div className="table-container psl-admin-rbac-table-wrap">
+            <table className="table is-fullwidth psl-admin-rbac-table">
+              <thead>
+                <tr>
+                  <th>Module</th>
+                  <th>Permission</th>
+                  <th>Action</th>
+                  <th>Assignable</th>
+                </tr>
+              </thead>
+              <tbody>
+                {permissions.map((permission) => (
+                  <tr key={permission.id}>
+                    <td>{formatModuleName(permission.moduleName)}</td>
+                    <td>
+                      <strong>{permission.permissionKey}</strong>
+                      <span>{permission.displayName}</span>
+                    </td>
+                    <td>{permission.action}</td>
+                    <td>{permission.isAssignable ? "Yes" : "No"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <p className="psl-admin-empty">No permissions returned.</p>
         )}
       </article>
     </div>
-  );
-}
-
-function RoleItem({ role }: { role: AdminRole }) {
-  return (
-    <article className="psl-admin-role-item">
-      <div>
-        <h4>{role.displayName}</h4>
-        <p>{role.slug}</p>
-      </div>
-      <div className="psl-admin-role-tags">
-        {role.isAdminRole ? <span className="tag is-info is-light">Admin</span> : null}
-        {role.isProtected ? <span className="tag is-warning is-light">Protected</span> : null}
-        {role.isDefault ? <span className="tag is-success is-light">Default</span> : null}
-      </div>
-      {role.permissions.length > 0 ? (
-        <div className="tags psl-admin-role-permissions">
-          {role.permissions.map((permission) => (
-            <span className="tag" key={permission}>
-              {permission}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <p className="psl-admin-empty">No permissions assigned.</p>
-      )}
-    </article>
   );
 }
 
@@ -374,25 +357,20 @@ function resolveActiveSection(
   );
 }
 
-function groupPermissionsByModule(
-  permissions: AdminPermission[]
-): [string, AdminPermission[]][] {
-  const grouped = new Map<string, AdminPermission[]>();
-
-  for (const permission of permissions) {
-    const modulePermissions = grouped.get(permission.moduleName) ?? [];
-    modulePermissions.push(permission);
-    grouped.set(permission.moduleName, modulePermissions);
-  }
-
-  return Array.from(grouped.entries());
-}
-
 function formatModuleName(moduleName: string): string {
   return moduleName
     .split("_")
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
     .join(" ");
+}
+
+function formatRoleFlags(role: AdminRole): string {
+  const flags = [
+    role.isAdminRole ? "Admin" : null,
+    role.isProtected ? "Protected" : null,
+    role.isDefault ? "Default" : null
+  ].filter(Boolean);
+  return flags.length > 0 ? flags.join(", ") : "Standard";
 }
 
 function safeAdminPortalError(error: unknown): string {

@@ -100,8 +100,8 @@ describe("AppShell", () => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
     expect(screen.getByRole("img", { name: "planeswalker profile picture" })).toBeTruthy();
-    expect(screen.getByText("0-0")).toBeTruthy();
-    expect(screen.getByText("(0-0 Overall)")).toBeTruthy();
+    expect(screen.getByText("Win rate")).toBeTruthy();
+    expect(screen.getByText("Current record")).toBeTruthy();
     expect(screen.queryByText(/Current Season/i)).toBeNull();
     expect(screen.getByRole("navigation", { name: "Profile sections" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")).toBe(
@@ -118,12 +118,14 @@ describe("AppShell", () => {
     );
     expect(screen.queryByText("Signed in as Planeswalker")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
-    expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
-    expect(screen.getByRole("link", { name: "PSL" }).getAttribute("href")).toBe("/profile");
+    expect(screen.getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/home");
+    expect(screen.getByRole("link", { name: "PSL" }).getAttribute("href")).toBe("/home");
     expect(screen.queryByRole("link", { name: "Profile" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Seasons" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Seasons" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Commissioner portal" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Admin portal" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Scryfall sync" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
 
@@ -133,8 +135,8 @@ describe("AppShell", () => {
     expect(await screen.findByText("No unread notifications.")).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Account settings" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Site settings" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Commissioner portal" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Admin portal" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Commissioner portal" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Admin portal" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Report a bug" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Log out" })).toBeTruthy();
 
@@ -145,7 +147,7 @@ describe("AppShell", () => {
     });
   });
 
-  it("shows Admin portal navigation by permission instead of Admin role name", async () => {
+  it("keeps Admin portal out of the global nav even with Admin permissions", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({
         user: {
@@ -166,12 +168,14 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "sync_operator" })).toBeTruthy();
     });
-    expect(screen.getByRole("link", { name: "Admin portal" }).getAttribute("href")).toBe(
-      "/admin"
-    );
+    expect(screen.queryByRole("link", { name: "Admin portal" })).toBeNull();
   });
 
-  it("links to the Commissioner portal for users with Commissioner permissions", async () => {
+  it("keeps Commissioner portal out of the global nav and profile menu", async () => {
+    window.localStorage.setItem(
+      "psl-last-commissioner-portal-path",
+      "/commissioner/seasons/season-1/schedule"
+    );
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce(
@@ -196,11 +200,9 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "commish" })).toBeTruthy();
     });
+    expect(screen.queryByRole("link", { name: "Commissioner portal" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
-
-    expect(
-      screen.getByRole("menuitem", { name: "Commissioner portal" }).getAttribute("href")
-    ).toBe("/commissioner");
+    expect(screen.queryByRole("menuitem", { name: "Commissioner portal" })).toBeNull();
   });
 
   it("groups admin notifications in the profile menu for users with Admin permissions", async () => {
@@ -233,9 +235,7 @@ describe("AppShell", () => {
     expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Admin notifications" })).toBeTruthy();
     expect(screen.getByText("Admin action required")).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Admin portal" }).getAttribute("href")).toBe(
-      "/admin"
-    );
+    expect(screen.queryByRole("menuitem", { name: "Admin portal" })).toBeNull();
   });
 
   it("toggles light and dark mode from the profile menu", async () => {
@@ -299,10 +299,16 @@ describe("AppShell", () => {
     expect(window.localStorage.getItem("psl-theme")).toBe("dark");
   });
 
-  it("uses the surface color for the light page background and cream for the light navbar", () => {
+  it("self-hosts the display fonts and uses the example theme tokens", () => {
+    expect(appStyles).toContain('@font-face');
+    expect(appStyles).toContain('@import "../assets/mana-font/css/mana.css";');
+    expect(appStyles).toContain('url("../assets/fonts/Cinzel-latin.woff2")');
+    expect(appStyles).toContain('url("../assets/fonts/CormorantGaramond-latin.woff2")');
     expect(appStyles).toContain(':root[data-psl-theme="light"]');
-    expect(appStyles).toContain("--psl-bg: #fff7e8;");
-    expect(appStyles).toContain("--psl-surface: #f8e7c8;");
+    expect(appStyles).toContain("--bg-primary: #f4ead2;");
+    expect(appStyles).toContain("--card-bg: rgba(255, 248, 230, 0.88);");
+    expect(appStyles).toContain("--accent-gold: #b8862f;");
+    expect(appStyles).toContain(".psl-home-card-row");
   });
 
   it("clears clicked navbar focus backgrounds and button shadows", () => {

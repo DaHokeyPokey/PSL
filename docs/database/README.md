@@ -2,7 +2,7 @@
 
 ## Overview
 
-PSL's approved durable database direction is PostgreSQL. The database will store users, roles, sessions, email verification/reset token state, seasons, season participants, commissioner-sent invites, join requests, in-app notifications, Scryfall-backed sets/cards, season-scoped card pools, decks, match result submissions, disputes, confirmed results, playoff brackets, profile records or derived record views, season history/snapshots, and system-wide audit logs.
+PSL's approved durable database direction is PostgreSQL. The database will store users, roles, sessions, email verification/reset token state, seasons, season participants, commissioner-sent invites, join requests, in-app notifications, Scryfall-backed sets/cards, season-scoped card pools, season schedules, decks, match result submissions, disputes, confirmed results, playoff brackets, profile records or derived record views, season history/snapshots, and system-wide audit logs.
 
 Redis is planned only for production cache/session infrastructure. Redis is not modeled as durable storage and must not replace PostgreSQL as the source of truth.
 
@@ -14,9 +14,9 @@ The current schema source is a reconciled DBML planning artifact:
 
 This DBML file is not executable, has not been run against a database, and is not a migration. It reflects the approved season-first beta direction, including first-class Scryfall sets, selected-set seasons, season-scoped card pools, commissioner-sent invites, join requests, notifications, account action tokens, result submissions, disputes, playoff brackets/seeds, regular-season finalization, snapshots, history, and profile record summaries.
 
-The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision. Story 003 and Story 004 created earlier competitive-scope persistence that is now historical context. Story 004A task 005 renamed the active competitive persistence to season scope, Story 004A task 008 added season history/snapshot persistence, and V2-003 task 004 added a narrow season-only cleanup migration for stale runtime schema names.
+The approved workflow is to convert DBML into SQLAlchemy models and Alembic migrations during approved implementation execution tasks. Task 001 created the Alembic environment foundation. Task 002 created the first concrete auth/audit models and Alembic revision. Story 002 task 001 created the concrete Scryfall set/card/sync-run models and Alembic revision. Story 003 and Story 004 created earlier competitive-scope persistence that is now historical context. Story 004A task 005 renamed the active competitive persistence to season scope, Story 004A task 008 added season history/snapshot persistence, V2-003 task 004 added a narrow season-only cleanup migration for stale runtime schema names, and V2-005 task 002 added the concrete schedule schema foundation.
 
-Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260528_0005_season_foundation.py` exist for seasons, season participants, season invites, season join requests, notifications, and season card-pool entries. Concrete SQLAlchemy models and migration revision `20260528_0006_snapshot_history_foundation.py` exist for season history events, weekly snapshots, and final snapshots. Concrete SQLAlchemy models and migration revision `20260530_0007_rbac_roles_permissions.py` exist for DB-backed RBAC roles, permission catalog rows, role permissions, and user roles; the revision replaces the earlier `user_global_roles` table. Migration revision `20260530_0008_season_only_schema_cleanup.py` removes stale league-shaped runtime constraint names and the obsolete notification enum label while leaving historical applied migrations intact. Deck, schedule, result, playoff, and record-summary tables remain DBML-only until their approved execution tasks.
+Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_schema.py` exist for users, sessions, account action tokens, and base audit logs. Concrete SQLAlchemy models and migration revision `20260524_0002_scryfall_card_schema.py` exist for Scryfall sets, card printings, and Scryfall sync runs. Concrete SQLAlchemy models and migration revision `20260528_0005_season_foundation.py` exist for seasons, season participants, season invites, season join requests, notifications, and season card-pool entries. Concrete SQLAlchemy models and migration revision `20260528_0006_snapshot_history_foundation.py` exist for season history events, weekly snapshots, and final snapshots. Concrete SQLAlchemy models and migration revision `20260530_0007_rbac_roles_permissions.py` exist for DB-backed RBAC roles, permission catalog rows, role permissions, and user roles; the revision replaces the earlier `user_global_roles` table. Migration revision `20260530_0008_season_only_schema_cleanup.py` removes stale league-shaped runtime constraint names and the obsolete notification enum label while leaving historical applied migrations intact. Concrete SQLAlchemy models and migration revision `20260531_0010_schedule_schema.py` exist for schedule versions, participant snapshots, schedule rounds, regular-season matches/byes, agreed-time fields, and result-activity edit guards. Deck, result, playoff, and record-summary tables remain DBML-only until their approved execution tasks.
 
 ## Tables / Entities
 
@@ -38,13 +38,14 @@ Concrete SQLAlchemy models and migration revision `20260523_0001_auth_audit_sche
 | `season_join_requests` | User-requested season participation with commissioner approval/decline decisions. | DBML plus Story 004A task 005 SQLAlchemy model and Alembic revision |
 | `notifications` | Per-user in-app notifications with safe season metadata. | DBML plus Story 004A task 005 SQLAlchemy model and Alembic revision |
 | `season_card_pool_entries` | Season-scoped player card quantities by printing and finish. | DBML plus Story 004A task 005 SQLAlchemy model and Alembic revision |
+| `season_schedules` | Draft, published, and replaced schedule versions for a season. | DBML plus V2-005 task 002 SQLAlchemy model and Alembic revision |
+| `season_schedule_participants` | Participant snapshots locked into a schedule version. | DBML plus V2-005 task 002 SQLAlchemy model and Alembic revision |
+| `season_schedule_rounds` | Schedule round labels and optional round start dates. | DBML plus V2-005 task 002 SQLAlchemy model and Alembic revision |
+| `season_matches` | Regular-season scheduled matches and non-scoring byes with agreed-time fields. | DBML plus V2-005 task 002 SQLAlchemy model and Alembic revision |
 | `decks` | Season-scoped user deck metadata and validation summary. | `.codex-agent/schema/psl.dbml` |
 | `deck_cards` | Cards and quantities in a deck. | `.codex-agent/schema/psl.dbml` |
-| `season_rounds` | Regular-season weekly round windows. | `.codex-agent/schema/psl.dbml` |
 | `playoff_brackets` | Draft/finalized playoff brackets. | `.codex-agent/schema/psl.dbml` |
 | `playoff_seeds` | Playoff seed assignments and commissioner adjustments. | `.codex-agent/schema/psl.dbml` |
-| `matches` | Regular-season and playoff matches. | `.codex-agent/schema/psl.dbml` |
-| `match_participants` | Users participating in a match and their results. | `.codex-agent/schema/psl.dbml` |
 | `match_result_submissions` | Player result drafts/submissions. | `.codex-agent/schema/psl.dbml` |
 | `match_disputes` | Dispute workflow for mismatched result submissions. | `.codex-agent/schema/psl.dbml` |
 | `match_results` | Confirmed or commissioner/Admin-resolved match outcomes used for standings. | `.codex-agent/schema/psl.dbml` |
@@ -73,12 +74,14 @@ Key planned relationships:
 - Notifications can reference users, seasons, actors, and related resources.
 - Season card pool entries belong to a season, user, card printing, and finish.
 - Season card pool entries are unique by season, owner user, card printing, and finish, and reference active season/card/user records through foreign keys.
+- Schedule versions belong to seasons and have at most one active draft and one published schedule per season.
+- Schedule participant snapshots belong to schedule versions and reference the season participants/users locked into that schedule.
+- Schedule rounds belong to schedule versions.
+- Season matches belong to seasons, schedule versions, and schedule rounds; each row is either a player pairing or a non-scoring bye.
 - Decks belong to a season and owner user.
 - Deck cards belong to decks and reference `card_printings`.
-- Season rounds belong to seasons.
 - Playoff brackets belong to seasons and playoff seeds belong to brackets.
-- Matches belong to seasons and can optionally belong to a round or playoff bracket.
-- Match participants, submissions, disputes, and results connect matches to users.
+- Result submissions, disputes, and results will connect schedule/playoff matches to users in later tasks.
 - Season participant and user record summaries connect users to derived regular-season and playoff records.
 - Season history events and snapshots belong to seasons and may reference an actor/capturing user.
 - Audit logs may reference an actor user and season.
@@ -122,7 +125,7 @@ Story 004 task 001 added revision `backend/app/db/migrations/versions/20260525_0
 
 It also added foreign keys to the earlier competitive records, `users`, and `card_printings`, a non-negative `quantity` check, uniqueness across scope/user/card printing/finish, and lookup indexes for owner pool views and card-printing references.
 
-Story 004 task 001 backend validation passed for `tests/test_card_pool_schema.py` and `tests/test_card_pool_api.py`; full backend pytest passed with 106 tests and 1 known Starlette/FastAPI 422 deprecation warning. The local development database was migrated to `20260525_0004` after approval; `alembic current` reported `20260525_0004 (head)`, and `alembic check` found no new upgrade operations. Story 004 task 002 selected-set browser validation passed without schema changes, so no Alembic/database migration checks were run for that task. Story 004 task 003 frontend card-pool UI and task 004 closeout did not change schema; task 004 reran focused Story 004 backend selected-set/card-pool regression with 23 tests passing. Future deck, schedule, result, playoff, history, and record-summary tables remain DBML-only until their approved execution tasks.
+Story 004 task 001 backend validation passed for `tests/test_card_pool_schema.py` and `tests/test_card_pool_api.py`; full backend pytest passed with 106 tests and 1 known Starlette/FastAPI 422 deprecation warning. The local development database was migrated to `20260525_0004` after approval; `alembic current` reported `20260525_0004 (head)`, and `alembic check` found no new upgrade operations. Story 004 task 002 selected-set browser validation passed without schema changes, so no Alembic/database migration checks were run for that task. Story 004 task 003 frontend card-pool UI and task 004 closeout did not change schema; task 004 reran focused Story 004 backend selected-set/card-pool regression with 23 tests passing. Future deck, result, playoff, and record-summary tables remain DBML-only until their approved execution tasks.
 
 Story 004A task 005 added revision `backend/app/db/migrations/versions/20260528_0005_season_foundation.py`. That revision creates the active season-first persistence slice by renaming the earlier league tables and constraints:
 
@@ -153,6 +156,16 @@ Story V2-001 task 002 added revision `backend/app/db/migrations/versions/2026053
 It converts active old Admin assignments from `user_global_roles` to the protected `admin` role, backfills protected `member` for active verified users, seeds the initial role and permission catalog, and drops `user_global_roles` on upgrade. The local development database was upgraded to `20260530_0007 (head)`, and Alembic check passed. The downgrade recreates the legacy global-role table from active `admin` user roles.
 
 Story V2-003 task 004 added revision `backend/app/db/migrations/versions/20260530_0008_season_only_schema_cleanup.py`. That revision removes stale league-shaped runtime constraint names and the obsolete `notification_type` enum label `league_invite` from the current season-first schema. Historical applied migrations remain intact for migration-chain continuity. The local development database was upgraded to `20260530_0008 (head)`, Alembic current/check passed, and post-upgrade inspection found no league-shaped runtime tables, columns, indexes, constraints, or enum entries.
+
+Story V2-005 task 002 added revision `backend/app/db/migrations/versions/20260531_0010_schedule_schema.py`. That revision creates:
+
+- `season_schedules`
+- `season_schedule_participants`
+- `season_schedule_rounds`
+- `season_matches`
+- PostgreSQL enums `season_schedule_status` and `season_match_status`
+
+It adds partial unique indexes for one active draft and one published schedule per season, schedule participant snapshot uniqueness, unique round numbers per schedule, indexes for schedule and match lookups, agreed match time fields, result-activity edit guard fields, and a check constraint that each match row is either a player pairing or a bye. The local development database was upgraded to `20260531_0010 (head)`, Alembic current/check passed, and V2-005 task 003 schedule API work required no additional migration.
 
 ## Seed and Reference Data
 
@@ -200,6 +213,7 @@ Approved database security direction:
 - Task-002 persistence uses hash-only columns for passwords, session tokens, and account action tokens.
 - Story 004A task 005 persistence uses hash-only invite token storage in `season_invites.token_hash`.
 - Story 004A task 005 persistence enforces non-negative card-pool quantities and card-pool uniqueness by season, owner, card printing, and finish.
+- Story V2-005 task 002 persistence enforces schedule version positivity, schedule participant display order positivity, round number positivity, active draft/published uniqueness, and pair-or-bye match shape.
 - Email verification tokens expire after 1 hour, and password reset tokens expire after 15 minutes.
 - Store only redacted audit metadata.
 - Store only safe Scryfall sync-run status, counts, metadata, and sanitized error summaries for future Admin display.
@@ -214,6 +228,6 @@ No formal compliance requirement is currently identified. No PHI is planned.
 ## Unknowns / TODOs
 
 - Convert remaining reconciled DBML tables into approved SQLAlchemy models and Alembic migration revisions during approved execution tasks.
-- Add remaining SQL-level checks for deck quantities, result score values, and non-negative record counts during future migration conversion. Season date, playoff-slot, capacity, deck-minimum, and max-copy checks exist in revision `20260528_0005`; card-pool non-negative quantity checks exist in revision `20260528_0005`.
-- Convert deck, match, standings, playoff, and history tables into approved SQLAlchemy models and Alembic revisions during future approved execution tasks.
+- Add remaining SQL-level checks for deck quantities, result score values, and non-negative record counts during future migration conversion. Season date, playoff-slot, capacity, deck-minimum, and max-copy checks exist in revision `20260528_0005`; card-pool non-negative quantity checks exist in revision `20260528_0005`; schedule version, round, display-order, and pair-or-bye checks exist in revision `20260531_0010`.
+- Convert deck, result/dispute, standings, playoff, and record-summary tables into approved SQLAlchemy models and Alembic revisions during future approved execution tasks.
 - Decide during implementation whether standings/profile summaries should remain derived views first or use persisted summary tables.

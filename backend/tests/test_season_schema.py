@@ -5,8 +5,13 @@ from app.modules.seasons.models import (
     SeasonInviteStatus,
     SeasonJoinPolicy,
     SeasonJoinRequestStatus,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracketStatus,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonVisibility,
     WeekDay,
@@ -30,7 +35,16 @@ def test_season_tables_are_registered_without_league_tables() -> None:
         "season_final_snapshots",
         "season_history_events",
         "season_weekly_snapshots",
+        "season_match_results",
+        "season_matches",
+        "season_playoff_brackets",
+        "season_playoff_matches",
+        "season_playoff_seeds",
+        "season_result_submissions",
         "seasons",
+        "season_schedule_participants",
+        "season_schedule_rounds",
+        "season_schedules",
     }.issubset(Base.metadata.tables)
     assert "leagues" not in Base.metadata.tables
     assert "league_memberships" not in Base.metadata.tables
@@ -95,6 +109,33 @@ def test_season_enums_match_approved_beta_states() -> None:
         "system",
     }
     assert {status.value for status in NotificationStatus} == {"unread", "read", "archived"}
+    assert {status.value for status in SeasonScheduleStatus} == {
+        "draft",
+        "published",
+        "replaced",
+    }
+    assert {kind.value for kind in SeasonScheduleKind} == {
+        "regular_season",
+        "playoff",
+    }
+    assert {status.value for status in SeasonMatchStatus} == {
+        "scheduled",
+        "completed",
+        "cancelled",
+        "forfeit",
+    }
+    assert {status.value for status in SeasonMatchResultStatus} == {
+        "pending",
+        "disputed",
+        "confirmed",
+        "forfeit",
+        "cancelled",
+    }
+    assert {status.value for status in SeasonPlayoffBracketStatus} == {
+        "draft",
+        "published",
+        "finalized",
+    }
 
 
 def test_seasons_include_settings_and_integrity_checks() -> None:
@@ -113,6 +154,8 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
     assert seasons.c.deck_minimum_size.nullable is False
     assert seasons.c.max_copies_per_card.nullable is True
     assert seasons.c.regular_season_finalized_by_user_id.nullable is True
+    assert seasons.c.playoffs_finalized_at.nullable is True
+    assert seasons.c.playoffs_finalized_by_user_id.nullable is True
     assert seasons.c.published_at.nullable is True
     assert seasons.c.published_by_user_id.nullable is True
     assert seasons.c.archived_by_user_id.nullable is True
@@ -255,3 +298,163 @@ def test_history_and_snapshot_tables_preserve_season_scope_and_safe_json() -> No
     assert "season_final_snapshots_captured_idx" in {
         index.name for index in final_snapshots.indexes
     }
+
+
+def test_schedule_tables_capture_draft_published_rounds_matches_and_byes() -> None:
+    schedules = Base.metadata.tables["season_schedules"]
+    schedule_participants = Base.metadata.tables["season_schedule_participants"]
+    rounds = Base.metadata.tables["season_schedule_rounds"]
+    matches = Base.metadata.tables["season_matches"]
+
+    assert schedules.c.season_id.nullable is False
+    assert schedules.c.kind.nullable is False
+    assert schedules.c.status.nullable is False
+    assert schedules.c.version.nullable is False
+    assert schedules.c.published_at.nullable is True
+    assert schedules.c.published_by_user_id.nullable is True
+    assert schedules.c.replaced_at.nullable is True
+    assert schedules.c.replaced_by_user_id.nullable is True
+    assert schedules.c.metadata_json.nullable is False
+    assert "season_schedules_version_ck" in _constraint_names("season_schedules")
+
+    schedule_index_names = {index.name for index in schedules.indexes}
+    assert {
+        "season_schedules_season_status_idx",
+        "season_schedules_active_draft_uq",
+        "season_schedules_published_uq",
+    }.issubset(schedule_index_names)
+
+    assert schedule_participants.c.schedule_id.nullable is False
+    assert schedule_participants.c.season_participant_id.nullable is False
+    assert schedule_participants.c.user_id.nullable is False
+    assert schedule_participants.c.display_order.nullable is False
+    assert "season_schedule_participants_schedule_user_uq" in _constraint_names(
+        "season_schedule_participants"
+    )
+
+    assert rounds.c.schedule_id.nullable is False
+    assert rounds.c.round_number.nullable is False
+    assert rounds.c.label.nullable is False
+    assert rounds.c.round_start_date.nullable is True
+    assert "season_schedule_rounds_round_number_ck" in _constraint_names(
+        "season_schedule_rounds"
+    )
+    assert "season_schedule_rounds_schedule_round_uq" in _constraint_names(
+        "season_schedule_rounds"
+    )
+
+    assert matches.c.season_id.nullable is False
+    assert matches.c.schedule_id.nullable is False
+    assert matches.c.round_id.nullable is False
+    assert matches.c.status.nullable is False
+    assert matches.c.is_bye.nullable is False
+    assert matches.c.player_one_user_id.nullable is True
+    assert matches.c.player_two_user_id.nullable is True
+    assert matches.c.bye_user_id.nullable is True
+    assert matches.c.result_activity_started_at.nullable is True
+    assert matches.c.agreed_match_time_at.nullable is True
+    assert "season_matches_pair_or_bye_ck" in _constraint_names("season_matches")
+
+    match_index_names = {index.name for index in matches.indexes}
+    assert {
+        "season_matches_season_status_idx",
+        "season_matches_schedule_round_idx",
+        "season_matches_player_one_idx",
+        "season_matches_player_two_idx",
+        "season_matches_bye_user_idx",
+    }.issubset(match_index_names)
+
+
+def test_playoff_tables_capture_brackets_seeds_matches_and_finalization() -> None:
+    brackets = Base.metadata.tables["season_playoff_brackets"]
+    seeds = Base.metadata.tables["season_playoff_seeds"]
+    playoff_matches = Base.metadata.tables["season_playoff_matches"]
+
+    assert brackets.c.season_id.nullable is False
+    assert brackets.c.schedule_id.nullable is False
+    assert brackets.c.status.nullable is False
+    assert brackets.c.size.nullable is False
+    assert brackets.c.generated_at.nullable is False
+    assert brackets.c.generated_by_user_id.nullable is False
+    assert brackets.c.published_at.nullable is True
+    assert brackets.c.finalized_at.nullable is True
+    assert brackets.c.reopened_at.nullable is True
+    assert brackets.c.champion_user_id.nullable is True
+    assert brackets.c.metadata_json.nullable is False
+    assert "season_playoff_brackets_size_ck" in _constraint_names("season_playoff_brackets")
+    assert "season_playoff_brackets_season_uq" in _constraint_names("season_playoff_brackets")
+
+    assert seeds.c.bracket_id.nullable is False
+    assert seeds.c.seed_number.nullable is False
+    assert seeds.c.season_participant_id.nullable is False
+    assert seeds.c.user_id.nullable is False
+    assert seeds.c.final_place.nullable is True
+    assert seeds.c.final_label.nullable is True
+    assert "season_playoff_seeds_bracket_seed_uq" in _constraint_names("season_playoff_seeds")
+    assert "season_playoff_seeds_bracket_user_uq" in _constraint_names("season_playoff_seeds")
+
+    assert playoff_matches.c.bracket_id.nullable is False
+    assert playoff_matches.c.schedule_id.nullable is False
+    assert playoff_matches.c.round_number.nullable is False
+    assert playoff_matches.c.match_number.nullable is False
+    assert playoff_matches.c.label.nullable is False
+    assert playoff_matches.c.bracket_stage.nullable is False
+    assert playoff_matches.c.match_id.nullable is True
+    assert playoff_matches.c.player_one_user_id.nullable is True
+    assert playoff_matches.c.player_two_user_id.nullable is True
+    assert playoff_matches.c.winner_user_id.nullable is True
+    assert playoff_matches.c.loser_user_id.nullable is True
+    assert playoff_matches.c.winner_to_match_id.nullable is True
+    assert playoff_matches.c.winner_to_slot.nullable is True
+    assert playoff_matches.c.loser_to_match_id.nullable is True
+    assert playoff_matches.c.loser_to_slot.nullable is True
+    assert playoff_matches.c.winner_place.nullable is True
+    assert playoff_matches.c.loser_place.nullable is True
+    assert "season_playoff_matches_bracket_match_uq" in _constraint_names(
+        "season_playoff_matches"
+    )
+    assert "season_playoff_matches_match_uq" in _constraint_names("season_playoff_matches")
+
+
+def test_result_tables_capture_private_submissions_and_match_resolution() -> None:
+    result_submissions = Base.metadata.tables["season_result_submissions"]
+    match_results = Base.metadata.tables["season_match_results"]
+
+    assert result_submissions.c.season_id.nullable is False
+    assert result_submissions.c.schedule_id.nullable is False
+    assert result_submissions.c.match_id.nullable is False
+    assert result_submissions.c.user_id.nullable is False
+    assert result_submissions.c.attempt_number.nullable is False
+    assert result_submissions.c.winner_user_id.nullable is False
+    assert result_submissions.c.player_one_game_wins.nullable is False
+    assert result_submissions.c.player_two_game_wins.nullable is False
+    assert result_submissions.c.note.nullable is True
+    assert result_submissions.c.submitted_at.nullable is False
+    assert "season_result_submissions_match_user_attempt_uq" in _constraint_names(
+        "season_result_submissions"
+    )
+
+    submission_index_names = {index.name for index in result_submissions.indexes}
+    assert {
+        "season_result_submissions_match_attempt_idx",
+        "season_result_submissions_user_idx",
+    }.issubset(submission_index_names)
+
+    assert match_results.c.season_id.nullable is False
+    assert match_results.c.schedule_id.nullable is False
+    assert match_results.c.match_id.nullable is False
+    assert match_results.c.status.nullable is False
+    assert match_results.c.attempt_number.nullable is False
+    assert match_results.c.winner_user_id.nullable is True
+    assert match_results.c.player_one_game_wins.nullable is True
+    assert match_results.c.player_two_game_wins.nullable is True
+    assert match_results.c.resolved_by_user_id.nullable is True
+    assert match_results.c.resolved_at.nullable is True
+    assert match_results.c.resolution_source.nullable is True
+    assert "season_match_results_match_uq" in _constraint_names("season_match_results")
+
+    result_index_names = {index.name for index in match_results.indexes}
+    assert {
+        "season_match_results_season_status_idx",
+        "season_match_results_match_idx",
+    }.issubset(result_index_names)

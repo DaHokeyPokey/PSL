@@ -217,6 +217,8 @@ def _build_season_snapshot(season: Season) -> dict[str, object]:
         "season_end_date": season.season_end_date.isoformat() if season.season_end_date else None,
         "week_start_day": season.week_start_day.value,
         "business_timezone": season.business_timezone,
+        "regular_season_finalized_at": _iso_datetime(season.regular_season_finalized_at),
+        "playoffs_finalized_at": _iso_datetime(season.playoffs_finalized_at),
     }
 
 
@@ -343,7 +345,7 @@ async def capture_final_snapshot(
             id=uuid.uuid4(),
             season_id=season.id,
             regular_season_finalized_at=season.regular_season_finalized_at,
-            playoffs_finalized_at=None,
+            playoffs_finalized_at=season.playoffs_finalized_at,
             captured_at=timestamp,
             captured_by_user_id=captured_by_user_id,
             boundary_timezone=season.business_timezone,
