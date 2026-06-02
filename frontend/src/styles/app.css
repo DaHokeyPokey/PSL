@@ -68,8 +68,7 @@
   --bulma-danger-l: 51%;
   color: var(--text-primary);
   background: var(--bg-primary);
-  font-family:
-    "Cormorant Garamond", Georgia, serif;
+  font-family: "Cormorant Garamond", Georgia, serif;
 }
 
 :root[data-psl-theme="dark"] {
@@ -185,13 +184,14 @@ h3,
 .title,
 .heading,
 .psl-brand,
+.league-navbar strong,
 .psl-eyebrow,
 .psl-profile-sidebar-item,
 .psl-commissioner-sidebar-item,
 .psl-admin-sidebar-item,
 .psl-home-card-title,
 .button {
-  font-family: "Cinzel", Georgia, serif;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   letter-spacing: 0;
 }
 
@@ -331,14 +331,16 @@ h3,
   min-height: 100vh;
 }
 
-.psl-navbar {
+.psl-navbar,
+.league-navbar {
   border-bottom: 1px solid var(--psl-border-soft);
   background: var(--psl-surface);
 }
 
 .psl-brand,
 .psl-navbar .navbar-item,
-.psl-navbar-actions {
+.psl-navbar-actions,
+.league-navbar .navbar-item {
   align-items: center;
   gap: 0.45rem;
 }
@@ -357,13 +359,17 @@ h3,
   background: transparent;
 }
 
-.psl-navbar .navbar-item {
+.psl-navbar .navbar-item,
+.league-navbar .navbar-item {
   color: var(--psl-text);
 }
 
 .psl-navbar .navbar-item:focus,
 .psl-navbar .navbar-item:focus-within,
-.psl-navbar .navbar-item:active {
+.psl-navbar .navbar-item:active,
+.league-navbar .navbar-item:focus,
+.league-navbar .navbar-item:focus-within,
+.league-navbar .navbar-item:active {
   --bulma-navbar-item-background-a: 0;
   background-color: transparent;
   color: var(--psl-text);
@@ -371,22 +377,46 @@ h3,
 }
 
 .psl-navbar .navbar-item:hover,
-.psl-navbar .navbar-item:focus-visible {
+.psl-navbar .navbar-item:focus-visible,
+.league-navbar .navbar-item:hover,
+.league-navbar .navbar-item:focus-visible {
   --bulma-navbar-item-background-a: 0;
   background-color: transparent;
   color: var(--psl-cream);
 }
 
-.psl-navbar .button {
+.psl-navbar .button,
+.league-navbar .button {
   box-shadow: none;
 }
 
 .psl-navbar .button:focus,
 .psl-navbar .button:focus-visible,
 .psl-navbar .button:focus-within,
-.psl-navbar .button:active {
+.psl-navbar .button:active,
+.league-navbar .button:focus,
+.league-navbar .button:focus-visible,
+.league-navbar .button:focus-within,
+.league-navbar .button:active {
   box-shadow: none;
   outline: none;
+}
+
+.theme-toggle,
+.logout-button {
+  border: 1px solid var(--psl-border);
+  background: transparent;
+  color: var(--psl-text);
+  font-family: "Cormorant Garamond", Georgia, serif;
+  text-transform: none;
+}
+
+.theme-toggle:hover,
+.theme-toggle:focus-visible,
+.logout-button:hover,
+.logout-button:focus-visible {
+  border-color: var(--psl-gold);
+  color: var(--psl-gold);
 }
 
 .psl-navbar-actions {
@@ -763,22 +793,6 @@ h3,
   text-align: center;
 }
 
-.psl-home-hero h1 {
-  max-width: 14ch;
-  margin: 0 auto;
-  color: var(--psl-text-strong);
-  font-size: clamp(2.6rem, 8vw, 5.2rem);
-  line-height: 0.96;
-  text-transform: uppercase;
-}
-
-.psl-home-subtitle {
-  margin: 0;
-  color: var(--psl-text-muted);
-  font-size: clamp(1.15rem, 2.2vw, 1.45rem);
-  font-weight: 700;
-}
-
 .psl-mana-row {
   display: flex;
   flex-wrap: wrap;
@@ -860,6 +874,7 @@ h3,
   font-size: 0.84rem;
   line-height: 1.3;
   max-width: 13.5rem;
+  text-transform: none;
 }
 
 .psl-profile-page {
@@ -929,7 +944,7 @@ h3,
 
 .psl-profile-stat-grid span {
   color: var(--psl-gold);
-  font-family: "Cinzel", Georgia, serif;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 1.25rem;
   font-weight: 800;
   line-height: 1;
@@ -938,10 +953,6 @@ h3,
 .psl-profile-stat-grid strong {
   color: var(--psl-text-muted);
   font-size: 0.85rem;
-}
-
-.psl-profile-home-link {
-  justify-content: center;
 }
 
 .psl-profile-sidebar {
@@ -963,29 +974,6 @@ h3,
 
 .psl-profile-section-page h2 {
   font-size: clamp(1.65rem, 4vw, 2.7rem);
-}
-
-.psl-profile-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: 0.75rem;
-}
-
-.psl-profile-detail {
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.85rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-profile-detail span {
-  color: var(--psl-text-muted);
-}
-
-.psl-profile-detail strong {
-  color: var(--psl-text-strong);
 }
 
 .psl-auth-page {
@@ -2693,7 +2681,7 @@ h3,
 }
 
 .psl-admin-rbac-table th {
-  font-family: "Cinzel", Georgia, serif;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   text-transform: uppercase;
 }
 
@@ -2836,7 +2824,8 @@ body,
     linear-gradient(135deg, var(--bg-primary), var(--bg-secondary));
 }
 
-.psl-navbar {
+.psl-navbar,
+.league-navbar {
   border-bottom: 1px solid var(--border-color);
   background: rgba(10, 8, 7, 0.32);
   backdrop-filter: blur(12px);
@@ -2844,15 +2833,64 @@ body,
 
 .psl-navbar .navbar-item,
 .psl-navbar strong,
-.psl-brand {
+.psl-brand,
+.league-navbar .navbar-item,
+.league-navbar strong {
   color: var(--text-primary);
 }
 
 .psl-navbar .navbar-item:hover,
-.psl-navbar .navbar-item:focus-visible {
+.psl-navbar .navbar-item:focus-visible,
+.league-navbar .navbar-item:hover,
+.league-navbar .navbar-item:focus-visible {
   --bulma-navbar-item-background-a: 0;
   background: transparent;
   color: var(--accent-gold);
+}
+
+.psl-navbar-vault {
+  position: relative;
+  min-height: 3.25rem;
+}
+
+.psl-navbar-brand-link {
+  min-width: 3.25rem;
+  justify-content: center;
+}
+
+.psl-navbar-brand-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --mana-size: 2rem;
+}
+
+.psl-navbar-brand-symbol .psl-navbar-brand-icon {
+  font-size: var(--mana-size);
+  line-height: 1;
+}
+
+.psl-navbar-page-title {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: min(46rem, calc(100% - 25rem));
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: clamp(1.05rem, 2vw, 1.45rem);
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 1px 0 rgba(255, 248, 230, 0.18),
+    0 0 18px rgba(214, 168, 73, 0.22);
+  text-transform: uppercase;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .psl-main {
@@ -2863,34 +2901,32 @@ body,
 .league-title,
 .login-button,
 .psl-brand,
+.league-navbar strong,
 .psl-profile-sidebar-item,
 .psl-home-card-title,
 .login-banner-title,
 .login-psl-title,
 .psl-profile-sidebar-panel h1,
 .psl-profile-section-page h2 {
-  font-family: "Cinzel", Georgia, serif;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   letter-spacing: 0;
   text-transform: uppercase;
 }
 
-.league-title,
-.psl-home-hero h1 {
+.league-title {
   color: var(--text-primary);
   font-weight: 800;
-  line-height: 1;
   text-shadow:
     0 1px 0 rgba(255, 248, 230, 0.18),
     0 0 22px rgba(214, 168, 73, 0.22);
 }
 
 .league-subtitle,
-.psl-home-subtitle,
-.psl-home-welcome,
 .psl-profile-heading .subtitle {
   color: var(--text-secondary);
   font-family: "Cormorant Garamond", Georgia, serif;
   font-size: 1.25rem;
+  text-transform: none;
 }
 
 .psl-mana-row {
@@ -3018,7 +3054,7 @@ body,
 }
 
 .psl-auth-page {
-  min-height: calc(100vh - 3.25rem);
+  min-height: 100vh;
   justify-content: center;
   max-width: 42rem;
 }
@@ -3038,21 +3074,6 @@ body,
   width: 100%;
   padding: 2rem 0 0;
   text-align: center;
-}
-
-.psl-home-hero h1 {
-  max-width: none;
-  margin: 0;
-  font-size: clamp(2.25rem, 7vw, 4.6rem);
-}
-
-.psl-home-subtitle {
-  margin: 1rem 0 0;
-}
-
-.psl-home-welcome {
-  margin: 0.35rem 0 0;
-  font-size: 1.05rem;
 }
 
 .psl-home-card-grid {
@@ -3166,6 +3187,7 @@ body,
   font-family: "Cormorant Garamond", Georgia, serif;
   font-size: 0.86rem;
   line-height: 1.25;
+  text-transform: none;
 }
 
 .mana-white {
@@ -3232,7 +3254,14 @@ body,
   text-align: center;
 }
 
+.psl-profile-sidebar-edit-button {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
 .psl-profile-picture {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3249,18 +3278,215 @@ body,
   box-shadow: 0 0 30px rgba(214, 168, 73, 0.22);
 }
 
+.psl-profile-picture-edit-trigger {
+  padding: 0;
+  overflow: hidden;
+  appearance: none;
+  cursor: pointer;
+}
+
+.psl-profile-picture-edit-trigger > .ms {
+  transition:
+    filter 140ms ease,
+    opacity 140ms ease;
+}
+
+.psl-profile-picture-edit-trigger:hover > .ms,
+.psl-profile-picture-edit-trigger:focus-visible > .ms {
+  filter: grayscale(1);
+  opacity: 0.34;
+}
+
+.psl-profile-picture-edit-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0.75rem;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.7);
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1.1;
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  transition: opacity 140ms ease;
+}
+
+.psl-profile-picture-edit-trigger:hover .psl-profile-picture-edit-overlay,
+.psl-profile-picture-edit-trigger:focus-visible .psl-profile-picture-edit-overlay {
+  opacity: 1;
+}
+
 .psl-profile-sidebar-panel h1 {
   margin: 0;
   color: var(--text-primary);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 1.35rem;
   font-weight: 800;
 }
 
-.psl-profile-display-name {
+.psl-profile-title {
   margin-top: 0.35rem;
   color: var(--text-secondary);
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+.psl-profile-title-empty {
+  font-style: italic;
+}
+
+.psl-profile-summary-editor {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.psl-profile-field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.psl-profile-sidebar-input,
+.psl-profile-sidebar-select select {
+  width: 100%;
+  border-color: var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.psl-profile-sidebar-input:focus,
+.psl-profile-sidebar-select select:focus {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 0.125em rgba(214, 168, 73, 0.22);
+}
+
+.psl-profile-sidebar-select,
+.psl-profile-sidebar-select select {
+  width: 100%;
+}
+
+.psl-profile-picture-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(6, 5, 4, 0.64);
+  backdrop-filter: blur(5px);
+}
+
+.psl-profile-picture-modal {
+  width: min(32rem, 100%);
+  padding: 1.25rem;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  box-shadow: 0 24px 80px var(--shadow-color);
+}
+
+.psl-profile-picture-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.psl-profile-picture-modal-header h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.psl-profile-picture-modal-close {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.psl-profile-picture-modal-close:hover,
+.psl-profile-picture-modal-close:focus-visible {
+  color: var(--accent-gold);
+  outline: none;
+}
+
+.psl-profile-picture-dropzone {
+  display: grid;
+  min-height: 12rem;
+  place-items: center;
+  gap: 0.65rem;
+  padding: 2rem;
+  border: 1px dashed var(--border-color);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+  text-align: center;
+}
+
+.psl-profile-picture-dropzone.is-dragging,
+.psl-profile-picture-dropzone:hover,
+.psl-profile-picture-dropzone:focus-within {
+  border-color: var(--accent-gold);
+  background: rgba(184, 134, 47, 0.12);
+}
+
+.psl-profile-picture-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.psl-profile-picture-dropzone-title {
+  color: var(--text-primary);
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.psl-profile-picture-dropzone-action {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 9rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--accent-gold);
+  font-weight: 800;
+}
+
+.psl-profile-picture-selected-file {
+  margin: 0.85rem 0 0;
+  color: var(--text-secondary);
+  text-align: center;
 }
 
 .psl-profile-stat-grid {
@@ -3281,22 +3507,27 @@ body,
   font-size: 1.45rem;
 }
 
-.psl-profile-home-link,
 .psl-profile-sidebar-item {
-  border: 1px solid var(--border-color);
-  background: transparent;
-  color: var(--text-primary);
+  min-height: 2.8rem;
+  border: 1px solid rgba(184, 134, 47, 0.72);
+  border-radius: 14px;
+  background: rgba(44, 34, 31, 0.82);
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.82rem;
   font-weight: 800;
+  justify-content: center;
+  text-align: center;
+  text-transform: uppercase;
 }
 
-.psl-profile-home-link:hover,
-.psl-profile-home-link:focus-visible,
 .psl-profile-sidebar-item:hover,
 .psl-profile-sidebar-item:focus-visible,
 .psl-profile-sidebar-item[aria-pressed="true"] {
   border-color: var(--accent-gold);
-  background: transparent;
-  color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.96);
+  box-shadow: 0 0 20px rgba(214, 168, 73, 0.22);
+  color: #fff3c9;
 }
 
 .psl-profile-sidebar {
@@ -3304,27 +3535,1358 @@ body,
 }
 
 .psl-profile-section-page {
-  padding: 1.5rem;
+  gap: 1.05rem;
+  padding: 2rem 1.6rem;
+  border-color: rgba(184, 134, 47, 0.72);
+  border-radius: 22px;
+  background: var(--card-bg);
+}
+
+.psl-profile-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-profile-section-title-group {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+}
+
+.psl-profile-edit-button {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-gold);
+  cursor: pointer;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.psl-profile-edit-button:hover,
+.psl-profile-edit-button:focus-visible {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.psl-profile-edit-button:hover .ms,
+.psl-profile-edit-button:focus-visible .ms {
+  filter:
+    drop-shadow(0 0 7px rgba(214, 168, 73, 0.7))
+    drop-shadow(0 0 18px rgba(214, 168, 73, 0.5));
 }
 
 .psl-profile-section-page h2 {
-  margin: 0 0 0.7rem;
-  color: var(--text-primary);
-  font-size: 1.1rem;
+  margin: 0;
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 1.08rem;
   font-weight: 800;
+  text-transform: uppercase;
 }
 
+.psl-profile-section-summary,
 .psl-profile-section-page p {
-  color: var(--text-secondary);
+  max-width: 43rem;
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.12rem;
+  line-height: 1.28;
+}
+
+.psl-profile-season-panel {
+  display: grid;
+  gap: 1rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.psl-profile-season-panel-empty {
+  min-height: 8rem;
+  align-content: center;
+}
+
+.psl-profile-season-kicker {
+  margin: 0;
+  color: #f3dca7;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.psl-profile-season-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.psl-profile-season-panel h3 {
+  margin: 0;
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.psl-profile-season-panel h3 span {
+  color: #f3dca7;
+  font-size: 0.58em;
+  font-style: italic;
+  font-weight: 700;
+}
+
+.psl-profile-season-stat-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0.2rem 0 0;
+}
+
+.psl-profile-season-stat {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: center;
+}
+
+.psl-profile-season-stat dt,
+.psl-profile-season-stat dd {
+  margin: 0;
+}
+
+.psl-profile-season-stat dt {
+  color: #f3dca7;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-profile-season-stat dd {
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.22rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.psl-profile-dashboard-stack {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.psl-profile-current-season-heading {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.psl-profile-current-season-heading h3 {
+  margin: 0;
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.psl-profile-current-season-heading span {
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
   font-size: 1.05rem;
-  line-height: 1.35;
+  font-style: italic;
+  font-weight: 700;
+}
+
+.psl-profile-dashboard-metric-layout {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1.35rem;
+}
+
+.psl-profile-current-season-summary,
+.psl-profile-current-season-details {
+  display: grid;
+  min-width: 0;
+}
+
+.psl-profile-current-season-summary {
+  gap: 1.35rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.psl-profile-current-season-summary h2 {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.psl-profile-current-season-panel .psl-profile-win-rate-ring {
+  margin-top: 2.75rem;
+}
+
+.psl-profile-league-stats .psl-profile-current-season-summary {
+  align-self: center;
+}
+
+.psl-profile-current-season-details {
+  gap: 0.85rem;
+}
+
+.psl-profile-current-season-stat-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.psl-profile-win-rate-ring {
+  --psl-win-rate: 60%;
+  display: grid;
+  width: 9rem;
+  height: 9rem;
+  place-items: center;
+  border: 1px solid rgba(184, 134, 47, 0.78);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at center, rgba(44, 34, 31, 0.96) 0 56%, transparent 57%),
+    conic-gradient(#5fa96d 0 var(--psl-win-rate), #a24f45 var(--psl-win-rate) 100%);
+  box-shadow:
+    0 0 24px rgba(95, 169, 109, 0.16),
+    0 0 28px rgba(214, 168, 73, 0.14);
+}
+
+.psl-profile-win-rate-center {
+  display: grid;
+  place-items: center;
+  place-content: center;
+  gap: 0.08rem;
+  width: 6.15rem;
+  height: 6.15rem;
+  border: 1px solid rgba(184, 134, 47, 0.4);
+  border-radius: 999px;
+  background: var(--card-bg);
+  text-align: center;
+}
+
+.psl-profile-win-rate-center strong {
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.psl-profile-win-rate-center span {
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.psl-profile-league-stat-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0;
+}
+
+.psl-profile-league-stat {
+  display: grid;
+  gap: 0.18rem;
+  min-height: 4.55rem;
+  align-content: center;
+  padding: 0.8rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.08);
+  text-align: center;
+}
+
+.psl-profile-league-stat dt,
+.psl-profile-league-stat dd {
+  margin: 0;
+}
+
+.psl-profile-league-stat dt {
+  color: #f3dca7;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-profile-league-stat dd {
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.psl-profile-vault-stat-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  width: 100%;
+  margin: 0.15rem 0 0;
+}
+
+.psl-profile-detail-list {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.45rem 0 0;
 }
 
 .psl-profile-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.12rem;
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.05rem;
+  line-height: 1.3;
+}
+
+.psl-profile-detail dt,
+.psl-profile-detail dd {
+  margin: 0;
+}
+
+.psl-profile-detail dt {
+  font-weight: 700;
+}
+
+.psl-profile-detail dd {
+  color: #fff8e6;
+  font-weight: 800;
+}
+
+.psl-vault-page {
+  width: calc(100vw - 2rem);
+  max-width: none;
+  margin-right: calc(50% - 50vw + 1rem);
+  margin-left: calc(50% - 50vw + 1rem);
+  min-width: 0;
+  padding-top: 0.75rem;
+  padding-bottom: 4rem;
+}
+
+.psl-vault-deck-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  width: 100%;
+}
+
+.psl-vault-source-pane,
+.psl-deck-builder-pane {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+}
+
+.psl-vault-source-workspace {
+  display: grid;
+  min-width: 0;
+  align-items: start;
+}
+
+.psl-deck-builder-workspace {
+  display: grid;
+  min-width: 0;
+  align-items: start;
+}
+
+.psl-vault-source-content,
+.psl-deck-builder-content {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+}
+
+.psl-deck-side-tab-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.25rem;
+  padding-left: 0;
+}
+
+.psl-source-side-tab-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.25rem;
+  padding-left: 0;
+}
+
+.psl-deck-side-tab {
+  display: inline-flex;
+  min-width: 5.8rem;
+  min-height: 2.45rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.62);
+  border-bottom-color: transparent;
+  border-radius: 12px 12px 0 0;
+  background: rgba(44, 34, 31, 0.72);
+  color: #fff8e6;
+  cursor: pointer;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.psl-source-side-tab {
+  display: inline-flex;
+  min-width: 5.8rem;
+  min-height: 2.45rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.62);
+  border-bottom-color: transparent;
+  border-radius: 12px 12px 0 0;
+  background: rgba(44, 34, 31, 0.72);
+  color: #fff8e6;
+  cursor: pointer;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.psl-deck-side-tab-add {
+  min-width: 2.7rem;
+  min-height: 2.45rem;
+}
+
+.psl-source-side-tab:hover,
+.psl-source-side-tab:focus-visible,
+.psl-source-side-tab[aria-selected="true"],
+.psl-deck-side-tab:hover,
+.psl-deck-side-tab:focus-visible,
+.psl-deck-side-tab[aria-selected="true"] {
+  border-color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.98);
+  color: #fff3c9;
+}
+
+.psl-source-side-tab:hover,
+.psl-source-side-tab:focus-visible,
+.psl-source-side-tab[aria-selected="true"] {
+  border-bottom-color: transparent;
+  box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
+}
+
+.psl-deck-side-tab:hover,
+.psl-deck-side-tab:focus-visible,
+.psl-deck-side-tab[aria-selected="true"] {
+  border-bottom-color: transparent;
+  box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
+}
+
+.psl-vault-search-panel {
+  display: grid;
+  grid-template-columns: minmax(6.8rem, 0.8fr) minmax(7.4rem, 1.05fr) minmax(3.8rem, 0.36fr) minmax(3.7rem, 0.34fr) minmax(4.15rem, 0.38fr);
+  align-items: end;
+  gap: 0.5rem;
   padding: 1rem;
+  border: 1px solid rgba(184, 134, 47, 0.72);
+  border-radius: 18px 18px 8px 8px;
+  background: var(--card-bg);
+  box-shadow: 0 18px 50px var(--shadow-color);
+}
+
+.psl-source-search-panel {
+  grid-template-columns:
+    minmax(5.45rem, 0.64fr)
+    minmax(5.9rem, 0.84fr)
+    minmax(3.8rem, 0.36fr)
+    minmax(3.7rem, 0.34fr)
+    minmax(4.15rem, 0.38fr)
+    minmax(4.15rem, 0.36fr)
+    minmax(4.15rem, 0.34fr);
+  justify-content: stretch;
+}
+
+.psl-deck-builder-content > .psl-vault-search-panel {
+  border-bottom-color: transparent;
+  border-radius: 0 18px 0 0;
+  box-shadow: none;
+}
+
+.psl-vault-source-content > .psl-vault-search-panel {
+  border-bottom-color: transparent;
+  border-radius: 0 18px 0 0;
+  box-shadow: none;
+}
+
+.psl-vault-search-panel .field {
+  margin-bottom: 0;
+}
+
+.psl-vault-search-panel .label {
+  margin-bottom: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.psl-vault-search-panel .input,
+.psl-vault-search-panel .psl-filter-dropdown-trigger {
+  min-height: 2.05rem;
+  font-size: 0.84rem;
+}
+
+.psl-vault-search-panel .input {
+  padding-right: 0.55rem;
+}
+
+.psl-vault-search-panel .control.has-icons-left .input {
+  padding-left: 2rem;
+}
+
+.psl-vault-search-panel .icon.is-left {
+  width: 2rem;
+  height: 2.05rem;
+}
+
+.psl-vault-search-panel .psl-filter-dropdown-trigger {
+  gap: 0.25rem;
+  padding-right: 0.55rem;
+  padding-left: 0.55rem;
+}
+
+.psl-vault-search-panel .psl-filter-dropdown-trigger svg {
+  flex: 0 0 auto;
+}
+
+.psl-vault-search-panel .psl-filter-dropdown-menu {
+  min-width: 0;
+  font-size: 0.88rem;
+}
+
+.psl-vault-search-action-field {
+  align-self: end;
+}
+
+.button.psl-vault-toolbar-button {
+  display: inline-flex;
+  width: 100%;
+  min-width: 4.15rem;
+  min-height: 2.05rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.5rem;
+  border-color: rgba(184, 134, 47, 0.62);
+  background: rgba(57, 43, 37, 0.88);
+  color: #fff8e6;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.button.psl-vault-toolbar-button:hover,
+.button.psl-vault-toolbar-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(81, 61, 50, 0.96);
+  color: #fff3c9;
+  box-shadow: 0 0 0 1px rgba(214, 168, 73, 0.24);
+}
+
+.button.psl-vault-toolbar-button:disabled {
+  border-color: rgba(184, 134, 47, 0.28);
+  background: rgba(57, 43, 37, 0.44);
+  color: rgba(255, 248, 230, 0.48);
+  opacity: 1;
+}
+
+.psl-vault-source-result-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.15rem;
+  padding: 0.15rem 0 0.45rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.28);
+  color: var(--psl-text-muted);
+  font-size: 0.84rem;
+}
+
+.psl-vault-source-control-side,
+.psl-vault-inline-select-label,
+.psl-vault-source-pagination {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.psl-vault-source-control-left {
+  justify-content: flex-start;
+}
+
+.psl-vault-source-control-right {
+  justify-content: flex-end;
+}
+
+.psl-vault-source-range {
+  min-width: 0;
+  color: #fff8e6;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.psl-vault-inline-select-label {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.psl-vault-inline-select {
+  min-height: 2.05rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid rgba(184, 134, 47, 0.62);
+  border-radius: 6px;
+  background: rgba(32, 24, 21, 0.9);
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.psl-vault-inline-select:hover,
+.psl-vault-inline-select:focus-visible {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 1px rgba(214, 168, 73, 0.2);
+}
+
+.psl-vault-page-size-select,
+.psl-vault-page-select {
+  text-align: center;
+  text-align-last: center;
+}
+
+.psl-vault-source-pagination {
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.button.psl-vault-page-button {
+  min-width: 1.85rem;
+  min-height: 2.05rem;
+  justify-content: center;
+  padding: 0.25rem 0.35rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  background: rgba(32, 24, 21, 0.5);
+  color: #fff8e6;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.button.psl-vault-page-button:hover,
+.button.psl-vault-page-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.88);
+  color: #fff3c9;
+}
+
+.button.psl-vault-page-button:disabled {
+  border-color: rgba(184, 134, 47, 0.2);
+  background: rgba(32, 24, 21, 0.32);
+  color: rgba(255, 248, 230, 0.4);
+  opacity: 1;
+}
+
+.psl-vault-order-select {
+  min-width: 8.2rem;
+}
+
+.psl-vault-mana-filter-list {
+  grid-template-columns: 1fr;
+  gap: 0.35rem;
+}
+
+.psl-vault-mana-filter-option {
+  justify-content: flex-start;
+}
+
+.psl-vault-mana-choice {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.22rem;
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.psl-vault-filter-mana-symbol {
+  font-size: 1.08rem;
+}
+
+.psl-folder-tab-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+  padding-left: 0.35rem;
+}
+
+.psl-folder-tab {
+  display: inline-flex;
+  min-width: 5.8rem;
+  min-height: 2.45rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.62);
+  border-bottom-color: transparent;
+  border-radius: 12px 12px 0 0;
+  background: rgba(44, 34, 31, 0.72);
+  color: #fff8e6;
+  cursor: pointer;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.psl-folder-tab:hover,
+.psl-folder-tab:focus-visible,
+.psl-folder-tab[aria-selected="true"] {
+  border-color: var(--accent-gold);
+  border-bottom-color: transparent;
+  background: rgba(57, 43, 37, 0.98);
+  box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
+  color: #fff3c9;
+}
+
+.psl-folder-tab-add {
+  min-width: 2.7rem;
+}
+
+.psl-vault-card-list,
+.psl-deck-builder-surface {
+  display: grid;
+  min-width: 0;
+  gap: 0.85rem;
+  padding: 1rem;
+  border: 1px solid rgba(184, 134, 47, 0.72);
+  border-radius: 0 18px 18px 18px;
+  background: var(--card-bg);
+  box-shadow: 0 18px 50px var(--shadow-color);
+}
+
+.psl-vault-source-content > .psl-vault-card-list {
+  border-top-color: transparent;
+  border-radius: 0 0 18px 18px;
+}
+
+.psl-vault-card-scroll-area {
+  --psl-vault-search-card-gap: 1rem;
+  --psl-vault-search-card-min: 13.5rem;
+
+  display: grid;
+  min-width: 0;
+  gap: 0.85rem;
+  max-height: clamp(21rem, calc(100vh - 22rem), 52rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 1rem;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgba(214, 168, 73, 0.72) rgba(44, 34, 31, 0.82);
+  scrollbar-width: thin;
+}
+
+.psl-vault-card-scroll-area::-webkit-scrollbar {
+  width: 0.55rem;
+}
+
+.psl-vault-card-scroll-area::-webkit-scrollbar-track {
+  background: rgba(44, 34, 31, 0.82);
+  border-radius: 999px;
+}
+
+.psl-vault-card-scroll-area::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(214, 168, 73, 0.72);
+}
+
+.psl-vault-card-scroll-area::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-gold);
+}
+
+.psl-vault-search-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--psl-vault-search-card-min)), 1fr));
+  gap: var(--psl-vault-search-card-gap);
+  align-items: start;
+}
+
+.psl-vault-search-card-tile {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.psl-vault-search-card-tile-flippable {
+  padding-bottom: 1.1rem;
+}
+
+.psl-vault-search-card-frame {
+  position: relative;
+}
+
+.psl-vault-search-card-button {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.psl-vault-search-card-image,
+.psl-vault-search-card-image-empty {
+  display: block;
+  width: 100%;
+  aspect-ratio: 63 / 88;
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.34);
+  box-shadow: 0 0.7rem 1.6rem rgba(0, 0, 0, 0.24);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.psl-vault-search-card-image {
+  object-fit: cover;
+}
+
+.psl-vault-search-card-button:hover .psl-vault-search-card-image,
+.psl-vault-search-card-button:focus-visible .psl-vault-search-card-image,
+.psl-vault-search-card-button:hover .psl-vault-search-card-image-empty,
+.psl-vault-search-card-button:focus-visible .psl-vault-search-card-image-empty {
+  border-color: var(--accent-gold);
+  box-shadow:
+    0 0 0 2px rgba(214, 168, 73, 0.52),
+    0 0 1.35rem rgba(214, 168, 73, 0.38),
+    0 1rem 2rem rgba(0, 0, 0, 0.36);
+  transform: translateY(-0.16rem);
+}
+
+.psl-vault-search-card-button:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 4px;
+}
+
+.psl-vault-search-card-image-empty {
+  display: grid;
+  place-items: center;
+  color: #f3dca7;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.psl-vault-transform-button {
+  position: absolute;
+  bottom: -1rem;
+  left: 50%;
+  z-index: 2;
+  width: 2rem;
+  height: 2rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 999px;
+  background: rgba(44, 34, 31, 0.9);
+  color: #fff8e6;
+  box-shadow:
+    0 0.45rem 1rem rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(255, 248, 230, 0.08) inset;
+}
+
+.psl-vault-transform-button:hover,
+.psl-vault-transform-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.98);
+  box-shadow:
+    0 0.55rem 1.1rem rgba(0, 0, 0, 0.46),
+    0 0 1rem rgba(214, 168, 73, 0.3);
+}
+
+.psl-vault-transform-button.psl-card-modal-flip-button {
+  bottom: 0.1rem;
+}
+
+.psl-vault-transform-button[aria-pressed="true"] {
+  color: #ffdf96;
+}
+
+.psl-vault-transform-symbol {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.psl-vault-card-detail-modal {
+  z-index: 50;
+}
+
+.psl-vault-card-modal-background {
+  background: rgba(9, 8, 7, 0.72);
+}
+
+.psl-vault-card-modal {
+  border: 1px solid rgba(214, 168, 73, 0.82);
+  border-radius: 14px;
+  background: var(--card-bg);
+  box-shadow:
+    0 1.5rem 4rem rgba(0, 0, 0, 0.58),
+    0 0 2rem rgba(214, 168, 73, 0.18);
+}
+
+.psl-vault-card-modal-head,
+.psl-vault-card-modal-body {
+  border-color: rgba(184, 134, 47, 0.56);
+  background: var(--card-bg);
+  color: #fff8e6;
+}
+
+.psl-vault-card-modal-head {
+  border-radius: 14px 14px 0 0;
+}
+
+.psl-vault-card-modal .modal-card-title {
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.psl-vault-card-modal .psl-card-modal-set-line,
+.psl-vault-card-modal .psl-card-modal-details {
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+}
+
+.psl-vault-card-modal .psl-card-modal-oracle {
+  color: #fff8e6;
+  font-size: 1.08rem;
+  line-height: 1.32;
+}
+
+.psl-vault-card-modal .psl-card-modal-image {
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.34);
+  box-shadow: 0 0.9rem 2rem rgba(0, 0, 0, 0.32);
+}
+
+.psl-vault-card-modal .tag {
+  border: 1px solid rgba(255, 248, 230, 0.16);
+  font-family: "Cormorant Garamond", Georgia, serif;
+}
+
+.psl-vault-card-modal-close {
+  background-color: #d6a849;
+}
+
+.psl-vault-card-modal-close:hover,
+.psl-vault-card-modal-close:focus-visible {
+  background-color: #ffdf96;
+}
+
+.psl-deck-builder-content > .psl-deck-builder-surface {
+  border-top-color: transparent;
+  border-radius: 0 0 18px 18px;
+}
+
+.psl-vault-pane-heading {
+  margin: 0;
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.92rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-mini-card {
+  display: grid;
+  grid-template-columns: 5.8rem minmax(0, 1fr);
+  gap: 0.8rem;
+  align-items: start;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.36);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.psl-mini-card-art {
+  display: grid;
+  width: 5.8rem;
+  aspect-ratio: 63 / 88;
+  place-items: center;
+  gap: 0.3rem;
+  align-content: center;
+  overflow: hidden;
+  border: 1px solid var(--mana-border, rgba(184, 134, 47, 0.5));
+  border-radius: 10px;
+  background:
+    linear-gradient(145deg, var(--mana-glow, rgba(184, 134, 47, 0.24)), transparent 68%),
+    rgba(0, 0, 0, 0.22);
+  color: #fff8e6;
+  text-align: center;
+}
+
+.psl-mini-card-art-image {
+  padding: 0;
+  border-color: rgba(214, 168, 73, 0.58);
+  background: rgba(0, 0, 0, 0.34);
+}
+
+.psl-mini-card-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.psl-mini-card-symbol {
+  font-size: 2rem;
+}
+
+.psl-mini-card-art span {
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.psl-mini-card-art-w {
+  --mana-border: #eadf9f;
+  --mana-glow: rgba(248, 231, 185, 0.42);
+}
+
+.psl-mini-card-art-u {
+  --mana-border: #7bb7ec;
+  --mana-glow: rgba(77, 143, 201, 0.48);
+}
+
+.psl-mini-card-art-b {
+  --mana-border: #b8a5c9;
+  --mana-glow: rgba(143, 122, 159, 0.5);
+}
+
+.psl-mini-card-art-r {
+  --mana-border: #ff8b68;
+  --mana-glow: rgba(201, 75, 63, 0.5);
+}
+
+.psl-mini-card-art-g {
+  --mana-border: #91d79c;
+  --mana-glow: rgba(95, 169, 109, 0.5);
+}
+
+.psl-mini-card-body,
+.psl-mini-card-heading,
+.psl-mini-card-controls,
+.psl-mini-card-actions {
+  min-width: 0;
+}
+
+.psl-mini-card-body {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.psl-mini-card-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.psl-mini-card-heading h3,
+.psl-mini-card-heading p,
+.psl-mini-card-type {
+  margin: 0;
+}
+
+.psl-mini-card-heading h3 {
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.psl-mini-card-heading p,
+.psl-mini-card-type {
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.psl-mini-card-mana {
+  flex: 0 0 auto;
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.psl-mini-card-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.psl-mini-card-controls label {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.psl-mini-card-controls span {
+  color: #f3dca7;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.62rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-mini-card-controls select,
+.psl-mini-card-controls input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid rgba(184, 134, 47, 0.44);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.14);
+  color: #fff8e6;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 0.95rem;
+}
+
+.psl-mini-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.psl-vault-action-button {
+  gap: 0.35rem;
+  border-color: rgba(184, 134, 47, 0.72);
+  background: rgba(44, 34, 31, 0.82);
+  color: #fff8e6;
+}
+
+.psl-vault-action-button:hover,
+.psl-vault-action-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.96);
+  color: #fff3c9;
+}
+
+.psl-deck-builder-pane {
+  align-self: stretch;
+}
+
+.psl-deck-builder-surface {
+  min-height: 26rem;
+  align-content: start;
+}
+
+.psl-deck-builder-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.28);
+}
+
+.psl-deck-builder-header h2 {
+  margin: 0;
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-deck-card-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-deck-card-row {
+  display: grid;
+  grid-template-columns: 3rem minmax(10rem, 1fr) minmax(7rem, auto) minmax(9rem, auto);
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.34);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.psl-deck-card-row-short {
+  border-color: rgba(214, 168, 73, 0.72);
+  background: rgba(184, 134, 47, 0.12);
+}
+
+.psl-deck-card-row-missing {
+  border-color: rgba(201, 75, 63, 0.78);
+  background: rgba(157, 45, 36, 0.16);
+}
+
+.psl-deck-card-count,
+.psl-deck-card-name,
+.psl-deck-card-owned {
+  color: #fff8e6;
+  font-weight: 800;
+}
+
+.psl-deck-card-count {
+  display: inline-grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  place-items: center;
+  border: 1px solid rgba(184, 134, 47, 0.54);
+  border-radius: 999px;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+}
+
+.psl-deck-card-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.psl-deck-card-meta,
+.psl-deck-card-owned {
+  color: #f3dca7;
+  font-size: 0.95rem;
+}
+
+.psl-vault-empty-state {
+  display: grid;
+  min-height: 8rem;
+  place-items: center;
+  margin: 0;
+  border: 1px dashed rgba(184, 134, 47, 0.42);
+  border-radius: 12px;
+  color: #f3dca7;
+  font-weight: 800;
+  text-align: center;
+}
+
+.psl-vault-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(6, 5, 4, 0.64);
+  backdrop-filter: blur(5px);
+}
+
+.psl-vault-modal {
+  display: grid;
+  gap: 1rem;
+  width: min(32rem, 100%);
+  padding: 1.25rem;
   border: 1px solid var(--border-color);
   border-radius: 18px;
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--card-bg);
+  color: var(--text-primary);
+  box-shadow: 0 24px 80px var(--shadow-color);
+}
+
+.psl-vault-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-vault-modal-header h2 {
+  margin: 0;
+  color: #fff8e6;
+  font-size: 1.25rem;
+}
+
+.psl-vault-modal-close {
+  display: inline-grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.psl-create-deck-actions,
+.psl-copy-deck-option {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.psl-copy-deck-option {
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(184, 134, 47, 0.3);
 }
 
 @keyframes floatCard {
@@ -3353,6 +4915,41 @@ body,
     max-width: 420px;
     margin: 0 auto;
   }
+
+  .psl-vault-deck-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-vault-card-scroll-area {
+    --psl-vault-search-card-min: 12.25rem;
+  }
+
+  .psl-vault-search-panel {
+    grid-template-columns: minmax(10rem, 0.8fr) minmax(8rem, 1.05fr) minmax(4.2rem, 0.36fr) minmax(4rem, 0.34fr) minmax(4.5rem, 0.38fr);
+  }
+
+  .psl-source-search-panel {
+    grid-template-columns:
+      minmax(5.45rem, 0.64fr)
+      minmax(5.9rem, 0.84fr)
+      minmax(3.8rem, 0.36fr)
+      minmax(3.7rem, 0.34fr)
+      minmax(4.15rem, 0.38fr)
+      minmax(4.15rem, 0.36fr)
+      minmax(4.15rem, 0.34fr);
+    justify-content: stretch;
+  }
+
+  .psl-vault-source-result-controls {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
+  }
+
+  .psl-vault-source-control-left,
+  .psl-vault-source-pagination,
+  .psl-vault-source-control-right {
+    justify-content: center;
+  }
 }
 
 @media screen and (max-width: 768px) {
@@ -3367,18 +4964,104 @@ body,
     justify-content: center;
   }
 
-  .psl-home-hero h1 {
-    font-size: 2.25rem;
+  .psl-navbar,
+  .league-navbar {
+    padding: 0.5rem;
   }
 
-  .psl-navbar {
-    padding: 0.5rem;
+  .psl-navbar-vault {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .psl-navbar-vault .navbar-menu {
+    grid-column: 1 / -1;
+  }
+
+  .psl-navbar-page-title {
+    position: static;
+    max-width: 100%;
+    padding-right: 3.25rem;
+    font-size: 1rem;
+    transform: none;
+  }
+
+  .psl-vault-search-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-vault-card-scroll-area {
+    --psl-vault-search-card-min: 10.5rem;
+  }
+
+  .psl-source-search-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-vault-source-workspace,
+  .psl-deck-builder-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-deck-side-tab-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.25rem;
+    padding-top: 0;
+    padding-left: 0;
+  }
+
+  .psl-deck-side-tab {
+    width: auto;
+    min-width: 5.8rem;
+    min-height: 2.45rem;
+    padding: 0.45rem 0.75rem;
+    border-bottom-color: transparent;
+    border-radius: 12px 12px 0 0;
+  }
+
+  .psl-deck-side-tab:hover,
+  .psl-deck-side-tab:focus-visible,
+  .psl-deck-side-tab[aria-selected="true"] {
+    border-bottom-color: transparent;
+    box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
+  }
+
+  .psl-deck-builder-content > .psl-vault-search-panel {
+    border-radius: 0 18px 0 0;
+  }
+
+  .psl-vault-search-field {
+    grid-column: 1 / -1;
+  }
+
+  .button.psl-vault-toolbar-button {
+    width: 100%;
+  }
+
+  .psl-vault-source-control-left,
+  .psl-vault-source-pagination {
+    flex-wrap: wrap;
+  }
+
+  .psl-vault-source-range {
+    width: 100%;
+    text-align: center;
+  }
+
+  .psl-vault-search-panel .psl-filter-dropdown-menu,
+  .psl-vault-search-panel .psl-vault-set-filter .psl-filter-dropdown-menu {
+    min-width: 0;
   }
 }
 
 @media (max-width: 768px) {
-  .psl-navbar .navbar-menu {
+  .psl-navbar .navbar-menu,
+  .league-navbar .navbar-menu {
     display: block;
+    background: transparent;
     box-shadow: none;
   }
 
@@ -3402,6 +5085,18 @@ body,
     width: 2.25rem;
   }
 
+  .psl-navbar.league-navbar .navbar-end {
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+
+  .psl-navbar.league-navbar .theme-toggle,
+  .psl-navbar.league-navbar .logout-button {
+    width: auto;
+  }
+
   .psl-profile-hero {
     grid-template-columns: 5.5rem minmax(0, 1fr);
     gap: 0.85rem;
@@ -3423,6 +5118,42 @@ body,
 
   .psl-profile-sidebar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-profile-dashboard-metric-layout {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .psl-profile-current-season-summary,
+  .psl-profile-current-season-details {
+    width: 100%;
+  }
+
+  .psl-profile-current-season-heading {
+    justify-content: center;
+    text-align: center;
+  }
+
+  .psl-profile-league-stat-list,
+  .psl-profile-vault-stat-list,
+  .psl-mini-card-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-mini-card,
+  .psl-deck-card-row {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-mini-card-art {
+    justify-self: center;
+  }
+
+  .psl-mini-card-actions .button,
+  .psl-vault-action-button {
+    justify-content: center;
+    width: 100%;
   }
 
   .psl-home-card {

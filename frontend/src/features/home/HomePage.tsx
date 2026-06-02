@@ -35,7 +35,6 @@ export function HomePage() {
     COMMISSIONER_PORTAL_PERMISSIONS
   );
   const canUseAdminPortal = hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-  const playerLabel = session.user.displayName ?? session.user.username;
   const commissionerPath = readStoredCommissionerPortalPath() ?? "/commissioner";
   const cards: HomeCard[] = [
     {
@@ -56,7 +55,7 @@ export function HomePage() {
       description: "Manage your card pool, build decks, and tune your league list.",
       manaIcon: "ms-r",
       manaClass: "mana-red",
-      path: "/profile",
+      path: "/vault",
       title: "Vault / Deck Builder"
     },
     {
@@ -94,17 +93,15 @@ export function HomePage() {
   return (
     <section className="section psl-page-section psl-home-page">
       <div className="psl-home-hero">
+        <h1 className="title is-1 league-title">Progressive Sealed League</h1>
         <div className="psl-mana-row" aria-hidden="true">
           {HERO_MANA_ICONS.map((manaIcon) => (
             <ManaIcon className={manaIcon} key={manaIcon} />
           ))}
         </div>
-        <p className="psl-eyebrow">Progressive Sealed League</p>
-        <h1>Progressive Sealed League</h1>
-        <p className="psl-home-subtitle">
+        <p className="subtitle league-subtitle">
           Build your Deck. Battle each season. Become a legend.
         </p>
-        <p className="psl-home-welcome">Welcome back, {playerLabel}.</p>
       </div>
 
       <div className="psl-home-card-grid">

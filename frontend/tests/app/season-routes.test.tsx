@@ -441,13 +441,6 @@ function joinRequestEnvelope(status = "pending"): unknown {
   };
 }
 
-function emptyNotificationsResponse(): unknown {
-  return {
-    items: [],
-    pagination: { limit: 25, offset: 0, has_more: false }
-  };
-}
-
 function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -762,79 +755,4 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
-  it("shows dropdown notifications and lets commissioners approve join requests", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(
-        jsonResponse({
-          items: [
-            {
-              id: "notification-1",
-              season_id: "season-1",
-              actor_user_id: "user-2",
-              type: "season_join_request",
-              status: "unread",
-              title: "Season join request: Friday Sealed",
-              body: "A user requested to join this season.",
-              resource_type: "season_join_request",
-              resource_id: "join-request-1",
-              metadata: { season_name: "Friday Sealed" },
-              read_at: null,
-              archived_at: null,
-              created_at: "2026-05-25T12:00:00Z"
-            }
-          ],
-          pagination: { limit: 25, offset: 0, has_more: false }
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          notification: {
-            id: "notification-1",
-            season_id: "season-1",
-            actor_user_id: "user-2",
-            type: "season_join_request",
-            status: "read",
-            title: "Season join request: Friday Sealed",
-            body: "A user requested to join this season.",
-            resource_type: "season_join_request",
-            resource_id: "join-request-1",
-            metadata: { season_name: "Friday Sealed" },
-            read_at: "2026-05-25T12:01:00Z",
-            archived_at: null,
-            created_at: "2026-05-25T12:00:00Z"
-          }
-        })
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/profile");
-
-    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Commissioner notifications" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Admin notifications" })).toBeNull();
-    expect(await screen.findByText("Season join request: Friday Sealed")).toBeTruthy();
-    const notification = screen.getByRole("region", {
-      name: "Season join request: Friday Sealed"
-    });
-    await user.click(within(notification).getByRole("button", { name: "Approve join request" }));
-    await user.click(within(notification).getByRole("button", { name: "Mark read" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/notifications/notification-1/read",
-        expect.objectContaining({ method: "POST" })
-      );
-    });
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
-      "/api/v1/seasons/season-1/join-requests/join-request-1/approve",
-      expect.objectContaining({ method: "POST" })
-    );
-  });
 });

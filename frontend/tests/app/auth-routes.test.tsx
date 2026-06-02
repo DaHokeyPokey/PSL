@@ -43,13 +43,6 @@ function unverifiedUserResponse(): Response {
   });
 }
 
-function emptyNotificationsResponse(): Response {
-  return jsonResponse({
-    items: [],
-    pagination: { limit: 25, offset: 0, has_more: false }
-  });
-}
-
 function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -105,6 +98,19 @@ describe("auth route behavior", () => {
     expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
   });
 
+  it("redirects unauthenticated users from /vault to the login page", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/vault");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
+    });
+    expect(screen.queryByRole("heading", { name: "Vault / Deck Builder" })).toBeNull();
+  });
+
   it("redirects unverified users from /profile to the verification-required page", async () => {
     globalThis.fetch = vi.fn(async () => unverifiedUserResponse()) as unknown as typeof fetch;
 
@@ -120,8 +126,7 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
-      .mockResolvedValueOnce(emptyNotificationsResponse());
+      .mockResolvedValueOnce(verifiedUserResponse("Season Player"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -134,7 +139,7 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Progressive Sealed League" })).toBeTruthy();
     });
-    expect(screen.getByText("Welcome back, Season Player.")).toBeTruthy();
+    expect(screen.queryByText(/Welcome back/i)).toBeNull();
     expect(screen.queryByText("Signed in as Season Player")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
@@ -189,7 +194,6 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
-      .mockResolvedValueOnce(emptyNotificationsResponse())
       .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -197,8 +201,7 @@ describe("auth route behavior", () => {
     renderAt("/profile");
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
+    await user.click(screen.getByRole("button", { name: "Logout" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();

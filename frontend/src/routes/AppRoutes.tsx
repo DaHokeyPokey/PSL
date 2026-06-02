@@ -13,6 +13,7 @@ import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
 import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
+import { VaultDeckBuilderPage } from "../features/vault/VaultDeckBuilderPage";
 import {
   RedirectAuthenticated,
   RequireAnyPermission,
@@ -33,6 +34,7 @@ export function AppRoutes() {
         <Route element={<RequireAuthenticated />}>
           <Route path="home" element={<HomePage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="vault" element={<VaultDeckBuilderPage />} />
           <Route path="cards" element={<CardSearchPage />} />
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId" element={<SeasonDetailPage />} />

@@ -46,6 +46,7 @@ export function LoginPage() {
   return (
     <section className="section psl-page-section psl-auth-page">
       <div className="psl-auth-brand login-brand-banner" aria-hidden="true">
+        <h1 className="login-banner-title">Progressive Sealed League</h1>
         <div className="psl-mana-row login-mana-row">
           {LOGIN_MANA_ICONS.map((manaIcon) => (
             <i
@@ -55,7 +56,6 @@ export function LoginPage() {
             />
           ))}
         </div>
-        <h1 className="login-banner-title">Progressive Sealed League</h1>
       </div>
       <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
         <div className="has-text-centered mb-5">
