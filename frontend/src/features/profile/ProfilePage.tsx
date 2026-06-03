@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { MagicSymbol } from "../../components/MagicSymbol";
 
 const PROFILE_SECTIONS = [
   {
@@ -54,7 +55,6 @@ type DashboardSeasonSnapshot =
     }
   | { status: "none" };
 
-const PROFILE_MANA_ICONS = ["ms-w", "ms-u", "ms-b", "ms-r", "ms-g"] as const;
 const PROFILE_TITLE_PLACEHOLDER = "Title";
 const DASHBOARD_SEASON_SNAPSHOT: DashboardSeasonSnapshot = {
   status: "current",
@@ -149,21 +149,6 @@ export function ProfilePage() {
 
   return (
     <section className="section psl-page-section psl-profile-page">
-      <div className="psl-profile-heading has-text-centered">
-        <h1 className="title is-1 league-title">Profile</h1>
-        <div className="psl-mana-row" aria-hidden="true">
-          {PROFILE_MANA_ICONS.map((manaIcon) => (
-            <i
-              aria-hidden="true"
-              className={`ms ${manaIcon} ms-cost ms-shadow psl-mana-icon`}
-              key={manaIcon}
-            />
-          ))}
-        </div>
-        <p className="subtitle league-subtitle">
-          Your planeswalker record and vault summary for the Progressive Sealed League.
-        </p>
-      </div>
       <div className="psl-profile-workspace">
         <aside className="psl-profile-sidebar-panel">
           <button
@@ -174,7 +159,7 @@ export function ProfilePage() {
             title={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
             type="button"
           >
-            <i aria-hidden="true" className="ms ms-tap ms-shadow" />
+            <MagicSymbol className="psl-tap-action-symbol" symbolClass="ms-tap" variant="glyph" />
           </button>
           {isEditingProfileSummary ? (
             <button
@@ -183,7 +168,7 @@ export function ProfilePage() {
               onClick={() => setIsProfilePictureDialogOpen(true)}
               type="button"
             >
-              <i className="ms ms-w ms-cost ms-shadow" aria-hidden="true" />
+              <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />
               <span className="psl-profile-picture-edit-overlay">Edit Profile Picture</span>
             </button>
           ) : (
@@ -192,7 +177,7 @@ export function ProfilePage() {
               className="psl-profile-picture"
               role="img"
             >
-              <i className="ms ms-w ms-cost ms-shadow" aria-hidden="true" />
+              <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />
             </div>
           )}
           {isEditingProfileSummary ? (
@@ -280,7 +265,7 @@ export function ProfilePage() {
                 title={`Edit ${activeSection.label}`}
                 type="button"
               >
-                <i aria-hidden="true" className="ms ms-tap ms-shadow" />
+                <MagicSymbol className="psl-tap-action-symbol" symbolClass="ms-tap" variant="glyph" />
               </button>
             </div>
             <p className="psl-profile-section-summary">{activeSection.summary}</p>

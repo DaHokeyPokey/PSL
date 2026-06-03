@@ -83,6 +83,7 @@ describe("auth route behavior", () => {
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
     expect(screen.queryByRole("link", { name: /home/i })).toBeNull();
+    expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(5);
   });
 
   it("redirects unauthenticated users from /profile to the login page", async () => {
@@ -144,6 +145,7 @@ describe("auth route behavior", () => {
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
+    expect(document.querySelectorAll(".psl-home-card-symbol.psl-mana-token").length).toBeGreaterThanOrEqual(4);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/login",
       expect.objectContaining({ method: "POST" })

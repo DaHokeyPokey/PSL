@@ -857,7 +857,7 @@ h3,
   margin-bottom: 0.15rem;
 }
 
-.psl-home-card-heading .psl-mana-icon {
+.psl-home-card-heading .psl-home-card-symbol {
   font-size: 2.75rem;
   filter: drop-shadow(0 0 16px var(--psl-card-glow, rgba(212, 166, 66, 0.25)));
 }
@@ -2514,6 +2514,337 @@ h3,
   font-weight: 800;
 }
 
+.psl-season-playoff-page {
+  display: grid;
+  grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.psl-playoff-side-column,
+.psl-playoff-main-column {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  align-content: start;
+}
+
+.psl-playoff-leader-sidebar,
+.psl-playoff-matchups-panel,
+.psl-playoff-standings-panel,
+.psl-playoff-pool-breakdown-panel,
+.psl-playoff-bracket-panel {
+  min-width: 0;
+}
+
+.psl-playoff-leader-sidebar {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.psl-playoff-standings-panel {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.psl-playoff-side-column {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.psl-playoff-main-column {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.psl-playoff-leader-sidebar {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.psl-playoff-leader-avatar {
+  width: 9rem;
+  height: 9rem;
+  margin: 0.25rem auto;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: 0 0 24px rgb(212 166 66 / 35%);
+  background: var(--psl-surface);
+}
+
+.psl-playoff-leader-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.psl-playoff-leader-title {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-weight: 700;
+}
+
+.psl-playoff-leader-copy {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: center;
+}
+
+.psl-playoff-leader-copy .title {
+  margin: 0;
+}
+
+.psl-playoff-leader-record {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.psl-playoff-actions {
+  margin-top: 0.45rem;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  width: 100%;
+}
+
+.psl-playoff-action-button {
+  justify-content: center;
+  width: min(100%, 15rem);
+  min-height: 2.5rem;
+  text-transform: none;
+  text-align: center;
+}
+
+.psl-playoff-rules-content {
+  padding: 0.15rem 1rem;
+}
+
+.psl-playoff-rules-content .content p {
+  margin-top: 0;
+}
+
+.psl-playoff-rules-modal {
+  width: min(40rem, calc(100vw - 2rem));
+}
+
+.psl-playoff-standings-modal {
+  width: min(54rem, calc(100vw - 2rem));
+}
+
+.psl-playoff-standings-table th,
+.psl-playoff-standings-table td {
+  white-space: nowrap;
+}
+
+.psl-playoff-matchups-panel {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.psl-playoff-matchups-panel .psl-section-header {
+  align-items: center;
+}
+
+.psl-playoff-pool-breakdown-panel {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.psl-playoff-bracket-panel {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.psl-playoff-bracket-placeholder {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-playoff-bracket-placeholder p {
+  margin: 0;
+}
+
+.psl-playoff-bracket-placeholder p:last-child {
+  color: var(--psl-text-muted);
+}
+
+.psl-playoff-pool-breakdown-table th,
+.psl-playoff-pool-breakdown-table td {
+  white-space: nowrap;
+}
+
+.psl-playoff-standings-table-wrap {
+  margin-top: 0.5rem;
+}
+
+.psl-playoff-pool-breakdown-table tbody th {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+}
+
+.psl-playoff-pool-breakdown-table td:not(:first-child),
+.psl-playoff-pool-breakdown-table th:not(:first-child) {
+  text-align: center;
+}
+
+.psl-playoff-pool-breakdown-table td:last-child,
+.psl-playoff-pool-breakdown-table th:last-child {
+  color: var(--psl-gold);
+  font-weight: 800;
+}
+
+.psl-playoff-week-select {
+  margin-left: auto;
+  color: var(--psl-text-strong);
+  font-weight: 700;
+}
+
+.psl-playoff-week-select .select {
+  display: flex;
+}
+
+.psl-playoff-week-select .select,
+.psl-playoff-week-select select {
+  min-width: 6.75rem;
+  width: 6.75rem;
+}
+
+.psl-playoff-week-select select {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding-block: 0.35rem;
+  font-size: 0.95rem;
+}
+
+.psl-playoff-week-heading {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.psl-playoff-matchup-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.psl-playoff-matchup-card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-playoff-matchup-label,
+.psl-playoff-matchup-player-record {
+  margin: 0;
+  color: var(--psl-text-muted);
+}
+
+.psl-playoff-matchup-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-playoff-matchup-player-name {
+  margin: 0;
+  color: var(--psl-text-strong);
+}
+
+.psl-playoff-matchup-player-grid {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.psl-playoff-matchup-versus {
+  margin: 0;
+  justify-self: center;
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.psl-playoff-matchup-player {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-playoff-matchup-avatar {
+  position: relative;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 999px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-playoff-matchup-standing-badge {
+  position: absolute;
+  top: 0.15rem;
+  left: -0.95rem;
+  width: 2.5rem;
+  padding: 0.08rem 0;
+  transform: rotate(-45deg);
+  border: 1px solid rgb(255 214 132 / 45%);
+  background: rgb(43 31 16 / 82%);
+  color: #f8d07f;
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.psl-playoff-matchup-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.psl-playoff-matchup-player-copy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.psl-playoff-matchup-player-name {
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.psl-playoff-matchup-player-record {
+  font-weight: 700;
+}
+
 .psl-playoff-placements {
   padding: 0.75rem;
   border: 1px solid var(--psl-border-soft);
@@ -2848,26 +3179,56 @@ body,
   color: var(--accent-gold);
 }
 
-.psl-navbar-vault {
+.psl-navbar-page {
   position: relative;
   min-height: 3.25rem;
 }
 
 .psl-navbar-brand-link {
-  min-width: 3.25rem;
+  min-width: 4rem;
+  min-height: 3.25rem;
   justify-content: center;
+  padding: 0.25rem 0.5rem;
+}
+
+.psl-mana-token {
+  --psl-mana-token-box-size: 3rem;
+  --psl-mana-token-font-size: 1.65rem;
+  display: inline-grid;
+  place-items: center;
+  width: var(--psl-mana-token-box-size);
+  height: var(--psl-mana-token-box-size);
+  min-width: var(--psl-mana-token-box-size);
+  min-height: var(--psl-mana-token-box-size);
+  padding: 0.35rem;
+  box-sizing: border-box;
+  line-height: 1;
+}
+
+.psl-mana-token .psl-mana-token-icon {
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  font-size: var(--psl-mana-token-font-size);
+  line-height: 1;
+}
+
+.psl-mana-token .psl-mana-token-icon::before {
+  line-height: 1;
+}
+
+.psl-page-mana-symbol {
+  --psl-mana-token-box-size: 3.2rem;
+  --psl-mana-token-font-size: 1.75rem;
+}
+
+.psl-home-card-symbol {
+  --psl-mana-token-box-size: 4.4rem;
+  --psl-mana-token-font-size: var(--mana-size);
 }
 
 .psl-navbar-brand-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  --mana-size: 2rem;
-}
-
-.psl-navbar-brand-symbol .psl-navbar-brand-icon {
-  font-size: var(--mana-size);
-  line-height: 1;
+  margin: auto;
 }
 
 .psl-navbar-page-title {
@@ -3167,9 +3528,8 @@ body,
   margin-bottom: 0;
 }
 
-.psl-home-card-heading .psl-mana-icon {
+.psl-home-card-heading .psl-home-card-symbol {
   margin-bottom: 0.95rem;
-  font-size: var(--mana-size);
   filter: none;
 }
 
@@ -3227,7 +3587,7 @@ body,
 
 .psl-profile-page {
   min-width: 0;
-  padding-top: 4rem;
+  padding-top: 2rem;
   padding-bottom: 4rem;
 }
 
@@ -3274,25 +3634,31 @@ body,
     radial-gradient(circle at center, rgba(248, 231, 185, 0.26), transparent 60%),
     rgba(0, 0, 0, 0.16);
   color: var(--text-primary);
-  font-size: 2.35rem;
+  padding: 0.75rem;
+  box-sizing: border-box;
   box-shadow: 0 0 30px rgba(214, 168, 73, 0.22);
 }
 
+.psl-profile-picture-symbol {
+  --psl-mana-token-box-size: 4.35rem;
+  --psl-mana-token-font-size: 2.4rem;
+}
+
 .psl-profile-picture-edit-trigger {
-  padding: 0;
+  padding: 0.75rem;
   overflow: hidden;
   appearance: none;
   cursor: pointer;
 }
 
-.psl-profile-picture-edit-trigger > .ms {
+.psl-profile-picture-edit-trigger .psl-profile-picture-symbol {
   transition:
     filter 140ms ease,
     opacity 140ms ease;
 }
 
-.psl-profile-picture-edit-trigger:hover > .ms,
-.psl-profile-picture-edit-trigger:focus-visible > .ms {
+.psl-profile-picture-edit-trigger:hover .psl-profile-picture-symbol,
+.psl-profile-picture-edit-trigger:focus-visible .psl-profile-picture-symbol {
   filter: grayscale(1);
   opacity: 0.34;
 }
@@ -3578,8 +3944,13 @@ body,
   outline: none;
 }
 
-.psl-profile-edit-button:hover .ms,
-.psl-profile-edit-button:focus-visible .ms {
+.psl-tap-action-symbol {
+  --psl-mana-token-box-size: 2rem;
+  --psl-mana-token-font-size: 1.28rem;
+}
+
+.psl-profile-edit-button:hover .psl-mana-token-icon,
+.psl-profile-edit-button:focus-visible .psl-mana-token-icon {
   filter:
     drop-shadow(0 0 7px rgba(214, 168, 73, 0.7))
     drop-shadow(0 0 18px rgba(214, 168, 73, 0.5));
@@ -3879,139 +4250,73 @@ body,
 }
 
 .psl-vault-page {
+  box-sizing: border-box;
+  display: grid;
+  min-height: calc(100vh - 3.25rem);
   width: calc(100vw - 2rem);
   max-width: none;
   margin-right: calc(50% - 50vw + 1rem);
   margin-left: calc(50% - 50vw + 1rem);
   min-width: 0;
   padding-top: 0.75rem;
-  padding-bottom: 4rem;
+  padding-bottom: 0;
 }
 
 .psl-vault-deck-workspace {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
   gap: 1rem;
+  height: calc(100vh - 4.3125rem);
+  min-height: calc(100vh - 4.3125rem);
   width: 100%;
 }
 
 .psl-vault-source-pane,
 .psl-deck-builder-pane {
   display: grid;
+  min-height: 0;
   min-width: 0;
-  align-content: start;
+  align-content: stretch;
 }
 
 .psl-vault-source-workspace {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   min-width: 0;
-  align-items: start;
+  align-items: stretch;
 }
 
 .psl-deck-builder-workspace {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   min-width: 0;
-  align-items: start;
+  align-items: stretch;
 }
 
 .psl-vault-source-content,
 .psl-deck-builder-content {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
   min-width: 0;
-  align-content: start;
+  align-content: stretch;
 }
 
-.psl-deck-side-tab-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.25rem;
-  padding-left: 0;
+.psl-deck-builder-content-home {
+  grid-template-rows: minmax(0, 1fr);
 }
 
-.psl-source-side-tab-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.25rem;
-  padding-left: 0;
-}
-
-.psl-deck-side-tab {
-  display: inline-flex;
-  min-width: 5.8rem;
-  min-height: 2.45rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.45rem 0.75rem;
-  border: 1px solid rgba(184, 134, 47, 0.62);
-  border-bottom-color: transparent;
-  border-radius: 12px 12px 0 0;
-  background: rgba(44, 34, 31, 0.72);
-  color: #fff8e6;
-  cursor: pointer;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.76rem;
-  font-weight: 800;
-  line-height: 1;
-  text-align: center;
-  text-transform: uppercase;
-}
-
-.psl-source-side-tab {
-  display: inline-flex;
-  min-width: 5.8rem;
-  min-height: 2.45rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.45rem 0.75rem;
-  border: 1px solid rgba(184, 134, 47, 0.62);
-  border-bottom-color: transparent;
-  border-radius: 12px 12px 0 0;
-  background: rgba(44, 34, 31, 0.72);
-  color: #fff8e6;
-  cursor: pointer;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.76rem;
-  font-weight: 800;
-  line-height: 1;
-  text-align: center;
-  text-transform: uppercase;
-}
-
-.psl-deck-side-tab-add {
-  min-width: 2.7rem;
-  min-height: 2.45rem;
-}
-
-.psl-source-side-tab:hover,
-.psl-source-side-tab:focus-visible,
-.psl-source-side-tab[aria-selected="true"],
-.psl-deck-side-tab:hover,
-.psl-deck-side-tab:focus-visible,
-.psl-deck-side-tab[aria-selected="true"] {
-  border-color: var(--accent-gold);
-  background: rgba(57, 43, 37, 0.98);
-  color: #fff3c9;
-}
-
-.psl-source-side-tab:hover,
-.psl-source-side-tab:focus-visible,
-.psl-source-side-tab[aria-selected="true"] {
-  border-bottom-color: transparent;
-  box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
-}
-
-.psl-deck-side-tab:hover,
-.psl-deck-side-tab:focus-visible,
-.psl-deck-side-tab[aria-selected="true"] {
-  border-bottom-color: transparent;
-  box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
+.psl-vault-source-content-home {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .psl-vault-search-panel {
+  position: relative;
+  z-index: 30;
   display: grid;
   grid-template-columns: minmax(6.8rem, 0.8fr) minmax(7.4rem, 1.05fr) minmax(3.8rem, 0.36fr) minmax(3.7rem, 0.34fr) minmax(4.15rem, 0.38fr);
   align-items: end;
@@ -4020,6 +4325,7 @@ body,
   border: 1px solid rgba(184, 134, 47, 0.72);
   border-radius: 18px 18px 8px 8px;
   background: var(--card-bg);
+  overflow: visible;
   box-shadow: 0 18px 50px var(--shadow-color);
 }
 
@@ -4035,15 +4341,26 @@ body,
   justify-content: stretch;
 }
 
+.psl-deck-search-panel {
+  grid-template-columns:
+    minmax(5.45rem, 0.64fr)
+    minmax(5.9rem, 0.84fr)
+    minmax(3.8rem, 0.36fr)
+    minmax(3.7rem, 0.34fr)
+    minmax(4.15rem, 0.38fr)
+    minmax(4.15rem, 0.34fr);
+  justify-content: stretch;
+}
+
 .psl-deck-builder-content > .psl-vault-search-panel {
   border-bottom-color: transparent;
-  border-radius: 0 18px 0 0;
+  border-radius: 18px 18px 0 0;
   box-shadow: none;
 }
 
 .psl-vault-source-content > .psl-vault-search-panel {
   border-bottom-color: transparent;
-  border-radius: 0 18px 0 0;
+  border-radius: 18px 18px 0 0;
   box-shadow: none;
 }
 
@@ -4088,7 +4405,14 @@ body,
 }
 
 .psl-vault-search-panel .psl-filter-dropdown-menu {
-  min-width: 0;
+  width: max(100%, 12rem);
+  max-width: min(22rem, calc(100vw - 2rem));
+  font-size: 0.88rem;
+}
+
+.psl-vault-search-panel .psl-vault-set-filter .psl-filter-dropdown-menu {
+  width: max(100%, 20rem);
+  max-width: min(24rem, calc(100vw - 2rem));
   font-size: 0.88rem;
 }
 
@@ -4254,7 +4578,9 @@ body,
 }
 
 .psl-vault-filter-mana-symbol {
-  font-size: 1.08rem;
+  --psl-mana-token-box-size: 1.7rem;
+  --psl-mana-token-font-size: 0.9rem;
+  padding: 0.2rem;
 }
 
 .psl-folder-tab-list {
@@ -4302,8 +4628,12 @@ body,
 }
 
 .psl-vault-card-list,
-.psl-deck-builder-surface {
+.psl-source-home-surface,
+.psl-deck-builder-surface,
+.psl-deck-home-surface {
+  box-sizing: border-box;
   display: grid;
+  min-height: 0;
   min-width: 0;
   gap: 0.85rem;
   padding: 1rem;
@@ -4311,6 +4641,28 @@ body,
   border-radius: 0 18px 18px 18px;
   background: var(--card-bg);
   box-shadow: 0 18px 50px var(--shadow-color);
+}
+
+.psl-vault-card-list {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.psl-deck-builder-surface {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.psl-deck-home-surface {
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 26rem;
+  align-content: start;
+  border-radius: 18px;
+}
+
+.psl-source-home-surface {
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 26rem;
+  align-content: start;
+  border-radius: 18px;
 }
 
 .psl-vault-source-content > .psl-vault-card-list {
@@ -4322,16 +4674,27 @@ body,
   --psl-vault-search-card-gap: 1rem;
   --psl-vault-search-card-min: 13.5rem;
 
+  box-sizing: border-box;
   display: grid;
+  align-content: start;
+  align-items: start;
   min-width: 0;
+  min-height: 0;
   gap: 0.85rem;
-  max-height: clamp(21rem, calc(100vh - 22rem), 52rem);
+  max-height: clamp(24rem, calc(100vh - 21rem), 58rem);
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-top: 0.25rem;
   padding-right: 1rem;
   scrollbar-gutter: stable;
   scrollbar-color: rgba(214, 168, 73, 0.72) rgba(44, 34, 31, 0.82);
   scrollbar-width: thin;
+}
+
+.psl-vault-card-list > .psl-vault-card-scroll-area {
+  height: 100%;
+  max-height: none;
+  overflow-y: scroll;
 }
 
 .psl-vault-card-scroll-area::-webkit-scrollbar {
@@ -4354,7 +4717,7 @@ body,
 
 .psl-vault-search-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--psl-vault-search-card-min)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-vault-search-card-min)), 1fr));
   gap: var(--psl-vault-search-card-gap);
   align-items: start;
 }
@@ -4375,6 +4738,96 @@ body,
   position: relative;
 }
 
+.psl-deck-card-stack-count {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 50%;
+  display: inline-grid;
+  min-width: 2.1rem;
+  height: 1.7rem;
+  place-items: center;
+  padding: 0 0.42rem;
+  border: 1px solid rgba(255, 223, 150, 0.8);
+  border-radius: 999px;
+  background: rgba(44, 34, 31, 0.92);
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0.35rem 0.8rem rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 248, 230, 0.08) inset;
+  pointer-events: none;
+}
+
+.psl-vault-card-delete-button {
+  position: absolute;
+  z-index: 5;
+  top: 0.2rem;
+  right: 0.2rem;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 999px;
+  background: rgba(44, 34, 31, 0.9);
+  color: #fff8e6;
+  box-shadow:
+    0 0.55rem 1.1rem rgba(0, 0, 0, 0.46),
+    0 0 0 1px rgba(255, 248, 230, 0.08) inset;
+}
+
+.psl-vault-card-delete-button:hover,
+.psl-vault-card-delete-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(57, 43, 37, 0.98);
+  box-shadow:
+    0 0.55rem 1.1rem rgba(0, 0, 0, 0.46),
+    0 0 1rem rgba(214, 168, 73, 0.3);
+  color: #ffdf96;
+}
+
+.psl-vault-delete-symbol {
+  --psl-mana-token-box-size: 1.45rem;
+  --psl-mana-token-font-size: 1rem;
+  padding: 0.18rem;
+}
+
+.psl-vault-card-selection-hotspot {
+  position: absolute;
+  z-index: 4;
+  top: 0.42rem;
+  left: 0.42rem;
+  display: grid;
+  width: 3rem;
+  height: 3rem;
+  place-items: start;
+  padding: 0.14rem;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.psl-vault-card-selection-hotspot:hover,
+.psl-vault-card-selection-hotspot:focus-within,
+.psl-vault-search-card-tile-selection-mode .psl-vault-card-selection-hotspot,
+.psl-vault-search-card-tile-selected .psl-vault-card-selection-hotspot {
+  opacity: 1;
+}
+
+.psl-vault-card-select-checkbox {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border-radius: 5px;
+  accent-color: var(--accent-gold);
+  cursor: pointer;
+  filter: drop-shadow(0 0.18rem 0.28rem rgba(0, 0, 0, 0.62));
+}
+
 .psl-vault-search-card-button {
   display: grid;
   width: 100%;
@@ -4384,6 +4837,14 @@ body,
   background: transparent;
   color: inherit;
   cursor: pointer;
+}
+
+.psl-vault-search-card-tile-draggable .psl-vault-search-card-button {
+  cursor: grab;
+}
+
+.psl-vault-search-card-tile-draggable .psl-vault-search-card-button:active {
+  cursor: grabbing;
 }
 
 .psl-vault-search-card-image,
@@ -4415,6 +4876,15 @@ body,
     0 0 1.35rem rgba(214, 168, 73, 0.38),
     0 1rem 2rem rgba(0, 0, 0, 0.36);
   transform: translateY(-0.16rem);
+}
+
+.psl-vault-search-card-tile-selected .psl-vault-search-card-image,
+.psl-vault-search-card-tile-selected .psl-vault-search-card-image-empty {
+  border-color: var(--accent-gold);
+  box-shadow:
+    0 0 0 3px rgba(214, 168, 73, 0.62),
+    0 0 1.45rem rgba(214, 168, 73, 0.42),
+    0 1rem 2rem rgba(0, 0, 0, 0.36);
 }
 
 .psl-vault-search-card-button:focus-visible {
@@ -4467,8 +4937,9 @@ body,
 }
 
 .psl-vault-transform-symbol {
-  font-size: 1rem;
-  line-height: 1;
+  --psl-mana-token-box-size: 1.45rem;
+  --psl-mana-token-font-size: 1rem;
+  padding: 0.18rem;
 }
 
 .psl-vault-card-detail-modal {
@@ -4554,172 +5025,6 @@ body,
   text-transform: uppercase;
 }
 
-.psl-mini-card {
-  display: grid;
-  grid-template-columns: 5.8rem minmax(0, 1fr);
-  gap: 0.8rem;
-  align-items: start;
-  min-width: 0;
-  padding: 0.75rem;
-  border: 1px solid rgba(184, 134, 47, 0.36);
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.psl-mini-card-art {
-  display: grid;
-  width: 5.8rem;
-  aspect-ratio: 63 / 88;
-  place-items: center;
-  gap: 0.3rem;
-  align-content: center;
-  overflow: hidden;
-  border: 1px solid var(--mana-border, rgba(184, 134, 47, 0.5));
-  border-radius: 10px;
-  background:
-    linear-gradient(145deg, var(--mana-glow, rgba(184, 134, 47, 0.24)), transparent 68%),
-    rgba(0, 0, 0, 0.22);
-  color: #fff8e6;
-  text-align: center;
-}
-
-.psl-mini-card-art-image {
-  padding: 0;
-  border-color: rgba(214, 168, 73, 0.58);
-  background: rgba(0, 0, 0, 0.34);
-}
-
-.psl-mini-card-image {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 8px;
-  object-fit: cover;
-}
-
-.psl-mini-card-symbol {
-  font-size: 2rem;
-}
-
-.psl-mini-card-art span {
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.76rem;
-  font-weight: 800;
-}
-
-.psl-mini-card-art-w {
-  --mana-border: #eadf9f;
-  --mana-glow: rgba(248, 231, 185, 0.42);
-}
-
-.psl-mini-card-art-u {
-  --mana-border: #7bb7ec;
-  --mana-glow: rgba(77, 143, 201, 0.48);
-}
-
-.psl-mini-card-art-b {
-  --mana-border: #b8a5c9;
-  --mana-glow: rgba(143, 122, 159, 0.5);
-}
-
-.psl-mini-card-art-r {
-  --mana-border: #ff8b68;
-  --mana-glow: rgba(201, 75, 63, 0.5);
-}
-
-.psl-mini-card-art-g {
-  --mana-border: #91d79c;
-  --mana-glow: rgba(95, 169, 109, 0.5);
-}
-
-.psl-mini-card-body,
-.psl-mini-card-heading,
-.psl-mini-card-controls,
-.psl-mini-card-actions {
-  min-width: 0;
-}
-
-.psl-mini-card-body {
-  display: grid;
-  gap: 0.55rem;
-}
-
-.psl-mini-card-heading {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.psl-mini-card-heading h3,
-.psl-mini-card-heading p,
-.psl-mini-card-type {
-  margin: 0;
-}
-
-.psl-mini-card-heading h3 {
-  color: #fff8e6;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.98rem;
-  font-weight: 800;
-  line-height: 1.1;
-}
-
-.psl-mini-card-heading p,
-.psl-mini-card-type {
-  color: #f3dca7;
-  font-family: "Cormorant Garamond", Georgia, serif;
-  font-size: 0.95rem;
-  line-height: 1.2;
-}
-
-.psl-mini-card-mana {
-  flex: 0 0 auto;
-  color: #fff8e6;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.82rem;
-  font-weight: 800;
-}
-
-.psl-mini-card-controls {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.45rem;
-}
-
-.psl-mini-card-controls label {
-  display: grid;
-  gap: 0.2rem;
-}
-
-.psl-mini-card-controls span {
-  color: #f3dca7;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-  font-size: 0.62rem;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.psl-mini-card-controls select,
-.psl-mini-card-controls input {
-  width: 100%;
-  min-width: 0;
-  min-height: 2rem;
-  padding: 0.25rem 0.4rem;
-  border: 1px solid rgba(184, 134, 47, 0.44);
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.14);
-  color: #fff8e6;
-  font-family: "Cormorant Garamond", Georgia, serif;
-  font-size: 0.95rem;
-}
-
-.psl-mini-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
 .psl-vault-action-button {
   gap: 0.35rem;
   border-color: rgba(184, 134, 47, 0.72);
@@ -4738,9 +5043,23 @@ body,
   align-self: stretch;
 }
 
-.psl-deck-builder-surface {
+.psl-deck-builder-surface,
+.psl-source-home-surface,
+.psl-deck-home-surface {
   min-height: 26rem;
   align-content: start;
+}
+
+.psl-deck-card-scroll-area {
+  align-content: start;
+}
+
+.psl-vault-result-heading,
+.psl-deck-builder-heading-label {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .psl-deck-builder-header {
@@ -4748,8 +5067,244 @@ body,
   align-items: start;
   justify-content: space-between;
   gap: 1rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid rgba(184, 134, 47, 0.28);
+}
+
+.psl-vault-card-header-actions,
+.psl-vault-selection-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.psl-vault-card-header-actions .button.psl-vault-toolbar-button {
+  width: auto;
+}
+
+.button.psl-vault-selection-button,
+.button.psl-vault-source-switch-button {
+  min-width: 0;
+  gap: 0.32rem;
+  padding-right: 0.55rem;
+  padding-left: 0.55rem;
+  white-space: nowrap;
+}
+
+.button.psl-vault-selection-button {
+  padding-right: 0.48rem;
+  padding-left: 0.48rem;
+}
+
+.psl-deck-builder-subheading {
+  margin: 0.28rem 0 0;
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 0.96rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.button.psl-deck-home-button {
+  width: auto;
+  min-width: 2.1rem;
+  padding-right: 0.45rem;
+  padding-left: 0.45rem;
+}
+
+.psl-source-home-grid,
+.psl-deck-home-grid {
+  --psl-deck-home-card-min: 13.5rem;
+
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));
+  gap: 1rem;
+  align-content: start;
+  align-items: start;
+  justify-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 0.25rem;
+  padding-right: 1rem;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgba(214, 168, 73, 0.72) rgba(44, 34, 31, 0.82);
+  scrollbar-width: thin;
+}
+
+.psl-source-home-grid {
+  --psl-source-home-columns: 3;
+
+  align-content: center;
+  align-items: center;
+  grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));
+  justify-content: center;
+  padding-top: 0;
+  padding-right: 0;
+  scrollbar-gutter: auto;
+}
+
+.psl-deck-home-grid::-webkit-scrollbar {
+  width: 0.55rem;
+}
+
+.psl-source-home-grid::-webkit-scrollbar {
+  width: 0.55rem;
+}
+
+.psl-deck-home-grid::-webkit-scrollbar-track {
+  background: rgba(44, 34, 31, 0.82);
+  border-radius: 999px;
+}
+
+.psl-source-home-grid::-webkit-scrollbar-track {
+  background: rgba(44, 34, 31, 0.82);
+  border-radius: 999px;
+}
+
+.psl-deck-home-grid::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(214, 168, 73, 0.72);
+}
+
+.psl-source-home-grid::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(214, 168, 73, 0.72);
+}
+
+.psl-source-home-card,
+.psl-deck-home-card {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 63 / 88;
+  place-items: center;
+  padding: 1rem;
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 10px;
+  background:
+    linear-gradient(145deg, rgba(32, 24, 21, 0.88), rgba(15, 12, 11, 0.92)),
+    rgba(0, 0, 0, 0.34);
+  color: #fff8e6;
+  cursor: pointer;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 0.7rem 1.6rem rgba(0, 0, 0, 0.24);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.psl-source-home-card:hover,
+.psl-source-home-card:focus-visible,
+.psl-deck-home-card:hover,
+.psl-deck-home-card:focus-visible {
+  border-color: var(--accent-gold);
+  box-shadow:
+    0 0 0 2px rgba(214, 168, 73, 0.52),
+    0 0 1.35rem rgba(214, 168, 73, 0.38),
+    0 1rem 2rem rgba(0, 0, 0, 0.36);
+  transform: translateY(-0.16rem);
+}
+
+.psl-source-home-card:focus-visible,
+.psl-deck-home-card:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 4px;
+}
+
+.psl-source-home-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  color: #ffdf96;
+  font-size: 1.12rem;
+}
+
+.psl-deck-home-create-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-style: dashed;
+  background: rgba(17, 13, 12, 0.72);
+  color: #ffdf96;
+  font-size: 1.22rem;
+}
+
+.psl-deck-home-existing-card {
+  align-content: center;
+  gap: 0.42rem;
+}
+
+.psl-deck-home-card.psl-deck-drop-target,
+.psl-deck-builder-surface.psl-deck-drop-target {
+  border-color: rgba(214, 168, 73, 0.86);
+  box-shadow:
+    0 0 0 2px rgba(214, 168, 73, 0.28),
+    0 0 1.2rem rgba(214, 168, 73, 0.18),
+    0 0.7rem 1.6rem rgba(0, 0, 0, 0.24);
+}
+
+.psl-deck-home-card.psl-deck-drop-target {
+  cursor: copy;
+}
+
+.psl-source-home-card.psl-vault-drop-target,
+.psl-vault-card-list.psl-vault-drop-target {
+  border-color: rgba(214, 168, 73, 0.86);
+  box-shadow:
+    0 0 0 2px rgba(214, 168, 73, 0.28),
+    0 0 1.2rem rgba(214, 168, 73, 0.18),
+    0 0.7rem 1.6rem rgba(0, 0, 0, 0.24);
+}
+
+.psl-source-home-card.psl-vault-drop-target,
+.psl-vault-card-list.psl-vault-drop-target {
+  cursor: copy;
+}
+
+.psl-deck-home-card.psl-deck-drop-target-active,
+.psl-deck-builder-surface.psl-deck-drop-target-active {
+  border-color: var(--accent-gold);
+  box-shadow:
+    0 0 0 3px rgba(214, 168, 73, 0.5),
+    0 0 1.55rem rgba(214, 168, 73, 0.34),
+    0 1rem 2rem rgba(0, 0, 0, 0.36);
+}
+
+.psl-source-home-card.psl-vault-drop-target-active,
+.psl-vault-card-list.psl-vault-drop-target-active {
+  border-color: var(--accent-gold);
+  box-shadow:
+    0 0 0 3px rgba(214, 168, 73, 0.5),
+    0 0 1.55rem rgba(214, 168, 73, 0.34),
+    0 1rem 2rem rgba(0, 0, 0, 0.36);
+}
+
+.psl-deck-home-card-title,
+.psl-deck-home-card-size,
+.psl-deck-home-card-count {
+  display: block;
+  min-width: 0;
+}
+
+.psl-deck-home-card-title {
+  max-width: 100%;
+  color: #fff8e6;
+  font-size: 1.05rem;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.psl-deck-home-card-size,
+.psl-deck-home-card-count {
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 0.96rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .psl-deck-builder-header h2 {
@@ -4759,63 +5314,6 @@ body,
   font-size: 1.35rem;
   font-weight: 800;
   text-transform: uppercase;
-}
-
-.psl-deck-card-list {
-  display: grid;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.psl-deck-card-row {
-  display: grid;
-  grid-template-columns: 3rem minmax(10rem, 1fr) minmax(7rem, auto) minmax(9rem, auto);
-  gap: 0.65rem;
-  align-items: center;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid rgba(184, 134, 47, 0.34);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.psl-deck-card-row-short {
-  border-color: rgba(214, 168, 73, 0.72);
-  background: rgba(184, 134, 47, 0.12);
-}
-
-.psl-deck-card-row-missing {
-  border-color: rgba(201, 75, 63, 0.78);
-  background: rgba(157, 45, 36, 0.16);
-}
-
-.psl-deck-card-count,
-.psl-deck-card-name,
-.psl-deck-card-owned {
-  color: #fff8e6;
-  font-weight: 800;
-}
-
-.psl-deck-card-count {
-  display: inline-grid;
-  width: 2.1rem;
-  height: 2.1rem;
-  place-items: center;
-  border: 1px solid rgba(184, 134, 47, 0.54);
-  border-radius: 999px;
-  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
-}
-
-.psl-deck-card-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.psl-deck-card-meta,
-.psl-deck-card-owned {
-  color: #f3dca7;
-  font-size: 0.95rem;
 }
 
 .psl-vault-empty-state {
@@ -4878,15 +5376,20 @@ body,
   font-weight: 800;
 }
 
-.psl-create-deck-actions,
-.psl-copy-deck-option {
+.psl-create-deck-form {
   display: grid;
   gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.psl-copy-deck-option {
-  padding-top: 0.85rem;
-  border-top: 1px solid rgba(184, 134, 47, 0.3);
+.psl-create-deck-form .field {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.psl-create-deck-size-select,
+.psl-create-deck-size-select select {
+  width: 100%;
 }
 
 @keyframes floatCard {
@@ -4918,10 +5421,30 @@ body,
 
   .psl-vault-deck-workspace {
     grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .psl-vault-page {
+    min-height: 0;
+  }
+
+  .psl-vault-source-pane,
+  .psl-deck-builder-pane,
+  .psl-vault-source-workspace,
+  .psl-deck-builder-workspace,
+  .psl-vault-source-content,
+  .psl-deck-builder-content,
+  .psl-vault-card-list,
+  .psl-source-home-surface,
+  .psl-deck-builder-surface,
+  .psl-deck-home-surface {
+    min-height: 0;
   }
 
   .psl-vault-card-scroll-area {
     --psl-vault-search-card-min: 12.25rem;
+    max-height: clamp(21rem, calc(100vh - 22rem), 52rem);
   }
 
   .psl-vault-search-panel {
@@ -4936,6 +5459,17 @@ body,
       minmax(3.7rem, 0.34fr)
       minmax(4.15rem, 0.38fr)
       minmax(4.15rem, 0.36fr)
+      minmax(4.15rem, 0.34fr);
+    justify-content: stretch;
+  }
+
+  .psl-deck-search-panel {
+    grid-template-columns:
+      minmax(5.45rem, 0.64fr)
+      minmax(5.9rem, 0.84fr)
+      minmax(3.8rem, 0.36fr)
+      minmax(3.7rem, 0.34fr)
+      minmax(4.15rem, 0.38fr)
       minmax(4.15rem, 0.34fr);
     justify-content: stretch;
   }
@@ -4969,13 +5503,13 @@ body,
     padding: 0.5rem;
   }
 
-  .psl-navbar-vault {
+  .psl-navbar-page {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
   }
 
-  .psl-navbar-vault .navbar-menu {
+  .psl-navbar-page .navbar-menu {
     grid-column: 1 / -1;
   }
 
@@ -4995,7 +5529,15 @@ body,
     --psl-vault-search-card-min: 10.5rem;
   }
 
+  .psl-source-home-grid {
+    grid-template-columns: minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min));
+  }
+
   .psl-source-search-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-deck-search-panel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -5004,33 +5546,8 @@ body,
     grid-template-columns: 1fr;
   }
 
-  .psl-deck-side-tab-list {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: 0.25rem;
-    padding-top: 0;
-    padding-left: 0;
-  }
-
-  .psl-deck-side-tab {
-    width: auto;
-    min-width: 5.8rem;
-    min-height: 2.45rem;
-    padding: 0.45rem 0.75rem;
-    border-bottom-color: transparent;
-    border-radius: 12px 12px 0 0;
-  }
-
-  .psl-deck-side-tab:hover,
-  .psl-deck-side-tab:focus-visible,
-  .psl-deck-side-tab[aria-selected="true"] {
-    border-bottom-color: transparent;
-    box-shadow: 0 -0.35rem 1rem rgba(214, 168, 73, 0.12);
-  }
-
   .psl-deck-builder-content > .psl-vault-search-panel {
-    border-radius: 0 18px 0 0;
+    border-radius: 18px 18px 0 0;
   }
 
   .psl-vault-search-field {
@@ -5051,9 +5568,12 @@ body,
     text-align: center;
   }
 
-  .psl-vault-search-panel .psl-filter-dropdown-menu,
+  .psl-vault-search-panel .psl-filter-dropdown-menu {
+    width: max(100%, min(12rem, calc(100vw - 2rem)));
+  }
+
   .psl-vault-search-panel .psl-vault-set-filter .psl-filter-dropdown-menu {
-    min-width: 0;
+    width: max(100%, min(18rem, calc(100vw - 2rem)));
   }
 }
 
@@ -5104,7 +5624,12 @@ body,
 
   .psl-profile-picture {
     width: 5.5rem;
-    font-size: 1.5rem;
+    height: 5.5rem;
+  }
+
+  .psl-profile-picture-symbol {
+    --psl-mana-token-box-size: 4rem;
+    --psl-mana-token-font-size: 2.15rem;
   }
 
   .psl-profile-workspace {
@@ -5136,21 +5661,10 @@ body,
   }
 
   .psl-profile-league-stat-list,
-  .psl-profile-vault-stat-list,
-  .psl-mini-card-controls {
+  .psl-profile-vault-stat-list {
     grid-template-columns: 1fr;
   }
 
-  .psl-mini-card,
-  .psl-deck-card-row {
-    grid-template-columns: 1fr;
-  }
-
-  .psl-mini-card-art {
-    justify-self: center;
-  }
-
-  .psl-mini-card-actions .button,
   .psl-vault-action-button {
     justify-content: center;
     width: 100%;
@@ -5306,5 +5820,32 @@ body,
   .psl-result-form,
   .psl-result-manager-grid {
     grid-template-columns: 1fr;
+  }
+
+  .psl-season-playoff-page {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .psl-playoff-leader-sidebar,
+  .psl-playoff-standings-panel,
+  .psl-playoff-side-column,
+  .psl-playoff-main-column {
+    grid-column: auto;
+    grid-row: auto;
+    align-self: auto;
+  }
+
+  .psl-playoff-matchup-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-playoff-leader-sidebar {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-playoff-leader-avatar {
+    width: 8rem;
+    height: 8rem;
   }
 }

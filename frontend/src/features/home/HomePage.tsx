@@ -6,6 +6,7 @@ import {
   COMMISSIONER_PORTAL_PERMISSIONS,
   hasAnyPermission
 } from "../../auth/permissions";
+import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 
 const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
 const COMMISSIONER_PORTAL_PATH_PATTERN =
@@ -13,15 +14,19 @@ const COMMISSIONER_PORTAL_PATH_PATTERN =
 
 interface HomeCard {
   description: string;
-  manaIcon: ManaIconClass;
-  manaClass: string;
+  manaIcon: MagicSymbolClass;
+  manaClass: MagicSymbolToneClass;
   path: string;
   title: string;
 }
 
-type ManaIconClass = "ms-b" | "ms-c" | "ms-g" | "ms-planeswalker" | "ms-r" | "ms-u" | "ms-w";
-
-const HERO_MANA_ICONS: ManaIconClass[] = ["ms-w", "ms-u", "ms-b", "ms-r", "ms-g"];
+const HERO_MANA_ICONS: { manaClass: MagicSymbolToneClass; manaIcon: MagicSymbolClass }[] = [
+  { manaClass: "mana-white", manaIcon: "ms-w" },
+  { manaClass: "mana-blue", manaIcon: "ms-u" },
+  { manaClass: "mana-black", manaIcon: "ms-b" },
+  { manaClass: "mana-red", manaIcon: "ms-r" },
+  { manaClass: "mana-green", manaIcon: "ms-g" }
+];
 
 export function HomePage() {
   const session = useAuthSession();
@@ -48,7 +53,7 @@ export function HomePage() {
       description: "Track rounds, pairings, standings, playoff bracket, and finals.",
       manaIcon: "ms-u",
       manaClass: "mana-blue",
-      path: "/profile",
+      path: "/seasons/season-1",
       title: "Season / Playoffs"
     },
     {
@@ -95,8 +100,12 @@ export function HomePage() {
       <div className="psl-home-hero">
         <h1 className="title is-1 league-title">Progressive Sealed League</h1>
         <div className="psl-mana-row" aria-hidden="true">
-          {HERO_MANA_ICONS.map((manaIcon) => (
-            <ManaIcon className={manaIcon} key={manaIcon} />
+          {HERO_MANA_ICONS.map((manaSymbol) => (
+            <MagicSymbol
+              className={`psl-page-mana-symbol ${manaSymbol.manaClass}`}
+              key={manaSymbol.manaIcon}
+              symbolClass={manaSymbol.manaIcon}
+            />
           ))}
         </div>
         <p className="subtitle league-subtitle">
@@ -124,16 +133,12 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
   return (
     <Link className={`psl-home-card ${card.manaClass}`} to={card.path}>
       <span className="psl-home-card-heading">
-        <ManaIcon className={card.manaIcon} />
+        <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
       </span>
       <span className="psl-home-card-copy">{card.description}</span>
     </Link>
   );
-}
-
-function ManaIcon({ className }: { className: ManaIconClass }) {
-  return <i aria-hidden="true" className={`ms ${className} ms-cost ms-shadow psl-mana-icon`} />;
 }
 
 function readStoredCommissionerPortalPath(): string | null {

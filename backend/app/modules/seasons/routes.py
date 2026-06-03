@@ -175,6 +175,7 @@ async def get_commissioner_season_focus(
     try:
         result = await season_services.get_commissioner_season_focus(
             db,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             actor_user_id=context.user.id,
         )
     except season_services.SeasonServiceError as exc:

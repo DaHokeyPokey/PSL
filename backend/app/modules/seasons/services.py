@@ -1339,19 +1339,19 @@ def _choose_commissioner_focus(
 async def get_commissioner_season_focus(
     db: SeasonDbSession,
     *,
+    actor_is_admin: bool = False,
     actor_user_id: uuid.UUID,
 ) -> CommissionerSeasonFocusResult:
-    result = await db.execute(
-        select(Season)
-        .join(
+    season_query = select(Season).where(Season.status != SeasonStatus.DRAFT)
+    if not actor_is_admin:
+        season_query = season_query.join(
             SeasonParticipant,
             (SeasonParticipant.season_id == Season.id)
             & (SeasonParticipant.user_id == actor_user_id)
             & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
             & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
         )
-        .where(Season.status != SeasonStatus.DRAFT)
-    )
+    result = await db.execute(season_query)
     seasons = cast(list[Season], result.scalars().all())
     chosen = _choose_commissioner_focus(seasons)
     if chosen is None:

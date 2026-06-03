@@ -9,6 +9,7 @@ import { VerificationRequiredPage } from "../features/auth/VerificationRequiredP
 import { CardSearchPage } from "../features/cards/CardSearchPage";
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { HomePage } from "../features/home/HomePage";
+import { SeasonPlayoffsPage } from "../features/playoffs/SeasonPlayoffsPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
@@ -34,10 +35,15 @@ export function AppRoutes() {
         <Route element={<RequireAuthenticated />}>
           <Route path="home" element={<HomePage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="seasons/:seasonId" element={<SeasonPlayoffsPage />} />
+          <Route
+            path="seasons/:seasonId/playoff"
+            element={<Navigate replace to=".." relative="path" />}
+          />
+          <Route path="seasons/:seasonId/details" element={<SeasonDetailPage />} />
           <Route path="vault" element={<VaultDeckBuilderPage />} />
           <Route path="cards" element={<CardSearchPage />} />
           <Route path="seasons" element={<Navigate replace to="/home" />} />
-          <Route path="seasons/:seasonId" element={<SeasonDetailPage />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
           <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>

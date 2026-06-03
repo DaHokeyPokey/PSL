@@ -378,10 +378,83 @@ def test_commissioner_focus_returns_season_for_current_commissioner(
     response = client.get("/api/v1/seasons/commissioner-focus")
 
     assert response.status_code == 200
-    assert calls == [{"args": (fake_db,), "actor_user_id": commissioner.id}]
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+        }
+    ]
     assert response.json()["focus"] == "upcoming"
     assert response.json()["season"]["id"] == str(season.id)
     assert response.json()["season"]["current_user_role"] == "commissioner"
+
+
+def test_commissioner_focus_passes_admin_flag_for_admin_users(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    admin = _user(username="psl_admin")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        admin.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 6),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=2,
+        pending_invite_count=1,
+        pending_join_request_count=1,
+        current_user_role=None,
+        user_is_participant=False,
+        user_has_pending_invite=False,
+        user_has_pending_join_request=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_commissioner_season_focus(*args: object, **kwargs: object) -> (
+        CommissionerSeasonFocusResult
+    ):
+        calls.append({"args": args, **kwargs})
+        return CommissionerSeasonFocusResult(focus="upcoming", detail=detail)
+
+    monkeypatch.setattr(
+        season_services,
+        "get_commissioner_season_focus",
+        fake_get_commissioner_season_focus,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("season_overview.write",),
+        user=admin,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner-focus")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": True,
+            "actor_user_id": admin.id,
+        }
+    ]
+    assert response.json()["focus"] == "upcoming"
+    assert response.json()["season"]["id"] == str(season.id)
+    assert response.json()["season"]["current_user_role"] is None
 
 
 def test_commissioner_focus_selects_current_before_upcoming(
@@ -440,6 +513,59 @@ def test_commissioner_focus_selects_current_before_upcoming(
     assert result.detail is not None
     assert result.detail.season is current_season
     assert result.detail.current_user_role is SeasonParticipantRole.COMMISSIONER
+
+
+def test_commissioner_focus_selects_season_for_admin_without_commissioner_participation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = _user(username="psl_admin")
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    current_season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 6, 30),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=current_season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [current_season],
+            [set_record],
+            [],
+            [],
+            [],
+        ]
+    )
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=admin.id,
+            actor_is_admin=True,
+        )
+    )
+
+    assert commissioner_participant.role is SeasonParticipantRole.COMMISSIONER
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is current_season
+    assert result.detail.current_user_role is None
 
 
 def test_list_participants_returns_capabilities_pending_items_and_actions(

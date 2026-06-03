@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Copy, FilePlus2, Plus, RotateCcw, Search } from "lucide-react";
-import type { ChangeEvent, ReactNode } from "react";
+import { Archive, Check, ChevronDown, ChevronRight, Home, RotateCcw, Save, Search, WalletCards, X } from "lucide-react";
+import type { CSSProperties, ChangeEvent, DragEvent, FormEvent, MouseEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -9,11 +9,14 @@ import {
   searchCards,
   searchSets
 } from "../../api/cards";
+import { MagicSymbol } from "../../components/MagicSymbol";
 
-type VaultSourceTab = "Search" | "Vault";
-type OwnershipStatus = "ok" | "short" | "missing";
+type VaultModule = "Search" | "Vault" | "Deck";
+type VaultPane = "left" | "right";
+type DeckPaneView = "home" | "workspace";
 type VaultFilterName = "set" | "mana" | "rarity" | "totalMana" | null;
 type VaultFilterFacet = Exclude<VaultFilterName, null>;
+type VaultDeckSize = 40 | 60 | 100;
 type VaultCardOrder =
   | "name_asc"
   | "name_desc"
@@ -56,9 +59,16 @@ interface DeckCard {
   quantity: number;
 }
 
+interface DeckCardStack {
+  card: VaultCardSummary;
+  quantity: number;
+  stackKey: string;
+}
+
 interface VaultDeck {
   cards: DeckCard[];
   deckId: string;
+  deckSize: VaultDeckSize;
   name: string;
 }
 
@@ -92,8 +102,6 @@ interface VaultSearchResults {
   pagination: SearchPagination;
 }
 
-const VAULT_SOURCE_TABS: VaultSourceTab[] = ["Search", "Vault"];
-const PHYSICAL_CONDITIONS = ["Perfect", "Great", "Good", "Poor", "Trash"] as const;
 const VAULT_MANA_FILTERS = [
   { icon: "ms-w", symbol: "W" },
   { icon: "ms-u", symbol: "U" },
@@ -109,6 +117,7 @@ const VAULT_RARITY_OPTIONS = [
 ] as const;
 const VAULT_MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10+"] as const;
 const VAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
+const VAULT_DECK_SIZE_OPTIONS: VaultDeckSize[] = [40, 60, 100];
 const VAULT_CARD_ORDER_OPTIONS: { label: string; value: VaultCardOrder }[] = [
   { label: "Name A-Z", value: "name_asc" },
   { label: "Name Z-A", value: "name_desc" },
@@ -128,6 +137,26 @@ const VAULT_RARITY_ORDER = new Map([
 const VAULT_FILTER_DROPDOWN_CLOSE_DELAY_MS = 120;
 const VAULT_SET_FILTER_PAGE_SIZE = 100;
 const VAULT_SET_GROUP_SUFFIXES = [" Commander", " Mystical Archive"] as const;
+const VAULT_MODULES: VaultModule[] = ["Search", "Vault", "Deck"];
+
+function otherVaultPane(pane: VaultPane): VaultPane {
+  return pane === "left" ? "right" : "left";
+}
+
+function vaultModuleLabel(module: VaultModule): string {
+  switch (module) {
+    case "Search":
+      return "Card Search";
+    case "Vault":
+      return "Vault";
+    case "Deck":
+      return "Decks";
+  }
+}
+
+function vaultPaneHomeLabel(pane: VaultPane): string {
+  return pane === "left" ? "Left home" : "Right home";
+}
 
 const LIGHTNING_BOLT: VaultCardSummary = {
   cardId: "lightning-bolt-m10-146",
@@ -219,6 +248,7 @@ const INITIAL_DECKS: VaultDeck[] = [
   {
     deckId: "deck-1",
     name: "Deck 1",
+    deckSize: 60,
     cards: [
       { card: LIGHTNING_BOLT, quantity: 4 },
       { card: SERRA_ANGEL, quantity: 1 }
@@ -227,36 +257,44 @@ const INITIAL_DECKS: VaultDeck[] = [
   {
     deckId: "deck-2",
     name: "Deck 2",
+    deckSize: 60,
     cards: [{ card: COUNTERSPELL, quantity: 2 }]
   },
   {
     deckId: "deck-3",
     name: "Deck 3",
+    deckSize: 40,
     cards: []
   }
 ];
 
 export function VaultDeckBuilderPage() {
-  const [sourceTab, setSourceTab] = useState<VaultSourceTab>("Search");
+  const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
+  const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSetCodes, setSelectedSetCodes] = useState<string[]>([]);
-  const [selectedManaColors, setSelectedManaColors] = useState<string[]>([]);
-  const [selectedRarities, setSelectedRarities] = useState<string[]>([]);
-  const [selectedManaValues, setSelectedManaValues] = useState<string[]>([]);
-  const [openFilter, setOpenFilter] = useState<VaultFilterName>(null);
-  const [expandedSetGroups, setExpandedSetGroups] = useState<string[]>([]);
-  const [setFilterQuery, setSetFilterQuery] = useState("");
+  const [searchSelectedSetCodes, setSearchSelectedSetCodes] = useState<string[]>([]);
+  const [searchSelectedManaColors, setSearchSelectedManaColors] = useState<string[]>([]);
+  const [searchSelectedRarities, setSearchSelectedRarities] = useState<string[]>([]);
+  const [searchSelectedManaValues, setSearchSelectedManaValues] = useState<string[]>([]);
+  const [searchOpenFilter, setSearchOpenFilter] = useState<VaultFilterName>(null);
+  const [searchExpandedSetGroups, setSearchExpandedSetGroups] = useState<string[]>([]);
+  const [searchSetFilterQuery, setSearchSetFilterQuery] = useState("");
   const [vaultSearchQuery, setVaultSearchQuery] = useState("");
   const [vaultSelectedSetCodes, setVaultSelectedSetCodes] = useState<string[]>([]);
   const [vaultSelectedManaColors, setVaultSelectedManaColors] = useState<string[]>([]);
   const [vaultSelectedRarities, setVaultSelectedRarities] = useState<string[]>([]);
   const [vaultSelectedManaValues, setVaultSelectedManaValues] = useState<string[]>([]);
+  const [vaultOpenFilter, setVaultOpenFilter] = useState<VaultFilterName>(null);
   const [vaultExpandedSetGroups, setVaultExpandedSetGroups] = useState<string[]>([]);
   const [vaultSetFilterQuery, setVaultSetFilterQuery] = useState("");
   const [submittedSearchFilters, setSubmittedSearchFilters] = useState<VaultCardFilters | null>(null);
-  const [sourcePageSize, setSourcePageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
-  const [sourcePage, setSourcePage] = useState(1);
-  const [sourceOrder, setSourceOrder] = useState<VaultCardOrder>("name_asc");
+  const [submittedVaultFilters, setSubmittedVaultFilters] = useState<VaultCardFilters | null>(null);
+  const [searchPageSize, setSearchPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchOrder, setSearchOrder] = useState<VaultCardOrder>("name_asc");
+  const [vaultPageSize, setVaultPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
+  const [vaultPage, setVaultPage] = useState(1);
+  const [vaultOrder, setVaultOrder] = useState<VaultCardOrder>("name_asc");
   const [availableSets, setAvailableSets] = useState<VaultSetSearchItem[]>([]);
   const [searchResults, setSearchResults] = useState<VaultSearchResults | null>(null);
   const [isSearchingSourceCards, setIsSearchingSourceCards] = useState(false);
@@ -270,39 +308,53 @@ export function VaultDeckBuilderPage() {
   const [openDeckFilter, setOpenDeckFilter] = useState<VaultFilterName>(null);
   const [deckExpandedSetGroups, setDeckExpandedSetGroups] = useState<string[]>([]);
   const [deckSetFilterQuery, setDeckSetFilterQuery] = useState("");
+  const [deckPageSize, setDeckPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
+  const [deckPage, setDeckPage] = useState(1);
+  const [deckOrder, setDeckOrder] = useState<VaultCardOrder>("name_asc");
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>(INITIAL_OWNED_CARDS);
   const [decks, setDecks] = useState<VaultDeck[]>(INITIAL_DECKS);
   const [activeDeckId, setActiveDeckId] = useState(INITIAL_DECKS[0].deckId);
+  const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
-  const [copySourceDeckId, setCopySourceDeckId] = useState(INITIAL_DECKS[0].deckId);
+  const [deckNameDraft, setDeckNameDraft] = useState("");
+  const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(60);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
+  const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
+  const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
+  const [deckSelectedCardIds, setDeckSelectedCardIds] = useState<string[]>([]);
+  const [sourceDragSelectionIds, setSourceDragSelectionIds] = useState<string[]>([]);
+  const [sourceDragModule, setSourceDragModule] = useState<Extract<VaultModule, "Search" | "Vault"> | null>(null);
+  const [activeDeckDropTargetId, setActiveDeckDropTargetId] = useState<string | null>(null);
+  const [activeVaultDropTargetPane, setActiveVaultDropTargetPane] = useState<VaultPane | null>(null);
+  const sourceDragSelectionIdsRef = useRef<string[]>([]);
+  const sourceDragModuleRef = useRef<Extract<VaultModule, "Search" | "Vault"> | null>(null);
+  const sourcePointerDragStartRef = useRef<{
+    ids: string[];
+    module: Extract<VaultModule, "Search" | "Vault">;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const activeDeck = decks.find((deck) => deck.deckId === activeDeckId) ?? INITIAL_DECKS[0];
-  const sourceSearchQuery = sourceTab === "Search" ? searchQuery : vaultSearchQuery;
-  const sourceSelectedSetCodes = sourceTab === "Search" ? selectedSetCodes : vaultSelectedSetCodes;
-  const sourceSelectedManaColors = sourceTab === "Search" ? selectedManaColors : vaultSelectedManaColors;
-  const sourceSelectedRarities = sourceTab === "Search" ? selectedRarities : vaultSelectedRarities;
-  const sourceSelectedManaValues = sourceTab === "Search" ? selectedManaValues : vaultSelectedManaValues;
-  const sourceExpandedSetGroups = sourceTab === "Search" ? expandedSetGroups : vaultExpandedSetGroups;
-  const sourceSetFilterQuery = sourceTab === "Search" ? setFilterQuery : vaultSetFilterQuery;
-  const sourceSetCandidates = sourceTab === "Search" ? availableSets : setsForCards(ownedCards);
-  const sourceSetFilterItems = groupSetFilterItems(filterSetsForQuery(sourceSetCandidates, sourceSetFilterQuery));
+  const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
+  const vaultSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(ownedCards), vaultSetFilterQuery));
   const currentSearchFilters = {
-    manaColors: selectedManaColors,
-    manaValues: selectedManaValues,
+    manaColors: searchSelectedManaColors,
+    manaValues: searchSelectedManaValues,
     query: searchQuery,
-    rarities: selectedRarities,
-    setCodes: selectedSetCodes
+    rarities: searchSelectedRarities,
+    setCodes: searchSelectedSetCodes
   };
-  const filteredOwnedCards = ownedCards.filter((ownedCard) =>
-    cardMatchesVaultFilters(ownedCard, {
-      manaColors: vaultSelectedManaColors,
-      manaValues: vaultSelectedManaValues,
-      query: vaultSearchQuery,
-      rarities: vaultSelectedRarities,
-      setCodes: vaultSelectedSetCodes
-    })
-  );
+  const currentVaultFilters = {
+    manaColors: vaultSelectedManaColors,
+    manaValues: vaultSelectedManaValues,
+    query: vaultSearchQuery,
+    rarities: vaultSelectedRarities,
+    setCodes: vaultSelectedSetCodes
+  };
+  const filteredOwnedCards = submittedVaultFilters
+    ? ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters))
+    : [];
   const filteredDeckCards = activeDeck.cards.filter((deckCard) =>
     cardMatchesVaultFilters(deckCard.card, {
       manaColors: deckSelectedManaColors,
@@ -350,39 +402,87 @@ export function VaultDeckBuilderPage() {
   const deckManaValueOptions = VAULT_MANA_VALUE_OPTIONS.filter((manaValue) =>
     deckManaValueFilterCards.some((card) => cardMatchesManaValue(card, manaValue))
   );
-  const sortedOwnedCards = orderVaultCards(filteredOwnedCards, sourceOrder);
-  const activeSourceCardCount =
-    sourceTab === "Search" ? searchResultTotalCount(searchResults) : sortedOwnedCards.length;
-  const sourcePagination =
-    sourceTab === "Search"
-      ? vaultSearchPagination(searchResults, sourcePageSize, sourcePage)
-      : vaultPagination(activeSourceCardCount, sourcePageSize, sourcePage);
   const paginatedSearchCards = searchResults?.items ?? [];
-  const paginatedOwnedCards = paginateVaultCards(sortedOwnedCards, sourcePagination);
-  const activeDeckCount = activeDeck.cards.reduce((total, deckCard) => total + deckCard.quantity, 0);
-  const sourceFiltersAreActive =
-    sourceSearchQuery.trim().length > 0 ||
-    sourceSelectedSetCodes.length > 0 ||
-    sourceSelectedManaColors.length > 0 ||
-    sourceSelectedRarities.length > 0 ||
-    sourceSelectedManaValues.length > 0 ||
-    sourceSetFilterQuery.trim().length > 0 ||
-    sourceExpandedSetGroups.length > 0 ||
-    (sourceTab === "Search" && submittedSearchFilters !== null);
+  const searchPagination = vaultSearchPagination(searchResults, searchPageSize, searchPage);
+  const sortedOwnedCards = orderVaultCards(filteredOwnedCards, vaultOrder);
+  const vaultPaginationState = vaultPagination(sortedOwnedCards.length, vaultPageSize, vaultPage);
+  const paginatedOwnedCards = paginateVaultCards(sortedOwnedCards, vaultPaginationState);
+  const sortedDeckCardStacks = orderDeckCardStacks(stackDeckCards(filteredDeckCards), deckOrder);
+  const deckPagination = vaultPagination(sortedDeckCardStacks.length, deckPageSize, deckPage);
+  const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
+  const visibleSearchSelectionIds = paginatedSearchCards.map(sourceCardSelectionKey);
+  const visibleVaultSelectionIds = paginatedOwnedCards.map(vaultCardSelectionKey);
+  const visibleDeckSelectionIds = paginatedDeckCardStacks.map((deckCardStack) =>
+    deckCardSelectionKey(activeDeck.deckId, deckCardStack.card)
+  );
+  const searchSelectionMode = searchSelectedCardIds.length > 0;
+  const vaultSelectionMode = vaultSelectedCardIds.length > 0;
+  const deckSelectionMode = deckSelectedCardIds.length > 0;
+  const sourceDropModule =
+    sourceDragModule ??
+    sourcePointerDragStartRef.current?.module ??
+    (searchSelectionMode && !vaultSelectionMode
+      ? "Search"
+      : vaultSelectionMode && !searchSelectionMode
+        ? "Vault"
+        : null);
+  const sourceDropTargetIsAvailable = sourceDropModule !== null;
+  const vaultDropTargetIsAvailable = sourceDropModule === "Search";
+  const allVisibleSearchCardsSelected =
+    visibleSearchSelectionIds.length > 0 &&
+    visibleSearchSelectionIds.every((selectionId) => searchSelectedCardIds.includes(selectionId));
+  const allVisibleVaultCardsSelected =
+    visibleVaultSelectionIds.length > 0 &&
+    visibleVaultSelectionIds.every((selectionId) => vaultSelectedCardIds.includes(selectionId));
+  const allVisibleDeckCardsSelected =
+    visibleDeckSelectionIds.length > 0 &&
+    visibleDeckSelectionIds.every((selectionId) => deckSelectedCardIds.includes(selectionId));
+  const searchFiltersAreActive =
+    searchQuery.trim().length > 0 ||
+    searchSelectedSetCodes.length > 0 ||
+    searchSelectedManaColors.length > 0 ||
+    searchSelectedRarities.length > 0 ||
+    searchSelectedManaValues.length > 0 ||
+    searchSetFilterQuery.trim().length > 0 ||
+    searchExpandedSetGroups.length > 0 ||
+    submittedSearchFilters !== null;
+  const vaultFiltersAreActive =
+    vaultSearchQuery.trim().length > 0 ||
+    vaultSelectedSetCodes.length > 0 ||
+    vaultSelectedManaColors.length > 0 ||
+    vaultSelectedRarities.length > 0 ||
+    vaultSelectedManaValues.length > 0 ||
+    vaultSetFilterQuery.trim().length > 0 ||
+    vaultExpandedSetGroups.length > 0 ||
+    submittedVaultFilters !== null;
+  const deckFiltersAreActive =
+    deckSearchQuery.trim().length > 0 ||
+    deckSelectedSetCodes.length > 0 ||
+    deckSelectedManaColors.length > 0 ||
+    deckSelectedRarities.length > 0 ||
+    deckSelectedManaValues.length > 0 ||
+    deckSetFilterQuery.trim().length > 0 ||
+    deckExpandedSetGroups.length > 0;
 
   useEffect(() => {
-    setSourcePage(1);
+    setSearchPage(1);
+  }, [searchOrder, searchPageSize]);
+
+  useEffect(() => {
+    setVaultPage(1);
+  }, [vaultOrder, vaultPageSize]);
+
+  useEffect(() => {
+    setDeckPage(1);
   }, [
-    sourceExpandedSetGroups,
-    sourceOrder,
-    sourcePageSize,
-    sourceSearchQuery,
-    sourceSelectedManaColors,
-    sourceSelectedManaValues,
-    sourceSelectedRarities,
-    sourceSelectedSetCodes,
-    sourceSetFilterQuery,
-    sourceTab
+    activeDeckId,
+    deckOrder,
+    deckPageSize,
+    deckSearchQuery,
+    deckSelectedManaColors,
+    deckSelectedManaValues,
+    deckSelectedRarities,
+    deckSelectedSetCodes
   ]);
 
   useEffect(() => {
@@ -417,72 +517,439 @@ export function VaultDeckBuilderPage() {
     setOpenDeckFilter(null);
     setDeckExpandedSetGroups([]);
     setDeckSetFilterQuery("");
+    setDeckSelectedCardIds([]);
   }, [activeDeckId]);
 
-  function updateOwnedCard(
-    ownershipId: string,
-    field: "condition" | "finish" | "quantity",
-    value: string
-  ) {
-    setOwnedCards((currentCards) =>
-      currentCards.map((ownedCard) => {
-        if (ownedCard.ownershipId !== ownershipId) {
-          return ownedCard;
-        }
-
-        if (field === "quantity") {
-          return { ...ownedCard, quantity: positiveQuantity(value) };
-        }
-
-        return { ...ownedCard, [field]: value };
-      })
-    );
+  function openDeck(deckId: string) {
+    setActiveDeckId(deckId);
+    setDeckPaneView("workspace");
+    setDeckSelectedCardIds([]);
   }
 
-  function addCardToActiveDeck(card: VaultCardSummary, quantity = 1) {
-    setDecks((currentDecks) =>
-      currentDecks.map((deck) => {
-        if (deck.deckId !== activeDeck.deckId) {
-          return deck;
-        }
-
-        const existingDeckCard = deck.cards.find((deckCard) => deckCard.card.cardId === card.cardId);
-        if (existingDeckCard) {
-          return {
-            ...deck,
-            cards: deck.cards.map((deckCard) =>
-              deckCard.card.cardId === card.cardId
-                ? { ...deckCard, quantity: deckCard.quantity + quantity }
-                : deckCard
-            )
-          };
-        }
-
-        return {
-          ...deck,
-          cards: [...deck.cards, { card, quantity }]
-        };
-      })
-    );
+  function paneModule(pane: VaultPane): VaultModule | null {
+    return pane === "left" ? leftPaneModule : rightPaneModule;
   }
 
-  function createDeck(mode: "empty" | "copy") {
-    const sourceDeck = decks.find((deck) => deck.deckId === copySourceDeckId);
+  function setPaneModule(pane: VaultPane, nextModule: VaultModule | null) {
+    if (pane === "left") {
+      setLeftPaneModule(nextModule);
+      return;
+    }
+
+    setRightPaneModule(nextModule);
+  }
+
+  function otherPaneModule(pane: VaultPane): VaultModule | null {
+    return paneModule(otherVaultPane(pane));
+  }
+
+  function availableModulesForPaneHome(pane: VaultPane): VaultModule[] {
+    const blockedModule = otherPaneModule(pane);
+    return VAULT_MODULES.filter((module) => module !== blockedModule);
+  }
+
+  function switchableModules(pane: VaultPane, currentModule: VaultModule): VaultModule[] {
+    const blockedModule = otherPaneModule(pane);
+    return VAULT_MODULES.filter((module) => module !== currentModule && module !== blockedModule);
+  }
+
+  function clearModuleSelection(module: VaultModule) {
+    switch (module) {
+      case "Search":
+        setSearchSelectedCardIds([]);
+        setSearchOpenFilter(null);
+        return;
+      case "Vault":
+        setVaultSelectedCardIds([]);
+        setVaultOpenFilter(null);
+        return;
+      case "Deck":
+        setDeckSelectedCardIds([]);
+        setOpenDeckFilter(null);
+    }
+  }
+
+  function openPaneModule(pane: VaultPane, module: VaultModule) {
+    if (otherPaneModule(pane) === module) {
+      return;
+    }
+
+    const currentModule = paneModule(pane);
+    if (currentModule) {
+      clearModuleSelection(currentModule);
+    }
+    clearModuleSelection(module);
+    setPaneModule(pane, module);
+
+    if (module === "Deck") {
+      setDeckPaneView("home");
+    }
+  }
+
+  function setPaneHome(pane: VaultPane) {
+    const currentModule = paneModule(pane);
+    if (currentModule) {
+      clearModuleSelection(currentModule);
+    }
+    setPaneModule(pane, null);
+  }
+
+  function openCreateDeckDialog() {
+    setDeckNameDraft("");
+    setDeckSizeDraft(60);
+    setIsCreateDeckDialogOpen(true);
+  }
+
+  function closeCreateDeckDialog() {
+    setIsCreateDeckDialogOpen(false);
+    setDeckNameDraft("");
+    setDeckSizeDraft(60);
+  }
+
+  function createDeck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextDeckName = deckNameDraft.trim();
+    if (!nextDeckName) {
+      return;
+    }
+
     const nextDeckNumber = decks.length + 1;
     const nextDeck: VaultDeck = {
       deckId: `deck-${nextDeckNumber}`,
-      name: `Deck ${nextDeckNumber}`,
-      cards: mode === "copy" && sourceDeck ? sourceDeck.cards.map((deckCard) => ({ ...deckCard })) : []
+      name: nextDeckName,
+      deckSize: deckSizeDraft,
+      cards: []
     };
 
     setDecks((currentDecks) => [...currentDecks, nextDeck]);
     setActiveDeckId(nextDeck.deckId);
-    setCopySourceDeckId(nextDeck.deckId);
-    setIsCreateDeckDialogOpen(false);
+    setDeckPaneView("workspace");
+    closeCreateDeckDialog();
   }
 
-  function updateSourceSearchQuery(value: string) {
-    if (sourceTab === "Search") {
+  function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
+    setSearchSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function toggleVaultCardSelection(selectionId: string, isSelected: boolean) {
+    setVaultSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function toggleDeckCardSelection(selectionId: string, isSelected: boolean) {
+    setDeckSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function deleteVaultCard(ownershipId: string) {
+    setOwnedCards((currentOwnedCards) => currentOwnedCards.filter((ownedCard) => ownedCard.ownershipId !== ownershipId));
+    setVaultSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((selectionId) => selectionId !== `vault:${ownershipId}`)
+    );
+  }
+
+  function deleteDeckCardStack(deckId: string, stackKey: string, selectionId: string) {
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === deckId
+          ? {
+              ...deck,
+              cards: deck.cards.filter((deckCard) => deckCardStackKey(deckCard.card) !== stackKey)
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+    );
+  }
+
+  function selectAllVisibleSearchCards() {
+    setSearchSelectedCardIds(visibleSearchSelectionIds);
+  }
+
+  function selectAllVisibleVaultCards() {
+    setVaultSelectedCardIds(visibleVaultSelectionIds);
+  }
+
+  function selectAllVisibleDeckCards() {
+    setDeckSelectedCardIds(visibleDeckSelectionIds);
+  }
+
+  function selectedSourceCards(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionIds: string[]
+  ): VaultCardSummary[] {
+    const selectedIds = new Set(selectionIds);
+    if (module === "Search") {
+      return paginatedSearchCards.filter((card) => selectedIds.has(sourceCardSelectionKey(card)));
+    }
+
+    return paginatedOwnedCards.filter((card) => selectedIds.has(vaultCardSelectionKey(card)));
+  }
+
+  function selectedCardIdsForModule(module: Extract<VaultModule, "Search" | "Vault">): string[] {
+    return module === "Search" ? searchSelectedCardIds : vaultSelectedCardIds;
+  }
+
+  function startSourceCardDrag(
+    event: DragEvent<HTMLElement>,
+    selectionId: string,
+    card: VaultCardSummary,
+    module: Extract<VaultModule, "Search" | "Vault">
+  ) {
+    const selectedCardIds = selectedCardIdsForModule(module);
+    if (!selectedCardIds.includes(selectionId)) {
+      event.preventDefault();
+      return;
+    }
+
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("text/plain", "psl-source-card-selection");
+    setSourceCardDragImage(event, card);
+    sourceDragSelectionIdsRef.current = selectedCardIds;
+    sourceDragModuleRef.current = module;
+    setSourceDragModule(module);
+    setSourceDragSelectionIds(selectedCardIds);
+  }
+
+  function startSourceCardPointerDrag(
+    event: MouseEvent<HTMLElement>,
+    selectionId: string,
+    module: Extract<VaultModule, "Search" | "Vault">
+  ) {
+    const selectedCardIds = selectedCardIdsForModule(module);
+    if (!selectedCardIds.includes(selectionId)) {
+      return;
+    }
+
+    sourcePointerDragStartRef.current = {
+      ids: selectedCardIds,
+      module,
+      x: event.clientX,
+      y: event.clientY
+    };
+    sourceDragSelectionIdsRef.current = selectedCardIds;
+    sourceDragModuleRef.current = module;
+    setSourceDragModule(module);
+    setSourceDragSelectionIds(selectedCardIds);
+  }
+
+  function clearSourceDragState() {
+    sourcePointerDragStartRef.current = null;
+    sourceDragSelectionIdsRef.current = [];
+    sourceDragModuleRef.current = null;
+    setSourceDragModule(null);
+    setSourceDragSelectionIds([]);
+    setActiveDeckDropTargetId(null);
+    setActiveVaultDropTargetPane(null);
+  }
+
+  function endSourceCardDrag() {
+    clearSourceDragState();
+  }
+
+  function currentSourceSelectionIds(module: Extract<VaultModule, "Search" | "Vault"> | null): string[] {
+    if (sourceDragSelectionIdsRef.current.length > 0) {
+      return sourceDragSelectionIdsRef.current;
+    }
+
+    if (sourceDragSelectionIds.length > 0) {
+      return sourceDragSelectionIds;
+    }
+
+    if (module === "Search") {
+      return searchSelectedCardIds;
+    }
+
+    if (module === "Vault") {
+      return vaultSelectedCardIds;
+    }
+
+    return [];
+  }
+
+  function enterDeckDropTarget(event: DragEvent<HTMLElement>, deckId: string) {
+    if (!sourceDropTargetIsAvailable) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setActiveDeckDropTargetId(deckId);
+    setActiveVaultDropTargetPane(null);
+  }
+
+  function leaveDeckDropTarget(event: DragEvent<HTMLElement>, deckId: string) {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+
+    setActiveDeckDropTargetId((currentDeckId) => (currentDeckId === deckId ? null : currentDeckId));
+  }
+
+  function enterVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    if (!vaultDropTargetIsAvailable) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setActiveDeckDropTargetId(null);
+    setActiveVaultDropTargetPane(pane);
+  }
+
+  function leaveVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+
+    setActiveVaultDropTargetPane((currentPane) => (currentPane === pane ? null : currentPane));
+  }
+
+  function addSourceCardsToDeck(
+    deckId: string,
+    selectionIds: string[],
+    module: Extract<VaultModule, "Search" | "Vault"> | null
+  ): boolean {
+    if (!module) {
+      return false;
+    }
+
+    const cardsToAdd = selectedSourceCards(module, selectionIds);
+    if (cardsToAdd.length === 0) {
+      return false;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === deckId
+          ? {
+              ...deck,
+              cards: addCardsToDeck(deck.cards, cardsToAdd)
+            }
+          : deck
+      )
+    );
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
+    } else {
+      setVaultSelectedCardIds([]);
+    }
+    clearSourceDragState();
+    return true;
+  }
+
+  function addSourceCardsToVault(selectionIds: string[], pane: VaultPane): boolean {
+    const cardsToAdd = selectedSourceCards("Search", selectionIds);
+    if (cardsToAdd.length === 0) {
+      return false;
+    }
+
+    setOwnedCards((currentOwnedCards) => addCardsToOwnedVault(currentOwnedCards, cardsToAdd));
+    setSearchSelectedCardIds([]);
+    setVaultSelectedCardIds([]);
+    setSubmittedVaultFilters({ ...currentVaultFilters });
+    setVaultPage(1);
+    if (paneModule(pane) !== "Vault") {
+      setPaneModule(pane, "Vault");
+    }
+    clearSourceDragState();
+    return true;
+  }
+
+  function dropSourceCardsIntoDeck(event: DragEvent<HTMLElement>, deckId: string) {
+    const dragModule = sourceDragModuleRef.current ?? sourceDropModule;
+    const selectionIds = currentSourceSelectionIds(dragModule);
+    const didDrop = addSourceCardsToDeck(deckId, selectionIds, dragModule);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function dropSourceCardsIntoVault(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    if (sourceDropModule !== "Search") {
+      return;
+    }
+
+    const didDrop = addSourceCardsToVault(currentSourceSelectionIds("Search"), pane);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function releaseSourceCardsIntoDeck(event: MouseEvent<HTMLElement>, deckId: string) {
+    const dragStart = sourcePointerDragStartRef.current;
+    if (!dragStart) {
+      return;
+    }
+
+    const movement = Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y);
+    if (movement < 16) {
+      return;
+    }
+
+    const didDrop = addSourceCardsToDeck(deckId, dragStart.ids, dragStart.module);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function releaseSourceCardsIntoVault(event: MouseEvent<HTMLElement>, pane: VaultPane) {
+    const dragStart = sourcePointerDragStartRef.current;
+    if (!dragStart || dragStart.module !== "Search") {
+      return;
+    }
+
+    const movement = Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y);
+    if (movement < 16) {
+      return;
+    }
+
+    const didDrop = addSourceCardsToVault(dragStart.ids, pane);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function deckDropTargetClassName(deckId: string): string {
+    return [
+      sourceDropTargetIsAvailable ? "psl-deck-drop-target" : null,
+      activeDeckDropTargetId === deckId ? "psl-deck-drop-target-active" : null
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function vaultDropTargetClassName(pane: VaultPane): string {
+    return [
+      vaultDropTargetIsAvailable ? "psl-vault-drop-target" : null,
+      activeVaultDropTargetPane === pane ? "psl-vault-drop-target-active" : null
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault">, value: string) {
+    if (module === "Search") {
       setSearchQuery(value);
       return;
     }
@@ -490,16 +957,16 @@ export function VaultDeckBuilderPage() {
     setVaultSearchQuery(value);
   }
 
-  function toggleSetCode(setCode: string) {
-    if (sourceTab === "Search") {
-      setSelectedSetCodes((current) => toggleSelected(current, setCode));
+  function toggleModuleSetCode(module: Extract<VaultModule, "Search" | "Vault">, setCode: string) {
+    if (module === "Search") {
+      setSearchSelectedSetCodes((current) => toggleSelected(current, setCode));
       return;
     }
 
     setVaultSelectedSetCodes((current) => toggleSelected(current, setCode));
   }
 
-  function toggleSetGroup(sets: VaultSetSearchItem[]) {
+  function toggleModuleSetGroup(module: Extract<VaultModule, "Search" | "Vault">, sets: VaultSetSearchItem[]) {
     const setCodes = sets.map((set) => set.code);
     const toggleGroup = (current: string[]) => {
       const hasEverySet = setCodes.every((setCode) => current.includes(setCode));
@@ -510,8 +977,8 @@ export function VaultDeckBuilderPage() {
       return [...current, ...setCodes.filter((setCode) => !current.includes(setCode))];
     };
 
-    if (sourceTab === "Search") {
-      setSelectedSetCodes(toggleGroup);
+    if (module === "Search") {
+      setSearchSelectedSetCodes(toggleGroup);
       return;
     }
 
@@ -520,6 +987,7 @@ export function VaultDeckBuilderPage() {
 
   function toggleDeckSetGroup(sets: VaultSetSearchItem[]) {
     const setCodes = sets.map((set) => set.code);
+    setDeckSelectedCardIds([]);
     setDeckSelectedSetCodes((current) => {
       const hasEverySet = setCodes.every((setCode) => current.includes(setCode));
       if (hasEverySet) {
@@ -530,9 +998,9 @@ export function VaultDeckBuilderPage() {
     });
   }
 
-  function toggleExpandedSetGroup(groupName: string) {
-    if (sourceTab === "Search") {
-      setExpandedSetGroups((current) => toggleSelected(current, groupName));
+  function toggleModuleExpandedSetGroup(module: Extract<VaultModule, "Search" | "Vault">, groupName: string) {
+    if (module === "Search") {
+      setSearchExpandedSetGroups((current) => toggleSelected(current, groupName));
       return;
     }
 
@@ -540,6 +1008,7 @@ export function VaultDeckBuilderPage() {
   }
 
   function toggleDeckSetCode(setCode: string) {
+    setDeckSelectedCardIds([]);
     setDeckSelectedSetCodes((current) => toggleSelected(current, setCode));
   }
 
@@ -547,9 +1016,9 @@ export function VaultDeckBuilderPage() {
     setDeckExpandedSetGroups((current) => toggleSelected(current, groupName));
   }
 
-  function toggleManaColor(symbol: string) {
-    if (sourceTab === "Search") {
-      setSelectedManaColors((current) => toggleSelected(current, symbol));
+  function toggleModuleManaColor(module: Extract<VaultModule, "Search" | "Vault">, symbol: string) {
+    if (module === "Search") {
+      setSearchSelectedManaColors((current) => toggleSelected(current, symbol));
       return;
     }
 
@@ -557,12 +1026,13 @@ export function VaultDeckBuilderPage() {
   }
 
   function toggleDeckManaColor(symbol: string) {
+    setDeckSelectedCardIds([]);
     setDeckSelectedManaColors((current) => toggleSelected(current, symbol));
   }
 
-  function toggleRarity(rarity: string) {
-    if (sourceTab === "Search") {
-      setSelectedRarities((current) => toggleSelected(current, rarity));
+  function toggleModuleRarity(module: Extract<VaultModule, "Search" | "Vault">, rarity: string) {
+    if (module === "Search") {
+      setSearchSelectedRarities((current) => toggleSelected(current, rarity));
       return;
     }
 
@@ -570,12 +1040,13 @@ export function VaultDeckBuilderPage() {
   }
 
   function toggleDeckRarity(rarity: string) {
+    setDeckSelectedCardIds([]);
     setDeckSelectedRarities((current) => toggleSelected(current, rarity));
   }
 
-  function toggleManaValue(manaValue: string) {
-    if (sourceTab === "Search") {
-      setSelectedManaValues((current) => toggleSelected(current, manaValue));
+  function toggleModuleManaValue(module: Extract<VaultModule, "Search" | "Vault">, manaValue: string) {
+    if (module === "Search") {
+      setSearchSelectedManaValues((current) => toggleSelected(current, manaValue));
       return;
     }
 
@@ -583,134 +1054,217 @@ export function VaultDeckBuilderPage() {
   }
 
   function toggleDeckManaValue(manaValue: string) {
+    setDeckSelectedCardIds([]);
     setDeckSelectedManaValues((current) => toggleSelected(current, manaValue));
   }
 
-  function toggleFilter(filter: Exclude<VaultFilterName, null>) {
-    setOpenFilter((current) => (current === filter ? null : filter));
+  function updateDeckSearchQuery(value: string) {
+    setDeckSelectedCardIds([]);
+    setDeckSearchQuery(value);
   }
 
-  function toggleDeckFilter(filter: Exclude<VaultFilterName, null>) {
+  function toggleModuleFilter(module: Extract<VaultModule, "Search" | "Vault">, filter: VaultFilterFacet) {
+    if (module === "Search") {
+      setSearchOpenFilter((current) => (current === filter ? null : filter));
+      return;
+    }
+
+    setVaultOpenFilter((current) => (current === filter ? null : filter));
+  }
+
+  function toggleDeckFilter(filter: VaultFilterFacet) {
     setOpenDeckFilter((current) => (current === filter ? null : filter));
   }
 
-  function closeFilter(filter: Exclude<VaultFilterName, null>) {
-    setOpenFilter((current) => (current === filter ? null : current));
+  function closeModuleFilter(module: Extract<VaultModule, "Search" | "Vault">, filter: VaultFilterFacet) {
+    if (module === "Search") {
+      setSearchOpenFilter((current) => (current === filter ? null : current));
+      return;
+    }
+
+    setVaultOpenFilter((current) => (current === filter ? null : current));
   }
 
-  function closeDeckFilter(filter: Exclude<VaultFilterName, null>) {
+  function closeDeckFilter(filter: VaultFilterFacet) {
     setOpenDeckFilter((current) => (current === filter ? null : current));
   }
 
-  function clearSourceSetCodes() {
-    if (sourceTab === "Search") {
-      setSelectedSetCodes([]);
+  function clearModuleSetCodes(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
+      setSearchSelectedSetCodes([]);
       return;
     }
 
     setVaultSelectedSetCodes([]);
   }
 
-  function clearSourceManaColors() {
-    if (sourceTab === "Search") {
-      setSelectedManaColors([]);
+  function clearModuleManaColors(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
+      setSearchSelectedManaColors([]);
       return;
     }
 
     setVaultSelectedManaColors([]);
   }
 
-  function clearSourceRarities() {
-    if (sourceTab === "Search") {
-      setSelectedRarities([]);
+  function clearModuleRarities(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
+      setSearchSelectedRarities([]);
       return;
     }
 
     setVaultSelectedRarities([]);
   }
 
-  function clearSourceManaValues() {
-    if (sourceTab === "Search") {
-      setSelectedManaValues([]);
+  function clearModuleManaValues(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
+      setSearchSelectedManaValues([]);
       return;
     }
 
     setVaultSelectedManaValues([]);
   }
 
-  function updateSourceSetFilterQuery(value: string) {
-    if (sourceTab === "Search") {
-      setSetFilterQuery(value);
+  function updateModuleSetFilterQuery(module: Extract<VaultModule, "Search" | "Vault">, value: string) {
+    if (module === "Search") {
+      setSearchSetFilterQuery(value);
       return;
     }
 
     setVaultSetFilterQuery(value);
   }
 
-  function searchSourceCards() {
-    if (sourceTab === "Search") {
+  function searchModuleCards(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
       const searchFilters = currentSearchFilters;
+      setSearchSelectedCardIds([]);
       setSubmittedSearchFilters(searchFilters);
-      setSourcePage(1);
-      setOpenFilter(null);
-      void loadSearchCards(searchFilters, 1, sourcePageSize, sourceOrder);
+      setSearchPage(1);
+      setSearchOpenFilter(null);
+      void loadSearchCards(searchFilters, 1, searchPageSize, searchOrder);
       return;
     }
 
-    setSourcePage(1);
-    setOpenFilter(null);
+    setVaultSelectedCardIds([]);
+    setSubmittedVaultFilters(currentVaultFilters);
+    setVaultPage(1);
+    setVaultOpenFilter(null);
   }
 
-  function resetSourceFilters() {
-    if (sourceTab === "Search") {
+  function resetModuleFilters(module: Extract<VaultModule, "Search" | "Vault">) {
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
       setSearchQuery("");
-      setSelectedSetCodes([]);
-      setSelectedManaColors([]);
-      setSelectedRarities([]);
-      setSelectedManaValues([]);
-      setSetFilterQuery("");
-      setExpandedSetGroups([]);
+      setSearchSelectedSetCodes([]);
+      setSearchSelectedManaColors([]);
+      setSearchSelectedRarities([]);
+      setSearchSelectedManaValues([]);
+      setSearchSetFilterQuery("");
+      setSearchExpandedSetGroups([]);
       setSubmittedSearchFilters(null);
       setSearchResults(null);
       setIsSearchingSourceCards(false);
       setSourceSearchError(null);
-    } else {
-      setVaultSearchQuery("");
-      setVaultSelectedSetCodes([]);
-      setVaultSelectedManaColors([]);
-      setVaultSelectedRarities([]);
-      setVaultSelectedManaValues([]);
-      setVaultSetFilterQuery("");
-      setVaultExpandedSetGroups([]);
+      setSearchPage(1);
+      setSearchOpenFilter(null);
+      return;
     }
 
-    setSourcePage(1);
-    setOpenFilter(null);
+    setVaultSelectedCardIds([]);
+    setVaultSearchQuery("");
+    setVaultSelectedSetCodes([]);
+    setVaultSelectedManaColors([]);
+    setVaultSelectedRarities([]);
+    setVaultSelectedManaValues([]);
+    setVaultSetFilterQuery("");
+    setVaultExpandedSetGroups([]);
+    setSubmittedVaultFilters(null);
+    setVaultPage(1);
+    setVaultOpenFilter(null);
   }
 
-  function updateSourcePageSize(event: ChangeEvent<HTMLSelectElement>) {
+  function resetDeckFilters() {
+    setDeckSelectedCardIds([]);
+    setDeckSearchQuery("");
+    setDeckSelectedSetCodes([]);
+    setDeckSelectedManaColors([]);
+    setDeckSelectedRarities([]);
+    setDeckSelectedManaValues([]);
+    setDeckSetFilterQuery("");
+    setDeckExpandedSetGroups([]);
+    setDeckPage(1);
+    setOpenDeckFilter(null);
+  }
+
+  function updateModulePageSize(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    event: ChangeEvent<HTMLSelectElement>
+  ) {
     const nextPageSize = Number(event.target.value);
-    setSourcePageSize(nextPageSize);
-    setSourcePage(1);
-    if (sourceTab === "Search" && submittedSearchFilters) {
-      void loadSearchCards(submittedSearchFilters, 1, nextPageSize, sourceOrder);
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
+      setSearchPageSize(nextPageSize);
+      setSearchPage(1);
+      if (submittedSearchFilters) {
+        void loadSearchCards(submittedSearchFilters, 1, nextPageSize, searchOrder);
+      }
+      return;
     }
+
+    setVaultSelectedCardIds([]);
+    setVaultPageSize(nextPageSize);
+    setVaultPage(1);
   }
 
-  function updateSourceOrder(event: ChangeEvent<HTMLSelectElement>) {
+  function updateModuleOrder(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    event: ChangeEvent<HTMLSelectElement>
+  ) {
     const nextOrder = event.target.value as VaultCardOrder;
-    setSourceOrder(nextOrder);
-    setSourcePage(1);
-    if (sourceTab === "Search" && submittedSearchFilters) {
-      void loadSearchCards(submittedSearchFilters, 1, sourcePageSize, nextOrder);
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
+      setSearchOrder(nextOrder);
+      setSearchPage(1);
+      if (submittedSearchFilters) {
+        void loadSearchCards(submittedSearchFilters, 1, searchPageSize, nextOrder);
+      }
+      return;
     }
+
+    setVaultSelectedCardIds([]);
+    setVaultOrder(nextOrder);
+    setVaultPage(1);
   }
 
-  function updateSourcePage(nextPage: number) {
-    setSourcePage(nextPage);
-    if (sourceTab === "Search" && submittedSearchFilters) {
-      void loadSearchCards(submittedSearchFilters, nextPage, sourcePageSize, sourceOrder);
+  function updateDeckPageSize(event: ChangeEvent<HTMLSelectElement>) {
+    setDeckSelectedCardIds([]);
+    setDeckPageSize(Number(event.target.value));
+    setDeckPage(1);
+  }
+
+  function updateDeckOrder(event: ChangeEvent<HTMLSelectElement>) {
+    setDeckSelectedCardIds([]);
+    setDeckOrder(event.target.value as VaultCardOrder);
+    setDeckPage(1);
+  }
+
+  function updateModulePage(module: Extract<VaultModule, "Search" | "Vault">, nextPage: number) {
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
+      setSearchPage(nextPage);
+      if (submittedSearchFilters) {
+        void loadSearchCards(submittedSearchFilters, nextPage, searchPageSize, searchOrder);
+      }
+      return;
     }
+
+    setVaultSelectedCardIds([]);
+    setVaultPage(nextPage);
+  }
+
+  function updateDeckPage(nextPage: number) {
+    setDeckSelectedCardIds([]);
+    setDeckPage(nextPage);
   }
 
   async function loadSearchCards(
@@ -744,515 +1298,768 @@ export function VaultDeckBuilderPage() {
     }
   }
 
+  function renderPaneHome(pane: VaultPane): ReactNode {
+    const availableModules = availableModulesForPaneHome(pane);
+
+    return (
+      <section className="psl-source-home-surface" aria-label={`${pane} module home`}>
+        <div className="psl-deck-builder-header">
+          <p className="psl-eyebrow psl-deck-builder-heading-label">
+            {pane === "left" ? "Left pane" : "Right pane"}
+          </p>
+        </div>
+        <div
+          className="psl-source-home-grid"
+          style={{ "--psl-source-home-columns": availableModules.length } as CSSProperties}
+        >
+          {availableModules.map((module) => (
+            <button
+              aria-label={`Open ${pane} ${vaultModuleLabel(module)}`}
+              className={[
+                "psl-source-home-card",
+                module === "Vault" ? vaultDropTargetClassName(pane) : null
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              key={`${pane}-${module}`}
+              onDragEnter={module === "Vault" ? (event) => enterVaultDropTarget(event, pane) : undefined}
+              onDragLeave={module === "Vault" ? (event) => leaveVaultDropTarget(event, pane) : undefined}
+              onDragOver={module === "Vault" ? (event) => enterVaultDropTarget(event, pane) : undefined}
+              onDrop={module === "Vault" ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
+              onMouseUp={module === "Vault" ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
+              onClick={() => openPaneModule(pane, module)}
+              type="button"
+            >
+              {module === "Search" ? (
+                <Search aria-hidden="true" size={24} />
+              ) : module === "Vault" ? (
+                <Archive aria-hidden="true" size={24} />
+              ) : (
+                <WalletCards aria-hidden="true" size={24} />
+              )}
+              <span>{vaultModuleLabel(module)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  function renderSearchVaultModule(pane: VaultPane, module: Extract<VaultModule, "Search" | "Vault">): ReactNode {
+    const isSearchModule = module === "Search";
+    const regionLabel = vaultModuleLabel(module);
+    const moduleDomId = `${pane}-${module.toLowerCase()}`;
+    const searchInputId = `vault-card-search-${moduleDomId}`;
+    const sourcePanelId = `vault-source-panel-${moduleDomId}`;
+    const openFilter = isSearchModule ? searchOpenFilter : vaultOpenFilter;
+    const selectedSetCodes = isSearchModule ? searchSelectedSetCodes : vaultSelectedSetCodes;
+    const selectedManaColors = isSearchModule ? searchSelectedManaColors : vaultSelectedManaColors;
+    const selectedRarities = isSearchModule ? searchSelectedRarities : vaultSelectedRarities;
+    const selectedManaValues = isSearchModule ? searchSelectedManaValues : vaultSelectedManaValues;
+    const setFilterQuery = isSearchModule ? searchSetFilterQuery : vaultSetFilterQuery;
+    const expandedSetGroups = isSearchModule ? searchExpandedSetGroups : vaultExpandedSetGroups;
+    const setFilterItems = isSearchModule ? searchSetFilterItems : vaultSetFilterItems;
+    const pageSize = isSearchModule ? searchPageSize : vaultPageSize;
+    const order = isSearchModule ? searchOrder : vaultOrder;
+    const pagination = isSearchModule ? searchPagination : vaultPaginationState;
+    const filtersAreActive = isSearchModule ? searchFiltersAreActive : vaultFiltersAreActive;
+    const selectionMode = isSearchModule ? searchSelectionMode : vaultSelectionMode;
+    const selectedCardIds = isSearchModule ? searchSelectedCardIds : vaultSelectedCardIds;
+    const allVisibleCardsSelected = isSearchModule ? allVisibleSearchCardsSelected : allVisibleVaultCardsSelected;
+    const paneHomeLabel = vaultPaneHomeLabel(pane);
+
+    return (
+      <>
+        <div className={`psl-vault-search-panel ${isSearchModule ? "psl-source-search-panel" : "psl-deck-search-panel"}`}>
+          <div className="field psl-vault-search-field">
+            <label className="label" htmlFor={searchInputId}>
+              Card search
+            </label>
+            <div className="control has-icons-left">
+              <input
+                className="input"
+                id={searchInputId}
+                onChange={(event) => updateModuleSearchQuery(module, event.target.value)}
+                placeholder={isSearchModule ? "Search all cards" : "Search Vault"}
+                type="search"
+                value={isSearchModule ? searchQuery : vaultSearchQuery}
+              />
+              <span className="icon is-left">
+                <Search aria-hidden="true" size={16} />
+              </span>
+            </div>
+          </div>
+
+          <VaultFilterDropdown
+            className="psl-vault-set-filter"
+            isOpen={openFilter === "set"}
+            label="Set"
+            onClose={() => closeModuleFilter(module, "set")}
+            onToggle={() => toggleModuleFilter(module, "set")}
+            summary={filterSummary("All", selectedSetCodes.length)}
+          >
+            <ClearSelectedOption
+              disabled={selectedSetCodes.length === 0}
+              onClear={() => clearModuleSetCodes(module)}
+            />
+            <div className="control psl-set-filter-search">
+              <input
+                aria-label="Search sets"
+                className="input"
+                onChange={(event) => updateModuleSetFilterQuery(module, event.target.value)}
+                placeholder="Search sets"
+                type="search"
+                value={setFilterQuery}
+              />
+            </div>
+            <div className="psl-filter-option-list">
+              {setFilterItems.length > 0 ? (
+                setFilterItems.map((item) =>
+                  item.kind === "group" ? (
+                    <SetFilterGroup
+                      expanded={expandedSetGroups.includes(item.groupName)}
+                      groupName={item.groupName}
+                      key={item.groupName}
+                      onToggleExpanded={() => toggleModuleExpandedSetGroup(module, item.groupName)}
+                      onToggleGroup={() => toggleModuleSetGroup(module, item.sets)}
+                      onToggleSet={(setCode) => toggleModuleSetCode(module, setCode)}
+                      selectedSetCodes={selectedSetCodes}
+                      sets={item.sets}
+                    />
+                  ) : (
+                    <SetFilterOption
+                      key={item.set.id}
+                      onToggle={() => toggleModuleSetCode(module, item.set.code)}
+                      selected={selectedSetCodes.includes(item.set.code)}
+                      set={item.set}
+                    />
+                  )
+                )
+              ) : (
+                <p className="psl-filter-empty">No sets match.</p>
+              )}
+            </div>
+            {isSearchModule && setListError ? <p className="help is-warning">{setListError}</p> : null}
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            className="psl-vault-mana-filter"
+            isOpen={openFilter === "mana"}
+            label="Mana"
+            onClose={() => closeModuleFilter(module, "mana")}
+            onToggle={() => toggleModuleFilter(module, "mana")}
+            summary={filterSummary("Any", selectedManaColors.length)}
+          >
+            <ClearSelectedOption
+              disabled={selectedManaColors.length === 0}
+              onClear={() => clearModuleManaColors(module)}
+            />
+            <div className="psl-filter-option-list psl-vault-mana-filter-list">
+              {VAULT_MANA_FILTERS.map((manaColor) => (
+                <label className="psl-filter-option psl-vault-mana-filter-option" key={manaColor.symbol}>
+                  <input
+                    checked={selectedManaColors.includes(manaColor.symbol)}
+                    onChange={() => toggleModuleManaColor(module, manaColor.symbol)}
+                    type="checkbox"
+                  />
+                  <span className="psl-vault-mana-choice">
+                    <MagicSymbol className="psl-vault-filter-mana-symbol" symbolClass={manaColor.icon} />
+                    <span>{manaColor.symbol}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            className="psl-vault-rarity-filter"
+            isOpen={openFilter === "rarity"}
+            label="Rarity"
+            onClose={() => closeModuleFilter(module, "rarity")}
+            onToggle={() => toggleModuleFilter(module, "rarity")}
+            summary={filterSummary("Any", selectedRarities.length)}
+          >
+            <ClearSelectedOption
+              disabled={selectedRarities.length === 0}
+              onClear={() => clearModuleRarities(module)}
+            />
+            <div className="psl-filter-option-list">
+              {VAULT_RARITY_OPTIONS.map((rarityOption) => (
+                <label className="psl-filter-option" key={rarityOption.value}>
+                  <input
+                    checked={selectedRarities.includes(rarityOption.value)}
+                    onChange={() => toggleModuleRarity(module, rarityOption.value)}
+                    type="checkbox"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`psl-rarity-swatch psl-rarity-${rarityOption.value}`}
+                  />
+                  <span>{rarityOption.label}</span>
+                </label>
+              ))}
+            </div>
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            className="psl-vault-total-mana-filter"
+            isOpen={openFilter === "totalMana"}
+            label="Total mana"
+            onClose={() => closeModuleFilter(module, "totalMana")}
+            onToggle={() => toggleModuleFilter(module, "totalMana")}
+            summary={filterSummary("Any", selectedManaValues.length, VAULT_MANA_VALUE_OPTIONS.length, "All")}
+          >
+            <ClearSelectedOption
+              disabled={selectedManaValues.length === 0}
+              onClear={() => clearModuleManaValues(module)}
+            />
+            <div className="psl-filter-option-list psl-mana-filter-list">
+              {VAULT_MANA_VALUE_OPTIONS.map((manaValue) => (
+                <label className="psl-filter-option" key={manaValue}>
+                  <input
+                    checked={selectedManaValues.includes(manaValue)}
+                    onChange={() => toggleModuleManaValue(module, manaValue)}
+                    type="checkbox"
+                  />
+                  <span>{manaValue}</span>
+                </label>
+              ))}
+            </div>
+          </VaultFilterDropdown>
+
+          <div className="field psl-vault-search-action-field">
+            <button
+              className="button psl-vault-toolbar-button"
+              disabled={isSearchModule && isSearchingSourceCards}
+              onClick={() => searchModuleCards(module)}
+              type="button"
+            >
+              <Search aria-hidden="true" size={14} />
+              <span>{isSearchModule && isSearchingSourceCards ? "Searching" : "Search"}</span>
+            </button>
+          </div>
+
+          <div className="field psl-vault-search-action-field">
+            <button
+              className="button psl-vault-toolbar-button"
+              disabled={!filtersAreActive}
+              onClick={() => resetModuleFilters(module)}
+              type="button"
+            >
+              <RotateCcw aria-hidden="true" size={14} />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          aria-label={regionLabel}
+          className={[
+            "psl-vault-card-list",
+            !isSearchModule ? vaultDropTargetClassName(pane) : null
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          id={sourcePanelId}
+          onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+          onDragLeave={!isSearchModule ? (event) => leaveVaultDropTarget(event, pane) : undefined}
+          onDragOver={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+          onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
+          onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
+          role="region"
+        >
+          <SourceResultControls
+            currentPage={pagination.currentPage}
+            onOrderChange={(event) => updateModuleOrder(module, event)}
+            onPageChange={(nextPage) => updateModulePage(module, nextPage)}
+            onPageSizeChange={(event) => updateModulePageSize(module, event)}
+            order={order}
+            pageSize={pageSize}
+            rangeText={pagination.rangeText}
+            totalPages={pagination.totalPages}
+          />
+          <div className={`psl-vault-card-scroll-area psl-vault-card-scroll-area-${module.toLowerCase()}`}>
+            <div className="psl-deck-builder-header">
+              <div>
+                <p className="psl-eyebrow psl-vault-result-heading">Results</p>
+              </div>
+              <div className="psl-vault-card-header-actions">
+                {selectionMode ? (
+                  <VaultSelectionActions
+                    allSelected={allVisibleCardsSelected}
+                    onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
+                    onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
+                    selectAllLabel="Select all source cards"
+                    selectNoneLabel="Select none source cards"
+                  />
+                ) : null}
+                <VaultModuleSwitchButtons
+                  modules={switchableModules(pane, module)}
+                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+                />
+                <button
+                  aria-label={paneHomeLabel}
+                  className="button psl-vault-toolbar-button psl-deck-home-button"
+                  onClick={() => setPaneHome(pane)}
+                  type="button"
+                >
+                  <Home aria-hidden="true" size={15} />
+                </button>
+              </div>
+            </div>
+            {isSearchModule ? (
+              isSearchingSourceCards ? (
+                <p className="psl-vault-empty-state">Searching cards.</p>
+              ) : sourceSearchError ? (
+                <p className="psl-vault-empty-state">{sourceSearchError}</p>
+              ) : paginatedSearchCards.length > 0 ? (
+                <div className="psl-vault-search-card-grid">
+                  {paginatedSearchCards.map((card) => {
+                    const selectionId = sourceCardSelectionKey(card);
+                    return (
+                      <VaultSearchCardTile
+                        card={card}
+                        isSelected={selectedCardIds.includes(selectionId)}
+                        isDraggable={selectedCardIds.includes(selectionId)}
+                        key={card.cardId}
+                        onDragEnd={endSourceCardDrag}
+                        onDragStart={(event) => startSourceCardDrag(event, selectionId, card, "Search")}
+                        onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Search")}
+                        onMouseUp={endSourceCardDrag}
+                        onSelect={setSelectedCard}
+                        onSelectionChange={(isSelected) => toggleSearchCardSelection(selectionId, isSelected)}
+                        selectionMode={selectionMode}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="psl-vault-empty-state">
+                  {submittedSearchFilters === null ? "Search to show cards." : "No cards match this search."}
+                </p>
+              )
+            ) : submittedVaultFilters === null ? (
+              <p className="psl-vault-empty-state">Search to show Vault cards.</p>
+            ) : ownedCards.length > 0 && paginatedOwnedCards.length > 0 ? (
+              <div className="psl-vault-search-card-grid">
+                {paginatedOwnedCards.map((ownedCard) => {
+                  const selectionId = vaultCardSelectionKey(ownedCard);
+                  return (
+                    <VaultSearchCardTile
+                      card={ownedCard}
+                      isSelected={selectedCardIds.includes(selectionId)}
+                      isDraggable={selectedCardIds.includes(selectionId)}
+                      key={ownedCard.ownershipId}
+                      onDelete={() => deleteVaultCard(ownedCard.ownershipId)}
+                      onDragEnd={endSourceCardDrag}
+                      onDragStart={(event) => startSourceCardDrag(event, selectionId, ownedCard, "Vault")}
+                      onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
+                      onMouseUp={endSourceCardDrag}
+                      onSelect={setSelectedCard}
+                      onSelectionChange={(isSelected) => toggleVaultCardSelection(selectionId, isSelected)}
+                      selectionMode={selectionMode}
+                    />
+                  );
+                })}
+              </div>
+            ) : ownedCards.length > 0 ? (
+              <p className="psl-vault-empty-state">No Vault cards match this search.</p>
+            ) : (
+              <p className="psl-vault-empty-state">Your Vault is empty.</p>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  function renderDeckModule(pane: VaultPane): ReactNode {
+    const paneHomeLabel = vaultPaneHomeLabel(pane);
+
+    if (deckPaneView === "home") {
+      return (
+        <section className="psl-deck-home-surface" aria-label="Decks">
+          <div className="psl-deck-builder-header">
+            <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
+            <div className="psl-vault-card-header-actions">
+              <VaultModuleSwitchButtons
+                modules={switchableModules(pane, "Deck")}
+                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+              />
+              <button
+                aria-label={paneHomeLabel}
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setPaneHome(pane)}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+          <div className="psl-deck-home-grid">
+            <button
+              aria-label="Create deck"
+              className="psl-deck-home-card psl-deck-home-create-card"
+              onClick={openCreateDeckDialog}
+              type="button"
+            >
+              <WalletCards aria-hidden="true" size={24} />
+              <span>Deck</span>
+            </button>
+            {decks.map((deck) => (
+              <button
+                aria-label={`Open ${deck.name}`}
+                className={`psl-deck-home-card psl-deck-home-existing-card ${deckDropTargetClassName(deck.deckId)}`.trim()}
+                key={deck.deckId}
+                onClick={() => openDeck(deck.deckId)}
+                onDragEnter={(event) => enterDeckDropTarget(event, deck.deckId)}
+                onDragLeave={(event) => leaveDeckDropTarget(event, deck.deckId)}
+                onDragOver={(event) => enterDeckDropTarget(event, deck.deckId)}
+                onDrop={(event) => dropSourceCardsIntoDeck(event, deck.deckId)}
+                onMouseUp={(event) => releaseSourceCardsIntoDeck(event, deck.deckId)}
+                type="button"
+              >
+                <span className="psl-deck-home-card-title">{deck.name}</span>
+                <span className="psl-deck-home-card-size">{deck.deckSize} cards</span>
+                <span className="psl-deck-home-card-count">{deckCardTotal(deck.cards)} loaded</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      );
+    }
+
+    return (
+      <>
+        <div className="psl-vault-search-panel psl-deck-search-panel">
+          <div className="field psl-vault-search-field">
+            <label className="label" htmlFor="deck-card-search">
+              Deck search
+            </label>
+            <div className="control has-icons-left">
+              <input
+                className="input"
+                id="deck-card-search"
+                onChange={(event) => updateDeckSearchQuery(event.target.value)}
+                placeholder="Search deck"
+                type="search"
+                value={deckSearchQuery}
+              />
+              <span className="icon is-left">
+                <Search aria-hidden="true" size={16} />
+              </span>
+            </div>
+          </div>
+
+          <VaultFilterDropdown
+            ariaLabel="Deck set"
+            className="psl-vault-set-filter"
+            isOpen={openDeckFilter === "set"}
+            label="Set"
+            onClose={() => closeDeckFilter("set")}
+            onToggle={() => toggleDeckFilter("set")}
+            summary={filterSummary("All", deckSelectedSetCodes.length)}
+          >
+            <ClearSelectedOption
+              disabled={deckSelectedSetCodes.length === 0}
+              onClear={() => setDeckSelectedSetCodes([])}
+            />
+            <div className="control psl-set-filter-search">
+              <input
+                aria-label="Search deck sets"
+                className="input"
+                onChange={(event) => setDeckSetFilterQuery(event.target.value)}
+                placeholder="Search sets"
+                type="search"
+                value={deckSetFilterQuery}
+              />
+            </div>
+            <div className="psl-filter-option-list">
+              {deckSetFilterItems.length > 0 ? (
+                deckSetFilterItems.map((item) =>
+                  item.kind === "group" ? (
+                    <SetFilterGroup
+                      expanded={deckExpandedSetGroups.includes(item.groupName)}
+                      groupName={item.groupName}
+                      key={item.groupName}
+                      onToggleExpanded={() => toggleDeckExpandedSetGroup(item.groupName)}
+                      onToggleGroup={() => toggleDeckSetGroup(item.sets)}
+                      onToggleSet={toggleDeckSetCode}
+                      selectedSetCodes={deckSelectedSetCodes}
+                      sets={item.sets}
+                    />
+                  ) : (
+                    <SetFilterOption
+                      key={item.set.id}
+                      onToggle={() => toggleDeckSetCode(item.set.code)}
+                      selected={deckSelectedSetCodes.includes(item.set.code)}
+                      set={item.set}
+                    />
+                  )
+                )
+              ) : (
+                <p className="psl-filter-empty">No sets match.</p>
+              )}
+            </div>
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            ariaLabel="Deck mana"
+            className="psl-vault-mana-filter"
+            isOpen={openDeckFilter === "mana"}
+            label="Mana"
+            onClose={() => closeDeckFilter("mana")}
+            onToggle={() => toggleDeckFilter("mana")}
+            summary={filterSummary("Any", deckSelectedManaColors.length)}
+          >
+            <ClearSelectedOption
+              disabled={deckSelectedManaColors.length === 0}
+              onClear={() => setDeckSelectedManaColors([])}
+            />
+            <div className="psl-filter-option-list psl-vault-mana-filter-list">
+              {deckManaFilterOptions.length > 0 ? (
+                deckManaFilterOptions.map((manaColor) => (
+                  <label className="psl-filter-option psl-vault-mana-filter-option" key={manaColor.symbol}>
+                    <input
+                      checked={deckSelectedManaColors.includes(manaColor.symbol)}
+                      onChange={() => toggleDeckManaColor(manaColor.symbol)}
+                      type="checkbox"
+                    />
+                    <span className="psl-vault-mana-choice">
+                      <MagicSymbol className="psl-vault-filter-mana-symbol" symbolClass={manaColor.icon} />
+                      <span>{manaColor.symbol}</span>
+                    </span>
+                  </label>
+                ))
+              ) : (
+                <p className="psl-filter-empty">No mana colors in this deck.</p>
+              )}
+            </div>
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            ariaLabel="Deck rarity"
+            className="psl-vault-rarity-filter"
+            isOpen={openDeckFilter === "rarity"}
+            label="Rarity"
+            onClose={() => closeDeckFilter("rarity")}
+            onToggle={() => toggleDeckFilter("rarity")}
+            summary={filterSummary("Any", deckSelectedRarities.length)}
+          >
+            <ClearSelectedOption
+              disabled={deckSelectedRarities.length === 0}
+              onClear={() => setDeckSelectedRarities([])}
+            />
+            <div className="psl-filter-option-list">
+              {deckRarityOptions.length > 0 ? (
+                deckRarityOptions.map((rarityOption) => (
+                  <label className="psl-filter-option" key={rarityOption.value}>
+                    <input
+                      checked={deckSelectedRarities.includes(rarityOption.value)}
+                      onChange={() => toggleDeckRarity(rarityOption.value)}
+                      type="checkbox"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`psl-rarity-swatch psl-rarity-${rarityOption.value}`}
+                    />
+                    <span>{rarityOption.label}</span>
+                  </label>
+                ))
+              ) : (
+                <p className="psl-filter-empty">No rarities in this deck.</p>
+              )}
+            </div>
+          </VaultFilterDropdown>
+
+          <VaultFilterDropdown
+            ariaLabel="Deck total mana"
+            className="psl-vault-total-mana-filter"
+            isOpen={openDeckFilter === "totalMana"}
+            label="Total mana"
+            onClose={() => closeDeckFilter("totalMana")}
+            onToggle={() => toggleDeckFilter("totalMana")}
+            summary={filterSummary("Any", deckSelectedManaValues.length, VAULT_MANA_VALUE_OPTIONS.length, "All")}
+          >
+            <ClearSelectedOption
+              disabled={deckSelectedManaValues.length === 0}
+              onClear={() => setDeckSelectedManaValues([])}
+            />
+            <div className="psl-filter-option-list psl-mana-filter-list">
+              {deckManaValueOptions.length > 0 ? (
+                deckManaValueOptions.map((manaValue) => (
+                  <label className="psl-filter-option" key={manaValue}>
+                    <input
+                      checked={deckSelectedManaValues.includes(manaValue)}
+                      onChange={() => toggleDeckManaValue(manaValue)}
+                      type="checkbox"
+                    />
+                    <span>{manaValue}</span>
+                  </label>
+                ))
+              ) : (
+                <p className="psl-filter-empty">No mana values in this deck.</p>
+              )}
+            </div>
+          </VaultFilterDropdown>
+
+          <div className="field psl-vault-search-action-field">
+            <button
+              aria-label="Reset deck filters"
+              className="button psl-vault-toolbar-button"
+              disabled={!deckFiltersAreActive}
+              onClick={resetDeckFilters}
+              type="button"
+            >
+              <RotateCcw aria-hidden="true" size={14} />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          aria-label={activeDeck.name}
+          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeck.deckId)}`.trim()}
+          id="deck-builder-panel"
+          onDragEnter={(event) => enterDeckDropTarget(event, activeDeck.deckId)}
+          onDragLeave={(event) => leaveDeckDropTarget(event, activeDeck.deckId)}
+          onDragOver={(event) => enterDeckDropTarget(event, activeDeck.deckId)}
+          onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeck.deckId)}
+          onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeck.deckId)}
+          role="region"
+        >
+          <SourceResultControls
+            currentPage={deckPagination.currentPage}
+            firstPageLabel="First deck page"
+            lastPageLabel="Last deck page"
+            nextPageLabel="Next deck page"
+            onOrderChange={updateDeckOrder}
+            onPageChange={updateDeckPage}
+            onPageSizeChange={updateDeckPageSize}
+            order={deckOrder}
+            orderAriaLabel="Order deck cards"
+            pageNavLabel="Deck pages"
+            pageSelectAriaLabel="Deck page"
+            pageSize={deckPageSize}
+            pageSizeAriaLabel="Deck cards per page"
+            previousPageLabel="Previous deck page"
+            rangeText={deckPagination.rangeText}
+            totalPages={deckPagination.totalPages}
+          />
+          <div className="psl-vault-card-scroll-area psl-deck-card-scroll-area">
+            <div className="psl-deck-builder-header">
+              <div>
+                <p className="psl-eyebrow psl-deck-builder-heading-label">Deck</p>
+                <p className="psl-deck-builder-subheading">
+                  {activeDeck.name} · {activeDeck.deckSize} cards
+                </p>
+              </div>
+              <div className="psl-vault-card-header-actions">
+                {deckSelectionMode ? (
+                  <VaultSelectionActions
+                    allSelected={allVisibleDeckCardsSelected}
+                    onSelectAll={selectAllVisibleDeckCards}
+                    onSelectNone={() => setDeckSelectedCardIds([])}
+                    selectAllLabel="Select all deck cards"
+                    selectNoneLabel="Select none deck cards"
+                  />
+                ) : null}
+                <VaultModuleSwitchButtons
+                  modules={switchableModules(pane, "Deck")}
+                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+                />
+                <button
+                  aria-label="Deck home"
+                  className="button psl-vault-toolbar-button psl-deck-home-button"
+                  onClick={() => setDeckPaneView("home")}
+                  type="button"
+                >
+                  <Home aria-hidden="true" size={15} />
+                </button>
+                <button
+                  aria-label={paneHomeLabel}
+                  className="button psl-vault-toolbar-button psl-deck-home-button"
+                  onClick={() => setPaneHome(pane)}
+                  type="button"
+                >
+                  <Home aria-hidden="true" size={15} />
+                </button>
+              </div>
+            </div>
+            {activeDeck.cards.length > 0 && paginatedDeckCardStacks.length > 0 ? (
+              <div className="psl-vault-search-card-grid">
+                {paginatedDeckCardStacks.map((deckCardStack) => {
+                  const selectionId = deckCardSelectionKey(activeDeck.deckId, deckCardStack.card);
+                  return (
+                    <VaultSearchCardTile
+                      card={deckCardStack.card}
+                      isSelected={deckSelectedCardIds.includes(selectionId)}
+                      key={`${activeDeck.deckId}-${deckCardStack.stackKey}`}
+                      onDelete={() => deleteDeckCardStack(activeDeck.deckId, deckCardStack.stackKey, selectionId)}
+                      onSelect={setSelectedCard}
+                      onSelectionChange={(isSelected) => toggleDeckCardSelection(selectionId, isSelected)}
+                      selectionMode={deckSelectionMode}
+                      stackCount={deckCardStack.quantity}
+                    />
+                  );
+                })}
+              </div>
+            ) : activeDeck.cards.length > 0 ? (
+              <div className="psl-vault-empty-state psl-deck-empty-state">
+                No deck cards match this filter.
+              </div>
+            ) : (
+              <div className="psl-vault-empty-state psl-deck-empty-state">
+                Empty deck
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  function paneShowsHomeSurface(pane: VaultPane): boolean {
+    const module = paneModule(pane);
+    return module === null || (module === "Deck" && deckPaneView === "home");
+  }
+
+  function renderPaneBody(pane: VaultPane): ReactNode {
+    const module = paneModule(pane);
+    if (module === null) {
+      return renderPaneHome(pane);
+    }
+
+    if (module === "Deck") {
+      return renderDeckModule(pane);
+    }
+
+    return renderSearchVaultModule(pane, module);
+  }
+
   return (
     <section className="section psl-page-section psl-vault-page">
       <div className="psl-vault-deck-workspace">
-        <section className="psl-vault-source-pane" aria-labelledby="vault-source-heading">
+        <section className="psl-vault-source-pane" aria-label="Left pane">
           <div className="psl-vault-source-workspace">
-            <div className="psl-source-side-tab-list" role="tablist" aria-label="Vault source tabs">
-              {VAULT_SOURCE_TABS.map((tab) => (
-                <button
-                  aria-controls="vault-source-panel"
-                  aria-selected={sourceTab === tab}
-                  className="psl-source-side-tab"
-                  key={tab}
-                  onClick={() => setSourceTab(tab)}
-                  role="tab"
-                  type="button"
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-
-            <div className="psl-vault-source-content">
-              <div className="psl-vault-search-panel psl-source-search-panel">
-                <div className="field psl-vault-search-field">
-                  <label className="label" htmlFor="vault-card-search">
-                    Card search
-                  </label>
-                  <div className="control has-icons-left">
-                    <input
-                      className="input"
-                      id="vault-card-search"
-                      onChange={(event) => updateSourceSearchQuery(event.target.value)}
-                      placeholder={sourceTab === "Search" ? "Search all cards" : "Search Vault"}
-                      type="search"
-                      value={sourceSearchQuery}
-                    />
-                    <span className="icon is-left">
-                      <Search aria-hidden="true" size={16} />
-                    </span>
-                  </div>
-                </div>
-
-                <VaultFilterDropdown
-                  className="psl-vault-set-filter"
-                  isOpen={openFilter === "set"}
-                  label="Set"
-                  onClose={() => closeFilter("set")}
-                  onToggle={() => toggleFilter("set")}
-                  summary={filterSummary("All", sourceSelectedSetCodes.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={sourceSelectedSetCodes.length === 0}
-                    onClear={clearSourceSetCodes}
-                  />
-                  <div className="control psl-set-filter-search">
-                    <input
-                      aria-label="Search sets"
-                      className="input"
-                      onChange={(event) => updateSourceSetFilterQuery(event.target.value)}
-                      placeholder="Search sets"
-                      type="search"
-                      value={sourceSetFilterQuery}
-                    />
-                  </div>
-                  <div className="psl-filter-option-list">
-                    {sourceSetFilterItems.length > 0 ? (
-                      sourceSetFilterItems.map((item) =>
-                        item.kind === "group" ? (
-                          <SetFilterGroup
-                            expanded={sourceExpandedSetGroups.includes(item.groupName)}
-                            groupName={item.groupName}
-                            key={item.groupName}
-                            onToggleExpanded={() => toggleExpandedSetGroup(item.groupName)}
-                            onToggleGroup={() => toggleSetGroup(item.sets)}
-                            onToggleSet={toggleSetCode}
-                            selectedSetCodes={sourceSelectedSetCodes}
-                            sets={item.sets}
-                          />
-                        ) : (
-                          <SetFilterOption
-                            key={item.set.id}
-                            onToggle={() => toggleSetCode(item.set.code)}
-                            selected={sourceSelectedSetCodes.includes(item.set.code)}
-                            set={item.set}
-                          />
-                        )
-                      )
-                    ) : (
-                      <p className="psl-filter-empty">No sets match.</p>
-                    )}
-                  </div>
-                  {sourceTab === "Search" && setListError ? (
-                    <p className="help is-warning">{setListError}</p>
-                  ) : null}
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  className="psl-vault-mana-filter"
-                  isOpen={openFilter === "mana"}
-                  label="Mana"
-                  onClose={() => closeFilter("mana")}
-                  onToggle={() => toggleFilter("mana")}
-                  summary={filterSummary("Any", sourceSelectedManaColors.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={sourceSelectedManaColors.length === 0}
-                    onClear={clearSourceManaColors}
-                  />
-                  <div className="psl-filter-option-list psl-vault-mana-filter-list">
-                    {VAULT_MANA_FILTERS.map((manaColor) => (
-                      <label className="psl-filter-option psl-vault-mana-filter-option" key={manaColor.symbol}>
-                        <input
-                          checked={sourceSelectedManaColors.includes(manaColor.symbol)}
-                          onChange={() => toggleManaColor(manaColor.symbol)}
-                          type="checkbox"
-                        />
-                        <span className="psl-vault-mana-choice">
-                          <i
-                            aria-hidden="true"
-                            className={`ms ${manaColor.icon} ms-cost ms-shadow psl-vault-filter-mana-symbol`}
-                          />
-                          <span>{manaColor.symbol}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  className="psl-vault-rarity-filter"
-                  isOpen={openFilter === "rarity"}
-                  label="Rarity"
-                  onClose={() => closeFilter("rarity")}
-                  onToggle={() => toggleFilter("rarity")}
-                  summary={filterSummary("Any", sourceSelectedRarities.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={sourceSelectedRarities.length === 0}
-                    onClear={clearSourceRarities}
-                  />
-                  <div className="psl-filter-option-list">
-                    {VAULT_RARITY_OPTIONS.map((rarityOption) => (
-                      <label className="psl-filter-option" key={rarityOption.value}>
-                        <input
-                          checked={sourceSelectedRarities.includes(rarityOption.value)}
-                          onChange={() => toggleRarity(rarityOption.value)}
-                          type="checkbox"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`psl-rarity-swatch psl-rarity-${rarityOption.value}`}
-                        />
-                        <span>{rarityOption.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  className="psl-vault-total-mana-filter"
-                  isOpen={openFilter === "totalMana"}
-                  label="Total mana"
-                  onClose={() => closeFilter("totalMana")}
-                  onToggle={() => toggleFilter("totalMana")}
-                  summary={filterSummary("Any", sourceSelectedManaValues.length, VAULT_MANA_VALUE_OPTIONS.length, "All")}
-                >
-                  <ClearSelectedOption
-                    disabled={sourceSelectedManaValues.length === 0}
-                    onClear={clearSourceManaValues}
-                  />
-                  <div className="psl-filter-option-list psl-mana-filter-list">
-                    {VAULT_MANA_VALUE_OPTIONS.map((manaValue) => (
-                      <label className="psl-filter-option" key={manaValue}>
-                        <input
-                          checked={sourceSelectedManaValues.includes(manaValue)}
-                          onChange={() => toggleManaValue(manaValue)}
-                          type="checkbox"
-                        />
-                        <span>{manaValue}</span>
-                      </label>
-                    ))}
-                  </div>
-                </VaultFilterDropdown>
-
-                <div className="field psl-vault-search-action-field">
-                  <button
-                    className="button psl-vault-toolbar-button"
-                    disabled={sourceTab === "Search" && isSearchingSourceCards}
-                    onClick={searchSourceCards}
-                    type="button"
-                  >
-                    <Search aria-hidden="true" size={14} />
-                    <span>{sourceTab === "Search" && isSearchingSourceCards ? "Searching" : "Search"}</span>
-                  </button>
-                </div>
-
-                <div className="field psl-vault-search-action-field">
-                  <button
-                    className="button psl-vault-toolbar-button"
-                    disabled={!sourceFiltersAreActive}
-                    onClick={resetSourceFilters}
-                    type="button"
-                  >
-                    <RotateCcw aria-hidden="true" size={14} />
-                    <span>Reset</span>
-                  </button>
-                </div>
-              </div>
-
-              <div
-                aria-label={sourceTab}
-                className="psl-vault-card-list"
-                id="vault-source-panel"
-                role="tabpanel"
-              >
-                <SourceResultControls
-                  currentPage={sourcePagination.currentPage}
-                  onOrderChange={updateSourceOrder}
-                  onPageChange={updateSourcePage}
-                  onPageSizeChange={updateSourcePageSize}
-                  order={sourceOrder}
-                  pageSize={sourcePageSize}
-                  rangeText={sourcePagination.rangeText}
-                  totalPages={sourcePagination.totalPages}
-                />
-                <div className={`psl-vault-card-scroll-area psl-vault-card-scroll-area-${sourceTab.toLowerCase()}`}>
-                  {sourceTab === "Search" ? (
-                    isSearchingSourceCards ? (
-                      <p className="psl-vault-empty-state">Searching cards.</p>
-                    ) : sourceSearchError ? (
-                      <p className="psl-vault-empty-state">{sourceSearchError}</p>
-                    ) : paginatedSearchCards.length > 0 ? (
-                      <div className="psl-vault-search-card-grid">
-                        {paginatedSearchCards.map((card) => (
-                          <VaultSearchCardTile card={card} key={card.cardId} onSelect={setSelectedCard} />
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="psl-vault-empty-state">
-                        {submittedSearchFilters === null ? "Search to show cards." : "No cards match this search."}
-                      </p>
-                    )
-                  ) : ownedCards.length > 0 && paginatedOwnedCards.length > 0 ? (
-                    paginatedOwnedCards.map((ownedCard) => (
-                      <VaultMiniCard
-                        card={ownedCard}
-                        condition={ownedCard.condition}
-                        finish={ownedCard.finish}
-                        key={ownedCard.ownershipId}
-                        onAddToDeck={() => addCardToActiveDeck(ownedCard)}
-                        onConditionChange={(condition) =>
-                          updateOwnedCard(ownedCard.ownershipId, "condition", condition)
-                        }
-                        onFinishChange={(finish) => updateOwnedCard(ownedCard.ownershipId, "finish", finish)}
-                        onQuantityChange={(quantity) =>
-                          updateOwnedCard(ownedCard.ownershipId, "quantity", quantity)
-                        }
-                        quantity={String(ownedCard.quantity)}
-                        variant="vault"
-                      />
-                    ))
-                  ) : ownedCards.length > 0 ? (
-                    <p className="psl-vault-empty-state">No Vault cards match this search.</p>
-                  ) : (
-                    <p className="psl-vault-empty-state">Your Vault is empty.</p>
-                  )}
-                </div>
-              </div>
+            <div
+              className={`psl-vault-source-content${
+                paneShowsHomeSurface("left") ? " psl-vault-source-content-home" : ""
+              }`}
+            >
+              {renderPaneBody("left")}
             </div>
           </div>
         </section>
 
-        <section className="psl-deck-builder-pane" aria-labelledby="deck-builder-heading">
+        <section className="psl-deck-builder-pane" aria-label="Right pane">
           <div className="psl-deck-builder-workspace">
-            <div className="psl-deck-side-tab-list" role="tablist" aria-label="Deck tabs">
-              {decks.map((deck) => (
-                <button
-                  aria-controls="deck-builder-panel"
-                  aria-selected={activeDeck.deckId === deck.deckId}
-                  className="psl-deck-side-tab"
-                  key={deck.deckId}
-                  onClick={() => setActiveDeckId(deck.deckId)}
-                  role="tab"
-                  type="button"
-                >
-                  {deck.name}
-                </button>
-              ))}
-              <button
-                aria-label="Create deck"
-                className="psl-deck-side-tab psl-deck-side-tab-add"
-                onClick={() => setIsCreateDeckDialogOpen(true)}
-                role="tab"
-                type="button"
-              >
-                <Plus aria-hidden="true" size={17} />
-              </button>
-            </div>
-
-            <div className="psl-deck-builder-content">
-              <div className="psl-vault-search-panel psl-deck-search-panel">
-                <div className="field psl-vault-search-field">
-                  <label className="label" htmlFor="deck-card-search">
-                    Deck search
-                  </label>
-                  <div className="control has-icons-left">
-                    <input
-                      className="input"
-                      id="deck-card-search"
-                      onChange={(event) => setDeckSearchQuery(event.target.value)}
-                      placeholder="Search deck"
-                      type="search"
-                      value={deckSearchQuery}
-                    />
-                    <span className="icon is-left">
-                      <Search aria-hidden="true" size={16} />
-                    </span>
-                  </div>
-                </div>
-
-                <VaultFilterDropdown
-                  ariaLabel="Deck set"
-                  className="psl-vault-set-filter"
-                  isOpen={openDeckFilter === "set"}
-                  label="Set"
-                  onClose={() => closeDeckFilter("set")}
-                  onToggle={() => toggleDeckFilter("set")}
-                  summary={filterSummary("All", deckSelectedSetCodes.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={deckSelectedSetCodes.length === 0}
-                    onClear={() => setDeckSelectedSetCodes([])}
-                  />
-                  <div className="control psl-set-filter-search">
-                    <input
-                      aria-label="Search deck sets"
-                      className="input"
-                      onChange={(event) => setDeckSetFilterQuery(event.target.value)}
-                      placeholder="Search sets"
-                      type="search"
-                      value={deckSetFilterQuery}
-                    />
-                  </div>
-                  <div className="psl-filter-option-list">
-                    {deckSetFilterItems.length > 0 ? (
-                      deckSetFilterItems.map((item) =>
-                        item.kind === "group" ? (
-                          <SetFilterGroup
-                            expanded={deckExpandedSetGroups.includes(item.groupName)}
-                            groupName={item.groupName}
-                            key={item.groupName}
-                            onToggleExpanded={() => toggleDeckExpandedSetGroup(item.groupName)}
-                            onToggleGroup={() => toggleDeckSetGroup(item.sets)}
-                            onToggleSet={toggleDeckSetCode}
-                            selectedSetCodes={deckSelectedSetCodes}
-                            sets={item.sets}
-                          />
-                        ) : (
-                          <SetFilterOption
-                            key={item.set.id}
-                            onToggle={() => toggleDeckSetCode(item.set.code)}
-                            selected={deckSelectedSetCodes.includes(item.set.code)}
-                            set={item.set}
-                          />
-                        )
-                      )
-                    ) : (
-                      <p className="psl-filter-empty">No sets match.</p>
-                    )}
-                  </div>
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  ariaLabel="Deck mana"
-                  className="psl-vault-mana-filter"
-                  isOpen={openDeckFilter === "mana"}
-                  label="Mana"
-                  onClose={() => closeDeckFilter("mana")}
-                  onToggle={() => toggleDeckFilter("mana")}
-                  summary={filterSummary("Any", deckSelectedManaColors.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={deckSelectedManaColors.length === 0}
-                    onClear={() => setDeckSelectedManaColors([])}
-                  />
-                  <div className="psl-filter-option-list psl-vault-mana-filter-list">
-                    {deckManaFilterOptions.length > 0 ? (
-                      deckManaFilterOptions.map((manaColor) => (
-                        <label className="psl-filter-option psl-vault-mana-filter-option" key={manaColor.symbol}>
-                          <input
-                            checked={deckSelectedManaColors.includes(manaColor.symbol)}
-                            onChange={() => toggleDeckManaColor(manaColor.symbol)}
-                            type="checkbox"
-                          />
-                          <span className="psl-vault-mana-choice">
-                            <i
-                              aria-hidden="true"
-                              className={`ms ${manaColor.icon} ms-cost ms-shadow psl-vault-filter-mana-symbol`}
-                            />
-                            <span>{manaColor.symbol}</span>
-                          </span>
-                        </label>
-                      ))
-                    ) : (
-                      <p className="psl-filter-empty">No mana colors in this deck.</p>
-                    )}
-                  </div>
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  ariaLabel="Deck rarity"
-                  className="psl-vault-rarity-filter"
-                  isOpen={openDeckFilter === "rarity"}
-                  label="Rarity"
-                  onClose={() => closeDeckFilter("rarity")}
-                  onToggle={() => toggleDeckFilter("rarity")}
-                  summary={filterSummary("Any", deckSelectedRarities.length)}
-                >
-                  <ClearSelectedOption
-                    disabled={deckSelectedRarities.length === 0}
-                    onClear={() => setDeckSelectedRarities([])}
-                  />
-                  <div className="psl-filter-option-list">
-                    {deckRarityOptions.length > 0 ? (
-                      deckRarityOptions.map((rarityOption) => (
-                        <label className="psl-filter-option" key={rarityOption.value}>
-                          <input
-                            checked={deckSelectedRarities.includes(rarityOption.value)}
-                            onChange={() => toggleDeckRarity(rarityOption.value)}
-                            type="checkbox"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className={`psl-rarity-swatch psl-rarity-${rarityOption.value}`}
-                          />
-                          <span>{rarityOption.label}</span>
-                        </label>
-                      ))
-                    ) : (
-                      <p className="psl-filter-empty">No rarities in this deck.</p>
-                    )}
-                  </div>
-                </VaultFilterDropdown>
-
-                <VaultFilterDropdown
-                  ariaLabel="Deck total mana"
-                  className="psl-vault-total-mana-filter"
-                  isOpen={openDeckFilter === "totalMana"}
-                  label="Total mana"
-                  onClose={() => closeDeckFilter("totalMana")}
-                  onToggle={() => toggleDeckFilter("totalMana")}
-                  summary={filterSummary("Any", deckSelectedManaValues.length, VAULT_MANA_VALUE_OPTIONS.length, "All")}
-                >
-                  <ClearSelectedOption
-                    disabled={deckSelectedManaValues.length === 0}
-                    onClear={() => setDeckSelectedManaValues([])}
-                  />
-                  <div className="psl-filter-option-list psl-mana-filter-list">
-                    {deckManaValueOptions.length > 0 ? (
-                      deckManaValueOptions.map((manaValue) => (
-                        <label className="psl-filter-option" key={manaValue}>
-                          <input
-                            checked={deckSelectedManaValues.includes(manaValue)}
-                            onChange={() => toggleDeckManaValue(manaValue)}
-                            type="checkbox"
-                          />
-                          <span>{manaValue}</span>
-                        </label>
-                      ))
-                    ) : (
-                      <p className="psl-filter-empty">No mana values in this deck.</p>
-                    )}
-                  </div>
-                </VaultFilterDropdown>
-              </div>
-
-              <div
-                aria-labelledby="deck-builder-heading"
-                className="psl-deck-builder-surface"
-                id="deck-builder-panel"
-                role="tabpanel"
-              >
-                <div className="psl-deck-builder-header">
-                  <div>
-                    <p className="psl-eyebrow">Active deck</p>
-                    <h2 id="deck-builder-heading">{activeDeck.name}</h2>
-                  </div>
-                  <span className="tag is-light">{activeDeckCount} cards</span>
-                </div>
-                {activeDeck.cards.length > 0 && filteredDeckCards.length > 0 ? (
-                  <ul className="psl-deck-card-list">
-                    {filteredDeckCards.map((deckCard) => (
-                      <DeckCardRow
-                        deckCard={deckCard}
-                        key={deckCard.card.cardId}
-                        ownershipStatus={deckOwnershipStatus(deckCard, ownedCards)}
-                      />
-                    ))}
-                  </ul>
-                ) : activeDeck.cards.length > 0 ? (
-                  <div className="psl-vault-empty-state psl-deck-empty-state">
-                    No deck cards match this filter.
-                  </div>
-                ) : (
-                  <div className="psl-vault-empty-state psl-deck-empty-state">
-                    Empty deck
-                  </div>
-                )}
-              </div>
+            <div
+              className={`psl-deck-builder-content${
+                paneShowsHomeSurface("right") ? " psl-deck-builder-content-home" : ""
+              }`}
+            >
+              {renderPaneBody("right")}
             </div>
           </div>
         </section>
@@ -1271,48 +2078,61 @@ export function VaultDeckBuilderPage() {
               <button
                 aria-label="Close deck creator"
                 className="psl-vault-modal-close"
-                onClick={() => setIsCreateDeckDialogOpen(false)}
+                onClick={closeCreateDeckDialog}
                 type="button"
               >
                 X
               </button>
             </div>
-            <div className="psl-create-deck-actions">
-              <button
-                className="button psl-vault-action-button"
-                onClick={() => createDeck("empty")}
-                type="button"
-              >
-                <FilePlus2 aria-hidden="true" size={18} />
-                <span>New Empty Deck</span>
-              </button>
-              <div className="psl-copy-deck-option">
-                <label className="label" htmlFor="copy-source-deck">
-                  Copy existing deck
+            <form className="psl-create-deck-form" onSubmit={createDeck}>
+              <div className="field">
+                <label className="label" htmlFor="new-deck-name">
+                  Deck name
                 </label>
-                <div className="select">
+                <div className="control">
+                  <input
+                    className="input"
+                    id="new-deck-name"
+                    onChange={(event) => setDeckNameDraft(event.target.value)}
+                    type="text"
+                    value={deckNameDraft}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="new-deck-size">
+                  Deck size
+                </label>
+                <div className="select psl-create-deck-size-select">
                   <select
-                    id="copy-source-deck"
-                    onChange={(event) => setCopySourceDeckId(event.target.value)}
-                    value={copySourceDeckId}
+                    id="new-deck-size"
+                    onChange={(event) => setDeckSizeDraft(Number(event.target.value) as VaultDeckSize)}
+                    value={deckSizeDraft}
                   >
-                    {decks.map((deck) => (
-                      <option key={deck.deckId} value={deck.deckId}>
-                        {deck.name}
+                    {VAULT_DECK_SIZE_OPTIONS.map((deckSize) => (
+                      <option key={deckSize} value={deckSize}>
+                        {deckSize}
                       </option>
                     ))}
                   </select>
                 </div>
-                <button
-                  className="button psl-vault-action-button"
-                  onClick={() => createDeck("copy")}
-                  type="button"
-                >
-                  <Copy aria-hidden="true" size={18} />
-                  <span>Copy Existing Deck</span>
-                </button>
               </div>
-            </div>
+              <button
+                className="button psl-vault-action-button"
+                onClick={closeCreateDeckDialog}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button psl-vault-action-button"
+                disabled={deckNameDraft.trim().length === 0}
+                type="submit"
+              >
+                <Save aria-hidden="true" size={18} />
+                <span>Save</span>
+              </button>
+            </form>
           </section>
         </div>
       ) : null}
@@ -1325,14 +2145,43 @@ export function VaultDeckBuilderPage() {
 
 function VaultSearchCardTile({
   card,
-  onSelect
+  isSelected,
+  isDraggable = false,
+  onDragEnd,
+  onDragStart,
+  onDelete,
+  onMouseDown,
+  onMouseUp,
+  onSelectionChange,
+  selectionMode,
+  onSelect,
+  stackCount
 }: {
   card: VaultCardSummary;
+  isSelected: boolean;
+  isDraggable?: boolean;
+  onDragEnd?: () => void;
+  onDragStart?: (event: DragEvent<HTMLElement>) => void;
+  onDelete?: () => void;
+  onMouseDown?: (event: MouseEvent<HTMLElement>) => void;
+  onMouseUp?: () => void;
+  onSelectionChange: (isSelected: boolean) => void;
   onSelect: (card: VaultCardSummary) => void;
+  selectionMode: boolean;
+  stackCount?: number;
 }) {
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
   const canFlip = vaultCardFaceImageUri(card, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
+  const tileClassName = [
+    "psl-vault-search-card-tile",
+    canFlip ? "psl-vault-search-card-tile-flippable" : null,
+    isDraggable ? "psl-vault-search-card-tile-draggable" : null,
+    selectionMode ? "psl-vault-search-card-tile-selection-mode" : null,
+    isSelected ? "psl-vault-search-card-tile-selected" : null
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   function toggleFace() {
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
@@ -1341,17 +2190,59 @@ function VaultSearchCardTile({
   return (
     <article
       aria-label={card.name}
-      className={`psl-vault-search-card-tile${canFlip ? " psl-vault-search-card-tile-flippable" : ""}`}
+      className={tileClassName}
+      draggable={isDraggable || undefined}
+      onDragEnd={onDragEnd}
+      onDragStart={onDragStart}
+      onMouseDown={onMouseDown}
+      onMouseUp={onMouseUp}
     >
       <div className="psl-vault-search-card-frame">
+        <label className="psl-vault-card-selection-hotspot">
+          <input
+            aria-label={`Select ${card.name}`}
+            checked={isSelected}
+            className="psl-vault-card-select-checkbox"
+            onChange={(event) => onSelectionChange(event.currentTarget.checked)}
+            type="checkbox"
+          />
+        </label>
         <button
           aria-label={`View details for ${card.name}`}
           className="psl-vault-search-card-button"
+          draggable={isDraggable || undefined}
+          onDragEnd={onDragEnd}
+          onDragStart={onDragStart}
+          onMouseDown={onMouseDown}
+          onMouseUp={onMouseUp}
           onClick={() => onSelect(card)}
           type="button"
         >
           <VaultCardImage card={card} className="psl-vault-search-card-image" faceIndex={shownFaceIndex} />
         </button>
+        {isSelected && onDelete ? (
+          <button
+            aria-label={`Delete ${card.name}`}
+            className="psl-profile-edit-button psl-vault-card-delete-button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onDelete();
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onMouseUp={(event) => event.stopPropagation()}
+            type="button"
+          >
+            <VaultDeleteIcon />
+          </button>
+        ) : null}
+        {stackCount && stackCount > 1 ? (
+          <span
+            aria-label={`${stackCount} cards in ${card.name} stack`}
+            className="psl-deck-card-stack-count"
+          >
+            x{stackCount}
+          </span>
+        ) : null}
         {canFlip ? (
           <button
             aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
@@ -1365,6 +2256,78 @@ function VaultSearchCardTile({
         ) : null}
       </div>
     </article>
+  );
+}
+
+function VaultModuleSwitchButtons({
+  modules,
+  onOpenModule
+}: {
+  modules: VaultModule[];
+  onOpenModule: (module: VaultModule) => void;
+}) {
+  if (modules.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {modules.map((module) => (
+        <button
+          className="button psl-vault-toolbar-button psl-vault-source-switch-button"
+          key={module}
+          onClick={() => onOpenModule(module)}
+          type="button"
+        >
+          {module === "Search" ? (
+            <Search aria-hidden="true" size={15} />
+          ) : module === "Vault" ? (
+            <Archive aria-hidden="true" size={15} />
+          ) : (
+            <WalletCards aria-hidden="true" size={15} />
+          )}
+          <span>{vaultModuleLabel(module)}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+function VaultSelectionActions({
+  allSelected,
+  onSelectAll,
+  onSelectNone,
+  selectAllLabel,
+  selectNoneLabel
+}: {
+  allSelected: boolean;
+  onSelectAll: () => void;
+  onSelectNone: () => void;
+  selectAllLabel: string;
+  selectNoneLabel: string;
+}) {
+  return (
+    <div className="psl-vault-selection-actions">
+      <button
+        aria-label={selectAllLabel}
+        className="button psl-vault-toolbar-button psl-vault-selection-button"
+        disabled={allSelected}
+        onClick={onSelectAll}
+        type="button"
+      >
+        <Check aria-hidden="true" size={14} />
+        <span>All</span>
+      </button>
+      <button
+        aria-label={selectNoneLabel}
+        className="button psl-vault-toolbar-button psl-vault-selection-button"
+        onClick={onSelectNone}
+        type="button"
+      >
+        <X aria-hidden="true" size={14} />
+        <span>None</span>
+      </button>
+    </div>
   );
 }
 
@@ -1387,7 +2350,53 @@ function VaultCardImage({
     );
   }
 
-  return <img alt={card.name} className={className} loading="lazy" src={imageUrl} />;
+  return <img alt={card.name} className={className} draggable={false} loading="lazy" src={imageUrl} />;
+}
+
+function setSourceCardDragImage(event: DragEvent<HTMLElement>, card: VaultCardSummary) {
+  if (typeof event.dataTransfer.setDragImage !== "function") {
+    return;
+  }
+
+  const imageUrl = vaultCardFaceImageUri(card, 0);
+  if (!imageUrl) {
+    return;
+  }
+
+  const preview = document.createElement("div");
+  preview.className = "psl-vault-drag-preview-card";
+  preview.setAttribute("aria-hidden", "true");
+  Object.assign(preview.style, {
+    aspectRatio: "63 / 88",
+    border: "1px solid rgba(214, 168, 73, 0.82)",
+    borderRadius: "6px",
+    boxShadow: "0 0.55rem 1rem rgba(0, 0, 0, 0.42)",
+    left: "-9999px",
+    overflow: "hidden",
+    pointerEvents: "none",
+    position: "fixed",
+    top: "-9999px",
+    width: "4.5rem",
+    zIndex: "-1"
+  });
+
+  const image = document.createElement("img");
+  image.alt = "";
+  image.draggable = false;
+  image.src = imageUrl;
+  Object.assign(image.style, {
+    display: "block",
+    height: "100%",
+    objectFit: "cover",
+    width: "100%"
+  });
+
+  preview.appendChild(image);
+  document.body.appendChild(preview);
+  event.dataTransfer.setDragImage(preview, 36, 50);
+  window.setTimeout(() => {
+    preview.remove();
+  }, 0);
 }
 
 function VaultCardDetailModal({
@@ -1507,11 +2516,16 @@ function VaultCardDetailModal({
 
 function VaultTransformIcon({ isShowingBackFace }: { isShowingBackFace: boolean }) {
   return (
-    <i
-      aria-hidden="true"
-      className={`ms ${isShowingBackFace ? "ms-untap" : "ms-tap"} ms-shadow psl-vault-transform-symbol`}
+    <MagicSymbol
+      className="psl-vault-transform-symbol"
+      symbolClass={isShowingBackFace ? "ms-untap" : "ms-tap"}
+      variant="glyph"
     />
   );
+}
+
+function VaultDeleteIcon() {
+  return <MagicSymbol className="psl-vault-delete-symbol" symbolClass="ms-x" variant="glyph" />;
 }
 
 function ManaCost({ manaCost }: { manaCost: string }) {
@@ -1702,20 +2716,36 @@ function SetFilterOption({
 
 function SourceResultControls({
   currentPage,
+  firstPageLabel = "First source page",
+  lastPageLabel = "Last source page",
+  nextPageLabel = "Next source page",
   onOrderChange,
   onPageChange,
   onPageSizeChange,
   order,
+  orderAriaLabel = "Order source cards",
+  pageNavLabel = "Vault source pages",
+  pageSelectAriaLabel = "Vault source page",
   pageSize,
+  pageSizeAriaLabel = "Cards per page",
+  previousPageLabel = "Previous source page",
   rangeText,
   totalPages
 }: {
   currentPage: number;
+  firstPageLabel?: string;
+  lastPageLabel?: string;
+  nextPageLabel?: string;
   onOrderChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   onPageChange: (page: number) => void;
   onPageSizeChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   order: VaultCardOrder;
+  orderAriaLabel?: string;
+  pageNavLabel?: string;
+  pageSelectAriaLabel?: string;
   pageSize: number;
+  pageSizeAriaLabel?: string;
+  previousPageLabel?: string;
   rangeText: string;
   totalPages: number;
 }) {
@@ -1725,7 +2755,7 @@ function SourceResultControls({
         <label className="psl-vault-inline-select-label">
           <span>Display</span>
           <select
-            aria-label="Cards per page"
+            aria-label={pageSizeAriaLabel}
             className="select psl-vault-inline-select psl-vault-page-size-select"
             onChange={onPageSizeChange}
             style={{ width: vaultNumericSelectWidth(VAULT_PAGE_SIZE_OPTIONS[VAULT_PAGE_SIZE_OPTIONS.length - 1]) }}
@@ -1742,9 +2772,9 @@ function SourceResultControls({
         <span className="psl-vault-source-range">{rangeText}</span>
       </div>
 
-      <nav aria-label="Vault source pages" className="psl-vault-source-pagination">
+      <nav aria-label={pageNavLabel} className="psl-vault-source-pagination">
         <button
-          aria-label="First source page"
+          aria-label={firstPageLabel}
           className="button psl-vault-page-button"
           disabled={currentPage <= 1}
           onClick={() => onPageChange(1)}
@@ -1753,7 +2783,7 @@ function SourceResultControls({
           &lt;&lt;
         </button>
         <button
-          aria-label="Previous source page"
+          aria-label={previousPageLabel}
           className="button psl-vault-page-button"
           disabled={currentPage <= 1}
           onClick={() => onPageChange(currentPage - 1)}
@@ -1763,7 +2793,7 @@ function SourceResultControls({
         </button>
         <label className="psl-vault-inline-select-label psl-vault-page-select-label">
           <select
-            aria-label="Vault source page"
+            aria-label={pageSelectAriaLabel}
             className="select psl-vault-inline-select psl-vault-page-select"
             onChange={(event) => onPageChange(Number(event.target.value))}
             style={{ width: vaultNumericSelectWidth(totalPages) }}
@@ -1778,7 +2808,7 @@ function SourceResultControls({
           <span>of {totalPages}</span>
         </label>
         <button
-          aria-label="Next source page"
+          aria-label={nextPageLabel}
           className="button psl-vault-page-button"
           disabled={currentPage >= totalPages}
           onClick={() => onPageChange(currentPage + 1)}
@@ -1787,7 +2817,7 @@ function SourceResultControls({
           &gt;
         </button>
         <button
-          aria-label="Last source page"
+          aria-label={lastPageLabel}
           className="button psl-vault-page-button"
           disabled={currentPage >= totalPages}
           onClick={() => onPageChange(totalPages)}
@@ -1801,7 +2831,7 @@ function SourceResultControls({
         <label className="psl-vault-inline-select-label psl-vault-order-control">
           <span>Order by</span>
           <select
-            aria-label="Order source cards"
+            aria-label={orderAriaLabel}
             className="select psl-vault-inline-select psl-vault-order-select"
             onChange={onOrderChange}
             value={order}
@@ -1815,139 +2845,6 @@ function SourceResultControls({
         </label>
       </div>
     </div>
-  );
-}
-
-function VaultMiniCard({
-  card,
-  condition,
-  finish,
-  onAddToDeck,
-  onConditionChange,
-  onFinishChange,
-  onQuantityChange,
-  quantity,
-  variant
-}: {
-  card: VaultCardSummary;
-  condition: string;
-  finish: string;
-  onAddToDeck: () => void;
-  onConditionChange: (condition: string) => void;
-  onFinishChange: (finish: string) => void;
-  onQuantityChange: (quantity: string) => void;
-  quantity: string;
-  variant: "search" | "vault";
-}) {
-  const quantityLabel = variant === "vault" ? "Owned quantity" : "Quantity to add";
-
-  return (
-    <article className="psl-mini-card">
-      <VaultMiniCardArt card={card} />
-      <div className="psl-mini-card-body">
-        <div className="psl-mini-card-heading">
-          <div>
-            <h3>{card.name}</h3>
-            <p>
-              {card.setCode} #{card.collectorNumber} - {card.rarity}
-            </p>
-          </div>
-          <span className="psl-mini-card-mana">{card.manaCost}</span>
-        </div>
-        <p className="psl-mini-card-type">{card.typeLine}</p>
-        <div className="psl-mini-card-controls">
-          <label>
-            <span>Finish</span>
-            <select
-              aria-label={`${card.name} finish`}
-              onChange={(event) => onFinishChange(event.target.value)}
-              value={finish}
-            >
-              {card.finishes.map((cardFinish) => (
-                <option key={cardFinish} value={cardFinish}>
-                  {cardFinish}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>Condition</span>
-            <select
-              aria-label={`${card.name} condition`}
-              onChange={(event) => onConditionChange(event.target.value)}
-              value={condition}
-            >
-              {PHYSICAL_CONDITIONS.map((cardCondition) => (
-                <option key={cardCondition} value={cardCondition}>
-                  {cardCondition}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>{quantityLabel}</span>
-            <input
-              aria-label={`${card.name} ${quantityLabel.toLowerCase()}`}
-              min="1"
-              onChange={(event) => onQuantityChange(event.target.value)}
-              type="number"
-              value={quantity}
-            />
-          </label>
-        </div>
-        <div className="psl-mini-card-actions">
-          <button className="button psl-vault-action-button" onClick={onAddToDeck} type="button">
-            <Plus aria-hidden="true" size={16} />
-            <span>Add to Deck</span>
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function VaultMiniCardArt({ card }: { card: VaultCardSummary }) {
-  const imageUrl = vaultCardImageUri(card.imageUris);
-
-  if (imageUrl) {
-    return (
-      <div className="psl-mini-card-art psl-mini-card-art-image">
-        <VaultCardImage card={card} className="psl-mini-card-image" />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      aria-label={`${card.name} card thumbnail`}
-      className={`psl-mini-card-art psl-mini-card-art-${primaryColor(card.colors)}`}
-      role="img"
-    >
-      <i
-        aria-hidden="true"
-        className={`ms ${manaIconForCard(card)} ms-cost ms-shadow psl-mini-card-symbol`}
-      />
-      <span>{card.setCode}</span>
-    </div>
-  );
-}
-
-function DeckCardRow({
-  deckCard,
-  ownershipStatus
-}: {
-  deckCard: DeckCard;
-  ownershipStatus: { label: string; status: OwnershipStatus };
-}) {
-  return (
-    <li className={`psl-deck-card-row psl-deck-card-row-${ownershipStatus.status}`}>
-      <span className="psl-deck-card-count">{deckCard.quantity}</span>
-      <span className="psl-deck-card-name">{deckCard.card.name}</span>
-      <span className="psl-deck-card-meta">
-        {deckCard.card.setCode} #{deckCard.card.collectorNumber}
-      </span>
-      <span className="psl-deck-card-owned">{ownershipStatus.label}</span>
-    </li>
   );
 }
 
@@ -2159,11 +3056,6 @@ function faceStringArray(face: Record<string, unknown> | undefined, key: string)
   return value.filter((item): item is string => typeof item === "string");
 }
 
-function positiveQuantity(value: string | undefined): number {
-  const quantity = Number.parseInt(value ?? "1", 10);
-  return Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
-}
-
 async function loadAllVaultSets(): Promise<VaultSetSearchItem[]> {
   const allSets: VaultSetSearchItem[] = [];
   let offset = 0;
@@ -2284,27 +3176,134 @@ function cardMatchesManaValue(card: VaultCardSummary, manaValue: string): boolea
 }
 
 function orderVaultCards<TCard extends VaultCardSummary>(cards: TCard[], order: VaultCardOrder): TCard[] {
-  return [...cards].sort((firstCard, secondCard) => {
-    switch (order) {
-      case "name_desc":
-        return compareCardNames(secondCard, firstCard);
-      case "collector_number_asc":
-        return compareCollectorNumbers(firstCard, secondCard);
-      case "collector_number_desc":
-        return compareCollectorNumbers(secondCard, firstCard);
-      case "mana_asc":
-        return compareManaValues(firstCard, secondCard);
-      case "mana_desc":
-        return compareManaValues(secondCard, firstCard);
-      case "rarity_asc":
-        return compareRarities(firstCard, secondCard);
-      case "rarity_desc":
-        return compareRarities(secondCard, firstCard);
-      case "name_asc":
-      default:
-        return compareCardNames(firstCard, secondCard);
+  return [...cards].sort((firstCard, secondCard) => compareVaultCards(firstCard, secondCard, order));
+}
+
+function stackDeckCards(deckCards: DeckCard[]): DeckCardStack[] {
+  const deckCardStacks = new Map<string, DeckCardStack>();
+
+  for (const deckCard of deckCards) {
+    const stackKey = deckCardStackKey(deckCard.card);
+    const existingStack = deckCardStacks.get(stackKey);
+    if (existingStack) {
+      deckCardStacks.set(stackKey, {
+        ...existingStack,
+        quantity: existingStack.quantity + deckCard.quantity
+      });
+      continue;
     }
-  });
+
+    deckCardStacks.set(stackKey, {
+      card: deckCard.card,
+      quantity: deckCard.quantity,
+      stackKey
+    });
+  }
+
+  return Array.from(deckCardStacks.values());
+}
+
+function deckCardStackKey(card: VaultCardSummary): string {
+  return card.name.trim().toLowerCase();
+}
+
+function orderDeckCardStacks(deckCardStacks: DeckCardStack[], order: VaultCardOrder): DeckCardStack[] {
+  return [...deckCardStacks].sort((firstDeckCardStack, secondDeckCardStack) =>
+    compareVaultCards(firstDeckCardStack.card, secondDeckCardStack.card, order)
+  );
+}
+
+function deckCardTotal(deckCards: DeckCard[]): number {
+  return deckCards.reduce((total, deckCard) => total + deckCard.quantity, 0);
+}
+
+function addCardsToDeck(deckCards: DeckCard[], cardsToAdd: VaultCardSummary[]): DeckCard[] {
+  const nextDeckCards = [...deckCards];
+  for (const card of cardsToAdd) {
+    const existingIndex = nextDeckCards.findIndex((deckCard) => deckCard.card.cardId === card.cardId);
+    if (existingIndex >= 0) {
+      const existingDeckCard = nextDeckCards[existingIndex];
+      nextDeckCards[existingIndex] = {
+        ...existingDeckCard,
+        quantity: existingDeckCard.quantity + 1
+      };
+      continue;
+    }
+
+    nextDeckCards.push({ card, quantity: 1 });
+  }
+
+  return nextDeckCards;
+}
+
+function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCardSummary[]): OwnedVaultCard[] {
+  const nextOwnedCards = [...ownedCards];
+  for (const card of cardsToAdd) {
+    const existingIndex = nextOwnedCards.findIndex((ownedCard) => ownedCard.cardId === card.cardId);
+    if (existingIndex >= 0) {
+      const existingOwnedCard = nextOwnedCards[existingIndex];
+      nextOwnedCards[existingIndex] = {
+        ...existingOwnedCard,
+        quantity: existingOwnedCard.quantity + 1
+      };
+      continue;
+    }
+
+    nextOwnedCards.push(createOwnedVaultCard(card));
+  }
+
+  return nextOwnedCards;
+}
+
+function createOwnedVaultCard(card: VaultCardSummary): OwnedVaultCard {
+  const finish = preferredOwnedCardFinish(card);
+  const condition = "Great";
+
+  return {
+    ...card,
+    condition,
+    finish,
+    ownershipId: ownedVaultCardId(card, finish, condition),
+    quantity: 1
+  };
+}
+
+function preferredOwnedCardFinish(card: VaultCardSummary): string {
+  return card.finishes.find((finish) => finish.toLowerCase() === "nonfoil") ?? card.finishes[0] ?? "Nonfoil";
+}
+
+function ownedVaultCardId(card: VaultCardSummary, finish: string, condition: string): string {
+  return `owned-${card.cardId}-${slugOwnedVaultValue(finish)}-${slugOwnedVaultValue(condition)}`;
+}
+
+function slugOwnedVaultValue(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+function compareVaultCards(
+  firstCard: VaultCardSummary,
+  secondCard: VaultCardSummary,
+  order: VaultCardOrder
+): number {
+  switch (order) {
+    case "name_desc":
+      return compareCardNames(secondCard, firstCard);
+    case "collector_number_asc":
+      return compareCollectorNumbers(firstCard, secondCard);
+    case "collector_number_desc":
+      return compareCollectorNumbers(secondCard, firstCard);
+    case "mana_asc":
+      return compareManaValues(firstCard, secondCard);
+    case "mana_desc":
+      return compareManaValues(secondCard, firstCard);
+    case "rarity_asc":
+      return compareRarities(firstCard, secondCard);
+    case "rarity_desc":
+      return compareRarities(secondCard, firstCard);
+    case "name_asc":
+    default:
+      return compareCardNames(firstCard, secondCard);
+  }
 }
 
 function compareCardNames(firstCard: VaultCardSummary, secondCard: VaultCardSummary): number {
@@ -2416,6 +3415,13 @@ function paginateVaultCards<TCard extends VaultCardSummary>(
   return cards.slice(pagination.startIndex, pagination.endIndex);
 }
 
+function paginateDeckCardStacks(
+  deckCardStacks: DeckCardStack[],
+  pagination: { endIndex: number; startIndex: number }
+): DeckCardStack[] {
+  return deckCardStacks.slice(pagination.startIndex, pagination.endIndex);
+}
+
 function vaultNumericSelectWidth(maxValue: number) {
   const digitCount = String(maxValue).length;
   return `${Math.max(4.2, digitCount * 0.65 + 2.25).toFixed(2)}rem`;
@@ -2425,6 +3431,26 @@ function toggleSelected(values: string[], value: string): string[] {
   return values.includes(value)
     ? values.filter((item) => item !== value)
     : [...values, value];
+}
+
+function updateSelectionIds(selectionIds: string[], selectionId: string, isSelected: boolean): string[] {
+  if (isSelected) {
+    return selectionIds.includes(selectionId) ? selectionIds : [...selectionIds, selectionId];
+  }
+
+  return selectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId);
+}
+
+function sourceCardSelectionKey(card: VaultCardSummary): string {
+  return `source:${card.cardId}`;
+}
+
+function vaultCardSelectionKey(card: OwnedVaultCard): string {
+  return `vault:${card.ownershipId}`;
+}
+
+function deckCardSelectionKey(deckId: string, card: VaultCardSummary): string {
+  return `deck:${deckId}:${card.cardId}`;
 }
 
 function filterSetsForQuery(sets: VaultSetSearchItem[], query: string): VaultSetSearchItem[] {
@@ -2499,49 +3525,6 @@ function filterSummary(
     return allLabel;
   }
   return `${count}`;
-}
-
-function deckOwnershipStatus(
-  deckCard: DeckCard,
-  ownedCards: OwnedVaultCard[]
-): { label: string; status: OwnershipStatus } {
-  const ownedQuantity = ownedCards
-    .filter((ownedCard) => ownedCard.cardId === deckCard.card.cardId)
-    .reduce((total, ownedCard) => total + ownedCard.quantity, 0);
-
-  if (ownedQuantity === 0) {
-    return { label: "Not owned", status: "missing" };
-  }
-
-  if (ownedQuantity < deckCard.quantity) {
-    return { label: `${ownedQuantity} owned / ${deckCard.quantity} needed`, status: "short" };
-  }
-
-  return { label: `${ownedQuantity} owned`, status: "ok" };
-}
-
-function primaryColor(colors: string[]): string {
-  return colors[0]?.toLowerCase() ?? "colorless";
-}
-
-function manaIconForCard(card: VaultCardSummary): string {
-  const firstColor = card.colors[0]?.toLowerCase();
-  if (firstColor === "w") {
-    return "ms-w";
-  }
-  if (firstColor === "u") {
-    return "ms-u";
-  }
-  if (firstColor === "b") {
-    return "ms-b";
-  }
-  if (firstColor === "r") {
-    return "ms-r";
-  }
-  if (firstColor === "g") {
-    return "ms-g";
-  }
-  return "ms-c";
 }
 
 function vaultCardImageUri(imageUris: Record<string, unknown>): string | null {

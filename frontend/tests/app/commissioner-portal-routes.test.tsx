@@ -14,7 +14,7 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(permissions: string[] = []): Response {
+function verifiedUserResponse(permissions: string[] = [], roles: string[] = ["member"]): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -23,7 +23,7 @@ function verifiedUserResponse(permissions: string[] = []): Response {
       display_name: "Commissioner",
       email_verified: true,
       disabled: false,
-      roles: ["member"],
+      roles,
       permissions
     }
   });
@@ -448,6 +448,37 @@ describe("Commissioner portal routes", () => {
     expect(
       within(sidePanel).getByRole("link", { name: "Season Settings" }).getAttribute("href")
     ).toBe("/commissioner/seasons/season-1/settings");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("loads the Commissioner focus season for Admin without a commissioner participant role", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"], ["admin"]))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          focus: "upcoming",
+          season: {
+            ...(seasonEnvelope("scheduled") as { season: Record<string, unknown> }).season,
+            current_user_role: null,
+            user_is_participant: false
+          }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    const sidePanel = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(sidePanel).getByRole("link", { name: "Season Settings" }).getAttribute("href")
+    ).toBe("/commissioner/seasons/season-1/settings");
+    expect(within(sidePanel).getByRole("link", { name: "Playoffs" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });

@@ -2,10 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
+import {
+  MagicSymbol,
+  type MagicSymbolClass,
+  type MagicSymbolToneClass
+} from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
 type PslTheme = "dark" | "light";
+type NavbarPageConfig = {
+  iconClass: MagicSymbolClass;
+  manaClass: MagicSymbolToneClass;
+  title: string;
+};
 
 const THEME_STORAGE_KEY = "psl-theme";
 
@@ -51,7 +61,7 @@ export function AppShell() {
     [refreshSession, session]
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
-  const isVaultRoute = location.pathname === "/vault" || location.pathname.startsWith("/vault/");
+  const navbarPage = getNavbarPageConfig(location.pathname);
 
   function handleToggleTheme() {
     setTheme((current) => (current === "dark" ? "light" : "dark"));
@@ -73,26 +83,24 @@ export function AppShell() {
       <div className="psl-app">
         {showNavbar ? (
           <nav
-            className={`navbar league-navbar psl-navbar${isVaultRoute ? " psl-navbar-vault" : ""}`}
+            className={`navbar league-navbar psl-navbar${navbarPage ? " psl-navbar-page" : ""}`}
             aria-label="main navigation"
           >
             <div className="navbar-brand">
-              <Link className="navbar-item psl-navbar-brand-link" to="/home" aria-label={isVaultRoute ? "Home" : undefined}>
-                {isVaultRoute ? (
-                  <span className="psl-navbar-brand-symbol mana-red">
-                    <i
-                      aria-hidden="true"
-                      className="ms ms-r ms-cost ms-shadow psl-mana-icon psl-navbar-brand-icon"
-                    />
-                  </span>
+              <Link className="navbar-item psl-navbar-brand-link" to="/home" aria-label={navbarPage ? "Home" : undefined}>
+                {navbarPage ? (
+                  <MagicSymbol
+                    className={`psl-navbar-brand-symbol ${navbarPage.manaClass}`}
+                    symbolClass={navbarPage.iconClass}
+                  />
                 ) : (
                   <strong>PSL</strong>
                 )}
               </Link>
             </div>
 
-            {isVaultRoute ? (
-              <h1 className="psl-navbar-page-title league-title">Vault / Deck Builder</h1>
+            {navbarPage ? (
+              <h1 className="psl-navbar-page-title league-title">{navbarPage.title}</h1>
             ) : null}
 
             <div className="navbar-menu is-active">
@@ -125,6 +133,30 @@ export function AppShell() {
       </div>
     </AuthSessionContext.Provider>
   );
+}
+
+function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
+  if (pathname === "/profile") {
+    return {
+      iconClass: "ms-w",
+      manaClass: "mana-white",
+      title: "Profile"
+    };
+  }
+
+  if (isVaultPath(pathname)) {
+    return {
+      iconClass: "ms-r",
+      manaClass: "mana-red",
+      title: "Vault / Deck Builder"
+    };
+  }
+
+  return null;
+}
+
+function isVaultPath(pathname: string): boolean {
+  return pathname === "/vault" || pathname.startsWith("/vault/");
 }
 
 function readStoredTheme(): PslTheme {

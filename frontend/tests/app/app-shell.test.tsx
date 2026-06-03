@@ -2,7 +2,7 @@
 
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
@@ -78,7 +78,9 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    expect(screen.getByRole("img", { name: "planeswalker profile picture" })).toBeTruthy();
+    const profilePicture = screen.getByRole("img", { name: "planeswalker profile picture" });
+    expect(profilePicture).toBeTruthy();
+    expect(profilePicture.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
     expect(
       screen.getByRole("img", {
         name: "Current season win rate 0% with 0 wins and 0 losses"
@@ -106,11 +108,20 @@ describe("AppShell", () => {
     const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
     expect(profileSummaryEditButton).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit Dashboard section" })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "main navigation" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "PSL" }).getAttribute("href")).toBe("/home");
+    const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
+      "psl-navbar-page-title"
+    );
+    const profileHomeLink = within(mainNavigation).getByRole("link", { name: "Home" });
+    expect(profileHomeLink.querySelector(".psl-navbar-brand-symbol .ms-w")).toBeTruthy();
+    expect(profileHomeLink.querySelector(".psl-mana-token")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
+    expect(document.querySelector(".psl-profile-page .psl-mana-row")).toBeNull();
+    expect(
+      screen.queryByText("Your planeswalker record and vault summary for the Progressive Sealed League.")
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Light Mode" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Logout" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Cards" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
     expect(screen.queryByText("Notifications")).toBeNull();
@@ -118,6 +129,7 @@ describe("AppShell", () => {
     await user.click(profileSummaryEditButton);
     const profilePictureEditButton = screen.getByRole("button", { name: "Edit Profile Picture" });
     expect(profilePictureEditButton).toBeTruthy();
+    expect(profilePictureEditButton.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
     await user.click(profilePictureEditButton);
     expect(screen.getByRole("dialog", { name: "Edit Profile Picture" })).toBeTruthy();
     await user.upload(
