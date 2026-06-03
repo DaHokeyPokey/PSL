@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +56,11 @@ from app.modules.auth.tokens import (
 from app.modules.users.models import User, UserStatus
 
 type AuthErrorDetails = dict[str, object] | list[dict[str, object]] | None
+
+PUBLIC_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+PUBLIC_USERNAME_MIN_LENGTH = 3
+PUBLIC_USERNAME_MAX_LENGTH = 20
+RESERVED_USERNAME_SUBSTRINGS = ("admin", "commissioner")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -180,7 +186,26 @@ def normalize_email(value: str) -> str:
 
 
 def normalize_username(value: str) -> str:
-    return value.strip().casefold()
+    return value.strip()
+
+
+def canonicalize_username(value: str) -> str:
+    return normalize_username(value).casefold()
+
+
+def validate_public_username(value: str) -> str:
+    normalized = normalize_username(value)
+    canonical = normalized.casefold()
+    if (
+        len(normalized) < PUBLIC_USERNAME_MIN_LENGTH
+        or len(normalized) > PUBLIC_USERNAME_MAX_LENGTH
+    ):
+        raise ValueError("Username must be between 3 and 20 characters.")
+    if not PUBLIC_USERNAME_PATTERN.fullmatch(normalized):
+        raise ValueError("Use letters, numbers, underscores, and hyphens.")
+    if any(token in canonical for token in RESERVED_USERNAME_SUBSTRINGS):
+        raise ValueError("Username contains a reserved term.")
+    return normalized
 
 
 def normalize_display_name(value: str | None) -> str | None:
@@ -210,10 +235,14 @@ async def _load_user_by_identifier(
     normalized = (
         normalize_email(identifier)
         if "@" in identifier
-        else normalize_username(identifier)
+        else canonicalize_username(identifier)
     )
-    field = User.email if "@" in normalized else User.username
-    result = await db.execute(select(User).where(field == normalized))
+    statement = (
+        select(User).where(User.email == normalized)
+        if "@" in normalized
+        else select(User).where(func.lower(User.username) == normalized)
+    )
+    result = await db.execute(statement)
     return result.scalars().first()
 
 
@@ -221,10 +250,12 @@ async def _registration_conflicts(
     db: AsyncSession,
     *,
     email: str,
-    username: str,
+    canonical_username: str,
 ) -> bool:
     result = await db.execute(
-        select(User.id).where(or_(User.email == email, User.username == username))
+        select(User.id).where(
+            or_(User.email == email, func.lower(User.username) == canonical_username)
+        )
     )
     return result.scalars().first() is not None
 
@@ -344,7 +375,8 @@ async def register_user(
     request_context: AuthRequestContext | None = None,
 ) -> RegistrationResult:
     normalized_email = normalize_email(email)
-    normalized_username = normalize_username(username)
+    normalized_username = validate_public_username(username)
+    canonical_username = canonicalize_username(normalized_username)
     normalized_display_name = normalize_display_name(display_name)
 
     try:
@@ -372,7 +404,7 @@ async def register_user(
         if await _registration_conflicts(
             db,
             email=normalized_email,
-            username=normalized_username,
+            canonical_username=canonical_username,
         ):
             await _write_auth_audit(
                 db,
@@ -708,6 +740,7 @@ __all__ = [
     "build_email_verification_preview",
     "build_password_reset_preview",
     "build_user_session",
+    "canonicalize_username",
     "check_password_strength",
     "create_account_action_token",
     "create_user_session",
@@ -727,6 +760,7 @@ __all__ = [
     "revoke_user_session",
     "session_token_hash",
     "validate_password",
+    "validate_public_username",
     "verify_email",
     "verify_password",
     "logout_user_session",

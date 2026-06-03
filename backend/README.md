@@ -35,17 +35,18 @@ Current status:
 - Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
+- Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260531_0009`.
+- The local development database has been migrated through `20260603_0013`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
-- `app/api/` - API route composition, currently including auth, cards, Admin, seasons, and card-pool routers.
+- `app/api/` - API route composition, currently including auth, cards, profile, Admin, seasons, and card-pool routers.
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap and local seed users.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
@@ -78,6 +79,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_car
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_schema.py tests/test_profile_services.py tests/test_auth_api.py tests/test_auth_schema.py tests/test_auth_services.py tests/test_app.py
 ```
 
 Run commands from the `backend/` directory.
@@ -109,6 +111,18 @@ Task 004 added these concrete routes under the configured API prefix, currently 
 The session cookie name defaults to `psl_session`. It is HttpOnly, SameSite=Lax, scoped to `/`, non-Secure only in `local`, `development`, and `test` environments, and Secure outside those environments.
 
 Current auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, `email_verification_required`, and `validation_error`.
+
+## Profile API
+
+The profile backend foundation adds these current-user routes under `/api/v1/profile`:
+
+- `GET /api/v1/profile/me` - returns the current user's profile aggregate, including assigned titles, selected title, avatar reference, current-season summary, finalized league stats, finalized playoff stats, and the current placeholder-safe Vault summary.
+- `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
+- `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as raw image bytes with `image/png`, `image/jpeg`, or `image/webp` content type.
+- `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
+- `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
+
+Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. The local demo seed command remains available for the existing lower-case local role accounts.
 
 Story 003A task 003 adds a lock-guarded local-process throttle for validated `register`, `verify-email`, and `login` requests, with opportunistic stale-key cleanup once the in-process key map reaches its configured bound. This is a beta abuse-control guard only; it is not a distributed production rate limiter and does not replace the planned Redis-backed production infrastructure. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage. Usernames are checked for declared length after trim/casefold normalization.
 

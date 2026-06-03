@@ -3,121 +3,163 @@ import {
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
+  useEffect,
   useState
 } from "react";
 
-import { useAuthSession } from "../../app/AuthSessionContext";
+import { ApiClientError } from "../../api/client";
+import {
+  loadProfile,
+  removeProfileAvatar,
+  type ProfileCurrentSeason,
+  type ProfileDetail,
+  uploadProfileAvatar,
+  updateProfile
+} from "../../api/profile";
+import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { MagicSymbol } from "../../components/MagicSymbol";
 
-const PROFILE_SECTIONS = [
-  {
-    label: "Dashboard",
-    summary: "Your current or upcoming season snapshot.",
-    details: []
-  },
-  {
-    label: "Site Settings",
-    summary: "Manage your profile preferences and account display options.",
-    details: ["Theme: Not selected", "Notifications: Not configured", "Privacy: Not configured"]
-  },
-  {
-    label: "Request a Feature",
-    summary: "Share ideas for improving Progressive Sealed League tools and workflows.",
-    details: ["Open requests: 0", "Last request: Not available", "Status: Not submitted"]
-  },
-  {
-    label: "Report a Bug",
-    summary: "Flag issues with league pages, data, or player-facing tools.",
-    details: ["Open reports: 0", "Last report: Not available", "Status: Not submitted"]
-  }
-] as const;
-
-type ProfileSectionLabel = (typeof PROFILE_SECTIONS)[number]["label"];
-type DashboardSeasonSnapshot =
-  | {
-      status: "current";
-      seasonName: string;
-      seasonSet: string;
-      currentWins: string;
-      currentLosses: string;
-      currentWinRate: string;
-      currentWeek: string;
-      nextOpponent: string;
-      currentStanding: string;
-      totalPoolCount: string;
-    }
-  | {
-      status: "upcoming";
-      seasonName: string;
-      seasonSet: string;
-      startDate: string;
-      nextOpponent: string;
-    }
-  | { status: "none" };
-
 const PROFILE_TITLE_PLACEHOLDER = "Title";
-const DASHBOARD_SEASON_SNAPSHOT: DashboardSeasonSnapshot = {
-  status: "current",
-  seasonName: "Friday Night Sealed",
-  seasonSet: "Foundations",
-  currentWins: "0",
-  currentLosses: "0",
-  currentWinRate: "0%",
-  currentWeek: "Week 3",
-  nextOpponent: "embermage",
-  currentStanding: "4th of 12",
-  totalPoolCount: "84 cards"
-};
 
 export function ProfilePage() {
   const session = useAuthSession();
-  const [selectedSection, setSelectedSection] = useState<ProfileSectionLabel>("Dashboard");
+  const { setSession } = useAuthSessionActions();
+  const sessionUserId = session.status === "authenticated" ? session.user.id : null;
+  const [profile, setProfile] = useState<ProfileDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isEditingProfileSummary, setIsEditingProfileSummary] = useState(false);
-  const [profileUsername, setProfileUsername] = useState("");
   const [draftUsername, setDraftUsername] = useState("");
-  const [selectedTitle, setSelectedTitle] = useState("");
-  const [draftTitle, setDraftTitle] = useState("");
+  const [draftTitleId, setDraftTitleId] = useState("");
+  const [isSavingProfileSummary, setIsSavingProfileSummary] = useState(false);
   const [isProfilePictureDialogOpen, setIsProfilePictureDialogOpen] = useState(false);
   const [isProfilePictureDragging, setIsProfilePictureDragging] = useState(false);
+  const [profilePictureFile, setProfilePictureFile] = useState<File | null>(null);
   const [profilePictureFileName, setProfilePictureFileName] = useState("");
+  const [isUploadingProfilePicture, setIsUploadingProfilePicture] = useState(false);
+  const [isRemovingProfilePicture, setIsRemovingProfilePicture] = useState(false);
+
+  useEffect(() => {
+    if (session.status !== "authenticated") {
+      setProfile(null);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    void loadProfile()
+      .then((loadedProfile) => {
+        if (!isMounted) {
+          return;
+        }
+        setProfile(loadedProfile);
+        setDraftUsername(loadedProfile.username);
+        setDraftTitleId(loadedProfile.selectedTitle?.id ?? "");
+        setError(null);
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeProfileError(caught, "We could not load your profile."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [session.status, sessionUserId]);
 
   if (session.status !== "authenticated") {
     return null;
   }
 
-  const { user } = session;
-  const activeSection =
-    PROFILE_SECTIONS.find((section) => section.label === selectedSection) ?? PROFILE_SECTIONS[0];
-  const isDashboardSection = activeSection.label === "Dashboard";
-  const currentUsername = profileUsername || user.username;
-  const playerTitles = uniqueTitles(user.titles);
-  const profileTitle = selectedTitle || PROFILE_TITLE_PLACEHOLDER;
-
-  function handleProfileSummaryEditClick() {
-    if (isEditingProfileSummary) {
-      saveProfileSummary();
+  function syncSessionUser(updatedProfile: ProfileDetail) {
+    if (session.status !== "authenticated") {
       return;
     }
 
-    setDraftUsername(currentUsername);
-    setDraftTitle(selectedTitle);
+    setSession({
+      ...session,
+      user: {
+        ...session.user,
+        username: updatedProfile.username,
+        titles: updatedProfile.availableTitles.map((title) => title.name)
+      }
+    });
+  }
+
+  function beginProfileSummaryEdit() {
+    if (!profile) {
+      return;
+    }
+
+    setDraftUsername(profile.username);
+    setDraftTitleId(profile.selectedTitle?.id ?? "");
     setIsEditingProfileSummary(true);
+    setError(null);
+  }
+
+  function handleProfileSummaryEditClick() {
+    if (isEditingProfileSummary) {
+      void saveProfileSummary();
+      return;
+    }
+
+    beginProfileSummaryEdit();
   }
 
   function submitProfileSummary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    saveProfileSummary();
+    void saveProfileSummary();
   }
 
-  function saveProfileSummary() {
-    const normalizedUsername = draftUsername.trim();
-
-    if (normalizedUsername) {
-      setProfileUsername(normalizedUsername);
+  async function saveProfileSummary() {
+    if (!profile) {
+      return;
     }
 
-    setSelectedTitle(draftTitle);
-    setIsEditingProfileSummary(false);
+    const normalizedUsername = draftUsername.trim();
+    if (normalizedUsername === "") {
+      setError("Username is required.");
+      return;
+    }
+
+    const payload: { selectedTitleId?: string | null; username?: string } = {};
+    if (normalizedUsername !== profile.username) {
+      payload.username = normalizedUsername;
+    }
+
+    const currentSelectedTitleId = profile.selectedTitle?.id ?? null;
+    const nextSelectedTitleId = draftTitleId || null;
+    if (nextSelectedTitleId !== currentSelectedTitleId) {
+      payload.selectedTitleId = nextSelectedTitleId;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setIsEditingProfileSummary(false);
+      return;
+    }
+
+    setIsSavingProfileSummary(true);
+    setError(null);
+    try {
+      const updatedProfile = await updateProfile(payload);
+      setProfile(updatedProfile);
+      setDraftUsername(updatedProfile.username);
+      setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
+      setIsEditingProfileSummary(false);
+      syncSessionUser(updatedProfile);
+    } catch (caught) {
+      setError(safeProfileError(caught, "We could not save your profile."));
+    } finally {
+      setIsSavingProfileSummary(false);
+    }
   }
 
   function handleProfilePictureFileSelect(event: ChangeEvent<HTMLInputElement>) {
@@ -140,12 +182,78 @@ export function ProfilePage() {
   }
 
   function updateProfilePictureFile(files: FileList | null) {
-    const file = files?.[0];
+    const file = files?.[0] ?? null;
+    setProfilePictureFile(file);
+    setProfilePictureFileName(file?.name ?? "");
+  }
 
-    if (file) {
-      setProfilePictureFileName(file.name);
+  async function handleUploadProfilePicture() {
+    if (!profilePictureFile) {
+      return;
+    }
+
+    setIsUploadingProfilePicture(true);
+    setError(null);
+    try {
+      const updatedProfile = await uploadProfileAvatar(profilePictureFile);
+      setProfile(updatedProfile);
+      setProfilePictureFile(null);
+      setProfilePictureFileName("");
+      setIsProfilePictureDialogOpen(false);
+      syncSessionUser(updatedProfile);
+    } catch (caught) {
+      setError(safeProfileError(caught, "We could not update your profile picture."));
+    } finally {
+      setIsUploadingProfilePicture(false);
     }
   }
+
+  async function handleRemoveProfilePicture() {
+    if (!profile?.avatarUrl) {
+      return;
+    }
+
+    setIsRemovingProfilePicture(true);
+    setError(null);
+    try {
+      const updatedProfile = await removeProfileAvatar();
+      setProfile(updatedProfile);
+      setProfilePictureFile(null);
+      setProfilePictureFileName("");
+      setIsProfilePictureDialogOpen(false);
+      syncSessionUser(updatedProfile);
+    } catch (caught) {
+      setError(safeProfileError(caught, "We could not remove your profile picture."));
+    } finally {
+      setIsRemovingProfilePicture(false);
+    }
+  }
+
+  if (isLoading && profile === null) {
+    return (
+      <section className="section psl-page-section psl-profile-page">
+        <div className="psl-profile-workspace">
+          <section className="psl-profile-section-page">
+            <p role="status">Loading your profile.</p>
+          </section>
+        </div>
+      </section>
+    );
+  }
+
+  if (profile === null) {
+    return (
+      <section className="section psl-page-section psl-profile-page">
+        <div className="psl-profile-workspace">
+          <section className="psl-profile-section-page">
+            <p role="alert">{error ?? "We could not load your profile."}</p>
+          </section>
+        </div>
+      </section>
+    );
+  }
+
+  const profileTitle = profile.selectedTitle?.name ?? PROFILE_TITLE_PLACEHOLDER;
 
   return (
     <section className="section psl-page-section psl-profile-page">
@@ -155,6 +263,7 @@ export function ProfilePage() {
             aria-expanded={isEditingProfileSummary}
             aria-label={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
             className="psl-profile-edit-button psl-profile-sidebar-edit-button"
+            disabled={isSavingProfileSummary || isUploadingProfilePicture || isRemovingProfilePicture}
             onClick={handleProfileSummaryEditClick}
             title={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
             type="button"
@@ -168,16 +277,16 @@ export function ProfilePage() {
               onClick={() => setIsProfilePictureDialogOpen(true)}
               type="button"
             >
-              <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />
+              <ProfilePictureContent avatarUrl={profile.avatarUrl} username={profile.username} />
               <span className="psl-profile-picture-edit-overlay">Edit Profile Picture</span>
             </button>
           ) : (
             <div
-              aria-label={`${currentUsername} profile picture`}
+              aria-label={`${profile.username} profile picture`}
               className="psl-profile-picture"
               role="img"
             >
-              <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />
+              <ProfilePictureContent avatarUrl={profile.avatarUrl} username={profile.username} />
             </div>
           )}
           {isEditingProfileSummary ? (
@@ -187,6 +296,7 @@ export function ProfilePage() {
               </label>
               <input
                 className="input psl-profile-sidebar-input"
+                disabled={isSavingProfileSummary}
                 id="profile-username"
                 onChange={(event) => setDraftUsername(event.target.value)}
                 required
@@ -198,14 +308,15 @@ export function ProfilePage() {
               </label>
               <div className="select psl-profile-sidebar-select">
                 <select
+                  disabled={isSavingProfileSummary}
                   id="profile-title"
-                  onChange={(event) => setDraftTitle(event.target.value)}
-                  value={draftTitle}
+                  onChange={(event) => setDraftTitleId(event.target.value)}
+                  value={draftTitleId}
                 >
                   <option value="">{PROFILE_TITLE_PLACEHOLDER}</option>
-                  {playerTitles.map((title) => (
-                    <option key={title} value={title}>
-                      {title}
+                  {profile.availableTitles.map((title) => (
+                    <option key={title.id} value={title.id}>
+                      {title.name}
                     </option>
                   ))}
                 </select>
@@ -213,75 +324,34 @@ export function ProfilePage() {
             </form>
           ) : (
             <>
-              <h1>{currentUsername}</h1>
+              <h1>{profile.username}</h1>
               <p
                 className={
-                  selectedTitle ? "psl-profile-title" : "psl-profile-title psl-profile-title-empty"
+                  profile.selectedTitle
+                    ? "psl-profile-title"
+                    : "psl-profile-title psl-profile-title-empty"
                 }
               >
                 {profileTitle}
               </p>
             </>
           )}
-          <nav className="psl-profile-sidebar" aria-label="Profile sections">
-            {PROFILE_SECTIONS.map((section) => (
-              <button
-                aria-pressed={activeSection.label === section.label}
-                className="psl-profile-sidebar-item"
-                key={section.label}
-                onClick={() => setSelectedSection(section.label)}
-                type="button"
-              >
-                {section.label}
-              </button>
-            ))}
-          </nav>
         </aside>
-        {isDashboardSection ? (
-          <div className="psl-profile-dashboard-stack">
-            <section
-              className="psl-profile-section-page"
-              aria-labelledby="profile-section-heading"
-            >
-              <DashboardSeasonPanel snapshot={DASHBOARD_SEASON_SNAPSHOT} />
-            </section>
-            <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
-              <DashboardLeagueStatsPanel />
-            </section>
-            <section className="psl-profile-section-page" aria-labelledby="dashboard-vault-heading">
-              <DashboardVaultPanel />
-            </section>
-          </div>
-        ) : (
+        <div className="psl-profile-dashboard-stack">
+          {error ? <p role="alert">{error}</p> : null}
           <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
-            <div className="psl-profile-section-header">
-              <div className="psl-profile-section-title-group">
-                <p className="psl-eyebrow">Profile</p>
-                <h2 id="profile-section-heading">{activeSection.label}</h2>
-              </div>
-              <button
-                aria-label={`Edit ${activeSection.label} section`}
-                className="psl-profile-edit-button psl-profile-section-edit-button"
-                title={`Edit ${activeSection.label}`}
-                type="button"
-              >
-                <MagicSymbol className="psl-tap-action-symbol" symbolClass="ms-tap" variant="glyph" />
-              </button>
-            </div>
-            <p className="psl-profile-section-summary">{activeSection.summary}</p>
-            <dl className="psl-profile-detail-list">
-              {activeSection.details.map((detail) => {
-                const [label, value] = detail.split(": ");
-                return (
-                  <div className="psl-profile-detail" key={detail}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                );
-              })}
-            </dl>
+            <DashboardSeasonPanel summary={profile.currentSeason} />
           </section>
-        )}
+          <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
+            <DashboardLeagueStatsPanel
+              leagueStats={profile.leagueStats}
+              playoffStats={profile.playoffStats}
+            />
+          </section>
+          <section className="psl-profile-section-page" aria-labelledby="dashboard-vault-heading">
+            <DashboardVaultPanel profile={profile} />
+          </section>
+        </div>
       </div>
       {isProfilePictureDialogOpen ? (
         <div className="psl-profile-picture-modal-backdrop">
@@ -296,7 +366,11 @@ export function ProfilePage() {
               <button
                 aria-label="Close profile picture editor"
                 className="psl-profile-picture-modal-close"
-                onClick={() => setIsProfilePictureDialogOpen(false)}
+                onClick={() => {
+                  setProfilePictureFile(null);
+                  setProfilePictureFileName("");
+                  setIsProfilePictureDialogOpen(false);
+                }}
                 type="button"
               >
                 X
@@ -314,7 +388,7 @@ export function ProfilePage() {
               onDrop={handleProfilePictureDrop}
             >
               <input
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp"
                 aria-label="Profile picture upload"
                 className="psl-profile-picture-file-input"
                 id="profile-picture-upload"
@@ -327,9 +401,29 @@ export function ProfilePage() {
               <span className="psl-profile-picture-dropzone-action">Click to browse</span>
             </label>
             {profilePictureFileName ? (
-              <p className="psl-profile-picture-selected-file">
-                Selected: {profilePictureFileName}
-              </p>
+              <p className="psl-profile-picture-selected-file">Selected: {profilePictureFileName}</p>
+            ) : null}
+            <div>
+              <button
+                className="button theme-toggle"
+                disabled={!profilePictureFile || isUploadingProfilePicture || isRemovingProfilePicture}
+                onClick={() => void handleUploadProfilePicture()}
+                type="button"
+              >
+                {isUploadingProfilePicture ? "Uploading profile picture" : "Upload profile picture"}
+              </button>
+            </div>
+            {profile.avatarUrl ? (
+              <div>
+                <button
+                  className="button logout-button"
+                  disabled={isUploadingProfilePicture || isRemovingProfilePicture}
+                  onClick={() => void handleRemoveProfilePicture()}
+                  type="button"
+                >
+                  {isRemovingProfilePicture ? "Removing profile picture" : "Remove profile picture"}
+                </button>
+              </div>
             ) : null}
           </section>
         </div>
@@ -338,78 +432,104 @@ export function ProfilePage() {
   );
 }
 
-function DashboardSeasonPanel({ snapshot }: { snapshot: DashboardSeasonSnapshot }) {
-  if (snapshot.status === "none") {
+function ProfilePictureContent({
+  avatarUrl,
+  username
+}: {
+  avatarUrl: string | null;
+  username: string;
+}) {
+  if (avatarUrl) {
+    return (
+      <img
+        alt={`${username} profile picture`}
+        src={avatarUrl}
+        style={{ borderRadius: "999px", height: "100%", objectFit: "cover", width: "100%" }}
+      />
+    );
+  }
+
+  return <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />;
+}
+
+function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
+  if (summary.state === "none" || summary.state === "not_participating") {
     return (
       <article className="psl-profile-season-panel psl-profile-season-panel-empty">
         <p className="psl-profile-season-kicker">Season status</p>
-        <h3>No active season</h3>
+        <h2 id="profile-section-heading">
+          {summary.state === "none" ? "No active season" : "Not participating"}
+        </h2>
+        <p>{summary.message ?? "No current season details are available."}</p>
       </article>
     );
   }
 
-  if (snapshot.status === "upcoming") {
+  if (summary.state === "upcoming") {
     return (
       <article className="psl-profile-season-panel">
         <p className="psl-profile-season-kicker">Upcoming Season</p>
         <div className="psl-profile-season-title-row">
-          <h3>
-            {snapshot.seasonName} <span>{snapshot.seasonSet}</span>
-          </h3>
+          <h2 id="profile-section-heading">
+            {summary.seasonName ?? "Upcoming season"}{" "}
+            <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
+          </h2>
         </div>
         <dl className="psl-profile-season-stat-list">
-          <SeasonStat label="Start Date" value={snapshot.startDate} />
-          <SeasonStat label="Next Opponent" value={snapshot.nextOpponent} />
+          <SeasonStat label="Start Date" value={formatDate(summary.startDate)} />
+          <SeasonStat label="Deck Size" value={formatInteger(summary.deckSize)} />
+          <SeasonStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
         </dl>
       </article>
     );
   }
+
+  const winRate = summary.currentWinRate ?? "0%";
 
   return (
     <article className="psl-profile-dashboard-metric-layout psl-profile-current-season-panel">
       <div className="psl-profile-current-season-summary">
         <h2 id="profile-section-heading">Current Season</h2>
         <div
-          aria-label={`Current season win rate ${snapshot.currentWinRate} with ${snapshot.currentWins} wins and ${snapshot.currentLosses} losses`}
+          aria-label={`Current season win rate ${winRate} with record ${summary.currentRecord ?? "0-0"}`}
           className="psl-profile-win-rate-ring"
           role="img"
-          style={winRateRingStyle(snapshot.currentWinRate)}
+          style={winRateRingStyle(winRate)}
         >
           <div className="psl-profile-win-rate-center">
-            <strong>{snapshot.currentWinRate}</strong>
+            <strong>{winRate}</strong>
             <span>Win Rate</span>
           </div>
         </div>
       </div>
       <div className="psl-profile-current-season-details">
-        <SeasonHeading snapshot={snapshot} />
+        <div className="psl-profile-current-season-heading">
+          <h3>{summary.seasonName ?? "Active season"}</h3>
+          <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
+        </div>
         <dl className="psl-profile-league-stat-list psl-profile-current-season-stat-list">
-          <LeagueStat label="Wins" value={snapshot.currentWins} />
-          <LeagueStat label="Losses" value={snapshot.currentLosses} />
-          <LeagueStat label="Current Week" value={snapshot.currentWeek} />
-          <LeagueStat label="Next Opponent" value={snapshot.nextOpponent} />
-          <LeagueStat label="Standing" value={snapshot.currentStanding} />
-          <LeagueStat label="Pool Count" value={snapshot.totalPoolCount} />
+          <LeagueStat label="Record" value={summary.currentRecord ?? "0-0"} />
+          <LeagueStat label="Standing" value={summary.currentStanding ?? "Not available"} />
+          <LeagueStat
+            label="Next Opponent"
+            value={summary.opponent ? playerName(summary.opponent) : "Not available"}
+          />
+          <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
+          <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
+          <LeagueStat label="Packs Remaining" value={summary.packsRemaining ?? "Not available"} />
         </dl>
       </div>
     </article>
   );
 }
 
-function SeasonHeading({ snapshot }: { snapshot: DashboardSeasonSnapshot }) {
-  if (snapshot.status !== "current") {
-    return null;
-  }
-
-  return (
-    <div className="psl-profile-current-season-heading">
-      <h3>{snapshot.seasonName}</h3>
-      <span>{snapshot.seasonSet}</span>
-    </div>
-  );
-}
-
-function DashboardLeagueStatsPanel() {
+function DashboardLeagueStatsPanel({
+  leagueStats,
+  playoffStats
+}: {
+  leagueStats: ProfileDetail["leagueStats"];
+  playoffStats: ProfileDetail["playoffStats"];
+}) {
   return (
     <>
       <div className="psl-profile-section-header">
@@ -419,28 +539,45 @@ function DashboardLeagueStatsPanel() {
       </div>
       <div className="psl-profile-dashboard-metric-layout psl-profile-league-stats">
         <div
-          aria-label="Win rate 60 percent with 42 wins and 28 losses"
+          aria-label={`Career win rate ${leagueStats.careerWinRate} with ${leagueStats.careerWins} wins and ${leagueStats.careerLosses} losses`}
           className="psl-profile-win-rate-ring"
           role="img"
-          style={winRateRingStyle("60%")}
+          style={winRateRingStyle(leagueStats.careerWinRate)}
         >
           <div className="psl-profile-win-rate-center">
-            <strong>60%</strong>
+            <strong>{leagueStats.careerWinRate}</strong>
             <span>Win Rate</span>
           </div>
         </div>
         <dl className="psl-profile-league-stat-list">
-          <LeagueStat label="Career Record" value="42W - 28L" />
-          <LeagueStat label="Most Wins In A Season" value="9" />
-          <LeagueStat label="Best Finish" value="Champion" />
-          <LeagueStat label="Longest Win Streak" value="5" />
+          <LeagueStat
+            label="Career Record"
+            value={`${leagueStats.careerWins}W - ${leagueStats.careerLosses}L`}
+          />
+          <LeagueStat
+            label="Most Wins In A Season"
+            value={formatInteger(leagueStats.mostWinsInASeason)}
+          />
+          <LeagueStat
+            label="Best Regular Season Finish"
+            value={leagueStats.bestRegularSeasonFinish ?? "Not available"}
+          />
+          <LeagueStat
+            label="Longest Win Streak"
+            value={formatInteger(leagueStats.longestWinStreak)}
+          />
+          <LeagueStat
+            label="Playoff Appearances"
+            value={formatInteger(playoffStats.appearances)}
+          />
+          <LeagueStat label="Championships" value={formatInteger(playoffStats.championships)} />
         </dl>
       </div>
     </>
   );
 }
 
-function DashboardVaultPanel() {
+function DashboardVaultPanel({ profile }: { profile: ProfileDetail }) {
   return (
     <>
       <div className="psl-profile-section-header">
@@ -449,9 +586,12 @@ function DashboardVaultPanel() {
         </div>
       </div>
       <dl className="psl-profile-vault-stat-list">
-        <SeasonStat label="Cards Available" value="84 cards" />
-        <SeasonStat label="Decks Created" value="0" />
-        <SeasonStat label="Total Vault Value" value="Not available" />
+        <SeasonStat label="Cards Available" value={profile.vaultSummary.cardsAvailableDisplay} />
+        <SeasonStat label="Decks Created" value={String(profile.vaultSummary.decksCreated)} />
+        <SeasonStat
+          label="Total Vault Value"
+          value={profile.vaultSummary.totalVaultValueDisplay}
+        />
       </dl>
     </>
   );
@@ -479,8 +619,34 @@ function winRateRingStyle(winRate: string): CSSProperties {
   return { "--psl-win-rate": winRate } as CSSProperties;
 }
 
-function uniqueTitles(titles: string[]): string[] {
-  return titles
-    .map((title) => title.trim())
-    .filter((title, index, allTitles) => title && allTitles.indexOf(title) === index);
+function playerName(player: { displayName: string | null; username: string }): string {
+  return player.displayName ?? player.username;
+}
+
+function formatDate(value: string | null): string {
+  if (!value) {
+    return "Not available";
+  }
+
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+
+  return parsed.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+}
+
+function formatInteger(value: number | null): string {
+  return value === null ? "Not available" : String(value);
+}
+
+function safeProfileError(error: unknown, fallback: string): string {
+  if (error instanceof ApiClientError) {
+    return error.userMessage;
+  }
+  return fallback;
 }

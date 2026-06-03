@@ -29,6 +29,58 @@ function verifiedUserResponse(displayName = "Planeswalker"): Response {
   });
 }
 
+function profileResponse(): Response {
+  return jsonResponse({
+    profile: {
+      id: "user-1",
+      username: "planeswalker",
+      display_name: "Planeswalker",
+      avatar_url: null,
+      selected_title: null,
+      available_titles: [],
+      current_season: {
+        state: "none",
+        season_id: null,
+        season_name: null,
+        allowed_set: null,
+        allowed_set_display: null,
+        start_date: null,
+        deck_size: null,
+        participant_limit: null,
+        current_record: null,
+        current_standing: null,
+        current_win_rate: null,
+        packs_remaining: null,
+        opponent: null,
+        message: "No active season"
+      },
+      league_stats: {
+        career_wins: 0,
+        career_losses: 0,
+        career_win_rate: "0%",
+        most_wins_in_a_season: 0,
+        best_regular_season_finish: null,
+        longest_win_streak: 0
+      },
+      playoff_stats: {
+        appearances: 0,
+        wins: 0,
+        losses: 0,
+        win_rate: "0%",
+        championships: 0,
+        best_playoff_finish: null
+      },
+      vault_summary: {
+        cards_available: 0,
+        unique_printings: 0,
+        cards_available_display: "0 (0)",
+        decks_created: 0,
+        total_vault_value_display: "Not available"
+      }
+    }
+  });
+}
+
 function unverifiedUserResponse(): Response {
   return jsonResponse({
     user: {
@@ -193,10 +245,24 @@ describe("auth route behavior", () => {
   });
 
   it("logs out through the backend and returns to the login page", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
-      .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse("Season Player");
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (url === "/api/v1/auth/logout" && method === "POST") {
+        return new Response(undefined, { status: 204 });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 

@@ -133,6 +133,15 @@ def test_validate_password_raises_generic_policy_error() -> None:
     assert "password_common" in exc_info.value.errors
 
 
+def test_validate_public_username_preserves_casing() -> None:
+    assert auth_services.validate_public_username("  Player_One  ") == "Player_One"
+
+
+def test_validate_public_username_rejects_reserved_terms() -> None:
+    with pytest.raises(ValueError):
+        auth_services.validate_public_username("CommissionerBot")
+
+
 def test_account_action_token_is_high_entropy_hash_only_and_expiring() -> None:
     now = datetime(2026, 5, 23, 12, 0, tzinfo=UTC)
     user_id = uuid.uuid4()

@@ -40,6 +40,114 @@ function verifiedUserResponse(
   });
 }
 
+function profileResponse({
+  avatarUrl = null,
+  username = "planeswalker",
+  selectedTitle = null
+}: {
+  avatarUrl?: string | null;
+  username?: string;
+  selectedTitle?: { id: string; name: string } | null;
+} = {}): Response {
+  return jsonResponse({
+    profile: {
+      id: "user-1",
+      username,
+      display_name: "Planeswalker",
+      avatar_url: avatarUrl,
+      selected_title: selectedTitle,
+      available_titles: [
+        { id: "title-1", name: "League Champion" },
+        { id: "title-2", name: "Draft Master" }
+      ],
+      current_season: {
+        state: "current",
+        season_id: "season-1",
+        season_name: "League Season Alpha",
+        allowed_set: { id: "set-1", code: "fdn", name: "Foundations" },
+        allowed_set_display: "Foundations (FDN)",
+        start_date: "2026-06-03",
+        deck_size: 45,
+        participant_limit: 13,
+        current_record: "7-2",
+        current_standing: "2nd of 13",
+        current_win_rate: "78%",
+        packs_remaining: "1",
+        opponent: {
+          user_id: "user-2",
+          username: "embermage",
+          display_name: "Ember Mage"
+        },
+        message: null
+      },
+      league_stats: {
+        career_wins: 42,
+        career_losses: 28,
+        career_win_rate: "60%",
+        most_wins_in_a_season: 9,
+        best_regular_season_finish: "1st of 12",
+        longest_win_streak: 5
+      },
+      playoff_stats: {
+        appearances: 4,
+        wins: 7,
+        losses: 3,
+        win_rate: "70%",
+        championships: 2,
+        best_playoff_finish: "Champion"
+      },
+      vault_summary: {
+        cards_available: 127,
+        unique_printings: 53,
+        cards_available_display: "127 (53)",
+        decks_created: 3,
+        total_vault_value_display: "Not available"
+      }
+    }
+  });
+}
+
+function createProfileRouteFetch({
+  authDisplayName = "Planeswalker",
+  authPermissions = [],
+  authTitles = []
+}: {
+  authDisplayName?: string;
+  authPermissions?: string[];
+  authTitles?: string[];
+} = {}) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+
+    if (url === "/api/v1/auth/me" && method === "GET") {
+      return verifiedUserResponse(authDisplayName, authPermissions, authTitles);
+    }
+
+    if (url === "/api/v1/profile/me" && method === "GET") {
+      return profileResponse();
+    }
+
+    if (url === "/api/v1/profile/me/avatar" && method === "PUT") {
+      return profileResponse({ avatarUrl: "/api/v1/profile/me/avatar" });
+    }
+
+    if (url === "/api/v1/profile/me" && method === "PATCH") {
+      return profileResponse({
+        avatarUrl: "/api/v1/profile/me/avatar",
+        selectedTitle: { id: "title-2", name: "Draft Master" },
+        username: "deckmaster"
+      });
+    }
+
+    if (url === "/api/v1/auth/logout" && method === "POST") {
+      return new Response(undefined, { status: 204 });
+    }
+
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  });
+}
+
 function renderProfileShell() {
   return render(
     <MemoryRouter initialEntries={["/profile"]}>
@@ -66,12 +174,11 @@ describe("AppShell", () => {
 
   it("shows the demo top navbar for authenticated pages", async () => {
     const user = userEvent.setup();
-    globalThis.fetch = vi.fn(async () =>
-      verifiedUserResponse("Planeswalker", ["season_overview.read"], [
-        "League Champion",
-        "Draft Master"
-      ])
-    ) as unknown as typeof fetch;
+    const fetchMock = createProfileRouteFetch({
+      authPermissions: ["season_overview.read"],
+      authTitles: ["League Champion", "Draft Master"]
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderProfileShell();
 
@@ -83,31 +190,44 @@ describe("AppShell", () => {
     expect(profilePicture.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
     expect(
       screen.getByRole("img", {
-        name: "Current season win rate 0% with 0 wins and 0 losses"
+        name: "Current season win rate 78% with record 7-2"
       })
     ).toBeTruthy();
     expect(screen.getByText("Current Season")).toBeTruthy();
-    expect(screen.getByText("Friday Night Sealed")).toBeTruthy();
-    expect(screen.getByText("Foundations")).toBeTruthy();
-    expect(screen.getByText("Current Week")).toBeTruthy();
-    expect(screen.getByText("Week 3")).toBeTruthy();
+    expect(screen.getByText("League Season Alpha")).toBeTruthy();
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getByText("Record")).toBeTruthy();
+    expect(screen.getByText("7-2")).toBeTruthy();
     expect(screen.getByText("Next Opponent")).toBeTruthy();
-    expect(screen.getByText("embermage")).toBeTruthy();
+    expect(screen.getByText("Ember Mage")).toBeTruthy();
     expect(screen.getByText("Standing")).toBeTruthy();
-    expect(screen.getByText("4th of 12")).toBeTruthy();
-    expect(screen.getByText("Pool Count")).toBeTruthy();
-    expect(screen.getAllByText("84 cards").length).toBe(2);
+    expect(screen.getByText("2nd of 13")).toBeTruthy();
+    expect(screen.getByText("Deck Size")).toBeTruthy();
+    expect(screen.getByText("45")).toBeTruthy();
+    expect(screen.getByText("Player Limit")).toBeTruthy();
+    expect(screen.getByText("13")).toBeTruthy();
+    expect(screen.getByText("Packs Remaining")).toBeTruthy();
+    expect(screen.getByText("1")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Vault" })).toBeTruthy();
     expect(screen.getByText("Cards Available")).toBeTruthy();
+    expect(screen.getByText("127 (53)")).toBeTruthy();
     expect(screen.getByText("Decks Created")).toBeTruthy();
+    expect(screen.getByText("3")).toBeTruthy();
     expect(screen.getByText("Total Vault Value")).toBeTruthy();
     expect(screen.getByText("Not available")).toBeTruthy();
+    expect(screen.getByText("League Stats")).toBeTruthy();
+    expect(screen.getByText("Best Regular Season Finish")).toBeTruthy();
+    expect(screen.getByText("Playoff Appearances")).toBeTruthy();
+    expect(screen.getByText("Championships")).toBeTruthy();
     expect(screen.getByText("Title")).toBeTruthy();
+    expect(screen.queryByText("Friday Night Sealed")).toBeNull();
+    expect(screen.queryByText("Site Settings")).toBeNull();
+    expect(screen.queryByText("Request a Feature")).toBeNull();
+    expect(screen.queryByText("Report a Bug")).toBeNull();
     expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Profile Picture" })).toBeNull();
     const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
     expect(profileSummaryEditButton).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Edit Dashboard section" })).toBeNull();
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
@@ -137,7 +257,21 @@ describe("AppShell", () => {
       new File(["avatar"], "avatar.png", { type: "image/png" })
     );
     expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Close profile picture editor" }));
+    await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/avatar",
+        expect.objectContaining({
+          credentials: "include",
+          headers: expect.objectContaining({
+            Accept: "application/json",
+            "Content-Type": "image/png"
+          }),
+          method: "PUT"
+        })
+      );
+    });
+    expect(screen.queryByRole("dialog", { name: "Edit Profile Picture" })).toBeNull();
 
     const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
     const titleSelect = screen.getByLabelText("Title") as HTMLSelectElement;
@@ -155,14 +289,31 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save profile summary" }));
 
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([url, init]) => url === "/api/v1/profile/me" && init?.method === "PATCH"
+      );
+      expect(patchCall).toBeTruthy();
+      expect(patchCall?.[1]).toEqual(
+        expect.objectContaining({
+          credentials: "include",
+          method: "PATCH"
+        })
+      );
+      expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
+        selected_title_id: "title-2",
+        username: "deckmaster"
+      });
+    });
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
   });
 
   it("keeps role-specific portal links out of the demo top navbar", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      verifiedUserResponse("Admin", ["role_management.read", "season_settings.write"])
-    ) as unknown as typeof fetch;
+    globalThis.fetch = createProfileRouteFetch({
+      authDisplayName: "Admin",
+      authPermissions: ["role_management.read", "season_settings.write"]
+    }) as unknown as typeof fetch;
 
     renderProfileShell();
 
@@ -175,7 +326,7 @@ describe("AppShell", () => {
   });
 
   it("toggles light and dark mode from the demo top navbar", async () => {
-    globalThis.fetch = vi.fn(async () => verifiedUserResponse()) as unknown as typeof fetch;
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -239,10 +390,7 @@ describe("AppShell", () => {
   });
 
   it("logs out from the demo top navbar", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse("Planeswalker"))
-      .mockResolvedValueOnce(new Response(undefined, { status: 204 }));
+    const fetchMock = createProfileRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
