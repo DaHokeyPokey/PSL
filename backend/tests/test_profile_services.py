@@ -11,9 +11,11 @@ from typing import cast
 import pytest
 
 from app.core.config import Settings
+from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import models as vault_models
 
 
 class FakeScalarResult:
@@ -51,6 +53,8 @@ class FakeSession:
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         del statement
+        if not self.execute_results:
+            return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 
     async def flush(self) -> None:
@@ -72,6 +76,55 @@ def make_user() -> User:
         password_hash="$argon2id$hash",
         status=UserStatus.ACTIVE,
         email_verified_at=datetime(2026, 6, 3, 12, 0, tzinfo=UTC),
+    )
+
+
+def make_set_record(*, code: str = "dmu", name: str = "Dominaria United") -> ScryfallSet:
+    return ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code=code,
+        name=name,
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+
+
+def make_card_printing(
+    set_id: uuid.UUID,
+    *,
+    name: str,
+    collector_number: str,
+) -> CardPrinting:
+    return CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=set_id,
+        name=name,
+        search_name=name.casefold(),
+        collector_number=collector_number,
+        image_uris={"small": "https://example.com/card.png"},
+        finishes=["nonfoil", "foil"],
+        is_allowed_for_beta=True,
+    )
+
+
+def make_profile_vault_entry(
+    *,
+    user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    personal_quantity: int,
+    season_floor_quantity: int,
+) -> object:
+    entry_cls = getattr(vault_models, "ProfileVaultEntry")
+    return entry_cls(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        card_printing_id=card_printing_id,
+        personal_quantity=personal_quantity,
+        season_floor_quantity=season_floor_quantity,
+        created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
     )
 
 
@@ -223,3 +276,109 @@ def test_get_avatar_file_uses_saved_avatar_path(
 
     assert path == avatar_file
     assert content_type == "image/png"
+
+
+def test_get_profile_vault_returns_saved_items_with_total_quantities() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(
+        set_record.id,
+        name="Llanowar Stalker",
+        collector_number="168",
+    )
+    entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=card.id,
+        personal_quantity=2,
+        season_floor_quantity=1,
+    )
+    db = FakeSession(execute_results=[[user], [(entry, card, set_record)]])
+
+    get_profile_vault = getattr(profile_services, "get_profile_vault")
+    result = asyncio.run(
+        get_profile_vault(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+        )
+    )
+
+    assert result.owner.id == user.id
+    assert len(result.items) == 1
+    assert result.items[0].entry.personal_quantity == 2
+    assert result.items[0].entry.season_floor_quantity == 1
+    assert result.items[0].total_quantity == 3
+
+
+def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    removed_set = make_set_record(code="one", name="Phyrexia: All Will Be One")
+    kept_set = make_set_record(code="bro", name="The Brothers' War")
+    added_set = make_set_record(code="mom", name="March of the Machine")
+    removed_card = make_card_printing(
+        removed_set.id,
+        name="Mandible Justiciar",
+        collector_number="21",
+    )
+    kept_card = make_card_printing(
+        kept_set.id,
+        name="Thopter Architect",
+        collector_number="69",
+    )
+    added_card = make_card_printing(
+        added_set.id,
+        name="Halo Hopper",
+        collector_number="260",
+    )
+    removed_entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=removed_card.id,
+        personal_quantity=2,
+        season_floor_quantity=0,
+    )
+    kept_entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=kept_card.id,
+        personal_quantity=0,
+        season_floor_quantity=2,
+    )
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [
+                (removed_entry, removed_card, removed_set),
+                (kept_entry, kept_card, kept_set),
+            ],
+            [(added_card, added_set)],
+        ]
+    )
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+
+    save_item_cls = getattr(profile_services, "ProfileVaultSaveItem")
+    save_profile_vault = getattr(profile_services, "save_profile_vault")
+    result = asyncio.run(
+        save_profile_vault(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            items=[
+                save_item_cls(card_printing_id=kept_card.id, personal_quantity=0),
+                save_item_cls(card_printing_id=added_card.id, personal_quantity=1),
+            ],
+            request_id="req-456",
+        )
+    )
+
+    assert db.commit_count == 1
+    items_by_card_id = {item.card.id: item for item in result.items}
+    assert set(items_by_card_id) == {kept_card.id, added_card.id}
+    assert items_by_card_id[kept_card.id].entry.personal_quantity == 0
+    assert items_by_card_id[kept_card.id].entry.season_floor_quantity == 2
+    assert items_by_card_id[kept_card.id].total_quantity == 2
+    assert items_by_card_id[added_card.id].entry.personal_quantity == 1
+    assert items_by_card_id[added_card.id].entry.season_floor_quantity == 0
+    assert items_by_card_id[added_card.id].total_quantity == 1

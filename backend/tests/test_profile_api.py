@@ -13,8 +13,10 @@ from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import models as vault_models
 
 
 class FakeDb:
@@ -40,9 +42,17 @@ def make_user() -> User:
     )
 
 
-def make_context(user: User | None = None) -> AuthenticatedSessionContext:
+def make_context(
+    user: User | None = None,
+    *,
+    permissions: tuple[str, ...] = ("profile_vault.read", "profile_vault.write"),
+) -> AuthenticatedSessionContext:
     active_user = user or make_user()
-    return AuthenticatedSessionContext(user=active_user, roles=("member",), permissions=())
+    return AuthenticatedSessionContext(
+        user=active_user,
+        roles=("member",),
+        permissions=permissions,
+    )
 
 
 def make_profile_view(user: User) -> profile_services.ProfileView:
@@ -59,6 +69,57 @@ def make_profile_view(user: User) -> profile_services.ProfileView:
         playoff_stats=profile_services.PlayoffStatsSummary(),
         vault_summary=profile_services.VaultSummary(),
     )
+
+
+def make_set_record(*, code: str = "bro", name: str = "The Brothers' War") -> ScryfallSet:
+    return ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code=code,
+        name=name,
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+
+
+def make_card_printing(
+    set_id: uuid.UUID,
+    *,
+    name: str = "Clay Champion",
+    collector_number: str = "194",
+) -> CardPrinting:
+    return CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=set_id,
+        name=name,
+        search_name=name.casefold(),
+        collector_number=collector_number,
+        image_uris={"small": "https://example.com/card.png"},
+        finishes=["nonfoil", "foil"],
+        is_allowed_for_beta=True,
+    )
+
+
+def make_profile_vault_result(user: User) -> tuple[object, CardPrinting]:
+    result_cls = getattr(profile_services, "ProfileVaultResult")
+    entry_result_cls = getattr(profile_services, "ProfileVaultEntryResult")
+    entry_cls = getattr(vault_models, "ProfileVaultEntry")
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id)
+    entry = entry_cls(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        card_printing_id=card.id,
+        personal_quantity=2,
+        season_floor_quantity=1,
+        created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+    return result_cls(
+        owner=user,
+        items=[entry_result_cls(entry=entry, card=card, set_record=set_record)],
+    ), card
 
 
 def test_get_profile_returns_current_user_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,3 +218,76 @@ def test_get_avatar_returns_image_file(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "no-store"
     assert response.content == b"png-data"
+
+
+def test_get_profile_vault_returns_current_user_vault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    result, card = make_profile_vault_result(user)
+
+    async def fake_get_profile_vault(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["user_id"] == user.id
+        return result
+
+    monkeypatch.setattr(
+        profile_services,
+        "get_profile_vault",
+        fake_get_profile_vault,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me/vault")
+
+    assert response.status_code == 200
+    assert response.json()["vault"]["items"][0]["card"]["id"] == str(card.id)
+    assert response.json()["vault"]["items"][0]["total_quantity"] == 3
+
+
+def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    result, card = make_profile_vault_result(user)
+    seen: dict[str, object] = {}
+
+    async def fake_save_profile_vault(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return result
+
+    monkeypatch.setattr(
+        profile_services,
+        "save_profile_vault",
+        fake_save_profile_vault,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.put(
+        "/api/v1/profile/me/vault",
+        json={
+            "items": [
+                {
+                    "card_printing_id": str(card.id),
+                    "personal_quantity": 2,
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert seen["user_id"] == user.id
+    items = seen["items"]
+    assert isinstance(items, list)
+    assert len(items) == 1
+    assert items[0].card_printing_id == card.id
+    assert items[0].personal_quantity == 2

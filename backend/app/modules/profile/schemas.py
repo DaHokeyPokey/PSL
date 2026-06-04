@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -14,6 +15,9 @@ from app.modules.profile.services import (
     PlayoffStatsSummary,
     ProfileOpponentSummary,
     ProfileTitleOption,
+    ProfileVaultEntryResult,
+    ProfileVaultResult,
+    ProfileVaultSaveItem,
     ProfileView,
     VaultSummary,
 )
@@ -168,6 +172,103 @@ class ProfileEnvelope(BaseModel):
         return cls(profile=ProfileResponse.from_view(view))
 
 
+class ProfileVaultCardResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    set: CardSetSummary
+    collector_number: str
+    rarity: str | None
+    mana_cost: str | None
+    cmc: Decimal | None
+    type_line: str | None
+    oracle_text: str | None
+    image_uris: dict[str, object]
+
+    @classmethod
+    def from_result(cls, result: ProfileVaultEntryResult) -> Self:
+        card = result.card
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(result.set_record),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            mana_cost=card.mana_cost,
+            cmc=card.cmc,
+            type_line=card.type_line,
+            oracle_text=card.oracle_text,
+            image_uris=card.image_uris,
+        )
+
+
+class ProfileVaultEntryResponse(BaseModel):
+    id: uuid.UUID
+    owner_user_id: uuid.UUID
+    card: ProfileVaultCardResponse
+    personal_quantity: int
+    season_floor_quantity: int
+    total_quantity: int
+    updated_at: datetime
+
+    @classmethod
+    def from_result(cls, result: ProfileVaultEntryResult) -> Self:
+        entry = result.entry
+        return cls(
+            id=entry.id,
+            owner_user_id=entry.user_id,
+            card=ProfileVaultCardResponse.from_result(result),
+            personal_quantity=entry.personal_quantity,
+            season_floor_quantity=entry.season_floor_quantity,
+            total_quantity=result.total_quantity,
+            updated_at=entry.updated_at,
+        )
+
+
+class ProfileVaultOwnerResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class ProfileVaultDetailResponse(BaseModel):
+    owner: ProfileVaultOwnerResponse
+    items: list[ProfileVaultEntryResponse]
+
+    @classmethod
+    def from_result(cls, result: ProfileVaultResult) -> Self:
+        return cls(
+            owner=ProfileVaultOwnerResponse(
+                id=result.owner.id,
+                username=result.owner.username,
+                display_name=result.owner.display_name,
+            ),
+            items=[ProfileVaultEntryResponse.from_result(item) for item in result.items],
+        )
+
+
+class ProfileVaultEnvelope(BaseModel):
+    vault: ProfileVaultDetailResponse
+
+    @classmethod
+    def from_result(cls, result: ProfileVaultResult) -> Self:
+        return cls(vault=ProfileVaultDetailResponse.from_result(result))
+
+
+class ProfileVaultSaveItemRequest(BaseModel):
+    card_printing_id: uuid.UUID
+    personal_quantity: int = Field(ge=0)
+
+    def to_service_item(self) -> ProfileVaultSaveItem:
+        return ProfileVaultSaveItem(
+            card_printing_id=self.card_printing_id,
+            personal_quantity=self.personal_quantity,
+        )
+
+
+class ProfileVaultSaveRequest(BaseModel):
+    items: list[ProfileVaultSaveItemRequest]
+
+
 class ProfileUpdateRequest(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=20)
     selected_title_id: uuid.UUID | None = None
@@ -193,6 +294,21 @@ __all__ = [
     "ProfilePlayoffStatsResponse",
     "ProfileResponse",
     "ProfileTitleOptionResponse",
+    "ProfileVaultCardResponse",
+    "ProfileVaultDetailResponse",
+    "ProfileVaultEnvelope",
+    "ProfileVaultEntryResponse",
+    "ProfileVaultOwnerResponse",
+    "ProfileVaultSaveItemRequest",
+    "ProfileVaultSaveRequest",
     "ProfileUpdateRequest",
     "ProfileVaultSummaryResponse",
 ]
+
+
+ProfileVaultCardResponse.model_rebuild()
+ProfileVaultEntryResponse.model_rebuild()
+ProfileVaultDetailResponse.model_rebuild()
+ProfileVaultEnvelope.model_rebuild()
+ProfileVaultSaveItemRequest.model_rebuild()
+ProfileVaultSaveRequest.model_rebuild()
