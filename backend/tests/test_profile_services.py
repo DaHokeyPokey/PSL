@@ -11,6 +11,7 @@ from typing import cast
 import pytest
 
 from app.core.config import Settings
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
@@ -382,3 +383,41 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     assert items_by_card_id[added_card.id].entry.personal_quantity == 1
     assert items_by_card_id[added_card.id].entry.season_floor_quantity == 0
     assert items_by_card_id[added_card.id].total_quantity == 1
+
+
+def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:
+    user = make_user()
+    db = FakeSession(execute_results=[[user]])
+
+    save_item_cls = getattr(profile_services, "ProfileVaultSaveItem")
+    save_profile_vault = getattr(profile_services, "save_profile_vault")
+    card_id = uuid.uuid4()
+
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        asyncio.run(
+            save_profile_vault(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                items=[
+                    save_item_cls(card_printing_id=card_id, personal_quantity=1),
+                    save_item_cls(card_printing_id=card_id, personal_quantity=2),
+                ],
+                request_id="req-789",
+            )
+        )
+
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert exc_info.value.code == "duplicate_profile_vault_card"
+    assert db.commit_count == 1
+    assert db.rollback_count == 1
+    assert len(audit_logs) == 1
+    assert audit_logs[0].action == "user.profile_vault_save"
+    assert audit_logs[0].outcome is AuditOutcome.FAILED
+    assert audit_logs[0].actor_user_id == user.id
+    assert audit_logs[0].resource_type == "user"
+    assert audit_logs[0].resource_id == user.id
+    assert audit_logs[0].request_id == "req-789"
+    assert audit_logs[0].metadata_json == {
+        "reason": "duplicate_profile_vault_card",
+        "item_count": 2,
+    }

@@ -1005,6 +1005,29 @@ def _validate_profile_vault_quantity(personal_quantity: int) -> None:
         )
 
 
+async def _write_profile_vault_save_failure_audit(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    request_id: str | None,
+    reason: str,
+    item_count: int,
+) -> None:
+    await write_audit_event(
+        db,
+        action="user.profile_vault_save",
+        outcome=AuditOutcome.FAILED,
+        actor_user_id=user_id,
+        resource_type="user",
+        resource_id=user_id,
+        request_id=request_id,
+        metadata={
+            "reason": reason,
+            "item_count": item_count,
+        },
+    )
+
+
 async def save_profile_vault(
     db: ProfileDbSession,
     *,
@@ -1139,8 +1162,16 @@ async def save_profile_vault(
                 key=lambda result: (result.card.search_name, result.card.collector_number),
             ),
         )
-    except ProfileServiceError:
+    except ProfileServiceError as exc:
         await db.rollback()
+        await _write_profile_vault_save_failure_audit(
+            db,
+            user_id=user_id,
+            request_id=request_id,
+            reason=exc.code,
+            item_count=len(items),
+        )
+        await db.commit()
         raise
     except Exception:
         await db.rollback()

@@ -328,15 +328,22 @@ async def update_card_pool_entry(
             owner_user_id=effective_owner_user_id,
             card_printing_id=card.id,
         )
+        profile_sync_action = "noop"
+        profile_personal_quantity = 0
+        profile_total_quantity = 0
         if season_floor_quantity <= 0:
             if profile_entry is not None:
                 if profile_entry.personal_quantity > 0:
                     profile_entry.season_floor_quantity = 0
                     profile_entry.updated_at = timestamp
+                    profile_sync_action = "updated"
+                    profile_personal_quantity = profile_entry.personal_quantity
+                    profile_total_quantity = profile_entry.personal_quantity
                 else:
                     await db.execute(
                         delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
                     )
+                    profile_sync_action = "deleted"
         elif profile_entry is None:
             db.add(
                 ProfileVaultEntry(
@@ -349,9 +356,14 @@ async def update_card_pool_entry(
                     updated_at=timestamp,
                 )
             )
+            profile_sync_action = "created"
+            profile_total_quantity = season_floor_quantity
         else:
             profile_entry.season_floor_quantity = season_floor_quantity
             profile_entry.updated_at = timestamp
+            profile_sync_action = "updated"
+            profile_personal_quantity = profile_entry.personal_quantity
+            profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
 
         await write_audit_event(
             db,
@@ -369,6 +381,9 @@ async def update_card_pool_entry(
                 "quantity": quantity,
                 "season_floor_quantity": season_floor_quantity,
                 "elevated_edit": effective_owner_user_id != actor_user_id,
+                "profile_sync_action": profile_sync_action,
+                "profile_personal_quantity": profile_personal_quantity,
+                "profile_total_quantity": profile_total_quantity,
             },
         )
         await db.commit()
