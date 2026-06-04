@@ -15,6 +15,7 @@ from app.modules.vault.services import CardPoolEntryResult, CardPoolPage
 class CardPoolEntryUpdateRequest(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
 
+    owner_user_id: uuid.UUID | None = None
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
     quantity: int = Field(ge=0)
