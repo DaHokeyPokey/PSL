@@ -158,116 +158,6 @@ function vaultPaneHomeLabel(pane: VaultPane): string {
   return pane === "left" ? "Left home" : "Right home";
 }
 
-const LIGHTNING_BOLT: VaultCardSummary = {
-  cardId: "lightning-bolt-m10-146",
-  collectorNumber: "146",
-  colors: ["R"],
-  finishes: ["Nonfoil", "Foil"],
-  imageUris: {
-    normal: "https://api.scryfall.com/cards/named?exact=Lightning%20Bolt&format=image&version=normal",
-    small: "https://api.scryfall.com/cards/named?exact=Lightning%20Bolt&format=image&version=small"
-  },
-  keywords: [],
-  layout: "normal",
-  manaCost: "{R}",
-  manaValue: "1",
-  name: "Lightning Bolt",
-  oracleText: "Lightning Bolt deals 3 damage to any target.",
-  power: null,
-  rarity: "Common",
-  setCode: "M10",
-  setName: "Magic 2010",
-  toughness: null,
-  typeLine: "Instant"
-};
-
-const SERRA_ANGEL: VaultCardSummary = {
-  cardId: "serra-angel-dmu-32",
-  collectorNumber: "32",
-  colors: ["W"],
-  finishes: ["Nonfoil", "Foil"],
-  imageUris: {
-    normal: "https://api.scryfall.com/cards/named?exact=Serra%20Angel&format=image&version=normal",
-    small: "https://api.scryfall.com/cards/named?exact=Serra%20Angel&format=image&version=small"
-  },
-  keywords: ["Flying", "Vigilance"],
-  layout: "normal",
-  manaCost: "{3}{W}{W}",
-  manaValue: "5",
-  name: "Serra Angel",
-  oracleText: "Flying, vigilance",
-  power: "4",
-  rarity: "Uncommon",
-  setCode: "DMU",
-  setName: "Dominaria United",
-  toughness: "4",
-  typeLine: "Creature - Angel"
-};
-
-const COUNTERSPELL: VaultCardSummary = {
-  cardId: "counterspell-mh2-267",
-  collectorNumber: "267",
-  colors: ["U"],
-  finishes: ["Nonfoil", "Foil", "Etched"],
-  imageUris: {
-    normal: "https://api.scryfall.com/cards/named?exact=Counterspell&format=image&version=normal",
-    small: "https://api.scryfall.com/cards/named?exact=Counterspell&format=image&version=small"
-  },
-  keywords: [],
-  layout: "normal",
-  manaCost: "{U}{U}",
-  manaValue: "2",
-  name: "Counterspell",
-  oracleText: "Counter target spell.",
-  power: null,
-  rarity: "Uncommon",
-  setCode: "MH2",
-  setName: "Modern Horizons 2",
-  toughness: null,
-  typeLine: "Instant"
-};
-
-const INITIAL_OWNED_CARDS: OwnedVaultCard[] = [
-  {
-    ...LIGHTNING_BOLT,
-    condition: "Great",
-    finish: "Nonfoil",
-    ownershipId: "owned-lightning-bolt-nonfoil-great",
-    quantity: 2
-  },
-  {
-    ...SERRA_ANGEL,
-    condition: "Good",
-    finish: "Foil",
-    ownershipId: "owned-serra-angel-foil-good",
-    quantity: 1
-  }
-];
-
-const INITIAL_DECKS: VaultDeck[] = [
-  {
-    deckId: "deck-1",
-    name: "Deck 1",
-    deckSize: 60,
-    cards: [
-      { card: LIGHTNING_BOLT, quantity: 4 },
-      { card: SERRA_ANGEL, quantity: 1 }
-    ]
-  },
-  {
-    deckId: "deck-2",
-    name: "Deck 2",
-    deckSize: 60,
-    cards: [{ card: COUNTERSPELL, quantity: 2 }]
-  },
-  {
-    deckId: "deck-3",
-    name: "Deck 3",
-    deckSize: 40,
-    cards: []
-  }
-];
-
 export function VaultDeckBuilderPage() {
   const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
@@ -311,9 +201,9 @@ export function VaultDeckBuilderPage() {
   const [deckPageSize, setDeckPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
   const [deckPage, setDeckPage] = useState(1);
   const [deckOrder, setDeckOrder] = useState<VaultCardOrder>("name_asc");
-  const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>(INITIAL_OWNED_CARDS);
-  const [decks, setDecks] = useState<VaultDeck[]>(INITIAL_DECKS);
-  const [activeDeckId, setActiveDeckId] = useState(INITIAL_DECKS[0].deckId);
+  const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
+  const [decks, setDecks] = useState<VaultDeck[]>([]);
+  const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
@@ -335,7 +225,9 @@ export function VaultDeckBuilderPage() {
     y: number;
   } | null>(null);
 
-  const activeDeck = decks.find((deck) => deck.deckId === activeDeckId) ?? INITIAL_DECKS[0];
+  const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
+  const activeDeckCards = activeDeck?.cards ?? [];
+  const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
   const vaultSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(ownedCards), vaultSetFilterQuery));
   const currentSearchFilters = {
@@ -355,7 +247,7 @@ export function VaultDeckBuilderPage() {
   const filteredOwnedCards = submittedVaultFilters
     ? ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters))
     : [];
-  const filteredDeckCards = activeDeck.cards.filter((deckCard) =>
+  const filteredDeckCards = activeDeckCards.filter((deckCard) =>
     cardMatchesVaultFilters(deckCard.card, {
       manaColors: deckSelectedManaColors,
       manaValues: deckSelectedManaValues,
@@ -364,28 +256,28 @@ export function VaultDeckBuilderPage() {
       setCodes: deckSelectedSetCodes
     })
   );
-  const deckSetFilterCards = facetDeckCards(activeDeck.cards, "set", {
+  const deckSetFilterCards = facetDeckCards(activeDeckCards, "set", {
     manaColors: deckSelectedManaColors,
     manaValues: deckSelectedManaValues,
     query: deckSearchQuery,
     rarities: deckSelectedRarities,
     setCodes: deckSelectedSetCodes
   });
-  const deckManaFilterCards = facetDeckCards(activeDeck.cards, "mana", {
+  const deckManaFilterCards = facetDeckCards(activeDeckCards, "mana", {
     manaColors: deckSelectedManaColors,
     manaValues: deckSelectedManaValues,
     query: deckSearchQuery,
     rarities: deckSelectedRarities,
     setCodes: deckSelectedSetCodes
   });
-  const deckRarityFilterCards = facetDeckCards(activeDeck.cards, "rarity", {
+  const deckRarityFilterCards = facetDeckCards(activeDeckCards, "rarity", {
     manaColors: deckSelectedManaColors,
     manaValues: deckSelectedManaValues,
     query: deckSearchQuery,
     rarities: deckSelectedRarities,
     setCodes: deckSelectedSetCodes
   });
-  const deckManaValueFilterCards = facetDeckCards(activeDeck.cards, "totalMana", {
+  const deckManaValueFilterCards = facetDeckCards(activeDeckCards, "totalMana", {
     manaColors: deckSelectedManaColors,
     manaValues: deckSelectedManaValues,
     query: deckSearchQuery,
@@ -412,9 +304,9 @@ export function VaultDeckBuilderPage() {
   const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
   const visibleSearchSelectionIds = paginatedSearchCards.map(sourceCardSelectionKey);
   const visibleVaultSelectionIds = paginatedOwnedCards.map(vaultCardSelectionKey);
-  const visibleDeckSelectionIds = paginatedDeckCardStacks.map((deckCardStack) =>
-    deckCardSelectionKey(activeDeck.deckId, deckCardStack.card)
-  );
+  const visibleDeckSelectionIds = activeDeck
+    ? paginatedDeckCardStacks.map((deckCardStack) => deckCardSelectionKey(activeDeck.deckId, deckCardStack.card))
+    : [];
   const searchSelectionMode = searchSelectedCardIds.length > 0;
   const vaultSelectionMode = vaultSelectedCardIds.length > 0;
   const deckSelectionMode = deckSelectedCardIds.length > 0;
@@ -1918,14 +1810,14 @@ export function VaultDeckBuilderPage() {
         </div>
 
         <div
-          aria-label={activeDeck.name}
-          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeck.deckId)}`.trim()}
+          aria-label={activeDeck?.name ?? "Deck"}
+          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
           id="deck-builder-panel"
-          onDragEnter={(event) => enterDeckDropTarget(event, activeDeck.deckId)}
-          onDragLeave={(event) => leaveDeckDropTarget(event, activeDeck.deckId)}
-          onDragOver={(event) => enterDeckDropTarget(event, activeDeck.deckId)}
-          onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeck.deckId)}
-          onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeck.deckId)}
+          onDragEnter={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+          onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
+          onDragOver={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+          onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
+          onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
           role="region"
         >
           <SourceResultControls
@@ -1951,7 +1843,7 @@ export function VaultDeckBuilderPage() {
               <div>
                 <p className="psl-eyebrow psl-deck-builder-heading-label">Deck</p>
                 <p className="psl-deck-builder-subheading">
-                  {activeDeck.name} · {activeDeck.deckSize} cards
+                  {activeDeck?.name ?? "Deck"} · {activeDeck?.deckSize ?? deckSizeDraft} cards
                 </p>
               </div>
               <div className="psl-vault-card-header-actions">
@@ -1986,16 +1878,16 @@ export function VaultDeckBuilderPage() {
                 </button>
               </div>
             </div>
-            {activeDeck.cards.length > 0 && paginatedDeckCardStacks.length > 0 ? (
+            {activeDeckCards.length > 0 && paginatedDeckCardStacks.length > 0 ? (
               <div className="psl-vault-search-card-grid">
                 {paginatedDeckCardStacks.map((deckCardStack) => {
-                  const selectionId = deckCardSelectionKey(activeDeck.deckId, deckCardStack.card);
+                  const selectionId = deckCardSelectionKey(activeDeckIdOrFallback, deckCardStack.card);
                   return (
                     <VaultSearchCardTile
                       card={deckCardStack.card}
                       isSelected={deckSelectedCardIds.includes(selectionId)}
-                      key={`${activeDeck.deckId}-${deckCardStack.stackKey}`}
-                      onDelete={() => deleteDeckCardStack(activeDeck.deckId, deckCardStack.stackKey, selectionId)}
+                      key={`${activeDeckIdOrFallback}-${deckCardStack.stackKey}`}
+                      onDelete={() => deleteDeckCardStack(activeDeckIdOrFallback, deckCardStack.stackKey, selectionId)}
                       onSelect={setSelectedCard}
                       onSelectionChange={(isSelected) => toggleDeckCardSelection(selectionId, isSelected)}
                       selectionMode={deckSelectionMode}
@@ -2004,7 +1896,7 @@ export function VaultDeckBuilderPage() {
                   );
                 })}
               </div>
-            ) : activeDeck.cards.length > 0 ? (
+            ) : activeDeckCards.length > 0 ? (
               <div className="psl-vault-empty-state psl-deck-empty-state">
                 No deck cards match this filter.
               </div>
