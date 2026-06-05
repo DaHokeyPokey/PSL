@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 
 interface PlayoffLeader {
   avatarUrl: string;
@@ -283,6 +284,8 @@ const PLAYOFF_POOL_BREAKDOWN_BY_USERNAME = new Map<string, PlayoffPoolRarityBrea
 ]);
 
 export function SeasonPlayoffsPage() {
+  const navigate = useNavigate();
+  const { seasonId } = useParams();
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [selectedMatchWeekId, setSelectedMatchWeekId] = useState(PLAYOFF_MATCH_WEEKS[0]?.id ?? "");
   const selectedMatchWeek =
@@ -306,6 +309,11 @@ export function SeasonPlayoffsPage() {
           <div className="psl-playoff-actions">
             <button
               className="button psl-profile-sidebar-item psl-playoff-action-button"
+              onClick={() => {
+                if (seasonId) {
+                  navigate(`/seasons/${seasonId}/details`);
+                }
+              }}
               type="button"
             >
               Season Vault / Decks

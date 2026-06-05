@@ -65,6 +65,45 @@ export interface ProfileVaultSummary {
   totalVaultValueDisplay: string;
 }
 
+export interface ProfileVaultOwner {
+  id: string;
+  username: string;
+  displayName: string | null;
+}
+
+export interface ProfileVaultCard {
+  id: string;
+  name: string;
+  set: ProfileSetSummary & { releasedAt: string | null };
+  collectorNumber: string;
+  rarity: string | null;
+  manaCost: string | null;
+  cmc: string | null;
+  typeLine: string | null;
+  oracleText: string | null;
+  imageUris: Record<string, unknown>;
+}
+
+export interface ProfileVaultEntry {
+  id: string;
+  ownerUserId: string;
+  card: ProfileVaultCard;
+  personalQuantity: number;
+  seasonFloorQuantity: number;
+  totalQuantity: number;
+  updatedAt: string;
+}
+
+export interface ProfileVaultDetail {
+  owner: ProfileVaultOwner;
+  items: ProfileVaultEntry[];
+}
+
+export interface SaveProfileVaultItem {
+  cardPrintingId: string;
+  personalQuantity: number;
+}
+
 export interface ProfileDetail {
   id: string;
   username: string;
@@ -106,6 +145,24 @@ export async function updateProfile(payload: UpdateProfilePayload): Promise<Prof
   return normalizeProfileEnvelope(response);
 }
 
+export async function loadProfileVault(): Promise<ProfileVaultDetail> {
+  const response = await apiFetch<unknown>("/profile/me/vault");
+  return normalizeProfileVaultEnvelope(response);
+}
+
+export async function saveProfileVault(items: SaveProfileVaultItem[]): Promise<ProfileVaultDetail> {
+  const response = await apiFetch<unknown>("/profile/me/vault", {
+    body: {
+      items: items.map((item) => ({
+        card_printing_id: item.cardPrintingId,
+        personal_quantity: item.personalQuantity
+      }))
+    },
+    method: "PUT"
+  });
+  return normalizeProfileVaultEnvelope(response);
+}
+
 export async function uploadProfileAvatar(file: File): Promise<ProfileDetail> {
   const response = await fetch(buildApiUrl("/profile/me/avatar"), {
     body: file,
@@ -135,6 +192,11 @@ function normalizeProfileEnvelope(response: unknown): ProfileDetail {
   return normalizeProfile(body.profile);
 }
 
+function normalizeProfileVaultEnvelope(response: unknown): ProfileVaultDetail {
+  const body = requireRecord(response, INVALID_PROFILE_RESPONSE);
+  return normalizeProfileVault(body.vault);
+}
+
 function normalizeProfile(value: unknown): ProfileDetail {
   const profile = requireRecord(value, INVALID_PROFILE_RESPONSE);
   return {
@@ -148,6 +210,50 @@ function normalizeProfile(value: unknown): ProfileDetail {
     leagueStats: normalizeLeagueStats(profile.league_stats),
     playoffStats: normalizePlayoffStats(profile.playoff_stats),
     vaultSummary: normalizeVaultSummary(profile.vault_summary)
+  };
+}
+
+function normalizeProfileVault(value: unknown): ProfileVaultDetail {
+  const vault = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  const owner = requireRecord(vault.owner, INVALID_PROFILE_RESPONSE);
+  return {
+    owner: {
+      id: readString(owner, "id", INVALID_PROFILE_RESPONSE),
+      username: readString(owner, "username", INVALID_PROFILE_RESPONSE),
+      displayName: readNullableString(owner, "display_name")
+    },
+    items: readArray(vault, "items").map(normalizeProfileVaultEntry)
+  };
+}
+
+function normalizeProfileVaultEntry(value: unknown): ProfileVaultEntry {
+  const entry = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  const card = requireRecord(entry.card, INVALID_PROFILE_RESPONSE);
+  const set = requireRecord(card.set, INVALID_PROFILE_RESPONSE);
+  return {
+    id: readString(entry, "id", INVALID_PROFILE_RESPONSE),
+    ownerUserId: readString(entry, "owner_user_id", INVALID_PROFILE_RESPONSE),
+    card: {
+      id: readString(card, "id", INVALID_PROFILE_RESPONSE),
+      name: readString(card, "name", INVALID_PROFILE_RESPONSE),
+      set: {
+        id: readString(set, "id", INVALID_PROFILE_RESPONSE),
+        code: readString(set, "code", INVALID_PROFILE_RESPONSE),
+        name: readString(set, "name", INVALID_PROFILE_RESPONSE),
+        releasedAt: readNullableString(set, "released_at")
+      },
+      collectorNumber: readString(card, "collector_number", INVALID_PROFILE_RESPONSE),
+      rarity: readNullableString(card, "rarity"),
+      manaCost: readNullableString(card, "mana_cost"),
+      cmc: readNullableString(card, "cmc"),
+      typeLine: readNullableString(card, "type_line"),
+      oracleText: readNullableString(card, "oracle_text"),
+      imageUris: readRecord(card, "image_uris")
+    },
+    personalQuantity: readNumber(entry, "personal_quantity", INVALID_PROFILE_RESPONSE),
+    seasonFloorQuantity: readNumber(entry, "season_floor_quantity", INVALID_PROFILE_RESPONSE),
+    totalQuantity: readNumber(entry, "total_quantity", INVALID_PROFILE_RESPONSE),
+    updatedAt: readString(entry, "updated_at", INVALID_PROFILE_RESPONSE)
   };
 }
 
@@ -292,6 +398,11 @@ function requireRecord(value: unknown, errorMessage: string): Record<string, unk
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readRecord(value: Record<string, unknown>, field: string): Record<string, unknown> {
+  const fieldValue = value[field];
+  return isRecord(fieldValue) ? fieldValue : {};
 }
 
 function readArray(value: Record<string, unknown>, field: string): unknown[] {

@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   loadProfile,
+  loadProfileVault,
   removeProfileAvatar,
+  saveProfileVault,
   updateProfile,
   uploadProfileAvatar
 } from "../../src/api/profile";
@@ -79,6 +81,45 @@ function profileEnvelope({
         decks_created: 3,
         total_vault_value_display: "Not available"
       }
+    }
+  };
+}
+
+function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): unknown {
+  return {
+    vault: {
+      owner: {
+        id: "user-1",
+        username: "planeswalker",
+        display_name: "Planeswalker"
+      },
+      items: [
+        {
+          id: "profile-entry-1",
+          owner_user_id: "user-1",
+          card: {
+            id: "card-1",
+            name: "Helpful Hunter",
+            set: {
+              id: "set-1",
+              code: "fdn",
+              name: "Foundations",
+              released_at: "2024-11-15"
+            },
+            collector_number: "16",
+            rarity: "common",
+            mana_cost: "{1}{W}",
+            cmc: "2",
+            type_line: "Creature - Cat",
+            oracle_text: "When Helpful Hunter enters, gain 1 life.",
+            image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
+          },
+          personal_quantity: personalQuantity,
+          season_floor_quantity: seasonFloorQuantity,
+          total_quantity: personalQuantity + seasonFloorQuantity,
+          updated_at: "2026-06-04T12:00:00Z"
+        }
+      ]
     }
   };
 }
@@ -167,6 +208,68 @@ describe("profile API", () => {
     });
     expect(profile.selectedTitle).toEqual({ id: "title-2", name: "Draft Master" });
     expect(profile.username).toBe("deckmaster");
+  });
+
+  it("loads the current user's saved profile vault", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(profileVaultEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const vault = await loadProfileVault();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/vault",
+      expect.objectContaining({
+        credentials: "include",
+        headers: expect.objectContaining({ Accept: "application/json" })
+      })
+    );
+    expect(vault.owner).toEqual({
+      displayName: "Planeswalker",
+      id: "user-1",
+      username: "planeswalker"
+    });
+    expect(vault.items[0]).toMatchObject({
+      id: "profile-entry-1",
+      ownerUserId: "user-1",
+      personalQuantity: 2,
+      seasonFloorQuantity: 1,
+      totalQuantity: 3,
+      card: {
+        collectorNumber: "16",
+        name: "Helpful Hunter",
+        set: { code: "fdn", name: "Foundations" }
+      }
+    });
+  });
+
+  it("saves the current user's profile vault with explicit personal quantities", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(profileVaultEnvelope(3, 1)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const vault = await saveProfileVault([
+      {
+        cardPrintingId: "card-1",
+        personalQuantity: 3
+      }
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/vault",
+      expect.objectContaining({
+        body: JSON.stringify({
+          items: [
+            {
+              card_printing_id: "card-1",
+              personal_quantity: 3
+            }
+          ]
+        }),
+        credentials: "include",
+        method: "PUT"
+      })
+    );
+    expect(vault.items[0].personalQuantity).toBe(3);
+    expect(vault.items[0].totalQuantity).toBe(4);
   });
 
   it("uploads a raw avatar file to the profile avatar endpoint", async () => {

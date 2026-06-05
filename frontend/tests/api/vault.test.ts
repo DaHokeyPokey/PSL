@@ -123,4 +123,31 @@ describe("card pool API", () => {
     expect(entry.finish).toBe("nonfoil");
     expect(entry.quantity).toBe(4);
   });
+
+  it("supports owner-targeted season-vault updates for elevated editors", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(cardPoolEntryEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await updateCardPoolEntry({
+      cardPrintingId: "card-1",
+      finish: "foil",
+      ownerUserId: "user-2",
+      seasonId: "season-1",
+      quantity: 4
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/entries",
+      expect.objectContaining({
+        body: JSON.stringify({
+          card_printing_id: "card-1",
+          finish: "foil",
+          owner_user_id: "user-2",
+          quantity: 4
+        }),
+        credentials: "include",
+        method: "PUT"
+      })
+    );
+  });
 });

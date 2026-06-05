@@ -72,6 +72,7 @@ export function SeasonDetailPage() {
   const [participants, setParticipants] = useState<SeasonParticipantsResponse | null>(null);
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
   const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [selectedSeasonVaultOwnerId, setSelectedSeasonVaultOwnerId] = useState("");
   const [setSearchQuery, setSetSearchQuery] = useState("");
   const [setSearchResults, setSetSearchResults] = useState<SetSearchResponse | null>(null);
   const [poolReloadKey, setPoolReloadKey] = useState(0);
@@ -92,6 +93,7 @@ export function SeasonDetailPage() {
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || season?.currentUserRole === "commissioner";
   const canEditOwnPool = Boolean(currentUserId && season?.userIsParticipant);
+  const canEditSeasonVault = canEditOwnPool || canManage;
   const participationCapabilities = participants?.capabilities ?? null;
 
   useEffect(() => {
@@ -129,6 +131,23 @@ export function SeasonDetailPage() {
       isMounted = false;
     };
   }, [seasonId]);
+
+  useEffect(() => {
+    if (participants === null) {
+      return;
+    }
+
+    const defaultOwnerId =
+      currentUserId && participants.items.some((participant) => participant.user.id === currentUserId)
+        ? currentUserId
+        : participants.items[0]?.user.id ?? "";
+
+    setSelectedSeasonVaultOwnerId((currentValue) =>
+      currentValue && participants.items.some((participant) => participant.user.id === currentValue)
+        ? currentValue
+        : defaultOwnerId
+    );
+  }, [currentUserId, participants]);
 
   async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -457,16 +476,20 @@ export function SeasonDetailPage() {
       {season.selectedSet ? (
         <>
           <SelectedSetBrowser
-            canEditPool={canEditOwnPool}
+            canEditPool={canEditSeasonVault}
+            canManageVault={canManage}
             isSearching={isSearchingSelectedSet}
             onBrowse={handleBrowseSelectedSet}
             onPoolQuantityError={handlePoolQuantityError}
             onPoolQuantitySaved={handlePoolQuantitySaved}
             onQueryChange={setSelectedSetQuery}
+            onSeasonVaultOwnerChange={setSelectedSeasonVaultOwnerId}
             onSearch={handleSelectedSetSearch}
             query={selectedSetQuery}
             results={selectedSetResults}
             season={season}
+            seasonVaultOwnerId={selectedSeasonVaultOwnerId}
+            seasonVaultOwners={participants?.items ?? []}
             selectedSet={season.selectedSet}
           />
 
@@ -765,27 +788,35 @@ function MissingSelectedSetPanel() {
 
 function SelectedSetBrowser({
   canEditPool,
+  canManageVault,
   isSearching,
   onBrowse,
   onPoolQuantityError,
   onPoolQuantitySaved,
   onQueryChange,
+  onSeasonVaultOwnerChange,
   onSearch,
   query,
   results,
   season,
+  seasonVaultOwnerId,
+  seasonVaultOwners,
   selectedSet
 }: {
   canEditPool: boolean;
+  canManageVault: boolean;
   isSearching: boolean;
   onBrowse: () => void;
   onPoolQuantityError: (message: string) => void;
   onPoolQuantitySaved: () => void;
   onQueryChange: (query: string) => void;
+  onSeasonVaultOwnerChange: (ownerUserId: string) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
   query: string;
   results: CardSearchResponse | null;
   season: SeasonDetail;
+  seasonVaultOwnerId: string;
+  seasonVaultOwners: SeasonParticipant[];
   selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
 }) {
   return (
@@ -833,10 +864,34 @@ function SelectedSetBrowser({
         </div>
       </form>
 
+      {canManageVault ? (
+        <div className="field">
+          <label className="label" htmlFor="season-vault-owner">
+            Season vault owner
+          </label>
+          <div className="control">
+            <div className="select is-fullwidth">
+              <select
+                id="season-vault-owner"
+                onChange={(event) => onSeasonVaultOwnerChange(event.target.value)}
+                value={seasonVaultOwnerId}
+              >
+                {seasonVaultOwners.map((participant) => (
+                  <option key={participant.user.id} value={participant.user.id}>
+                    {participant.user.displayName ?? participant.user.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <SelectedSetResults
         canEditPool={canEditPool}
         onPoolQuantityError={onPoolQuantityError}
         onPoolQuantitySaved={onPoolQuantitySaved}
+        ownerUserId={seasonVaultOwnerId}
         results={results}
         seasonId={season.id}
       />
@@ -848,12 +903,14 @@ function SelectedSetResults({
   canEditPool,
   onPoolQuantityError,
   onPoolQuantitySaved,
+  ownerUserId,
   results,
   seasonId
 }: {
   canEditPool: boolean;
   onPoolQuantityError: (message: string) => void;
   onPoolQuantitySaved: () => void;
+  ownerUserId: string;
   results: CardSearchResponse | null;
   seasonId: string;
 }) {
@@ -868,7 +925,7 @@ function SelectedSetResults({
   return (
     <div className="psl-card-grid">
       {results.items.map((card) => (
-        <article className="psl-card-result" key={card.id}>
+        <article className="psl-card-result" key={`${ownerUserId}-${card.id}`}>
           <CardImage card={card} />
           <div>
             <h3 className="title is-6">{card.name}</h3>
@@ -891,6 +948,7 @@ function SelectedSetResults({
                 card={card}
                 onError={onPoolQuantityError}
                 onSaved={onPoolQuantitySaved}
+                ownerUserId={ownerUserId}
                 seasonId={seasonId}
               />
             ) : null}

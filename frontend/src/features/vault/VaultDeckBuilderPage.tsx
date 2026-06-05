@@ -9,6 +9,12 @@ import {
   searchCards,
   searchSets
 } from "../../api/cards";
+import { ApiClientError } from "../../api/client";
+import {
+  loadProfileVault,
+  saveProfileVault,
+  type ProfileVaultEntry
+} from "../../api/profile";
 import { MagicSymbol } from "../../components/MagicSymbol";
 
 type VaultModule = "Search" | "Vault" | "Deck";
@@ -48,9 +54,9 @@ interface VaultCardSummary {
 }
 
 interface OwnedVaultCard extends VaultCardSummary {
-  condition: string;
-  finish: string;
   ownershipId: string;
+  personalQuantity: number;
+  seasonFloorQuantity: number;
   quantity: number;
 }
 
@@ -201,7 +207,11 @@ export function VaultDeckBuilderPage() {
   const [deckPageSize, setDeckPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
   const [deckPage, setDeckPage] = useState(1);
   const [deckOrder, setDeckOrder] = useState<VaultCardOrder>("name_asc");
+  const [savedOwnedCards, setSavedOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
+  const [isLoadingProfileVault, setIsLoadingProfileVault] = useState(false);
+  const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
+  const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
@@ -355,6 +365,7 @@ export function VaultDeckBuilderPage() {
     deckSelectedManaValues.length > 0 ||
     deckSetFilterQuery.trim().length > 0 ||
     deckExpandedSetGroups.length > 0;
+  const vaultIsDirty = profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
 
   useEffect(() => {
     setSearchPage(1);
@@ -395,6 +406,42 @@ export function VaultDeckBuilderPage() {
     }
 
     void loadSets();
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isCurrent = true;
+
+    async function loadSavedVault() {
+      setIsLoadingProfileVault(true);
+      try {
+        const vault = await loadProfileVault();
+        if (!isCurrent) {
+          return;
+        }
+
+        const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
+        setSavedOwnedCards(nextOwnedCards);
+        setOwnedCards(nextOwnedCards);
+        setProfileVaultError(null);
+      } catch (caught) {
+        if (!isCurrent) {
+          return;
+        }
+
+        setSavedOwnedCards([]);
+        setOwnedCards([]);
+        setProfileVaultError(safeVaultPersistenceError(caught, "We could not load your Vault."));
+      } finally {
+        if (isCurrent) {
+          setIsLoadingProfileVault(false);
+        }
+      }
+    }
+
+    void loadSavedVault();
     return () => {
       isCurrent = false;
     };
@@ -538,10 +585,53 @@ export function VaultDeckBuilderPage() {
   }
 
   function deleteVaultCard(ownershipId: string) {
-    setOwnedCards((currentOwnedCards) => currentOwnedCards.filter((ownedCard) => ownedCard.ownershipId !== ownershipId));
+    setOwnedCards((currentOwnedCards) =>
+      currentOwnedCards.flatMap((ownedCard) => {
+        if (ownedCard.ownershipId !== ownershipId) {
+          return [ownedCard];
+        }
+
+        const nextTotalQuantity = ownedCard.seasonFloorQuantity;
+        if (nextTotalQuantity <= 0) {
+          return [];
+        }
+
+        return [
+          {
+            ...ownedCard,
+            personalQuantity: 0,
+            quantity: nextTotalQuantity
+          }
+        ];
+      })
+    );
     setVaultSelectedCardIds((currentSelectionIds) =>
       currentSelectionIds.filter((selectionId) => selectionId !== `vault:${ownershipId}`)
     );
+  }
+
+  async function handleSaveVault() {
+    setIsSavingProfileVault(true);
+    setProfileVaultError(null);
+    try {
+      const savedVault = await saveProfileVault(profileVaultSaveItems(ownedCards));
+      const nextOwnedCards = savedVault.items.map(ownedVaultCardFromProfileVaultEntry);
+      setSavedOwnedCards(nextOwnedCards);
+      setOwnedCards(nextOwnedCards);
+      setVaultSelectedCardIds([]);
+      if (submittedVaultFilters) {
+        setSubmittedVaultFilters({ ...submittedVaultFilters });
+      }
+    } catch (caught) {
+      setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+    } finally {
+      setIsSavingProfileVault(false);
+    }
+  }
+
+  function discardVaultDraft() {
+    setOwnedCards(savedOwnedCards);
+    setVaultSelectedCardIds([]);
   }
 
   function deleteDeckCardStack(deckId: string, stackKey: string, selectionId: string) {
@@ -1476,6 +1566,30 @@ export function VaultDeckBuilderPage() {
                 <p className="psl-eyebrow psl-vault-result-heading">Results</p>
               </div>
               <div className="psl-vault-card-header-actions">
+                {!isSearchModule ? (
+                  <>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!vaultIsDirty || isSavingProfileVault}
+                      onClick={() => {
+                        void handleSaveVault();
+                      }}
+                      type="button"
+                    >
+                      <Save aria-hidden="true" size={15} />
+                      <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!vaultIsDirty || isSavingProfileVault}
+                      onClick={discardVaultDraft}
+                      type="button"
+                    >
+                      <RotateCcw aria-hidden="true" size={15} />
+                      <span>Discard Vault</span>
+                    </button>
+                  </>
+                ) : null}
                 {selectionMode ? (
                   <VaultSelectionActions
                     allSelected={allVisibleCardsSelected}
@@ -1532,6 +1646,10 @@ export function VaultDeckBuilderPage() {
               )
             ) : submittedVaultFilters === null ? (
               <p className="psl-vault-empty-state">Search to show Vault cards.</p>
+            ) : isLoadingProfileVault ? (
+              <p className="psl-vault-empty-state">Loading Vault.</p>
+            ) : profileVaultError ? (
+              <p className="psl-vault-empty-state">{profileVaultError}</p>
             ) : ownedCards.length > 0 && paginatedOwnedCards.length > 0 ? (
               <div className="psl-vault-search-card-grid">
                 {paginatedOwnedCards.map((ownedCard) => {
@@ -3136,6 +3254,7 @@ function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCar
       const existingOwnedCard = nextOwnedCards[existingIndex];
       nextOwnedCards[existingIndex] = {
         ...existingOwnedCard,
+        personalQuantity: existingOwnedCard.personalQuantity + 1,
         quantity: existingOwnedCard.quantity + 1
       };
       continue;
@@ -3148,28 +3267,78 @@ function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCar
 }
 
 function createOwnedVaultCard(card: VaultCardSummary): OwnedVaultCard {
-  const finish = preferredOwnedCardFinish(card);
-  const condition = "Great";
-
   return {
     ...card,
-    condition,
-    finish,
-    ownershipId: ownedVaultCardId(card, finish, condition),
+    ownershipId: `draft-${card.cardId}`,
+    personalQuantity: 1,
+    seasonFloorQuantity: 0,
     quantity: 1
   };
 }
 
-function preferredOwnedCardFinish(card: VaultCardSummary): string {
-  return card.finishes.find((finish) => finish.toLowerCase() === "nonfoil") ?? card.finishes[0] ?? "Nonfoil";
+function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): OwnedVaultCard {
+  return {
+    cardId: entry.card.id,
+    collectorNumber: entry.card.collectorNumber,
+    colors: colorsFromManaCost(entry.card.manaCost),
+    finishes: [],
+    imageUris: entry.card.imageUris,
+    keywords: [],
+    layout: null,
+    manaCost: entry.card.manaCost ?? "",
+    manaValue: entry.card.cmc ?? "",
+    name: entry.card.name,
+    oracleText: entry.card.oracleText,
+    ownershipId: entry.id,
+    personalQuantity: entry.personalQuantity,
+    power: null,
+    quantity: entry.totalQuantity,
+    rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
+    seasonFloorQuantity: entry.seasonFloorQuantity,
+    setCode: entry.card.set.code.toUpperCase(),
+    setName: entry.card.set.name,
+    toughness: null,
+    typeLine: entry.card.typeLine ?? ""
+  };
 }
 
-function ownedVaultCardId(card: VaultCardSummary, finish: string, condition: string): string {
-  return `owned-${card.cardId}-${slugOwnedVaultValue(finish)}-${slugOwnedVaultValue(condition)}`;
+function profileVaultSaveItems(ownedCards: OwnedVaultCard[]) {
+  return [...ownedCards]
+    .sort((firstCard, secondCard) => compareCardNames(firstCard, secondCard))
+    .map((ownedCard) => ({
+      cardPrintingId: ownedCard.cardId,
+      personalQuantity: ownedCard.personalQuantity
+    }));
 }
 
-function slugOwnedVaultValue(value: string): string {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+function profileVaultDraftIsDirty(savedOwnedCards: OwnedVaultCard[], draftOwnedCards: OwnedVaultCard[]): boolean {
+  if (savedOwnedCards.length !== draftOwnedCards.length) {
+    return true;
+  }
+
+  const savedCardMap = new Map(
+    savedOwnedCards.map((ownedCard) => [ownedCard.cardId, ownedCard.personalQuantity])
+  );
+
+  return draftOwnedCards.some(
+    (ownedCard) => savedCardMap.get(ownedCard.cardId) !== ownedCard.personalQuantity
+  );
+}
+
+function colorsFromManaCost(manaCost: string | null): string[] {
+  if (!manaCost) {
+    return [];
+  }
+
+  return ["W", "U", "B", "R", "G"].filter((symbol) => manaCost.includes(`{${symbol}}`));
+}
+
+function safeVaultPersistenceError(error: unknown, fallback: string): string {
+  if (error instanceof ApiClientError) {
+    return error.userMessage;
+  }
+
+  return fallback;
 }
 
 function compareVaultCards(

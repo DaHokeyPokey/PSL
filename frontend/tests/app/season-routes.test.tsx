@@ -537,6 +537,29 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("opens the season details workspace from the Season Vault / Decks action", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
+
+    await user.click(await screen.findByRole("button", { name: "Season Vault / Decks" }));
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1/details");
+    });
+  });
+
   it("lets commissioners update settings, send invites, and remove participants", async () => {
     const fetchMock = vi
       .fn()
@@ -578,6 +601,45 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
+  });
+
+  it("lets commissioners target another participant when editing the season vault", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/card-pool/entries",
+        expect.objectContaining({
+          body: JSON.stringify({
+            card_printing_id: "card-1",
+            finish: "foil",
+            owner_user_id: "user-2",
+            quantity: 3
+          }),
+          method: "PUT"
+        })
+      );
+    });
   });
 
   it("shows member current-season overview and published schedule with own-match emphasis", async () => {

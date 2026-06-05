@@ -268,9 +268,86 @@ function generatedSearchCards(
   });
 }
 
+const PROFILE_VAULT_LIGHTNING_BOLT_CARD = {
+  id: BASE_SEARCH_CARDS[0]?.id ?? "lightning-bolt-m10-146",
+  collectorNumber: BASE_SEARCH_CARDS[0]?.collector_number ?? "146",
+  name: BASE_SEARCH_CARDS[0]?.name ?? "Lightning Bolt",
+  rarity: BASE_SEARCH_CARDS[0]?.rarity ?? "common",
+  manaCost: BASE_SEARCH_CARDS[0]?.mana_cost ?? "{R}",
+  manaValue: BASE_SEARCH_CARDS[0]?.cmc ?? "1",
+  setCode: BASE_SEARCH_CARDS[0]?.set.code ?? "m10",
+  setName: BASE_SEARCH_CARDS[0]?.set.name ?? "Magic 2010",
+  typeLine: BASE_SEARCH_CARDS[0]?.type_line ?? "Instant",
+  imageSrcIncludes: "lightning-bolt-m10-146"
+};
+
+function profileVaultEnvelope({
+  card = PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  personalQuantity = 2,
+  seasonFloorQuantity = 1
+}: {
+  card?: {
+    id: string;
+    collectorNumber: string;
+    name: string;
+    rarity: string;
+    manaCost: string;
+    manaValue: string;
+    setCode: string;
+    setName: string;
+    typeLine: string;
+    imageSrcIncludes?: string;
+  };
+  personalQuantity?: number;
+  seasonFloorQuantity?: number;
+} = {}): unknown {
+  return {
+    vault: {
+      owner: {
+        id: "user-1",
+        username: "planeswalker",
+        display_name: "Planeswalker"
+      },
+      items: [
+        {
+          id: `profile-entry-${card.id}`,
+          owner_user_id: "user-1",
+          card: {
+            id: card.id,
+            name: card.name,
+            set: {
+              id: `set-${card.setCode.toLowerCase()}`,
+              code: card.setCode.toLowerCase(),
+              name: card.setName,
+              released_at: null
+            },
+            collector_number: card.collectorNumber,
+            rarity: card.rarity,
+            mana_cost: card.manaCost,
+            cmc: card.manaValue,
+            type_line: card.typeLine,
+            oracle_text: null,
+            image_uris: {
+              normal: `https://cards.example.test/${encodeURIComponent(card.id)}.jpg`,
+              small: `https://cards.example.test/${encodeURIComponent(card.id)}-small.jpg`
+            }
+          },
+          personal_quantity: personalQuantity,
+          season_floor_quantity: seasonFloorQuantity,
+          total_quantity: personalQuantity + seasonFloorQuantity,
+          updated_at: "2026-06-04T12:00:00Z"
+        }
+      ]
+    }
+  };
+}
+
 function vaultRouteFetch() {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = requestUrl(input);
+    if (url.pathname.endsWith("/profile/me/vault")) {
+      return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
+    }
     if (url.pathname.endsWith("/cards/sets/search")) {
       return setSearchResponse(url);
     }
@@ -1249,6 +1326,59 @@ describe("Vault / Deck Builder route", () => {
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
     expect(within(deckPanel).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
   }, 10000);
+
+  it("loads the saved profile vault and persists explicit vault saves", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse(profileVaultEnvelope({ personalQuantity: 3, seasonFloorQuantity: 1 }));
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    const saveVaultButton = screen.getByRole("button", { name: "Save Vault" });
+    await user.click(saveVaultButton);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/vault",
+        expect.objectContaining({
+          body: JSON.stringify({
+            items: [
+              {
+                card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                personal_quantity: 3
+              }
+            ]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
 
   it("lets players flip transform cards and open styled card details from Vault Search", async () => {
     globalThis.fetch = vaultTransformRouteFetch() as unknown as typeof fetch;
