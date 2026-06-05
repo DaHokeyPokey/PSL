@@ -2,7 +2,7 @@
 
 ## Overview
 
-Progressive Sealed League (PSL) is a season-first web application for running Magic: The Gathering sealed-league seasons. The current repo includes implemented auth, card-data sync/search, season management, participant workflows, card-pool flows, profile foundation, Commissioner/Admin portal shells, and schedule/result/playoff foundations.
+Progressive Sealed League (PSL) is a season-first web application for running Magic: The Gathering sealed-league seasons. The current repo includes implemented auth, card-data sync/search, season management, participant workflows, card-pool flows, profile foundation, saved-vault plus profile/season deck persistence, Commissioner/Admin portal shells, and schedule/result/playoff foundations.
 
 This document describes verified repo reality only. It does not treat in-progress workflow tasks as complete.
 
@@ -67,6 +67,22 @@ Implemented under `backend/app/modules/profile/`:
 
 The profile module now serves the current-user profile aggregate plus dedicated profile-vault load/save flows. `/profile/me` includes safe vault summary fields, while `/profile/me/vault` is the real saved-vault persistence surface used by `/vault`.
 
+The current `/profile/me` aggregate still returns a placeholder-safe `vault_summary.decks_created` value that does not yet derive from persisted profile deck rows.
+
+### Profile deck routes
+
+Implemented under `backend/app/modules/decks/`:
+
+- `GET /api/v1/profile/me/decks`
+- `POST /api/v1/profile/me/decks`
+- `PUT /api/v1/profile/me/decks/reorder`
+- `POST /api/v1/profile/me/decks/{deck_id}/copy`
+- `GET /api/v1/profile/me/decks/{deck_id}`
+- `PUT /api/v1/profile/me/decks/{deck_id}/cards`
+- `DELETE /api/v1/profile/me/decks/{deck_id}`
+
+These routes back the real profile-deck side of `/vault`. Deck saves are explicit all-or-nothing payloads keyed by exact card-printing identity, and ownership-warning data is derived from the last saved profile-vault state.
+
 ### Seasons, participation, and notifications
 
 Implemented under `backend/app/modules/seasons/`:
@@ -86,6 +102,21 @@ Implemented under `backend/app/modules/vault/`:
 - `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}`
 
 These routes now serve the implemented season-vault surface over selected-set data. They support member self-service plus permitted Commissioner/Admin owner targeting, and season-floor updates sync into the shared profile-vault model.
+
+### Season deck routes
+
+Implemented across `backend/app/modules/decks/` and `backend/app/modules/seasons/`:
+
+- `POST /api/v1/seasons/{season_id}/decks`
+- `PUT /api/v1/seasons/{season_id}/decks/reorder`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}/{deck_id}`
+- `PUT /api/v1/seasons/{season_id}/decks/{deck_id}/cards`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/copy`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`
+- `DELETE /api/v1/seasons/{season_id}/decks/{deck_id}`
+
+These routes back the season-scoped `Season Vault / Deck Builder` workspace. They enforce season-owned-card validation, season deck setting rules, explicit Member/Commissioner/Admin access boundaries, and one-way season-to-profile export.
 
 ### Schedule, results, standings, and playoffs
 
@@ -117,6 +148,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/vault`
 - `/season-invites`
 - `/seasons/:seasonId`
+- `/seasons/:seasonId/season-vault-deck-builder`
 - `/seasons/:seasonId/details`
 - `/seasons/:seasonId/matches/:matchId`
 
@@ -134,7 +166,8 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
-- `/vault` now loads the current user's saved profile vault, persists explicit vault saves, and keeps deck persistence local/deferred to Story V2-007.
+- `/vault` now loads the current user's saved profile vault, persists explicit vault saves, loads real profile decks, and persists explicit profile-deck saves against the backend deck APIs.
+- `/seasons/:seasonId/season-vault-deck-builder` now loads the season-scoped vault/deck workspace, supports explicit season-deck save/copy/delete/reorder flows, and exposes one-way season-to-profile export.
 
 ## Security and Permission Model
 
@@ -201,4 +234,4 @@ Verified missing or incomplete areas:
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer read endpoints are added.
 - Backend user search and some Admin/Commissioner read surfaces are still incomplete.
 - Production scheduler startup wiring, multi-process sync coordination, deployment config, and hosted runtime topology are still future work.
-- Deck persistence remains narrower than the final planned deck workflow, even though the frontend vault/deck-builder surface exists.
+- Profile and season deck persistence are implemented, but deck rename, submitted/active deck state, playoff deck locks, and `/profile/me` deck-count summary reconciliation remain future work.

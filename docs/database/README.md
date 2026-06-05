@@ -51,6 +51,12 @@ Current Alembic revisions in the repo:
   - creates `titles` and `user_titles`, adds `users.selected_title_id`, adds `users.avatar_path`, and adds the case-insensitive `users_username_lower_uq` index
 - `20260604_0014_profile_vault_entries.py`
   - creates `profile_vault_entries` for saved profile-vault persistence with separate `personal_quantity` and `season_floor_quantity` fields
+- `20260604_0015_profile_decks.py`
+  - creates `profile_decks` for current-user non-season deck metadata and ordering
+- `20260605_0016_profile_deck_cards.py`
+  - creates `profile_deck_cards` for exact profile-deck card-printing persistence
+- `20260605_0017_season_decks.py`
+  - creates `season_decks` and `season_deck_cards` for season-scoped deck persistence and ordering
 
 ## Implemented Tables and Entities
 
@@ -112,13 +118,17 @@ Important notes:
 - Dispute state currently lives on `season_match_results.status` plus the related submission history, notifications, and audit trail.
 - There is no persisted standings table yet; standings are derived from schedule/result state.
 
-### Profile and saved-vault foundation
+### Profile, saved-vault, and deck foundation
 
 - `titles`
 - `user_titles`
 - `profile_vault_entries`
+- `profile_decks`
+- `profile_deck_cards`
+- `season_decks`
+- `season_deck_cards`
 
-Profile foundation keeps titles, avatar metadata, and selected-title linkage on `users` rather than a separate profile table. Saved-vault persistence now lives in `profile_vault_entries`, keyed by user and exact card printing with separate personal and season-floor quantities.
+Profile foundation keeps titles, avatar metadata, and selected-title linkage on `users` rather than a separate profile table. Saved-vault persistence now lives in `profile_vault_entries`, keyed by user and exact card printing with separate personal and season-floor quantities. Deck persistence now lives in `profile_decks` / `profile_deck_cards` for current-user non-season decks and `season_decks` / `season_deck_cards` for season-scoped decks.
 
 ## Key Relationships
 
@@ -143,6 +153,13 @@ Verified live relationships include:
 - `users.selected_title_id -> titles.id`
 - `profile_vault_entries.user_id -> users.id`
 - `profile_vault_entries.card_printing_id -> card_printings.id`
+- `profile_decks.user_id -> users.id`
+- `profile_deck_cards.profile_deck_id -> profile_decks.id`
+- `profile_deck_cards.card_printing_id -> card_printings.id`
+- `season_decks.season_id -> seasons.id`
+- `season_decks.user_id -> users.id`
+- `season_deck_cards.season_deck_id -> season_decks.id`
+- `season_deck_cards.card_printing_id -> card_printings.id`
 
 ## Constraints and Enum Notes
 
@@ -158,12 +175,16 @@ The implemented schema includes important database-level checks and enums, inclu
 - non-negative card-pool quantities
 - non-negative profile-vault personal and season-floor quantities
 - unique `(user_id, card_printing_id)` enforcement on `profile_vault_entries`
+- unique `(user_id, name)` enforcement on `profile_decks`
+- unique `(season_id, user_id, name)` enforcement on `season_decks`
+- positive `minimum_legal_card_count` enforcement on `profile_decks`
+- non-negative deck sort-order checks on `profile_decks` and `season_decks`
 - schedule version, round-number, and participant ordering checks
 - schedule pair-or-bye shape enforcement
 - playoff size enforcement
 - match-result score and resolution consistency checks
 
-`20260603_0013` adds a case-insensitive unique index on `lower(username)`, and `20260604_0014` adds the saved-vault persistence table plus its supporting indexes.
+`20260603_0013` adds a case-insensitive unique index on `lower(username)`, `20260604_0014` adds the saved-vault persistence table plus its supporting indexes, and `20260604_0015` through `20260605_0017` add the live deck tables plus their supporting uniqueness/order indexes.
 
 ## Seed and Reference Data
 
@@ -216,9 +237,8 @@ Current verified posture:
 
 The planning artifact still covers areas that are not fully migrated into the live schema, including:
 
-- season deck tables and full deck persistence workflows
 - possible long-term record-summary tables
-- future vault/deck summary or reporting tables beyond the current `profile_vault_entries` foundation
+- future vault/deck summary or reporting tables beyond the current `profile_vault_entries`, `profile_decks`, and `season_decks` foundations
 - any future reporting or archival summary tables beyond the current snapshot/history set
 
 When documenting those areas, treat `.codex-agent/schema/psl.dbml` as planning context rather than live schema.

@@ -9,9 +9,9 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 - Season lifecycle, participants, invites, join requests, notifications, and selected-set browsing are implemented.
 - Commissioner/Admin portal shells are implemented.
 - Schedule, result submission, standings, and playoff backend/frontend foundations are implemented.
-- Profile and saved-vault foundations are implemented, including `/api/v1/profile/me`, `/api/v1/profile/me/vault`, title selection, avatar upload/remove, season-vault sync rules, and explicit `/vault` load/save behavior.
-- Database migrations currently run through `20260604_0014`.
-- Deck persistence, backend user search, Admin health/audit data feeds, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
+- Profile, saved-vault, and deck foundations are implemented, including `/api/v1/profile/me`, `/api/v1/profile/me/vault`, current-user profile deck APIs, season deck APIs, title selection, avatar upload/remove, season-vault sync rules, explicit `/vault` load/save behavior, and the season-scoped deck workspace route.
+- Database migrations currently run through `20260605_0017`.
+- Backend user search, Admin health/audit data feeds, profile dashboard deck-count summary reconciliation, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
 
 ## Project Layout
 
@@ -30,7 +30,7 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 ## Current App Surface
 
 - Public/auth routes: `/login`, `/signup`, `/verification-required`, `/verify-email`
-- Protected routes: `/profile`, `/cards`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/matches/:matchId`
+- Protected routes: `/profile`, `/cards`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
 - Elevated routes: `/commissioner/...`, `/admin/...`
 - Compatibility redirects: `/home` redirects into the authenticated experience, and `/seasons/:seasonId/playoff` redirects to the main season route
 
@@ -44,6 +44,6 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 ## Known Gaps
 
 - Password reset routes and UI are not implemented yet.
-- Profile-vault persistence and season-vault sync are implemented, but deck persistence and backend deck workflows remain deferred to Story V2-007.
+- Profile-vault persistence, profile-deck persistence, and season-deck persistence are implemented, but the `/api/v1/profile/me` deck-count summary still does not reflect persisted deck rows.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer backend read endpoints are added.
 - Production topology, background scheduler wiring, external worker coordination, and deployment config remain future work.

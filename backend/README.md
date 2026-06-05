@@ -37,11 +37,12 @@ Current status:
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
 - Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
 - Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
+- Story V2-007 tasks 002-004 add `profile_decks`, `profile_deck_cards`, `season_decks`, and `season_deck_cards`; current-user `/api/v1/profile/me/decks...` routes; season-scoped `/api/v1/seasons/{season_id}/decks...` routes; exact-printing warning reads; season-owned validation; and one-way season-to-profile export through Alembic revisions `20260604_0015`, `20260605_0016`, and `20260605_0017`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260604_0014`.
+- The local development database has been migrated through `20260605_0017`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -126,6 +127,38 @@ The current profile backend surface adds these current-user routes under `/api/v
 - `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
 
 Story V2-006 keeps `/vault` as the user's long-lived main collection. `GET/PUT /profile/me/vault` expose explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
+
+The current `/api/v1/profile/me` aggregate still reports `vault_summary.decks_created = 0`; Task 002 intentionally left `backend/app/modules/profile/services.py` outside its approved source scope, so persisted deck counts are not yet reflected in that summary.
+
+## Deck API
+
+The current deck backend surface adds these profile-deck routes under `/api/v1/profile/me/decks`:
+
+- `GET /api/v1/profile/me/decks`
+- `POST /api/v1/profile/me/decks`
+- `PUT /api/v1/profile/me/decks/reorder`
+- `POST /api/v1/profile/me/decks/{deck_id}/copy`
+- `GET /api/v1/profile/me/decks/{deck_id}`
+- `PUT /api/v1/profile/me/decks/{deck_id}/cards`
+- `DELETE /api/v1/profile/me/decks/{deck_id}`
+
+It also adds these season-deck routes under `/api/v1/seasons/{season_id}/decks`:
+
+- `POST /api/v1/seasons/{season_id}/decks`
+- `PUT /api/v1/seasons/{season_id}/decks/reorder`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}/{deck_id}`
+- `PUT /api/v1/seasons/{season_id}/decks/{deck_id}/cards`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/copy`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`
+- `DELETE /api/v1/seasons/{season_id}/decks/{deck_id}`
+
+Verified current behavior:
+
+- Profile-deck warnings derive from the last saved profile-vault state and preserve exact selected printings beneath grouped UI stacks.
+- Season-deck validation uses season settings and season-owned cards rather than profile-deck rules alone.
+- Season-deck export is explicit one-way current-user copy into profile decks; live reverse sync is not implemented.
+- Backend authorization remains explicit through `profile_decks.*` and `season_decks.*` permissions plus service-level season/ownership checks.
 
 Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. The local demo seed command remains available for the existing lower-case local role accounts.
 
@@ -291,7 +324,7 @@ Story 004A task 005 moved card-pool persistence and routes to season scope under
 
 Season-card-pool entries remain keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Story V2-006 season-vault writes also synchronize protected season-floor quantities into shared `profile_vault_entries`, record elevated-edit and profile-sync audit metadata, and preserve selected-set enforcement plus explicit RBAC checks. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
-Profile-wide saved-vault behavior is now implemented through Story V2-006. Deck persistence/validation, pack rewards, and physical-card verification remain out of scope for the current backend surface. Story 004A task 006 and Story V2-006 task 005 added the active frontend controls for these APIs.
+Profile-wide saved-vault behavior is implemented through Story V2-006, and profile/season deck persistence plus deck validation are implemented through Story V2-007. Pack rewards and physical-card verification remain out of scope for the current backend surface. Story 004A task 006, Story V2-006 task 005, and Story V2-007 task 005 added the active frontend controls for these APIs.
 
 ## Configuration
 
