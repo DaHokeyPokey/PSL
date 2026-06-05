@@ -311,7 +311,7 @@ export function SeasonPlayoffsPage() {
               className="button psl-profile-sidebar-item psl-playoff-action-button"
               onClick={() => {
                 if (seasonId) {
-                  navigate(`/seasons/${seasonId}/details`);
+                  navigate(`/seasons/${seasonId}/season-vault-deck-builder`);
                 }
               }}
               type="button"

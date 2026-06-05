@@ -1,0 +1,433 @@
+import { apiFetch } from "./client";
+
+const INVALID_DECK_RESPONSE = "Invalid deck response.";
+
+export interface DeckSetSummary {
+  id: string;
+  code: string;
+  name: string;
+  releasedAt: string | null;
+}
+
+export interface DeckCardSummary {
+  id: string;
+  name: string;
+  set: DeckSetSummary;
+  collectorNumber: string;
+  rarity: string | null;
+  manaCost: string | null;
+  cmc: number | null;
+  typeLine: string | null;
+  oracleText: string | null;
+  imageUris: Record<string, unknown>;
+}
+
+export interface DeckSelectedCard {
+  selectedCardId: string;
+  card: DeckCardSummary;
+  isOwned: boolean;
+  hasOwnershipWarning: boolean;
+}
+
+export interface ProfileDeckCardGroup {
+  name: string;
+  representativeCard: DeckCardSummary;
+  totalQuantity: number;
+  ownedQuantity: number;
+  uncoveredQuantity: number;
+  hasOwnershipWarning: boolean;
+  selectedCards: DeckSelectedCard[];
+}
+
+export interface SeasonDeckCardGroup extends ProfileDeckCardGroup {
+  allowedQuantity: number | null;
+  excessQuantity: number;
+  hasCopyLimitWarning: boolean;
+}
+
+export interface ProfileDeckSummary {
+  id: string;
+  name: string;
+  minimumLegalCardCount: number;
+  cardCount: number;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfileDeckDetail extends ProfileDeckSummary {
+  hasOwnershipWarnings: boolean;
+  groups: ProfileDeckCardGroup[];
+}
+
+export interface SeasonDeckSummary {
+  id: string;
+  seasonId: string;
+  ownerUserId: string;
+  name: string;
+  minimumLegalCardCount: number;
+  maxCopiesPerCard: number | null;
+  cardCount: number;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SeasonDeckDetail extends SeasonDeckSummary {
+  hasMinimumSizeWarning: boolean;
+  minimumSizeShortfall: number;
+  hasOwnershipWarnings: boolean;
+  hasCopyLimitWarnings: boolean;
+  groups: SeasonDeckCardGroup[];
+}
+
+export interface CreateProfileDeckPayload {
+  name: string;
+  minimumLegalCardCount: number;
+}
+
+export interface CreateSeasonDeckPayload {
+  name: string;
+}
+
+export interface SaveDeckCardInput {
+  selectedCardId?: string;
+  cardPrintingId: string;
+}
+
+export async function loadProfileDecks(): Promise<ProfileDeckSummary[]> {
+  const response = await apiFetch<unknown>("/profile/me/decks");
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return readArray(body, "decks").map(normalizeProfileDeckSummary);
+}
+
+export async function createProfileDeck(
+  payload: CreateProfileDeckPayload
+): Promise<ProfileDeckSummary> {
+  const response = await apiFetch<unknown>("/profile/me/decks", {
+    body: {
+      minimum_legal_card_count: payload.minimumLegalCardCount,
+      name: payload.name
+    },
+    method: "POST"
+  });
+  return normalizeProfileDeckEnvelope(response);
+}
+
+export async function loadProfileDeck(deckId: string): Promise<ProfileDeckDetail> {
+  const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}`);
+  return normalizeProfileDeckDetailEnvelope(response);
+}
+
+export async function saveProfileDeckCards(
+  deckId: string,
+  cards: SaveDeckCardInput[]
+): Promise<ProfileDeckDetail> {
+  const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}/cards`, {
+    body: { cards: cards.map(saveDeckCardRequestBody) },
+    method: "PUT"
+  });
+  return normalizeProfileDeckDetailEnvelope(response);
+}
+
+export async function reorderProfileDecks(deckIds: string[]): Promise<ProfileDeckSummary[]> {
+  const response = await apiFetch<unknown>("/profile/me/decks/reorder", {
+    body: { deck_ids: deckIds },
+    method: "PUT"
+  });
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return readArray(body, "decks").map(normalizeProfileDeckSummary);
+}
+
+export async function copyProfileDeck(deckId: string): Promise<ProfileDeckSummary> {
+  const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}/copy`, {
+    method: "POST"
+  });
+  return normalizeProfileDeckEnvelope(response);
+}
+
+export async function deleteProfileDeck(deckId: string): Promise<void> {
+  await apiFetch(`/profile/me/decks/${encodeURIComponent(deckId)}`, { method: "DELETE" });
+}
+
+export async function loadSeasonDecks(
+  seasonId: string,
+  ownerUserId: string
+): Promise<SeasonDeckSummary[]> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(ownerUserId)}`
+  );
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return readArray(body, "decks").map(normalizeSeasonDeckSummary);
+}
+
+export async function createSeasonDeck(
+  seasonId: string,
+  payload: CreateSeasonDeckPayload
+): Promise<SeasonDeckSummary> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/decks`, {
+    body: { name: payload.name },
+    method: "POST"
+  });
+  return normalizeSeasonDeckEnvelope(response);
+}
+
+export async function loadSeasonDeck(
+  seasonId: string,
+  ownerUserId: string,
+  deckId: string
+): Promise<SeasonDeckDetail> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(
+      ownerUserId
+    )}/${encodeURIComponent(deckId)}`
+  );
+  return normalizeSeasonDeckDetailEnvelope(response);
+}
+
+export async function saveSeasonDeckCards(
+  seasonId: string,
+  deckId: string,
+  cards: SaveDeckCardInput[]
+): Promise<SeasonDeckDetail> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}/cards`,
+    {
+      body: { cards: cards.map(saveDeckCardRequestBody) },
+      method: "PUT"
+    }
+  );
+  return normalizeSeasonDeckDetailEnvelope(response);
+}
+
+export async function reorderSeasonDecks(
+  seasonId: string,
+  deckIds: string[]
+): Promise<SeasonDeckSummary[]> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/reorder`,
+    {
+      body: { deck_ids: deckIds },
+      method: "PUT"
+    }
+  );
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return readArray(body, "decks").map(normalizeSeasonDeckSummary);
+}
+
+export async function copySeasonDeck(
+  seasonId: string,
+  deckId: string
+): Promise<SeasonDeckSummary> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}/copy`,
+    {
+      method: "POST"
+    }
+  );
+  return normalizeSeasonDeckEnvelope(response);
+}
+
+export async function exportSeasonDeckToProfile(
+  seasonId: string,
+  deckId: string
+): Promise<ProfileDeckSummary> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}/export`,
+    {
+      method: "POST"
+    }
+  );
+  return normalizeProfileDeckEnvelope(response);
+}
+
+export async function deleteSeasonDeck(seasonId: string, deckId: string): Promise<void> {
+  await apiFetch(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}`,
+    { method: "DELETE" }
+  );
+}
+
+function saveDeckCardRequestBody(card: SaveDeckCardInput): Record<string, unknown> {
+  return {
+    card_printing_id: card.cardPrintingId,
+    ...(card.selectedCardId ? { selected_card_id: card.selectedCardId } : {})
+  };
+}
+
+function normalizeProfileDeckEnvelope(response: unknown): ProfileDeckSummary {
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return normalizeProfileDeckSummary(body.deck);
+}
+
+function normalizeProfileDeckDetailEnvelope(response: unknown): ProfileDeckDetail {
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return normalizeProfileDeckDetail(body.deck);
+}
+
+function normalizeSeasonDeckEnvelope(response: unknown): SeasonDeckSummary {
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return normalizeSeasonDeckSummary(body.deck);
+}
+
+function normalizeSeasonDeckDetailEnvelope(response: unknown): SeasonDeckDetail {
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return normalizeSeasonDeckDetail(body.deck);
+}
+
+function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
+  const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    id: readString(deck, "id", INVALID_DECK_RESPONSE),
+    name: readString(deck, "name", INVALID_DECK_RESPONSE),
+    minimumLegalCardCount: readNumber(deck, "minimum_legal_card_count", INVALID_DECK_RESPONSE),
+    cardCount: readNumber(deck, "card_count", INVALID_DECK_RESPONSE),
+    position: readNumber(deck, "position", INVALID_DECK_RESPONSE),
+    createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
+    updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
+  };
+}
+
+function normalizeProfileDeckDetail(value: unknown): ProfileDeckDetail {
+  const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    ...normalizeProfileDeckSummary(deck),
+    hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
+    groups: readArray(deck, "groups").map(normalizeProfileDeckCardGroup)
+  };
+}
+
+function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
+  const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    id: readString(deck, "id", INVALID_DECK_RESPONSE),
+    seasonId: readString(deck, "season_id", INVALID_DECK_RESPONSE),
+    ownerUserId: readString(deck, "owner_user_id", INVALID_DECK_RESPONSE),
+    name: readString(deck, "name", INVALID_DECK_RESPONSE),
+    minimumLegalCardCount: readNumber(deck, "minimum_legal_card_count", INVALID_DECK_RESPONSE),
+    maxCopiesPerCard: readNullableNumber(deck, "max_copies_per_card"),
+    cardCount: readNumber(deck, "card_count", INVALID_DECK_RESPONSE),
+    position: readNumber(deck, "position", INVALID_DECK_RESPONSE),
+    createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
+    updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
+  };
+}
+
+function normalizeSeasonDeckDetail(value: unknown): SeasonDeckDetail {
+  const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    ...normalizeSeasonDeckSummary(deck),
+    hasMinimumSizeWarning: readBoolean(deck, "has_minimum_size_warning"),
+    minimumSizeShortfall: readNumber(deck, "minimum_size_shortfall", INVALID_DECK_RESPONSE),
+    hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
+    hasCopyLimitWarnings: readBoolean(deck, "has_copy_limit_warnings"),
+    groups: readArray(deck, "groups").map(normalizeSeasonDeckCardGroup)
+  };
+}
+
+function normalizeProfileDeckCardGroup(value: unknown): ProfileDeckCardGroup {
+  const group = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    name: readString(group, "name", INVALID_DECK_RESPONSE),
+    representativeCard: normalizeDeckCardSummary(group.representative_card),
+    totalQuantity: readNumber(group, "total_quantity", INVALID_DECK_RESPONSE),
+    ownedQuantity: readNumber(group, "owned_quantity", INVALID_DECK_RESPONSE),
+    uncoveredQuantity: readNumber(group, "uncovered_quantity", INVALID_DECK_RESPONSE),
+    hasOwnershipWarning: readBoolean(group, "has_ownership_warning"),
+    selectedCards: readArray(group, "selected_cards").map(normalizeDeckSelectedCard)
+  };
+}
+
+function normalizeSeasonDeckCardGroup(value: unknown): SeasonDeckCardGroup {
+  const group = requireRecord(value, INVALID_DECK_RESPONSE);
+  const normalized = normalizeProfileDeckCardGroup(group);
+  return {
+    ...normalized,
+    allowedQuantity: readNullableNumber(group, "allowed_quantity"),
+    excessQuantity: readNumber(group, "excess_quantity", INVALID_DECK_RESPONSE),
+    hasCopyLimitWarning: readBoolean(group, "has_copy_limit_warning")
+  };
+}
+
+function normalizeDeckSelectedCard(value: unknown): DeckSelectedCard {
+  const selectedCard = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    selectedCardId: readString(selectedCard, "selected_card_id", INVALID_DECK_RESPONSE),
+    card: normalizeDeckCardSummary(selectedCard.card),
+    isOwned: readBoolean(selectedCard, "is_owned"),
+    hasOwnershipWarning: readBoolean(selectedCard, "has_ownership_warning")
+  };
+}
+
+function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
+  const card = requireRecord(value, INVALID_DECK_RESPONSE);
+  const set = requireRecord(card.set, INVALID_DECK_RESPONSE);
+  return {
+    id: readString(card, "id", INVALID_DECK_RESPONSE),
+    name: readString(card, "name", INVALID_DECK_RESPONSE),
+    set: {
+      id: readString(set, "id", INVALID_DECK_RESPONSE),
+      code: readString(set, "code", INVALID_DECK_RESPONSE),
+      name: readString(set, "name", INVALID_DECK_RESPONSE),
+      releasedAt: readNullableString(set, "released_at")
+    },
+    collectorNumber: readString(card, "collector_number", INVALID_DECK_RESPONSE),
+    rarity: readNullableString(card, "rarity"),
+    manaCost: readNullableString(card, "mana_cost"),
+    cmc: readNullableNumber(card, "cmc"),
+    typeLine: readNullableString(card, "type_line"),
+    oracleText: readNullableString(card, "oracle_text"),
+    imageUris: readRecord(card, "image_uris")
+  };
+}
+
+function requireRecord(value: unknown, errorMessage: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(errorMessage);
+  }
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readRecord(value: Record<string, unknown>, field: string): Record<string, unknown> {
+  const fieldValue = value[field];
+  return isRecord(fieldValue) ? fieldValue : {};
+}
+
+function readArray(value: Record<string, unknown>, field: string): unknown[] {
+  const fieldValue = value[field];
+  return Array.isArray(fieldValue) ? fieldValue : [];
+}
+
+function readString(value: Record<string, unknown>, field: string, errorMessage: string): string {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "string") {
+    throw new Error(errorMessage);
+  }
+  return fieldValue;
+}
+
+function readNullableString(value: Record<string, unknown>, field: string): string | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "string" ? fieldValue : null;
+}
+
+function readNumber(value: Record<string, unknown>, field: string, errorMessage: string): number {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== "number") {
+    throw new Error(errorMessage);
+  }
+  return fieldValue;
+}
+
+function readNullableNumber(value: Record<string, unknown>, field: string): number | null {
+  const fieldValue = value[field];
+  return typeof fieldValue === "number" ? fieldValue : null;
+}
+
+function readBoolean(value: Record<string, unknown>, field: string): boolean {
+  return value[field] === true;
+}

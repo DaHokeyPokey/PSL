@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Self
+
+from pydantic import BaseModel, Field
+
+from app.modules.cards.schemas import CardSetSummary
+from app.modules.decks.services import (
+    ProfileDeckCardGroupResult,
+    ProfileDeckCardResult,
+    ProfileDeckResult,
+    ProfileDeckSaveCard,
+    SeasonDeckResult,
+)
+
+
+class ProfileDeckCardSummaryResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    set: CardSetSummary
+    collector_number: str
+    rarity: str | None
+    mana_cost: str | None
+    cmc: Decimal | None
+    type_line: str | None
+    oracle_text: str | None
+    image_uris: dict[str, object]
+
+    @classmethod
+    def from_card_result(cls, result: ProfileDeckCardResult) -> Self:
+        card = result.card
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(result.set_record),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            mana_cost=card.mana_cost,
+            cmc=card.cmc,
+            type_line=card.type_line,
+            oracle_text=card.oracle_text,
+            image_uris=card.image_uris,
+        )
+
+    @classmethod
+    def from_group_result(cls, result: ProfileDeckCardGroupResult) -> Self:
+        card = result.representative_card
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(result.representative_set),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            mana_cost=card.mana_cost,
+            cmc=card.cmc,
+            type_line=card.type_line,
+            oracle_text=card.oracle_text,
+            image_uris=card.image_uris,
+        )
+
+
+class ProfileDeckSelectedCardResponse(BaseModel):
+    selected_card_id: uuid.UUID
+    card: ProfileDeckCardSummaryResponse
+    is_owned: bool
+    has_ownership_warning: bool
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckCardResult) -> Self:
+        return cls(
+            selected_card_id=result.selected_card_id,
+            card=ProfileDeckCardSummaryResponse.from_card_result(result),
+            is_owned=result.is_owned,
+            has_ownership_warning=result.has_ownership_warning,
+        )
+
+
+class ProfileDeckCardGroupResponse(BaseModel):
+    name: str
+    representative_card: ProfileDeckCardSummaryResponse
+    total_quantity: int
+    owned_quantity: int
+    uncovered_quantity: int
+    has_ownership_warning: bool
+    selected_cards: list[ProfileDeckSelectedCardResponse]
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckCardGroupResult) -> Self:
+        return cls(
+            name=result.name,
+            representative_card=ProfileDeckCardSummaryResponse.from_group_result(result),
+            total_quantity=result.total_quantity,
+            owned_quantity=result.owned_quantity,
+            uncovered_quantity=result.uncovered_quantity,
+            has_ownership_warning=result.has_ownership_warning,
+            selected_cards=[
+                ProfileDeckSelectedCardResponse.from_result(selected_card)
+                for selected_card in result.selected_cards
+            ],
+        )
+
+
+class ProfileDeckResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    minimum_legal_card_count: int
+    card_count: int
+    position: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckResult) -> Self:
+        return cls(
+            id=result.deck.id,
+            name=result.deck.name,
+            minimum_legal_card_count=result.deck.minimum_legal_card_count,
+            card_count=result.card_count,
+            position=result.deck.sort_order,
+            created_at=result.deck.created_at,
+            updated_at=result.deck.updated_at,
+        )
+
+
+class ProfileDeckDetailResponse(ProfileDeckResponse):
+    has_ownership_warnings: bool
+    groups: list[ProfileDeckCardGroupResponse]
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckResult) -> Self:
+        return cls(
+            id=result.deck.id,
+            name=result.deck.name,
+            minimum_legal_card_count=result.deck.minimum_legal_card_count,
+            card_count=result.card_count,
+            position=result.deck.sort_order,
+            created_at=result.deck.created_at,
+            updated_at=result.deck.updated_at,
+            has_ownership_warnings=result.has_ownership_warnings,
+            groups=[ProfileDeckCardGroupResponse.from_result(group) for group in result.groups],
+        )
+
+
+class ProfileDeckEnvelope(BaseModel):
+    deck: ProfileDeckResponse
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckResult) -> Self:
+        return cls(deck=ProfileDeckResponse.from_result(result))
+
+
+class ProfileDeckDetailEnvelope(BaseModel):
+    deck: ProfileDeckDetailResponse
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckResult) -> Self:
+        return cls(deck=ProfileDeckDetailResponse.from_result(result))
+
+
+class ProfileDeckListEnvelope(BaseModel):
+    decks: list[ProfileDeckResponse]
+
+    @classmethod
+    def from_results(cls, results: list[ProfileDeckResult]) -> Self:
+        return cls(decks=[ProfileDeckResponse.from_result(result) for result in results])
+
+
+class CreateProfileDeckRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    minimum_legal_card_count: int = Field(ge=1)
+
+
+class SaveProfileDeckCardRequest(BaseModel):
+    selected_card_id: uuid.UUID | None = None
+    card_printing_id: uuid.UUID
+
+    def to_service_card(self) -> ProfileDeckSaveCard:
+        return ProfileDeckSaveCard(
+            selected_card_id=self.selected_card_id,
+            card_printing_id=self.card_printing_id,
+        )
+
+
+class SaveProfileDeckCardsRequest(BaseModel):
+    cards: list[SaveProfileDeckCardRequest]
+
+
+class ReorderProfileDecksRequest(BaseModel):
+    deck_ids: list[uuid.UUID]
+
+
+class SeasonDeckCardGroupResponse(ProfileDeckCardGroupResponse):
+    allowed_quantity: int | None = None
+    excess_quantity: int = 0
+    has_copy_limit_warning: bool = False
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckCardGroupResult) -> Self:
+        return cls(
+            name=result.name,
+            representative_card=ProfileDeckCardSummaryResponse.from_group_result(result),
+            total_quantity=result.total_quantity,
+            owned_quantity=result.owned_quantity,
+            uncovered_quantity=result.uncovered_quantity,
+            has_ownership_warning=result.has_ownership_warning,
+            selected_cards=[
+                ProfileDeckSelectedCardResponse.from_result(selected_card)
+                for selected_card in result.selected_cards
+            ],
+            allowed_quantity=result.allowed_quantity,
+            excess_quantity=result.excess_quantity,
+            has_copy_limit_warning=result.has_copy_limit_warning,
+        )
+
+
+class SeasonDeckResponse(BaseModel):
+    id: uuid.UUID
+    season_id: uuid.UUID
+    owner_user_id: uuid.UUID
+    name: str
+    minimum_legal_card_count: int
+    max_copies_per_card: int | None
+    card_count: int
+    position: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_result(cls, result: SeasonDeckResult) -> Self:
+        return cls(
+            id=result.deck.id,
+            season_id=result.deck.season_id,
+            owner_user_id=result.deck.user_id,
+            name=result.deck.name,
+            minimum_legal_card_count=result.minimum_legal_card_count,
+            max_copies_per_card=result.max_copies_per_card,
+            card_count=result.card_count,
+            position=result.deck.sort_order,
+            created_at=result.deck.created_at,
+            updated_at=result.deck.updated_at,
+        )
+
+
+class SeasonDeckDetailResponse(SeasonDeckResponse):
+    has_minimum_size_warning: bool
+    minimum_size_shortfall: int
+    has_ownership_warnings: bool
+    has_copy_limit_warnings: bool
+    groups: list[SeasonDeckCardGroupResponse]
+
+    @classmethod
+    def from_result(cls, result: SeasonDeckResult) -> Self:
+        return cls(
+            id=result.deck.id,
+            season_id=result.deck.season_id,
+            owner_user_id=result.deck.user_id,
+            name=result.deck.name,
+            minimum_legal_card_count=result.minimum_legal_card_count,
+            max_copies_per_card=result.max_copies_per_card,
+            card_count=result.card_count,
+            position=result.deck.sort_order,
+            created_at=result.deck.created_at,
+            updated_at=result.deck.updated_at,
+            has_minimum_size_warning=result.has_minimum_size_warning,
+            minimum_size_shortfall=result.minimum_size_shortfall,
+            has_ownership_warnings=result.has_ownership_warnings,
+            has_copy_limit_warnings=result.has_copy_limit_warnings,
+            groups=[SeasonDeckCardGroupResponse.from_result(group) for group in result.groups],
+        )
+
+
+class SeasonDeckEnvelope(BaseModel):
+    deck: SeasonDeckResponse
+
+    @classmethod
+    def from_result(cls, result: SeasonDeckResult) -> Self:
+        return cls(deck=SeasonDeckResponse.from_result(result))
+
+
+class SeasonDeckDetailEnvelope(BaseModel):
+    deck: SeasonDeckDetailResponse
+
+    @classmethod
+    def from_result(cls, result: SeasonDeckResult) -> Self:
+        return cls(deck=SeasonDeckDetailResponse.from_result(result))
+
+
+class SeasonDeckListEnvelope(BaseModel):
+    decks: list[SeasonDeckResponse]
+
+    @classmethod
+    def from_results(cls, results: list[SeasonDeckResult]) -> Self:
+        return cls(decks=[SeasonDeckResponse.from_result(result) for result in results])
+
+
+class CreateSeasonDeckRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class SaveSeasonDeckCardRequest(SaveProfileDeckCardRequest):
+    pass
+
+
+class SaveSeasonDeckCardsRequest(BaseModel):
+    cards: list[SaveSeasonDeckCardRequest]
+
+
+class ReorderSeasonDecksRequest(BaseModel):
+    deck_ids: list[uuid.UUID]
+
+
+__all__ = [
+    "CreateProfileDeckRequest",
+    "ProfileDeckCardGroupResponse",
+    "ProfileDeckCardSummaryResponse",
+    "ProfileDeckDetailEnvelope",
+    "ProfileDeckDetailResponse",
+    "ProfileDeckEnvelope",
+    "ProfileDeckListEnvelope",
+    "ProfileDeckResponse",
+    "ProfileDeckSelectedCardResponse",
+    "ReorderProfileDecksRequest",
+    "CreateSeasonDeckRequest",
+    "ReorderSeasonDecksRequest",
+    "SaveProfileDeckCardRequest",
+    "SaveProfileDeckCardsRequest",
+    "SaveSeasonDeckCardRequest",
+    "SaveSeasonDeckCardsRequest",
+    "SeasonDeckCardGroupResponse",
+    "SeasonDeckDetailEnvelope",
+    "SeasonDeckDetailResponse",
+    "SeasonDeckEnvelope",
+    "SeasonDeckListEnvelope",
+    "SeasonDeckResponse",
+]

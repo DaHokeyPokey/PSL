@@ -49,6 +49,8 @@ Current Alembic revisions in the repo:
   - adds playoff finalization fields to `seasons`, adds `kind` to `season_schedules`, and creates `season_playoff_brackets`, `season_playoff_seeds`, and `season_playoff_matches`
 - `20260603_0013_profile_backend_foundation.py`
   - creates `titles` and `user_titles`, adds `users.selected_title_id`, adds `users.avatar_path`, and adds the case-insensitive `users_username_lower_uq` index
+- `20260604_0014_profile_vault_entries.py`
+  - creates `profile_vault_entries` for saved profile-vault persistence with separate `personal_quantity` and `season_floor_quantity` fields
 
 ## Implemented Tables and Entities
 
@@ -110,12 +112,13 @@ Important notes:
 - Dispute state currently lives on `season_match_results.status` plus the related submission history, notifications, and audit trail.
 - There is no persisted standings table yet; standings are derived from schedule/result state.
 
-### Profile foundation
+### Profile and saved-vault foundation
 
 - `titles`
 - `user_titles`
+- `profile_vault_entries`
 
-Profile foundation is currently lightweight: titles, avatar metadata, and selected-title linkage hang off the `users` table rather than a separate profile table.
+Profile foundation keeps titles, avatar metadata, and selected-title linkage on `users` rather than a separate profile table. Saved-vault persistence now lives in `profile_vault_entries`, keyed by user and exact card printing with separate personal and season-floor quantities.
 
 ## Key Relationships
 
@@ -138,6 +141,8 @@ Verified live relationships include:
 - `user_titles.user_id -> users.id`
 - `user_titles.title_id -> titles.id`
 - `users.selected_title_id -> titles.id`
+- `profile_vault_entries.user_id -> users.id`
+- `profile_vault_entries.card_printing_id -> card_printings.id`
 
 ## Constraints and Enum Notes
 
@@ -151,12 +156,14 @@ The implemented schema includes important database-level checks and enums, inclu
 - `season_match_result_status`
 - `season_playoff_bracket_status`
 - non-negative card-pool quantities
+- non-negative profile-vault personal and season-floor quantities
+- unique `(user_id, card_printing_id)` enforcement on `profile_vault_entries`
 - schedule version, round-number, and participant ordering checks
 - schedule pair-or-bye shape enforcement
 - playoff size enforcement
 - match-result score and resolution consistency checks
 
-`20260603_0013` also adds a case-insensitive unique index on `lower(username)`.
+`20260603_0013` adds a case-insensitive unique index on `lower(username)`, and `20260604_0014` adds the saved-vault persistence table plus its supporting indexes.
 
 ## Seed and Reference Data
 
@@ -211,7 +218,7 @@ The planning artifact still covers areas that are not fully migrated into the li
 
 - season deck tables and full deck persistence workflows
 - possible long-term record-summary tables
-- any future saved profile-vault persistence tables beyond the current profile foundation
+- future vault/deck summary or reporting tables beyond the current `profile_vault_entries` foundation
 - any future reporting or archival summary tables beyond the current snapshot/history set
 
 When documenting those areas, treat `.codex-agent/schema/psl.dbml` as planning context rather than live schema.

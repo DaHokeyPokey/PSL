@@ -342,11 +342,149 @@ function profileVaultEnvelope({
   };
 }
 
+function profileDeckEnvelope({
+  cardCount = 0,
+  deckId = "deck-1",
+  minimumLegalCardCount = 60,
+  name = "Deck 1",
+  position = 0
+}: {
+  cardCount?: number;
+  deckId?: string;
+  minimumLegalCardCount?: number;
+  name?: string;
+  position?: number;
+} = {}): unknown {
+  return {
+    deck: {
+      id: deckId,
+      name,
+      minimum_legal_card_count: minimumLegalCardCount,
+      card_count: cardCount,
+      position,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z"
+    }
+  };
+}
+
+function profileDeckListEnvelope(decks: unknown[] = []): unknown {
+  return { decks };
+}
+
+function profileDeckDetailEnvelope({
+  cards = [],
+  deckId = "deck-1",
+  minimumLegalCardCount = 60,
+  name = "Deck 1"
+}: {
+  cards?: Array<{
+    cardId: string;
+    collectorNumber: string;
+    manaCost: string;
+    manaValue: string;
+    name: string;
+    rarity: string;
+    selectedCardId: string;
+    setCode: string;
+    setName: string;
+    typeLine: string;
+  }>;
+  deckId?: string;
+  minimumLegalCardCount?: number;
+  name?: string;
+} = {}): unknown {
+  return {
+    deck: {
+      id: deckId,
+      name,
+      minimum_legal_card_count: minimumLegalCardCount,
+      card_count: cards.length,
+      position: 0,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z",
+      has_ownership_warnings: false,
+      groups: cards.length
+        ? [
+            {
+              name: cards[0]?.name ?? "Deck card",
+              representative_card: {
+                id: cards[0]?.cardId ?? "card-1",
+                name: cards[0]?.name ?? "Deck card",
+                set: {
+                  id: `set-${(cards[0]?.setCode ?? "fdn").toLowerCase()}`,
+                  code: (cards[0]?.setCode ?? "fdn").toLowerCase(),
+                  name: cards[0]?.setName ?? "Foundations",
+                  released_at: null
+                },
+                collector_number: cards[0]?.collectorNumber ?? "001",
+                rarity: cards[0]?.rarity ?? "common",
+                mana_cost: cards[0]?.manaCost ?? "{1}",
+                cmc: Number(cards[0]?.manaValue ?? "1"),
+                type_line: cards[0]?.typeLine ?? "Creature",
+                oracle_text: null,
+                image_uris: {
+                  normal: `https://cards.example.test/${encodeURIComponent(cards[0]?.cardId ?? "card-1")}.jpg`,
+                  small: `https://cards.example.test/${encodeURIComponent(cards[0]?.cardId ?? "card-1")}-small.jpg`
+                }
+              },
+              total_quantity: cards.length,
+              owned_quantity: cards.length,
+              uncovered_quantity: 0,
+              has_ownership_warning: false,
+              selected_cards: cards.map((card) => ({
+                selected_card_id: card.selectedCardId,
+                is_owned: true,
+                has_ownership_warning: false,
+                card: {
+                  id: card.cardId,
+                  name: card.name,
+                  set: {
+                    id: `set-${card.setCode.toLowerCase()}`,
+                    code: card.setCode.toLowerCase(),
+                    name: card.setName,
+                    released_at: null
+                  },
+                  collector_number: card.collectorNumber,
+                  rarity: card.rarity,
+                  mana_cost: card.manaCost,
+                  cmc: Number(card.manaValue),
+                  type_line: card.typeLine,
+                  oracle_text: null,
+                  image_uris: {
+                    normal: `https://cards.example.test/${encodeURIComponent(card.cardId)}.jpg`,
+                    small: `https://cards.example.test/${encodeURIComponent(card.cardId)}-small.jpg`
+                  }
+                }
+              }))
+            }
+          ]
+        : []
+    }
+  };
+}
+
 function vaultRouteFetch() {
-  return vi.fn(async (input: RequestInfo | URL) => {
+  let createdDeckCount = 0;
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/profile/me/vault")) {
       return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
+    }
+    if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
+      createdDeckCount += 1;
+      const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      return jsonResponse(
+        profileDeckEnvelope({
+          deckId: `deck-${createdDeckCount}`,
+          minimumLegalCardCount: Number(requestBody.minimum_legal_card_count ?? 60),
+          name: typeof requestBody.name === "string" ? requestBody.name : `Deck ${createdDeckCount}`
+        }),
+        { status: 201 }
+      );
+    }
+    if (url.pathname.endsWith("/profile/me/decks")) {
+      return jsonResponse(profileDeckListEnvelope());
     }
     if (url.pathname.endsWith("/cards/sets/search")) {
       return setSearchResponse(url);
@@ -359,8 +497,27 @@ function vaultRouteFetch() {
 }
 
 function vaultTransformRouteFetch() {
-  return vi.fn(async (input: RequestInfo | URL) => {
+  let createdDeckCount = 0;
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
+    if (url.pathname.endsWith("/profile/me/vault")) {
+      return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
+    }
+    if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
+      createdDeckCount += 1;
+      const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      return jsonResponse(
+        profileDeckEnvelope({
+          deckId: `deck-${createdDeckCount}`,
+          minimumLegalCardCount: Number(requestBody.minimum_legal_card_count ?? 60),
+          name: typeof requestBody.name === "string" ? requestBody.name : `Deck ${createdDeckCount}`
+        }),
+        { status: 201 }
+      );
+    }
+    if (url.pathname.endsWith("/profile/me/decks")) {
+      return jsonResponse(profileDeckListEnvelope());
+    }
     if (url.pathname.endsWith("/cards/sets/search")) {
       return setSearchResponse(url);
     }
@@ -1373,6 +1530,77 @@ describe("Vault / Deck Builder route", () => {
                 personal_quantity: 3
               }
             ]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
+  it("loads saved profile decks and explicitly saves deck changes", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
+        return jsonResponse(profileDeckListEnvelope());
+      }
+      if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
+        return jsonResponse(profileDeckEnvelope(), { status: 201 });
+      }
+      if (url.pathname.endsWith("/profile/me/decks/deck-1")) {
+        return jsonResponse(profileDeckDetailEnvelope());
+      }
+      if (url.pathname.endsWith("/profile/me/decks/deck-1/cards") && init?.method === "PUT") {
+        return jsonResponse(
+          profileDeckDetailEnvelope({
+            cards: [
+              {
+                cardId: BASE_LIGHTNING_BOLT_CARD.imageSrcIncludes ?? "lightning-bolt-m10-146",
+                collectorNumber: PROFILE_VAULT_LIGHTNING_BOLT_CARD.collectorNumber,
+                manaCost: PROFILE_VAULT_LIGHTNING_BOLT_CARD.manaCost,
+                manaValue: PROFILE_VAULT_LIGHTNING_BOLT_CARD.manaValue,
+                name: PROFILE_VAULT_LIGHTNING_BOLT_CARD.name,
+                rarity: PROFILE_VAULT_LIGHTNING_BOLT_CARD.rarity,
+                selectedCardId: "selected-1",
+                setCode: PROFILE_VAULT_LIGHTNING_BOLT_CARD.setCode,
+                setName: PROFILE_VAULT_LIGHTNING_BOLT_CARD.setName,
+                typeLine: PROFILE_VAULT_LIGHTNING_BOLT_CARD.typeLine
+              }
+            ]
+          })
+        );
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    await user.click(screen.getByRole("button", { name: "Save Deck" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/decks/deck-1/cards",
+        expect.objectContaining({
+          body: JSON.stringify({
+            cards: [{ card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id }]
           }),
           method: "PUT"
         })

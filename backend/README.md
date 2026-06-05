@@ -36,11 +36,12 @@ Current status:
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
 - Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
+- Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260603_0013`.
+- The local development database has been migrated through `20260604_0014`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -114,13 +115,17 @@ Current auth error codes include `registration_failed`, `password_policy_failed`
 
 ## Profile API
 
-The profile backend foundation adds these current-user routes under `/api/v1/profile`:
+The current profile backend surface adds these current-user routes under `/api/v1/profile`:
 
 - `GET /api/v1/profile/me` - returns the current user's profile aggregate, including assigned titles, selected title, avatar reference, current-season summary, finalized league stats, finalized playoff stats, and the current placeholder-safe Vault summary.
+- `GET /api/v1/profile/me/vault` - returns the current user's saved profile vault with owner metadata, exact card-printing identity, personal quantity, season-floor quantity, and effective total quantity.
+- `PUT /api/v1/profile/me/vault` - replaces the current user's saved profile vault through an explicit all-or-nothing save payload keyed by exact card printing.
 - `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
 - `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as raw image bytes with `image/png`, `image/jpeg`, or `image/webp` content type.
 - `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
 - `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
+
+Story V2-006 keeps `/vault` as the user's long-lived main collection. `GET/PUT /profile/me/vault` expose explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
 
 Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. The local demo seed command remains available for the existing lower-case local role accounts.
 
@@ -277,16 +282,16 @@ Low-entropy audit/session correlation values such as IP addresses and user agent
 
 Invite send, join-request approval, and invite acceptance paths lock the season row before capacity-sensitive counts. New invites and approvals are blocked when active participants plus pending invites and pending join requests reach the participant limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
-## Season Card Pool API
+## Season Vault and Card Pool API
 
 Story 004A task 005 moved card-pool persistence and routes to season scope under the configured API prefix, currently `/api/v1`:
 
-- `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a selected-set card printing and finish.
-- `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets active season participants and global Admins view a pool owned by an active season participant.
+- `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a selected-set card printing and finish, and lets permitted Commissioner/Admin tooling target `owner_user_id` for elevated season-vault edits.
+- `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets permitted participants, Commissioners, and Admins read a season-vault view for an active season participant.
 
-Card-pool entries are keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
+Season-card-pool entries remain keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Story V2-006 season-vault writes also synchronize protected season-floor quantities into shared `profile_vault_entries`, record elevated-edit and profile-sync audit metadata, and preserve selected-set enforcement plus explicit RBAC checks. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
-Admin correction tooling, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope. Story 004A task 006 added the active frontend controls for these backend APIs.
+Profile-wide saved-vault behavior is now implemented through Story V2-006. Deck persistence/validation, pack rewards, and physical-card verification remain out of scope for the current backend surface. Story 004A task 006 and Story V2-006 task 005 added the active frontend controls for these APIs.
 
 ## Configuration
 

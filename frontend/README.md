@@ -27,12 +27,13 @@ Current status:
 - Story V2-001 added frontend RBAC gates: auth/session normalization preserves assigned `roles` and effective `permissions`, Scryfall sync navigation and route access require `scryfall_sync.read`, manual sync is disabled without `scryfall_sync.write`, and Admin notification grouping uses Admin-facing read permissions instead of the `admin` role name.
 - Story V2-003 removed dead league frontend API/page files and active league-shaped aliases. Active frontend routes and API clients are season-first.
 - Story V2-004 added permission-gated Commissioner and Admin portal shells, member-facing season overview content, lifecycle/publish/archive actions, capability-driven participant controls, and honest Schedule/Disputes/Decks placeholders for future modules.
+- Story V2-006 task 005 wired `/vault` to the real current-user profile-vault APIs, added permitted season-vault owner targeting in season details, and routed the playoffs `Season Vault / Decks` entry into the season details workspace while leaving deck persistence local/deferred.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
 - No React component library is approved for beta.
-- The refined beta scope now uses season-scoped card pools instead of a profile-wide card vault.
+- The refined beta scope now uses a shared saved-vault contract: `/vault` is the long-lived profile vault, season vaults remain season-scoped, and backend deck persistence is still deferred.
 - Frontend tooling uses `npm`.
 
 ## Verified local commands
@@ -73,12 +74,13 @@ Implemented frontend routes currently include:
 - `/home` - protected compatibility redirect to `/profile`.
 - `/profile` - protected frontend-only profile/dashboard placeholder with username, square profile picture placeholder, current/overall W-L placeholders, and Dashboard/Vault/Decks/Season History sidebar placeholders; notification surfaces now live in the authenticated avatar menu.
 - `/cards` - protected global image-first card search over locally stored backend data.
+- `/vault` - protected Vault / Deck Builder surface that loads the current-user saved profile vault, requires explicit Save for vault changes, and keeps deck persistence local until Story V2-007.
 - `/commissioner` - protected Commissioner portal landing; shows a no-current-season state until a season is focused.
 - `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` - protected Commissioner portal shell with Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections.
 - `/admin` and `/admin/:section` - protected Admin portal shell with Users, Roles & Permissions, Scryfall Sync, Health, Audit, and a Commissioner portal link when permitted.
 - `/admin/scryfall-sync` - legacy-compatible protected Admin sync status/control page behavior now reused inside the Admin portal Scryfall Sync section.
 - `/seasons` - protected season search and join-request page.
-- `/seasons/:seasonId` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
+- `/seasons/:seasonId` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
@@ -108,6 +110,15 @@ The frontend calls only PSL backend Admin APIs:
 
 The app shell shows the Scryfall sync navigation item for users whose current session permissions include `scryfall_sync.read`. The route is protected with the same permission. The page loads status for users with `scryfall_sync.read` and disables `Run sync` unless the user also has `scryfall_sync.write`. Backend authorization remains authoritative; frontend permission checks are user-experience gates only.
 
+## Vault and Season Vaults
+
+Story V2-006 task 005 wired the live saved-vault frontend:
+
+- `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`.
+- Season detail supports permitted owner-targeted season-vault reads and writes through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` and `PUT /api/v1/seasons/{season_id}/card-pool/entries`.
+- The season playoffs surface routes `Season Vault / Decks` into the season details workspace rather than introducing a separate season-vault route.
+- Deck creation, filtering, and workspace behavior remain local to the mounted frontend session. Backend deck persistence is deferred to Story V2-007.
+
 ## Seasons, Portals, Invites, Join Requests, and Notifications
 
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
@@ -127,7 +138,7 @@ Backend authorization remains authoritative. Frontend permission checks are user
 
 Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
 
-Live review handoff: the profile/nav, `/cards`, RBAC, local seed, season-only cleanup, and V2-004 portal foundation passes are complete. Browser practical reviews for V2-004 Tasks 004-007 were attempted but blocked by the in-app Browser runtime setup failure before any local page opened; automated route tests cover the portal and placeholder behavior. Remaining work routes through task-specific v2 approvals starting with V2-005 scheduling, matches, results, standings, and playoffs planning.
+Live review handoff: the profile/nav, `/cards`, RBAC, local seed, season-only cleanup, V2-004 portal foundation, and V2-006 vault closeout passes are complete. Browser practical reviews for V2-004 Tasks 004-007 and V2-005 Task 010 were attempted but blocked by the in-app Browser runtime setup failure before any local page opened; V2-006 did not require a standalone Browser pass. Remaining work routes through proposed Story V2-007 deck-contract planning and later implementation approvals.
 
 ## Frontend areas
 
@@ -162,7 +173,7 @@ Refined beta frontend scope:
 - Profile-owned season discovery/search and season history surfaces.
 - Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
 - Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, join-request approvals, schedule generation/edit/publish, result overrides, and dispute resolution.
-- Selected-set card browsing and season-scoped card-pool quantity entry.
+- Selected-set card browsing, shared profile-vault load/save, and season-scoped card-pool quantity entry.
 - Season deck list and deck builder with up to 5 decks per user per season, deck minimum validation, and optional max-copies-per-card validation.
 - Match result draft/save/submit flow and dispute status display.
 - Regular-season standings finalization, playoff draft bracket review/edit, bracket finalization, and Admin override states.
@@ -184,7 +195,7 @@ Not implemented yet:
 - Password reset and password change UI.
 - Full profile dashboard content.
 - Profile/account settings UI.
-- Deck, match, standings, playoff, safe Admin health feed, and safe Admin audit feed UI.
+- Backend-backed deck persistence/mutations plus deck, match, standings, playoff, safe Admin health feed, and safe Admin audit feed UI.
 - Backend-backed user search and full invite-list management UI.
 - Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.

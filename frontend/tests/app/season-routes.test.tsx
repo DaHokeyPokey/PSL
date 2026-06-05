@@ -537,7 +537,7 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the season details workspace from the Season Vault / Decks action", async () => {
+  it("opens the season-scoped deck workspace from the Season Vault / Decks action", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
     const fetchMock = vi
@@ -554,9 +554,9 @@ describe("season routes", () => {
 
     await user.click(await screen.findByRole("button", { name: "Season Vault / Decks" }));
 
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
     await waitFor(() => {
-      expect(paths.at(-1)).toBe("/seasons/season-1/details");
+      expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
     });
   });
 
@@ -681,10 +681,14 @@ describe("season routes", () => {
     expect(within(overview as HTMLElement).getByText("5")).toBeTruthy();
     expect(await within(overview as HTMLElement).findByRole("heading", { name: "Playoffs" })).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Championship")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByRole("link", {
+        name: "Open Season Vault / Deck Builder"
+      })
+    ).toBeTruthy();
     expect(
       within(overview as HTMLElement).getByText(
-        "Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+        "Build, save, and export season decks from your season card pool."
       )
     ).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();

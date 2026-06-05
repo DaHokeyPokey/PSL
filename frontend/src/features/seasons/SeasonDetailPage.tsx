@@ -1,14 +1,4 @@
-import {
-  Archive,
-  Check,
-  ClipboardList,
-  Eye,
-  MailPlus,
-  Rocket,
-  Search,
-  UserMinus,
-  X
-} from "lucide-react";
+import { Archive, Check, Eye, MailPlus, Rocket, Search, UserMinus, X } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -620,11 +610,7 @@ function CurrentSeasonOverview({
         <MemberSchedulePanel currentUserId={currentUserId} season={season} />
         <SeasonStandingsPanel season={season} />
         <MemberPlayoffPanel participants={participants} season={season} />
-        <SeasonPlaceholderModule
-          icon={ClipboardList}
-          title="Decks"
-          summary="Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
-        />
+        <SeasonDecksModule seasonId={season.id} />
       </div>
     </section>
   );
@@ -648,21 +634,23 @@ function SeasonOverviewItem({
   );
 }
 
-function SeasonPlaceholderModule({
-  icon: Icon,
-  summary,
-  title
-}: {
-  icon: typeof ClipboardList;
-  summary: string;
-  title: string;
-}) {
+function SeasonDecksModule({ seasonId }: { seasonId: string }) {
   return (
-    <article className="psl-season-module-card" aria-label={`${title} placeholder`}>
-      <Icon aria-hidden="true" size={22} />
+    <article className="psl-season-module-card" aria-labelledby="season-decks-heading">
+      <Rocket aria-hidden="true" size={22} />
       <div>
-        <h3 className="title is-6">{title}</h3>
-        <p>{summary}</p>
+        <h3 className="title is-6" id="season-decks-heading">
+          Decks
+        </h3>
+        <p>Build, save, and export season decks from your season card pool.</p>
+      </div>
+      <div className="buttons mt-3">
+        <Link
+          className="button is-light is-small"
+          to={`/seasons/${encodeURIComponent(seasonId)}/season-vault-deck-builder`}
+        >
+          Open Season Vault / Deck Builder
+        </Link>
       </div>
     </article>
   );

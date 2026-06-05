@@ -1,0 +1,393 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Generator
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks import services as deck_services
+from app.modules.decks.models import ProfileDeck
+from app.modules.decks.services import (
+    ProfileDeckCardGroupResult,
+    ProfileDeckCardResult,
+    ProfileDeckResult,
+    ProfileDeckSaveCard,
+)
+from app.modules.users.models import User, UserStatus
+
+
+class FakeDb:
+    pass
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Generator[None]:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def make_user() -> User:
+    return User(
+        id=uuid.uuid4(),
+        email="player@example.com",
+        username="PlayerOne",
+        display_name="Player",
+        password_hash="$argon2id$hash",
+        status=UserStatus.ACTIVE,
+        email_verified_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+
+
+def make_context(
+    user: User | None = None,
+    *,
+    permissions: tuple[str, ...] = ("profile_decks.read", "profile_decks.write"),
+) -> AuthenticatedSessionContext:
+    return AuthenticatedSessionContext(
+        user=user or make_user(),
+        roles=("member",),
+        permissions=permissions,
+    )
+
+
+def make_deck(
+    *,
+    user_id: uuid.UUID,
+    name: str = "Starter Deck",
+    minimum_legal_card_count: int = 60,
+    sort_order: int = 0,
+) -> ProfileDeck:
+    return ProfileDeck(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        name=name,
+        minimum_legal_card_count=minimum_legal_card_count,
+        sort_order=sort_order,
+        created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+
+
+def make_result(deck: ProfileDeck, *, card_count: int = 0) -> ProfileDeckResult:
+    return ProfileDeckResult(deck=deck, card_count=card_count)
+
+
+def make_set() -> ScryfallSet:
+    return ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="lea",
+        name="Limited Edition Alpha",
+        set_type="core",
+        released_at=datetime(1993, 8, 5, tzinfo=UTC).date(),
+        card_count=295,
+        digital=False,
+        is_allowed_for_beta=True,
+        imported_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+
+
+def make_card(
+    set_id: uuid.UUID,
+    *,
+    name: str = "Lightning Bolt",
+    collector_number: str = "100",
+    type_line: str | None = "Instant",
+) -> CardPrinting:
+    return CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        oracle_id=uuid.uuid4(),
+        set_id=set_id,
+        name=name,
+        search_name=name.casefold(),
+        collector_number=collector_number,
+        rarity="common",
+        mana_cost="{R}",
+        cmc=Decimal("1"),
+        type_line=type_line,
+        oracle_text="Deal 3 damage to any target.",
+        power=None,
+        toughness=None,
+        colors=["R"] if name != "Plains" else [],
+        color_identity=["R"] if name != "Plains" else [],
+        keywords=[],
+        layout="normal",
+        image_uris={"small": "https://example.com/card.png"},
+        legalities={"modern": "legal"},
+        games=["paper"],
+        finishes=["nonfoil", "foil"],
+        digital=False,
+        oversized=False,
+        promo=False,
+        is_allowed_for_beta=True,
+        imported_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+
+
+def test_list_profile_decks_requires_authentication() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me/decks")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "Authentication required.",
+        }
+    }
+
+
+def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="League 60")
+    seen: dict[str, object] = {}
+
+    async def fake_create_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return make_result(deck)
+
+    monkeypatch.setattr(deck_services, "create_profile_deck", fake_create_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/profile/me/decks",
+        json={
+            "name": "League 60",
+            "minimum_legal_card_count": 60,
+        },
+    )
+
+    assert response.status_code == 201
+    assert seen["user_id"] == user.id
+    assert seen["name"] == "League 60"
+    assert seen["minimum_legal_card_count"] == 60
+    assert response.json()["deck"] == {
+        "id": str(deck.id),
+        "name": "League 60",
+        "minimum_legal_card_count": 60,
+        "card_count": 0,
+        "position": 0,
+        "created_at": "2026-06-04T12:00:00Z",
+        "updated_at": "2026-06-04T12:00:00Z",
+    }
+
+
+def test_get_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="League 40", minimum_legal_card_count=40)
+    seen: dict[str, object] = {}
+
+    async def fake_get_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return make_result(deck, card_count=12)
+
+    monkeypatch.setattr(deck_services, "get_profile_deck", fake_get_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/profile/me/decks/{deck.id}")
+
+    assert response.status_code == 200
+    assert seen["user_id"] == user.id
+    assert seen["deck_id"] == deck.id
+    assert response.json()["deck"]["card_count"] == 12
+
+
+def test_copy_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="League 60 (Copy)", sort_order=1)
+    seen: dict[str, object] = {}
+
+    async def fake_copy_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return make_result(deck)
+
+    monkeypatch.setattr(deck_services, "copy_profile_deck", fake_copy_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/profile/me/decks/{deck.id}/copy")
+
+    assert response.status_code == 201
+    assert seen["user_id"] == user.id
+    assert seen["deck_id"] == deck.id
+    assert response.json()["deck"]["name"] == "League 60 (Copy)"
+
+
+def test_delete_profile_deck_route_returns_204(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck_id = uuid.uuid4()
+    seen: dict[str, object] = {}
+
+    async def fake_delete_profile_deck(*args: object, **kwargs: object) -> None:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+
+    monkeypatch.setattr(deck_services, "delete_profile_deck", fake_delete_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.delete(f"/api/v1/profile/me/decks/{deck_id}")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert seen["user_id"] == user.id
+    assert seen["deck_id"] == deck_id
+
+
+def test_reorder_profile_decks_route_returns_reordered_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    first = make_deck(user_id=user.id, name="First", sort_order=0)
+    second = make_deck(user_id=user.id, name="Second", sort_order=1)
+    seen: dict[str, object] = {}
+
+    async def fake_reorder_profile_decks(
+        *args: object,
+        **kwargs: object,
+    ) -> list[ProfileDeckResult]:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return [
+            make_result(second),
+            make_result(first),
+        ]
+
+    monkeypatch.setattr(deck_services, "reorder_profile_decks", fake_reorder_profile_decks)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.put(
+        "/api/v1/profile/me/decks/reorder",
+        json={"deck_ids": [str(second.id), str(first.id)]},
+    )
+
+    assert response.status_code == 200
+    assert seen["user_id"] == user.id
+    assert seen["deck_ids"] == [second.id, first.id]
+    assert [deck["name"] for deck in response.json()["decks"]] == ["Second", "First"]
+
+
+def test_save_profile_deck_cards_route_uses_current_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="Burn", minimum_legal_card_count=60)
+    set_record = make_set()
+    bolt = make_card(set_record.id, name="Lightning Bolt", collector_number="100")
+    plains = make_card(
+        set_record.id,
+        name="Plains",
+        collector_number="1",
+        type_line="Basic Land - Plains",
+    )
+    first_selected_id = uuid.uuid4()
+    second_selected_id = uuid.uuid4()
+    seen: dict[str, object] = {}
+
+    async def fake_save_profile_deck_cards(
+        *args: object,
+        **kwargs: object,
+    ) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return ProfileDeckResult(
+            deck=deck,
+            card_count=2,
+            has_ownership_warnings=True,
+            groups=(
+                ProfileDeckCardGroupResult(
+                    name="Lightning Bolt",
+                    representative_card=bolt,
+                    representative_set=set_record,
+                    total_quantity=1,
+                    owned_quantity=0,
+                    uncovered_quantity=1,
+                    has_ownership_warning=True,
+                    selected_cards=(
+                        ProfileDeckCardResult(
+                            selected_card_id=first_selected_id,
+                            card=bolt,
+                            set_record=set_record,
+                            is_owned=False,
+                            has_ownership_warning=True,
+                        ),
+                    ),
+                ),
+                ProfileDeckCardGroupResult(
+                    name="Plains",
+                    representative_card=plains,
+                    representative_set=set_record,
+                    total_quantity=1,
+                    owned_quantity=1,
+                    uncovered_quantity=0,
+                    has_ownership_warning=False,
+                    selected_cards=(
+                        ProfileDeckCardResult(
+                            selected_card_id=second_selected_id,
+                            card=plains,
+                            set_record=set_record,
+                            is_owned=True,
+                            has_ownership_warning=False,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(deck_services, "save_profile_deck_cards", fake_save_profile_deck_cards)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/profile/me/decks/{deck.id}/cards",
+        json={
+            "cards": [
+                {"card_printing_id": str(bolt.id)},
+                {"selected_card_id": str(second_selected_id), "card_printing_id": str(plains.id)},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert seen["user_id"] == user.id
+    assert seen["deck_id"] == deck.id
+    assert seen["cards"] == [
+        ProfileDeckSaveCard(selected_card_id=None, card_printing_id=bolt.id),
+        ProfileDeckSaveCard(selected_card_id=second_selected_id, card_printing_id=plains.id),
+    ]
+    assert response.json()["deck"]["has_ownership_warnings"] is True
+    assert response.json()["deck"]["groups"][0]["selected_cards"][0]["selected_card_id"] == str(
+        first_selected_id
+    )

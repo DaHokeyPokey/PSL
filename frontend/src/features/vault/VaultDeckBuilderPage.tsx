@@ -1,4 +1,18 @@
-import { Archive, Check, ChevronDown, ChevronRight, Home, RotateCcw, Save, Search, WalletCards, X } from "lucide-react";
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Home,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+  WalletCards,
+  X
+} from "lucide-react";
 import type { CSSProperties, ChangeEvent, DragEvent, FormEvent, MouseEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -11,15 +25,50 @@ import {
 } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
 import {
+  copyProfileDeck,
+  copySeasonDeck,
+  createProfileDeck,
+  createSeasonDeck,
+  deleteProfileDeck,
+  deleteSeasonDeck,
+  exportSeasonDeckToProfile,
+  loadProfileDeck,
+  loadProfileDecks,
+  loadSeasonDeck,
+  loadSeasonDecks,
+  reorderProfileDecks,
+  reorderSeasonDecks,
+  saveProfileDeckCards,
+  saveSeasonDeckCards,
+  type DeckCardSummary,
+  type ProfileDeckDetail,
+  type ProfileDeckSummary,
+  type SeasonDeckDetail,
+  type SeasonDeckSummary
+} from "../../api/decks";
+import {
   loadProfileVault,
   saveProfileVault,
   type ProfileVaultEntry
 } from "../../api/profile";
+import { useAuthSession } from "../../app/AuthSessionContext";
 import { MagicSymbol } from "../../components/MagicSymbol";
+import { loadCardPool, type CardPoolEntry } from "../../api/vault";
+import {
+  appendCardsToDraft,
+  buildProfileDeckDraftSummary,
+  buildSeasonDeckDraftSummary,
+  profileDeckDraftFromDetail,
+  removeGroupFromDraftCards,
+  saveDeckCardsFromDraft,
+  seasonDeckDraftFromDetail,
+  type DeckDraftCard
+} from "../decks/deckDrafts";
 
 type VaultModule = "Search" | "Vault" | "Deck";
 type VaultPane = "left" | "right";
 type DeckPaneView = "home" | "workspace";
+type DeckWorkspaceMode = "profile" | "season";
 type VaultFilterName = "set" | "mana" | "rarity" | "totalMana" | null;
 type VaultFilterFacet = Exclude<VaultFilterName, null>;
 type VaultDeckSize = 40 | 60 | 100;
@@ -62,20 +111,29 @@ interface OwnedVaultCard extends VaultCardSummary {
 
 interface DeckCard {
   card: VaultCardSummary;
-  quantity: number;
+  selectedCardId: string | null;
 }
 
 interface DeckCardStack {
   card: VaultCardSummary;
+  excessQuantity: number;
+  hasCopyLimitWarning: boolean;
+  hasOwnershipWarning: boolean;
   quantity: number;
   stackKey: string;
+  uncoveredQuantity: number;
 }
 
 interface VaultDeck {
   cards: DeckCard[];
   deckId: string;
-  deckSize: VaultDeckSize;
+  deckSize: number;
+  isLoaded: boolean;
+  maxCopiesPerCard: number | null;
   name: string;
+  ownerUserId: string | null;
+  savedCards: DeckCard[];
+  updatedAt: string;
 }
 
 interface VaultSetSearchItem {
@@ -106,6 +164,11 @@ interface VaultCardFilters {
 interface VaultSearchResults {
   items: VaultCardSummary[];
   pagination: SearchPagination;
+}
+
+interface VaultDeckBuilderPageProps {
+  seasonId?: string;
+  workspaceMode?: DeckWorkspaceMode;
 }
 
 const VAULT_MANA_FILTERS = [
@@ -143,7 +206,8 @@ const VAULT_RARITY_ORDER = new Map([
 const VAULT_FILTER_DROPDOWN_CLOSE_DELAY_MS = 120;
 const VAULT_SET_FILTER_PAGE_SIZE = 100;
 const VAULT_SET_GROUP_SUFFIXES = [" Commander", " Mystical Archive"] as const;
-const VAULT_MODULES: VaultModule[] = ["Search", "Vault", "Deck"];
+const PROFILE_WORKSPACE_MODULES: VaultModule[] = ["Search", "Vault", "Deck"];
+const SEASON_WORKSPACE_MODULES: VaultModule[] = ["Vault", "Deck"];
 
 function otherVaultPane(pane: VaultPane): VaultPane {
   return pane === "left" ? "right" : "left";
@@ -164,7 +228,14 @@ function vaultPaneHomeLabel(pane: VaultPane): string {
   return pane === "left" ? "Left home" : "Right home";
 }
 
-export function VaultDeckBuilderPage() {
+export function VaultDeckBuilderPage({
+  seasonId,
+  workspaceMode = "profile"
+}: VaultDeckBuilderPageProps) {
+  const session = useAuthSession();
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
+  const isSeasonWorkspace = workspaceMode === "season";
+  const workspaceModules = isSeasonWorkspace ? SEASON_WORKSPACE_MODULES : PROFILE_WORKSPACE_MODULES;
   const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -210,9 +281,20 @@ export function VaultDeckBuilderPage() {
   const [savedOwnedCards, setSavedOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [isLoadingProfileVault, setIsLoadingProfileVault] = useState(false);
+  const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
+  const [areDecksLoaded, setAreDecksLoaded] = useState(false);
+  const [isLoadingDecks, setIsLoadingDecks] = useState(false);
+  const [isLoadingActiveDeck, setIsLoadingActiveDeck] = useState(false);
+  const [isSavingDeck, setIsSavingDeck] = useState(false);
+  const [isCopyingDeck, setIsCopyingDeck] = useState(false);
+  const [isDeletingDeck, setIsDeletingDeck] = useState(false);
+  const [isReorderingDeck, setIsReorderingDeck] = useState(false);
+  const [isExportingDeck, setIsExportingDeck] = useState(false);
+  const [deckError, setDeckError] = useState<string | null>(null);
+  const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
@@ -238,6 +320,24 @@ export function VaultDeckBuilderPage() {
   const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
   const activeDeckCards = activeDeck?.cards ?? [];
   const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
+  const savedOwnedQuantityByCardId = buildOwnedQuantityByCardIdMap(
+    isSeasonWorkspace ? ownedCards : savedOwnedCards
+  );
+  const activeDeckSummary = activeDeck
+    ? isSeasonWorkspace
+      ? buildSeasonDeckDraftSummary(
+          activeDeckCards.map(deckDraftCardFromDeckCard),
+          activeDeck.deckSize,
+          savedOwnedQuantityByCardId,
+          activeDeck.maxCopiesPerCard
+        )
+      : buildProfileDeckDraftSummary(
+          activeDeckCards.map(deckDraftCardFromDeckCard),
+          activeDeck.deckSize,
+          savedOwnedQuantityByCardId
+        )
+    : null;
+  const activeDeckStacks = activeDeckSummary ? activeDeckSummary.groups.map(deckCardStackFromGroup) : [];
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
   const vaultSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(ownedCards), vaultSetFilterQuery));
   const currentSearchFilters = {
@@ -254,46 +354,24 @@ export function VaultDeckBuilderPage() {
     rarities: vaultSelectedRarities,
     setCodes: vaultSelectedSetCodes
   };
+  const currentDeckFilters = {
+    manaColors: deckSelectedManaColors,
+    manaValues: deckSelectedManaValues,
+    query: deckSearchQuery,
+    rarities: deckSelectedRarities,
+    setCodes: deckSelectedSetCodes
+  };
   const filteredOwnedCards = submittedVaultFilters
     ? ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters))
     : [];
-  const filteredDeckCards = activeDeckCards.filter((deckCard) =>
-    cardMatchesVaultFilters(deckCard.card, {
-      manaColors: deckSelectedManaColors,
-      manaValues: deckSelectedManaValues,
-      query: deckSearchQuery,
-      rarities: deckSelectedRarities,
-      setCodes: deckSelectedSetCodes
-    })
+  const filteredDeckCardStacks = activeDeckStacks.filter((deckCardStack) =>
+    cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)
   );
-  const deckSetFilterCards = facetDeckCards(activeDeckCards, "set", {
-    manaColors: deckSelectedManaColors,
-    manaValues: deckSelectedManaValues,
-    query: deckSearchQuery,
-    rarities: deckSelectedRarities,
-    setCodes: deckSelectedSetCodes
-  });
-  const deckManaFilterCards = facetDeckCards(activeDeckCards, "mana", {
-    manaColors: deckSelectedManaColors,
-    manaValues: deckSelectedManaValues,
-    query: deckSearchQuery,
-    rarities: deckSelectedRarities,
-    setCodes: deckSelectedSetCodes
-  });
-  const deckRarityFilterCards = facetDeckCards(activeDeckCards, "rarity", {
-    manaColors: deckSelectedManaColors,
-    manaValues: deckSelectedManaValues,
-    query: deckSearchQuery,
-    rarities: deckSelectedRarities,
-    setCodes: deckSelectedSetCodes
-  });
-  const deckManaValueFilterCards = facetDeckCards(activeDeckCards, "totalMana", {
-    manaColors: deckSelectedManaColors,
-    manaValues: deckSelectedManaValues,
-    query: deckSearchQuery,
-    rarities: deckSelectedRarities,
-    setCodes: deckSelectedSetCodes
-  });
+  const deckCardsForFilters = activeDeckStacks.map((deckCardStack) => deckCardStack.card);
+  const deckSetFilterCards = facetDeckCards(deckCardsForFilters, "set", currentDeckFilters);
+  const deckManaFilterCards = facetDeckCards(deckCardsForFilters, "mana", currentDeckFilters);
+  const deckRarityFilterCards = facetDeckCards(deckCardsForFilters, "rarity", currentDeckFilters);
+  const deckManaValueFilterCards = facetDeckCards(deckCardsForFilters, "totalMana", currentDeckFilters);
   const deckSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(deckSetFilterCards), deckSetFilterQuery));
   const deckManaFilterOptions = VAULT_MANA_FILTERS.filter((manaColor) =>
     deckManaFilterCards.some((card) => card.colors.includes(manaColor.symbol))
@@ -309,13 +387,13 @@ export function VaultDeckBuilderPage() {
   const sortedOwnedCards = orderVaultCards(filteredOwnedCards, vaultOrder);
   const vaultPaginationState = vaultPagination(sortedOwnedCards.length, vaultPageSize, vaultPage);
   const paginatedOwnedCards = paginateVaultCards(sortedOwnedCards, vaultPaginationState);
-  const sortedDeckCardStacks = orderDeckCardStacks(stackDeckCards(filteredDeckCards), deckOrder);
+  const sortedDeckCardStacks = orderDeckCardStacks(filteredDeckCardStacks, deckOrder);
   const deckPagination = vaultPagination(sortedDeckCardStacks.length, deckPageSize, deckPage);
   const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
   const visibleSearchSelectionIds = paginatedSearchCards.map(sourceCardSelectionKey);
   const visibleVaultSelectionIds = paginatedOwnedCards.map(vaultCardSelectionKey);
   const visibleDeckSelectionIds = activeDeck
-    ? paginatedDeckCardStacks.map((deckCardStack) => deckCardSelectionKey(activeDeck.deckId, deckCardStack.card))
+    ? paginatedDeckCardStacks.map((deckCardStack) => deckCardSelectionKey(activeDeck.deckId, deckCardStack.stackKey))
     : [];
   const searchSelectionMode = searchSelectedCardIds.length > 0;
   const vaultSelectionMode = vaultSelectedCardIds.length > 0;
@@ -329,7 +407,7 @@ export function VaultDeckBuilderPage() {
         ? "Vault"
         : null);
   const sourceDropTargetIsAvailable = sourceDropModule !== null;
-  const vaultDropTargetIsAvailable = sourceDropModule === "Search";
+  const vaultDropTargetIsAvailable = !isSeasonWorkspace && sourceDropModule === "Search";
   const allVisibleSearchCardsSelected =
     visibleSearchSelectionIds.length > 0 &&
     visibleSearchSelectionIds.every((selectionId) => searchSelectedCardIds.includes(selectionId));
@@ -365,7 +443,11 @@ export function VaultDeckBuilderPage() {
     deckSelectedManaValues.length > 0 ||
     deckSetFilterQuery.trim().length > 0 ||
     deckExpandedSetGroups.length > 0;
-  const vaultIsDirty = profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
+  const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
+  const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
+  const activeDeckIndex = activeDeck ? decks.findIndex((deck) => deck.deckId === activeDeck.deckId) : -1;
+  const canMoveDeckEarlier = activeDeckIndex > 0;
+  const canMoveDeckLater = activeDeckIndex >= 0 && activeDeckIndex < decks.length - 1;
 
   useEffect(() => {
     setSearchPage(1);
@@ -389,6 +471,10 @@ export function VaultDeckBuilderPage() {
   ]);
 
   useEffect(() => {
+    if (isSeasonWorkspace) {
+      return;
+    }
+
     let isCurrent = true;
 
     async function loadSets() {
@@ -409,9 +495,17 @@ export function VaultDeckBuilderPage() {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [isSeasonWorkspace]);
 
   useEffect(() => {
+    if (isSeasonWorkspace) {
+      setSavedOwnedCards([]);
+      setOwnedCards([]);
+      setIsWorkspaceVaultLoaded(false);
+      setProfileVaultError(null);
+      return;
+    }
+
     let isCurrent = true;
 
     async function loadSavedVault() {
@@ -425,6 +519,7 @@ export function VaultDeckBuilderPage() {
         const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
         setSavedOwnedCards(nextOwnedCards);
         setOwnedCards(nextOwnedCards);
+        setIsWorkspaceVaultLoaded(true);
         setProfileVaultError(null);
       } catch (caught) {
         if (!isCurrent) {
@@ -433,6 +528,7 @@ export function VaultDeckBuilderPage() {
 
         setSavedOwnedCards([]);
         setOwnedCards([]);
+        setIsWorkspaceVaultLoaded(false);
         setProfileVaultError(safeVaultPersistenceError(caught, "We could not load your Vault."));
       } finally {
         if (isCurrent) {
@@ -445,7 +541,7 @@ export function VaultDeckBuilderPage() {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [isSeasonWorkspace]);
 
   useEffect(() => {
     setDeckSearchQuery("");
@@ -463,6 +559,7 @@ export function VaultDeckBuilderPage() {
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
+    void ensureDeckDetailLoaded(deckId);
   }
 
   function paneModule(pane: VaultPane): VaultModule | null {
@@ -484,12 +581,12 @@ export function VaultDeckBuilderPage() {
 
   function availableModulesForPaneHome(pane: VaultPane): VaultModule[] {
     const blockedModule = otherPaneModule(pane);
-    return VAULT_MODULES.filter((module) => module !== blockedModule);
+    return workspaceModules.filter((module) => module !== blockedModule);
   }
 
   function switchableModules(pane: VaultPane, currentModule: VaultModule): VaultModule[] {
     const blockedModule = otherPaneModule(pane);
-    return VAULT_MODULES.filter((module) => module !== currentModule && module !== blockedModule);
+    return workspaceModules.filter((module) => module !== currentModule && module !== blockedModule);
   }
 
   function clearModuleSelection(module: VaultModule) {
@@ -522,6 +619,14 @@ export function VaultDeckBuilderPage() {
 
     if (module === "Deck") {
       setDeckPaneView("home");
+      void ensureDecksLoaded();
+      if (isSeasonWorkspace) {
+        void ensureWorkspaceVaultLoaded();
+      }
+    }
+
+    if (module === "Vault" && isSeasonWorkspace) {
+      void ensureWorkspaceVaultLoaded();
     }
   }
 
@@ -531,6 +636,111 @@ export function VaultDeckBuilderPage() {
       clearModuleSelection(currentModule);
     }
     setPaneModule(pane, null);
+  }
+
+  async function ensureWorkspaceVaultLoaded() {
+    if (!isSeasonWorkspace) {
+      return;
+    }
+
+    if (isWorkspaceVaultLoaded || isLoadingProfileVault) {
+      return;
+    }
+
+    if (!seasonId || !currentUserId) {
+      setProfileVaultError("We could not determine which season Vault to load.");
+      return;
+    }
+
+    setIsLoadingProfileVault(true);
+    setProfileVaultError(null);
+    try {
+      const entries = await loadAllSeasonVaultEntries(seasonId, currentUserId);
+      const nextOwnedCards = entries.map(ownedVaultCardFromSeasonCardPoolEntry);
+      setSavedOwnedCards(nextOwnedCards);
+      setOwnedCards(nextOwnedCards);
+      setIsWorkspaceVaultLoaded(true);
+    } catch (caught) {
+      setSavedOwnedCards([]);
+      setOwnedCards([]);
+      setIsWorkspaceVaultLoaded(false);
+      setProfileVaultError(
+        safeVaultPersistenceError(caught, "We could not load this season Vault.")
+      );
+    } finally {
+      setIsLoadingProfileVault(false);
+    }
+  }
+
+  async function ensureDecksLoaded() {
+    if (areDecksLoaded || isLoadingDecks) {
+      return;
+    }
+
+    if (isSeasonWorkspace && (!seasonId || !currentUserId)) {
+      setDeckError("We could not determine which season decks to load.");
+      return;
+    }
+
+    setIsLoadingDecks(true);
+    setDeckError(null);
+    try {
+      if (isSeasonWorkspace) {
+        const seasonDecks = await loadSeasonDecks(seasonId!, currentUserId!);
+        setDecks((currentDecks) => mergeSeasonDeckSummaries(currentDecks, seasonDecks));
+      } else {
+        const profileDecks = await loadProfileDecks();
+        setDecks((currentDecks) => mergeProfileDeckSummaries(currentDecks, profileDecks));
+      }
+      setAreDecksLoaded(true);
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not load your decks."));
+    } finally {
+      setIsLoadingDecks(false);
+    }
+  }
+
+  async function ensureDeckDetailLoaded(deckId: string) {
+    const deck = decks.find((candidate) => candidate.deckId === deckId);
+    if (!deck || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0) {
+      return;
+    }
+
+    if (isSeasonWorkspace) {
+      await ensureWorkspaceVaultLoaded();
+      if (!seasonId || !deck.ownerUserId) {
+        setDeckError("We could not load this season deck.");
+        return;
+      }
+    }
+
+    setIsLoadingActiveDeck(true);
+    setDeckError(null);
+    try {
+      if (isSeasonWorkspace) {
+        const detail = await loadSeasonDeck(seasonId!, deck.ownerUserId!, deckId);
+        setDecks((currentDecks) =>
+          currentDecks.map((currentDeck) =>
+            currentDeck.deckId === deckId
+              ? seasonVaultDeckFromDetail(currentDeck, detail)
+              : currentDeck
+          )
+        );
+      } else {
+        const detail = await loadProfileDeck(deckId);
+        setDecks((currentDecks) =>
+          currentDecks.map((currentDeck) =>
+            currentDeck.deckId === deckId
+              ? profileVaultDeckFromDetail(currentDeck, detail)
+              : currentDeck
+          )
+        );
+      }
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not load this deck."));
+    } finally {
+      setIsLoadingActiveDeck(false);
+    }
   }
 
   function openCreateDeckDialog() {
@@ -545,25 +755,218 @@ export function VaultDeckBuilderPage() {
     setDeckSizeDraft(60);
   }
 
-  function createDeck(event: FormEvent<HTMLFormElement>) {
+  async function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextDeckName = deckNameDraft.trim();
     if (!nextDeckName) {
       return;
     }
 
-    const nextDeckNumber = decks.length + 1;
-    const nextDeck: VaultDeck = {
-      deckId: `deck-${nextDeckNumber}`,
-      name: nextDeckName,
-      deckSize: deckSizeDraft,
-      cards: []
-    };
+    if (isSeasonWorkspace && !seasonId) {
+      setDeckError("We could not create a season deck right now.");
+      return;
+    }
 
-    setDecks((currentDecks) => [...currentDecks, nextDeck]);
-    setActiveDeckId(nextDeck.deckId);
-    setDeckPaneView("workspace");
-    closeCreateDeckDialog();
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      const nextDeck = isSeasonWorkspace
+        ? seasonVaultDeckFromSummary(
+            await createSeasonDeck(seasonId!, { name: nextDeckName })
+          )
+        : profileVaultDeckFromSummary(
+            await createProfileDeck({
+              minimumLegalCardCount: deckSizeDraft,
+              name: nextDeckName
+            })
+          );
+      setDecks((currentDecks) => [...currentDecks, nextDeck]);
+      setAreDecksLoaded(true);
+      setActiveDeckId(nextDeck.deckId);
+      setDeckPaneView("workspace");
+      closeCreateDeckDialog();
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not create this deck."));
+    }
+  }
+
+  async function handleSaveDeck() {
+    if (!activeDeck) {
+      return;
+    }
+
+    if (isSeasonWorkspace && !seasonId) {
+      setDeckError("We could not save this season deck.");
+      return;
+    }
+
+    setIsSavingDeck(true);
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      const cards = saveDeckCardsFromDraft(activeDeck.cards.map(deckDraftCardFromDeckCard));
+      if (isSeasonWorkspace) {
+        const detail = await saveSeasonDeckCards(seasonId!, activeDeck.deckId, cards);
+        setDecks((currentDecks) =>
+          currentDecks.map((currentDeck) =>
+            currentDeck.deckId === activeDeck.deckId
+              ? seasonVaultDeckFromDetail(currentDeck, detail)
+              : currentDeck
+          )
+        );
+      } else {
+        const detail = await saveProfileDeckCards(activeDeck.deckId, cards);
+        setDecks((currentDecks) =>
+          currentDecks.map((currentDeck) =>
+            currentDeck.deckId === activeDeck.deckId
+              ? profileVaultDeckFromDetail(currentDeck, detail)
+              : currentDeck
+          )
+        );
+      }
+      setDeckSuccess("Deck saved.");
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not save this deck."));
+    } finally {
+      setIsSavingDeck(false);
+    }
+  }
+
+  function discardDeckDraft() {
+    if (!activeDeck) {
+      return;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((currentDeck) =>
+        currentDeck.deckId === activeDeck.deckId
+          ? { ...currentDeck, cards: cloneDeckCards(currentDeck.savedCards) }
+          : currentDeck
+      )
+    );
+    setDeckSelectedCardIds([]);
+  }
+
+  async function handleCopyDeck() {
+    if (!activeDeck) {
+      return;
+    }
+
+    if (isSeasonWorkspace && !seasonId) {
+      setDeckError("We could not copy this season deck.");
+      return;
+    }
+
+    setIsCopyingDeck(true);
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      const copiedDeck = isSeasonWorkspace
+        ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, activeDeck.deckId))
+        : profileVaultDeckFromSummary(await copyProfileDeck(activeDeck.deckId));
+      copiedDeck.cards = cloneDeckCards(activeDeck.savedCards);
+      copiedDeck.savedCards = cloneDeckCards(activeDeck.savedCards);
+      copiedDeck.isLoaded = activeDeck.isLoaded;
+      setDecks((currentDecks) => [...currentDecks, copiedDeck]);
+      setDeckSuccess("Deck copied.");
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not copy this deck."));
+    } finally {
+      setIsCopyingDeck(false);
+    }
+  }
+
+  async function handleDeleteDeck() {
+    if (!activeDeck) {
+      return;
+    }
+
+    if (isSeasonWorkspace && !seasonId) {
+      setDeckError("We could not delete this season deck.");
+      return;
+    }
+
+    setIsDeletingDeck(true);
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      if (isSeasonWorkspace) {
+        await deleteSeasonDeck(seasonId!, activeDeck.deckId);
+      } else {
+        await deleteProfileDeck(activeDeck.deckId);
+      }
+      setDecks((currentDecks) =>
+        currentDecks.filter((currentDeck) => currentDeck.deckId !== activeDeck.deckId)
+      );
+      setActiveDeckId(null);
+      setDeckPaneView("home");
+      setDeckSuccess("Deck deleted.");
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not delete this deck."));
+    } finally {
+      setIsDeletingDeck(false);
+    }
+  }
+
+  async function moveActiveDeck(direction: "earlier" | "later") {
+    if (!activeDeck) {
+      return;
+    }
+
+    if (isSeasonWorkspace && !seasonId) {
+      setDeckError("We could not reorder this season deck.");
+      return;
+    }
+
+    const currentIndex = decks.findIndex((deck) => deck.deckId === activeDeck.deckId);
+    const nextIndex = direction === "earlier" ? currentIndex - 1 : currentIndex + 1;
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= decks.length) {
+      return;
+    }
+
+    const reorderedDecks = reorderDeckList(decks, currentIndex, nextIndex);
+    setIsReorderingDeck(true);
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      if (isSeasonWorkspace) {
+        const seasonDecks = await reorderSeasonDecks(
+          seasonId!,
+          reorderedDecks.map((deck) => deck.deckId)
+        );
+        setDecks(mergeSeasonDeckSummaries(reorderedDecks, seasonDecks));
+      } else {
+        const profileDecks = await reorderProfileDecks(
+          reorderedDecks.map((deck) => deck.deckId)
+        );
+        setDecks(mergeProfileDeckSummaries(reorderedDecks, profileDecks));
+      }
+      setDeckSuccess("Deck order updated.");
+    } catch (caught) {
+      setDeckError(safeDeckPersistenceError(caught, "We could not reorder your decks."));
+    } finally {
+      setIsReorderingDeck(false);
+    }
+  }
+
+  async function handleExportDeck() {
+    if (!isSeasonWorkspace || !activeDeck || !seasonId) {
+      return;
+    }
+
+    setIsExportingDeck(true);
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      const exportedDeck = await exportSeasonDeckToProfile(seasonId, activeDeck.deckId);
+      setDeckSuccess(`Exported to profile deck ${exportedDeck.name}.`);
+    } catch (caught) {
+      setDeckError(
+        safeDeckPersistenceError(caught, "We could not export this season deck.")
+      );
+    } finally {
+      setIsExportingDeck(false);
+    }
   }
 
   function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
@@ -814,7 +1217,10 @@ export function VaultDeckBuilderPage() {
         deck.deckId === deckId
           ? {
               ...deck,
-              cards: addCardsToDeck(deck.cards, cardsToAdd)
+              cards: appendCardsToDraft(
+                deck.cards.map(deckDraftCardFromDeckCard),
+                cardsToAdd.map(deckCardSummaryFromVaultCard)
+              ).map(deckCardFromDraftCard)
             }
           : deck
       )
@@ -1566,7 +1972,7 @@ export function VaultDeckBuilderPage() {
                 <p className="psl-eyebrow psl-vault-result-heading">Results</p>
               </div>
               <div className="psl-vault-card-header-actions">
-                {!isSearchModule ? (
+                {!isSearchModule && !isSeasonWorkspace ? (
                   <>
                     <button
                       className="button psl-vault-toolbar-button"
@@ -1660,7 +2066,9 @@ export function VaultDeckBuilderPage() {
                       isSelected={selectedCardIds.includes(selectionId)}
                       isDraggable={selectedCardIds.includes(selectionId)}
                       key={ownedCard.ownershipId}
-                      onDelete={() => deleteVaultCard(ownedCard.ownershipId)}
+                      onDelete={
+                        isSeasonWorkspace ? undefined : () => deleteVaultCard(ownedCard.ownershipId)
+                      }
                       onDragEnd={endSourceCardDrag}
                       onDragStart={(event) => startSourceCardDrag(event, selectionId, ownedCard, "Vault")}
                       onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
@@ -1706,6 +2114,12 @@ export function VaultDeckBuilderPage() {
               </button>
             </div>
           </div>
+          {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
+          {deckSuccess ? (
+            <div className="notification is-success is-light" role="status">
+              {deckSuccess}
+            </div>
+          ) : null}
           <div className="psl-deck-home-grid">
             <button
               aria-label="Create deck"
@@ -1714,7 +2128,7 @@ export function VaultDeckBuilderPage() {
               type="button"
             >
               <WalletCards aria-hidden="true" size={24} />
-              <span>Deck</span>
+              <span>{isSeasonWorkspace ? "Season deck" : "Deck"}</span>
             </button>
             {decks.map((deck) => (
               <button
@@ -1731,10 +2145,15 @@ export function VaultDeckBuilderPage() {
               >
                 <span className="psl-deck-home-card-title">{deck.name}</span>
                 <span className="psl-deck-home-card-size">{deck.deckSize} cards</span>
-                <span className="psl-deck-home-card-count">{deckCardTotal(deck.cards)} loaded</span>
+                <span className="psl-deck-home-card-count">
+                  {(deck.cards.length > 0 ? deckCardTotal(deck.cards) : deck.savedCards.length) || 0} loaded
+                </span>
               </button>
             ))}
           </div>
+          {isLoadingDecks && decks.length === 0 ? (
+            <p className="psl-vault-empty-state">Loading decks.</p>
+          ) : null}
         </section>
       );
     }
@@ -1961,10 +2380,91 @@ export function VaultDeckBuilderPage() {
               <div>
                 <p className="psl-eyebrow psl-deck-builder-heading-label">Deck</p>
                 <p className="psl-deck-builder-subheading">
-                  {activeDeck?.name ?? "Deck"} · {activeDeck?.deckSize ?? deckSizeDraft} cards
+                  {activeDeck?.name ?? "Deck"} - {activeDeck?.deckSize ?? deckSizeDraft} cards
                 </p>
               </div>
               <div className="psl-vault-card-header-actions">
+                {activeDeck ? (
+                  <>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!deckIsDirty || isSavingDeck}
+                      onClick={() => {
+                        void handleSaveDeck();
+                      }}
+                      type="button"
+                    >
+                      <Save aria-hidden="true" size={15} />
+                      <span>{isSavingDeck ? "Saving Deck" : "Save Deck"}</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!deckIsDirty || isSavingDeck}
+                      onClick={discardDeckDraft}
+                      type="button"
+                    >
+                      <RotateCcw aria-hidden="true" size={15} />
+                      <span>Discard Deck</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={isCopyingDeck}
+                      onClick={() => {
+                        void handleCopyDeck();
+                      }}
+                      type="button"
+                    >
+                      <Copy aria-hidden="true" size={15} />
+                      <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={isDeletingDeck}
+                      onClick={() => {
+                        void handleDeleteDeck();
+                      }}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden="true" size={15} />
+                      <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!canMoveDeckEarlier || isReorderingDeck}
+                      onClick={() => {
+                        void moveActiveDeck("earlier");
+                      }}
+                      type="button"
+                    >
+                      <ChevronRight aria-hidden="true" size={15} />
+                      <span>Move Earlier</span>
+                    </button>
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={!canMoveDeckLater || isReorderingDeck}
+                      onClick={() => {
+                        void moveActiveDeck("later");
+                      }}
+                      type="button"
+                    >
+                      <ChevronDown aria-hidden="true" size={15} />
+                      <span>Move Later</span>
+                    </button>
+                    {isSeasonWorkspace ? (
+                      <button
+                        className="button psl-vault-toolbar-button"
+                        disabled={isExportingDeck}
+                        onClick={() => {
+                          void handleExportDeck();
+                        }}
+                        type="button"
+                      >
+                        <Upload aria-hidden="true" size={15} />
+                        <span>{isExportingDeck ? "Exporting Deck" : "Export to Profile"}</span>
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
                 {deckSelectionMode ? (
                   <VaultSelectionActions
                     allSelected={allVisibleDeckCardsSelected}
@@ -1996,10 +2496,35 @@ export function VaultDeckBuilderPage() {
                 </button>
               </div>
             </div>
-            {activeDeckCards.length > 0 && paginatedDeckCardStacks.length > 0 ? (
+            {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
+            {deckSuccess ? (
+              <div className="notification is-success is-light" role="status">
+                {deckSuccess}
+              </div>
+            ) : null}
+            {activeDeckSummary?.hasOwnershipWarnings ? (
+              <div className="notification is-warning is-light">
+                Ownership warnings match your last saved Vault state.
+              </div>
+            ) : null}
+            {activeDeckSummary?.hasCopyLimitWarnings ? (
+              <div className="notification is-warning is-light">
+                This deck exceeds the configured copy limit for at least one card.
+              </div>
+            ) : null}
+            {activeDeckSummary?.hasMinimumSizeWarning ? (
+              <div className="notification is-info is-light">
+                {activeDeckSummary.minimumSizeShortfall} more card
+                {activeDeckSummary.minimumSizeShortfall === 1 ? "" : "s"} needed to reach{" "}
+                {activeDeckSummary.minimumLegalCardCount}.
+              </div>
+            ) : null}
+            {isLoadingActiveDeck ? (
+              <div className="psl-vault-empty-state psl-deck-empty-state">Loading deck.</div>
+            ) : activeDeckStacks.length > 0 && paginatedDeckCardStacks.length > 0 ? (
               <div className="psl-vault-search-card-grid">
                 {paginatedDeckCardStacks.map((deckCardStack) => {
-                  const selectionId = deckCardSelectionKey(activeDeckIdOrFallback, deckCardStack.card);
+                  const selectionId = deckCardSelectionKey(activeDeckIdOrFallback, deckCardStack.stackKey);
                   return (
                     <VaultSearchCardTile
                       card={deckCardStack.card}
@@ -2014,7 +2539,7 @@ export function VaultDeckBuilderPage() {
                   );
                 })}
               </div>
-            ) : activeDeckCards.length > 0 ? (
+            ) : activeDeckStacks.length > 0 ? (
               <div className="psl-vault-empty-state psl-deck-empty-state">
                 No deck cards match this filter.
               </div>
@@ -2113,19 +2638,23 @@ export function VaultDeckBuilderPage() {
                 <label className="label" htmlFor="new-deck-size">
                   Deck size
                 </label>
-                <div className="select psl-create-deck-size-select">
-                  <select
-                    id="new-deck-size"
-                    onChange={(event) => setDeckSizeDraft(Number(event.target.value) as VaultDeckSize)}
-                    value={deckSizeDraft}
-                  >
-                    {VAULT_DECK_SIZE_OPTIONS.map((deckSize) => (
-                      <option key={deckSize} value={deckSize}>
-                        {deckSize}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {isSeasonWorkspace ? (
+                  <p className="help">Season decks use the current season minimum-size rule.</p>
+                ) : (
+                  <div className="select psl-create-deck-size-select">
+                    <select
+                      id="new-deck-size"
+                      onChange={(event) => setDeckSizeDraft(Number(event.target.value) as VaultDeckSize)}
+                      value={deckSizeDraft}
+                    >
+                      {VAULT_DECK_SIZE_OPTIONS.map((deckSize) => (
+                        <option key={deckSize} value={deckSize}>
+                          {deckSize}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
               <button
                 className="button psl-vault-action-button"
@@ -3120,12 +3649,11 @@ function formatDisplayLabel(value: string): string {
 }
 
 function facetDeckCards(
-  deckCards: DeckCard[],
+  deckCards: VaultCardSummary[],
   facet: VaultFilterFacet,
   filters: VaultCardFilters
 ): VaultCardSummary[] {
   return deckCards
-    .map((deckCard) => deckCard.card)
     .filter((card) =>
       cardMatchesVaultFilters(card, {
         manaColors: facet === "mana" ? [] : filters.manaColors,
@@ -3189,32 +3717,32 @@ function orderVaultCards<TCard extends VaultCardSummary>(cards: TCard[], order: 
   return [...cards].sort((firstCard, secondCard) => compareVaultCards(firstCard, secondCard, order));
 }
 
-function stackDeckCards(deckCards: DeckCard[]): DeckCardStack[] {
-  const deckCardStacks = new Map<string, DeckCardStack>();
-
-  for (const deckCard of deckCards) {
-    const stackKey = deckCardStackKey(deckCard.card);
-    const existingStack = deckCardStacks.get(stackKey);
-    if (existingStack) {
-      deckCardStacks.set(stackKey, {
-        ...existingStack,
-        quantity: existingStack.quantity + deckCard.quantity
-      });
-      continue;
-    }
-
-    deckCardStacks.set(stackKey, {
-      card: deckCard.card,
-      quantity: deckCard.quantity,
-      stackKey
-    });
-  }
-
-  return Array.from(deckCardStacks.values());
+function deckCardStackKey(card: VaultCardSummary): string {
+  return normalizeCardName(card.name);
 }
 
-function deckCardStackKey(card: VaultCardSummary): string {
-  return card.name.trim().toLowerCase();
+function normalizeCardName(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function deckCardStackFromGroup(group: {
+  representativeCard: DeckCardSummary;
+  totalQuantity: number;
+  uncoveredQuantity: number;
+  hasOwnershipWarning: boolean;
+  excessQuantity: number;
+  hasCopyLimitWarning: boolean;
+  name: string;
+}): DeckCardStack {
+  return {
+    card: vaultCardFromDeckCardSummary(group.representativeCard),
+    excessQuantity: group.excessQuantity,
+    hasCopyLimitWarning: group.hasCopyLimitWarning,
+    hasOwnershipWarning: group.hasOwnershipWarning,
+    quantity: group.totalQuantity,
+    stackKey: normalizeCardName(group.name),
+    uncoveredQuantity: group.uncoveredQuantity
+  };
 }
 
 function orderDeckCardStacks(deckCardStacks: DeckCardStack[], order: VaultCardOrder): DeckCardStack[] {
@@ -3224,26 +3752,182 @@ function orderDeckCardStacks(deckCardStacks: DeckCardStack[], order: VaultCardOr
 }
 
 function deckCardTotal(deckCards: DeckCard[]): number {
-  return deckCards.reduce((total, deckCard) => total + deckCard.quantity, 0);
+  return deckCards.length;
 }
 
-function addCardsToDeck(deckCards: DeckCard[], cardsToAdd: VaultCardSummary[]): DeckCard[] {
-  const nextDeckCards = [...deckCards];
-  for (const card of cardsToAdd) {
-    const existingIndex = nextDeckCards.findIndex((deckCard) => deckCard.card.cardId === card.cardId);
-    if (existingIndex >= 0) {
-      const existingDeckCard = nextDeckCards[existingIndex];
-      nextDeckCards[existingIndex] = {
-        ...existingDeckCard,
-        quantity: existingDeckCard.quantity + 1
-      };
-      continue;
-    }
+function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSummary {
+  return {
+    id: card.cardId,
+    name: card.name,
+    set: {
+      code: card.setCode.toLowerCase(),
+      id: `deck-set-${card.setCode.toLowerCase()}`,
+      name: card.setName,
+      releasedAt: null
+    },
+    collectorNumber: card.collectorNumber,
+    rarity: card.rarity.toLowerCase(),
+    manaCost: card.manaCost || null,
+    cmc: Number.isFinite(Number.parseInt(card.manaValue, 10))
+      ? Number.parseInt(card.manaValue, 10)
+      : null,
+    typeLine: card.typeLine || null,
+    oracleText: card.oracleText,
+    imageUris: card.imageUris
+  };
+}
 
-    nextDeckCards.push({ card, quantity: 1 });
+function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSummary {
+  return {
+    cardId: card.id,
+    collectorNumber: card.collectorNumber,
+    colors: colorsFromManaCost(card.manaCost),
+    finishes: [],
+    imageUris: card.imageUris,
+    keywords: [],
+    layout: null,
+    manaCost: card.manaCost ?? "",
+    manaValue: card.cmc === null ? "" : String(card.cmc),
+    name: card.name,
+    oracleText: card.oracleText,
+    power: null,
+    rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
+    setCode: card.set.code.toUpperCase(),
+    setName: card.set.name,
+    toughness: null,
+    typeLine: card.typeLine ?? ""
+  };
+}
+
+function deckDraftCardFromDeckCard(card: DeckCard): DeckDraftCard {
+  return {
+    card: deckCardSummaryFromVaultCard(card.card),
+    selectedCardId: card.selectedCardId
+  };
+}
+
+function deckCardFromDraftCard(card: DeckDraftCard): DeckCard {
+  return {
+    card: vaultCardFromDeckCardSummary(card.card),
+    selectedCardId: card.selectedCardId
+  };
+}
+
+function cloneDeckCards(cards: DeckCard[]): DeckCard[] {
+  return cards.map((card) => ({ ...card }));
+}
+
+function deckCardsMatch(firstCards: DeckCard[], secondCards: DeckCard[]): boolean {
+  if (firstCards.length !== secondCards.length) {
+    return false;
   }
 
-  return nextDeckCards;
+  return firstCards.every((card, index) => {
+    const comparisonCard = secondCards[index];
+    return (
+      comparisonCard?.card.cardId === card.card.cardId &&
+      comparisonCard.selectedCardId === card.selectedCardId
+    );
+  });
+}
+
+function buildOwnedQuantityByCardIdMap(cards: OwnedVaultCard[]): Map<string, number> {
+  const quantities = new Map<string, number>();
+  for (const card of cards) {
+    quantities.set(card.cardId, card.quantity);
+  }
+  return quantities;
+}
+
+function mergeProfileDeckSummaries(currentDecks: VaultDeck[], summaries: ProfileDeckSummary[]): VaultDeck[] {
+  const mergedDecks = summaries.map((summary) => {
+    const existingDeck = currentDecks.find((deck) => deck.deckId === summary.id);
+    return {
+      ...profileVaultDeckFromSummary(summary),
+      cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
+      savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
+      isLoaded: existingDeck?.isLoaded ?? false
+    };
+  });
+  const mergedDeckIds = new Set(mergedDecks.map((deck) => deck.deckId));
+  return [...mergedDecks, ...currentDecks.filter((deck) => !mergedDeckIds.has(deck.deckId))];
+}
+
+function mergeSeasonDeckSummaries(currentDecks: VaultDeck[], summaries: SeasonDeckSummary[]): VaultDeck[] {
+  const mergedDecks = summaries.map((summary) => {
+    const existingDeck = currentDecks.find((deck) => deck.deckId === summary.id);
+    return {
+      ...seasonVaultDeckFromSummary(summary),
+      cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
+      savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
+      isLoaded: existingDeck?.isLoaded ?? false
+    };
+  });
+  const mergedDeckIds = new Set(mergedDecks.map((deck) => deck.deckId));
+  return [...mergedDecks, ...currentDecks.filter((deck) => !mergedDeckIds.has(deck.deckId))];
+}
+
+function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultDeck {
+  return {
+    cards: [],
+    deckId: summary.id,
+    deckSize: summary.minimumLegalCardCount,
+    isLoaded: false,
+    maxCopiesPerCard: null,
+    name: summary.name,
+    ownerUserId: null,
+    savedCards: [],
+    updatedAt: summary.updatedAt
+  };
+}
+
+function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: ProfileDeckDetail): VaultDeck {
+  const cards = profileDeckDraftFromDetail(detail).map(deckCardFromDraftCard);
+  return {
+    ...currentDeck,
+    cards: cloneDeckCards(cards),
+    deckSize: detail.minimumLegalCardCount,
+    isLoaded: true,
+    name: detail.name,
+    savedCards: cloneDeckCards(cards),
+    updatedAt: detail.updatedAt
+  };
+}
+
+function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDeck {
+  return {
+    cards: [],
+    deckId: summary.id,
+    deckSize: summary.minimumLegalCardCount,
+    isLoaded: false,
+    maxCopiesPerCard: summary.maxCopiesPerCard,
+    name: summary.name,
+    ownerUserId: summary.ownerUserId,
+    savedCards: [],
+    updatedAt: summary.updatedAt
+  };
+}
+
+function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: SeasonDeckDetail): VaultDeck {
+  const cards = seasonDeckDraftFromDetail(detail).map(deckCardFromDraftCard);
+  return {
+    ...currentDeck,
+    cards: cloneDeckCards(cards),
+    deckSize: detail.minimumLegalCardCount,
+    isLoaded: true,
+    maxCopiesPerCard: detail.maxCopiesPerCard,
+    name: detail.name,
+    ownerUserId: detail.ownerUserId,
+    savedCards: cloneDeckCards(cards),
+    updatedAt: detail.updatedAt
+  };
+}
+
+function reorderDeckList(decks: VaultDeck[], fromIndex: number, toIndex: number): VaultDeck[] {
+  const nextDecks = [...decks];
+  const [movedDeck] = nextDecks.splice(fromIndex, 1);
+  nextDecks.splice(toIndex, 0, movedDeck);
+  return nextDecks;
 }
 
 function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCardSummary[]): OwnedVaultCard[] {
@@ -3302,6 +3986,47 @@ function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): OwnedVau
   };
 }
 
+function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): OwnedVaultCard {
+  return {
+    cardId: entry.card.id,
+    collectorNumber: entry.card.collectorNumber,
+    colors: colorsFromManaCost(entry.card.manaCost),
+    finishes: [formatDisplayLabel(entry.finish)],
+    imageUris: entry.card.imageUris,
+    keywords: [],
+    layout: null,
+    manaCost: entry.card.manaCost ?? "",
+    manaValue: entry.card.cmc ?? "",
+    name: entry.card.name,
+    oracleText: entry.card.oracleText,
+    ownershipId: entry.id,
+    personalQuantity: entry.quantity,
+    power: null,
+    quantity: entry.quantity,
+    rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
+    seasonFloorQuantity: 0,
+    setCode: entry.card.set.code.toUpperCase(),
+    setName: entry.card.set.name,
+    toughness: null,
+    typeLine: entry.card.typeLine ?? ""
+  };
+}
+
+async function loadAllSeasonVaultEntries(seasonId: string, ownerUserId: string): Promise<CardPoolEntry[]> {
+  const allEntries: CardPoolEntry[] = [];
+  let offset = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    const pool = await loadCardPool({ limit: 200, offset, ownerUserId, seasonId });
+    allEntries.push(...pool.items);
+    hasMore = pool.pagination.hasMore;
+    offset += pool.pagination.limit;
+  }
+
+  return allEntries;
+}
+
 function profileVaultSaveItems(ownedCards: OwnedVaultCard[]) {
   return [...ownedCards]
     .sort((firstCard, secondCard) => compareCardNames(firstCard, secondCard))
@@ -3339,6 +4064,10 @@ function safeVaultPersistenceError(error: unknown, fallback: string): string {
   }
 
   return fallback;
+}
+
+function safeDeckPersistenceError(error: unknown, fallback: string): string {
+  return safeVaultPersistenceError(error, fallback);
 }
 
 function compareVaultCards(
@@ -3510,8 +4239,8 @@ function vaultCardSelectionKey(card: OwnedVaultCard): string {
   return `vault:${card.ownershipId}`;
 }
 
-function deckCardSelectionKey(deckId: string, card: VaultCardSummary): string {
-  return `deck:${deckId}:${card.cardId}`;
+function deckCardSelectionKey(deckId: string, stackKey: string): string {
+  return `deck:${deckId}:${stackKey}`;
 }
 
 function filterSetsForQuery(sets: VaultSetSearchItem[], query: string): VaultSetSearchItem[] {

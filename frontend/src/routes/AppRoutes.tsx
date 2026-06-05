@@ -8,6 +8,7 @@ import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
 import { CardSearchPage } from "../features/cards/CardSearchPage";
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
+import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
 import { SeasonPlayoffsPage } from "../features/playoffs/SeasonPlayoffsPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
@@ -39,6 +40,10 @@ export function AppRoutes() {
           <Route
             path="seasons/:seasonId/playoff"
             element={<Navigate replace to=".." relative="path" />}
+          />
+          <Route
+            path="seasons/:seasonId/season-vault-deck-builder"
+            element={<SeasonVaultDeckBuilderPage />}
           />
           <Route path="seasons/:seasonId/details" element={<SeasonDetailPage />} />
           <Route path="vault" element={<VaultDeckBuilderPage />} />

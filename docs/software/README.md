@@ -58,12 +58,14 @@ These routes query locally stored Scryfall-backed PostgreSQL data rather than ca
 Implemented under `backend/app/modules/profile/`:
 
 - `GET /api/v1/profile/me`
+- `GET /api/v1/profile/me/vault`
+- `PUT /api/v1/profile/me/vault`
 - `PATCH /api/v1/profile/me`
 - `PUT /api/v1/profile/me/avatar`
 - `DELETE /api/v1/profile/me/avatar`
 - `GET /api/v1/profile/me/avatar`
 
-The current profile surface includes username updates, title selection, avatar upload/remove, current-season summary fields, league/playoff stats, and a vault summary block. This is profile foundation work, not the final saved-vault persistence contract.
+The profile module now serves the current-user profile aggregate plus dedicated profile-vault load/save flows. `/profile/me` includes safe vault summary fields, while `/profile/me/vault` is the real saved-vault persistence surface used by `/vault`.
 
 ### Seasons, participation, and notifications
 
@@ -83,7 +85,7 @@ Implemented under `backend/app/modules/vault/`:
 - `PUT /api/v1/seasons/{season_id}/card-pool/entries`
 - `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}`
 
-These routes serve the active season-scoped card-pool behavior. They are not the final profile-vault persistence surface.
+These routes now serve the implemented season-vault surface over selected-set data. They support member self-service plus permitted Commissioner/Admin owner targeting, and season-floor updates sync into the shared profile-vault model.
 
 ### Schedule, results, standings, and playoffs
 
@@ -132,7 +134,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
-- `/vault` currently hosts the vault/deck-builder surface, but the final saved-vault contract is still being completed.
+- `/vault` now loads the current user's saved profile vault, persists explicit vault saves, and keeps deck persistence local/deferred to Story V2-007.
 
 ## Security and Permission Model
 
@@ -196,7 +198,6 @@ Static checks are configured through Ruff, mypy, TypeScript, and Vitest.
 Verified missing or incomplete areas:
 
 - Password reset API routes and frontend UI are not implemented.
-- Saved profile-vault persistence and season-vault sync behavior are not complete yet.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer read endpoints are added.
 - Backend user search and some Admin/Commissioner read surfaces are still incomplete.
 - Production scheduler startup wiring, multi-process sync coordination, deployment config, and hosted runtime topology are still future work.
