@@ -132,10 +132,30 @@ describe("auth route behavior", () => {
     });
     expect(screen.queryByText("Account access")).toBeNull();
     expect(screen.queryByText("Use your PSL email or username to continue.")).toBeNull();
+    expect(screen.getByRole("img", { name: "PSL league symbol" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Reset password" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
     expect(screen.queryByRole("link", { name: /home/i })).toBeNull();
-    expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(5);
+    expect(screen.queryByText("Progressive Sealed League")).toBeNull();
+    expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(0);
+  });
+
+  it("shows the reset-password placeholder from the login page", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/login");
+
+    await user.click(await screen.findByRole("link", { name: "Reset password" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Reset password" })).toBeTruthy();
+    });
+    expect(screen.getByText(/Password reset is not wired yet/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to log in" })).toBeTruthy();
   });
 
   it("redirects unauthenticated users from /profile to the login page", async () => {

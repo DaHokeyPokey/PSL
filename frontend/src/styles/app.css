@@ -3414,6 +3414,54 @@ body,
   color: #fff8e6;
 }
 
+.login-symbol-frame {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 1.5rem;
+}
+
+.login-symbol-image {
+  display: block;
+  width: min(100%, 18rem);
+  height: auto;
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.38));
+}
+
+.login-form-title {
+  margin-bottom: 0.45rem !important;
+  color: var(--text-primary);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.login-action-row {
+  width: min(100%, 25rem);
+  margin: 0 auto;
+  justify-content: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.login-action-row .control {
+  flex: 1 1 12rem;
+  max-width: 12rem;
+}
+
+.button.login-secondary-button {
+  width: 100%;
+  border: 1px solid rgba(214, 168, 73, 0.7);
+  background: rgba(214, 168, 73, 0.08);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.button.login-secondary-button:hover,
+.button.login-secondary-button:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(214, 168, 73, 0.16);
+  color: var(--text-primary);
+}
+
 .psl-auth-page {
   min-height: 100vh;
   justify-content: center;

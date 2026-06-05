@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "../app/AppShell";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
 import { AdminPortalPage } from "../features/admin/AdminPortalPage";
+import { AuthPlaceholderPage } from "../features/auth/AuthPlaceholderPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
@@ -29,6 +30,16 @@ export function AppRoutes() {
         <Route index element={<Navigate replace to="/login" />} />
         <Route element={<RedirectAuthenticated />}>
           <Route path="login" element={<LoginPage />} />
+          <Route
+            path="reset-password"
+            element={
+              <AuthPlaceholderPage
+                description="Password reset is not wired yet. This placeholder will be replaced in a later approved auth task."
+                intent="password reset flow"
+                title="Reset password"
+              />
+            }
+          />
           <Route path="signup" element={<SignupPage />} />
         </Route>
         <Route path="verification-required" element={<VerificationRequiredPage />} />
