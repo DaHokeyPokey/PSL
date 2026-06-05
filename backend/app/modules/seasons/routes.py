@@ -19,6 +19,16 @@ from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
 from app.modules.cards.schemas import CardSearchResponse
+from app.modules.decks import services as deck_services
+from app.modules.decks.schemas import (
+    CreateSeasonDeckRequest,
+    ProfileDeckEnvelope,
+    ReorderSeasonDecksRequest,
+    SaveSeasonDeckCardsRequest,
+    SeasonDeckDetailEnvelope,
+    SeasonDeckEnvelope,
+    SeasonDeckListEnvelope,
+)
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -94,6 +104,10 @@ def _raise_result_api_error(exc: result_services.ResultServiceError) -> NoReturn
 
 
 def _raise_playoff_api_error(exc: playoff_services.PlayoffServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_deck_api_error(exc: deck_services.SeasonDeckServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
@@ -175,6 +189,7 @@ async def get_commissioner_season_focus(
     try:
         result = await season_services.get_commissioner_season_focus(
             db,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             actor_user_id=context.user.id,
         )
     except season_services.SeasonServiceError as exc:
@@ -314,6 +329,197 @@ async def get_season(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return SeasonEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/decks",
+    response_model=SeasonDeckEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_season_deck(
+    season_id: uuid.UUID,
+    payload: CreateSeasonDeckRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await deck_services.create_season_deck(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            name=payload.name,
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/decks/reorder", response_model=SeasonDeckListEnvelope)
+async def reorder_season_decks(
+    season_id: uuid.UUID,
+    payload: ReorderSeasonDecksRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckListEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        results = await deck_services.reorder_season_decks(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            deck_ids=payload.deck_ids,
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckListEnvelope.from_results(results)
+
+
+@router.get("/{season_id}/decks/{owner_user_id}", response_model=SeasonDeckListEnvelope)
+async def list_season_decks(
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.read")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckListEnvelope:
+    try:
+        results = await deck_services.list_season_decks(
+            db,
+            season_id=season_id,
+            owner_user_id=owner_user_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckListEnvelope.from_results(results)
+
+
+@router.get(
+    "/{season_id}/decks/{owner_user_id}/{deck_id}",
+    response_model=SeasonDeckDetailEnvelope,
+)
+async def get_season_deck(
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.read")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckDetailEnvelope:
+    try:
+        result = await deck_services.get_season_deck(
+            db,
+            season_id=season_id,
+            owner_user_id=owner_user_id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            actor_global_roles=context.global_roles,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckDetailEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/decks/{deck_id}/cards", response_model=SeasonDeckDetailEnvelope)
+async def save_season_deck_cards(
+    season_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    payload: SaveSeasonDeckCardsRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckDetailEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await deck_services.save_season_deck_cards(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            cards=[card.to_service_card() for card in payload.cards],
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckDetailEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/decks/{deck_id}/copy",
+    response_model=SeasonDeckEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def copy_season_deck(
+    season_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonDeckEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await deck_services.copy_season_deck(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonDeckEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/decks/{deck_id}/export",
+    response_model=ProfileDeckEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def export_season_deck(
+    season_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> ProfileDeckEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await deck_services.export_season_deck_to_profile(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return ProfileDeckEnvelope.from_result(result)
+
+
+@router.delete("/{season_id}/decks/{deck_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_season_deck(
+    season_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> None:
+    request_context = request_context_from_request(request)
+    try:
+        await deck_services.delete_season_deck(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            request_id=request_context.request_id,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
 
 
 @router.get("/{season_id}/participants", response_model=SeasonParticipantsResponse)

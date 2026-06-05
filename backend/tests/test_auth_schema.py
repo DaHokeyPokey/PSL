@@ -50,16 +50,25 @@ def test_register_request_rejects_short_username_after_normalization() -> None:
         )
 
 
-def test_register_request_rejects_long_username_after_casefold() -> None:
+def test_register_request_rejects_long_username() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
             email="user@example.com",
-            username="ß" * 33,
+            username="a" * 21,
             password="correct stable passphrase",
         )
 
 
-def test_register_request_keeps_valid_normalized_username() -> None:
+def test_register_request_rejects_reserved_usernames() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            email="user@example.com",
+            username="leagueAdmin",
+            password="correct stable passphrase",
+        )
+
+
+def test_register_request_keeps_valid_cased_username() -> None:
     payload = RegisterRequest(
         email="USER@Example.com",
         username="  Player_One  ",
@@ -67,4 +76,4 @@ def test_register_request_keeps_valid_normalized_username() -> None:
     )
 
     assert payload.email == "user@example.com"
-    assert payload.username == "player_one"
+    assert payload.username == "Player_One"

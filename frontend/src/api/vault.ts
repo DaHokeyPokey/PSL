@@ -54,6 +54,7 @@ export interface LoadCardPoolRequest {
 export interface UpdateCardPoolEntryRequest {
   seasonId: string;
   cardPrintingId: string;
+  ownerUserId?: string;
   finish: CardFinish;
   quantity: number;
 }
@@ -76,6 +77,7 @@ export async function loadCardPool({
 export async function updateCardPoolEntry({
   cardPrintingId,
   finish,
+  ownerUserId,
   seasonId,
   quantity
 }: UpdateCardPoolEntryRequest): Promise<CardPoolEntry> {
@@ -85,6 +87,7 @@ export async function updateCardPoolEntry({
       body: {
         card_printing_id: cardPrintingId,
         finish,
+        owner_user_id: ownerUserId,
         quantity
       },
       method: "PUT"

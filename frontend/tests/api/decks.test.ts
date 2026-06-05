@@ -1,0 +1,407 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  copyProfileDeck,
+  copySeasonDeck,
+  createProfileDeck,
+  createSeasonDeck,
+  deleteProfileDeck,
+  deleteSeasonDeck,
+  exportSeasonDeckToProfile,
+  loadProfileDeck,
+  loadProfileDecks,
+  loadSeasonDeck,
+  loadSeasonDecks,
+  reorderProfileDecks,
+  reorderSeasonDecks,
+  saveProfileDeckCards,
+  saveSeasonDeckCards
+} from "../../src/api/decks";
+
+const originalFetch = globalThis.fetch;
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+    ...init
+  });
+}
+
+function profileDeckListEnvelope(): unknown {
+  return {
+    decks: [
+      {
+        id: "deck-1",
+        name: "Profile Burn",
+        minimum_legal_card_count: 60,
+        card_count: 2,
+        position: 0,
+        created_at: "2026-06-05T12:00:00Z",
+        updated_at: "2026-06-05T12:00:00Z"
+      }
+    ]
+  };
+}
+
+function profileDeckEnvelope(): unknown {
+  return {
+    deck: {
+      id: "deck-1",
+      name: "Profile Burn",
+      minimum_legal_card_count: 60,
+      card_count: 2,
+      position: 0,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z"
+    }
+  };
+}
+
+function profileDeckDetailEnvelope(): unknown {
+  return {
+    deck: {
+      id: "deck-1",
+      name: "Profile Burn",
+      minimum_legal_card_count: 60,
+      card_count: 2,
+      position: 0,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z",
+      has_ownership_warnings: true,
+      groups: [
+        {
+          name: "Lightning Bolt",
+          representative_card: {
+            id: "card-1",
+            name: "Lightning Bolt",
+            set: {
+              id: "set-1",
+              code: "m10",
+              name: "Magic 2010",
+              released_at: "2009-07-17"
+            },
+            collector_number: "146",
+            rarity: "common",
+            mana_cost: "{R}",
+            cmc: 1,
+            type_line: "Instant",
+            oracle_text: "Lightning Bolt deals 3 damage to any target.",
+            image_uris: {
+              small: "https://cards.example.test/lightning-bolt-small.jpg"
+            }
+          },
+          total_quantity: 2,
+          owned_quantity: 1,
+          uncovered_quantity: 1,
+          has_ownership_warning: true,
+          selected_cards: [
+            {
+              selected_card_id: "selected-1",
+              is_owned: true,
+              has_ownership_warning: false,
+              card: {
+                id: "card-1",
+                name: "Lightning Bolt",
+                set: {
+                  id: "set-1",
+                  code: "m10",
+                  name: "Magic 2010",
+                  released_at: "2009-07-17"
+                },
+                collector_number: "146",
+                rarity: "common",
+                mana_cost: "{R}",
+                cmc: 1,
+                type_line: "Instant",
+                oracle_text: "Lightning Bolt deals 3 damage to any target.",
+                image_uris: {
+                  small: "https://cards.example.test/lightning-bolt-small.jpg"
+                }
+              }
+            },
+            {
+              selected_card_id: "selected-2",
+              is_owned: false,
+              has_ownership_warning: true,
+              card: {
+                id: "card-2",
+                name: "Lightning Bolt",
+                set: {
+                  id: "set-2",
+                  code: "slp",
+                  name: "Secret Lair Promo",
+                  released_at: "2024-03-01"
+                },
+                collector_number: "001",
+                rarity: "rare",
+                mana_cost: "{R}",
+                cmc: 1,
+                type_line: "Instant",
+                oracle_text: "Lightning Bolt deals 3 damage to any target.",
+                image_uris: {
+                  small: "https://cards.example.test/lightning-bolt-promo-small.jpg"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+function seasonDeckListEnvelope(): unknown {
+  return {
+    decks: [
+      {
+        id: "season-deck-1",
+        season_id: "season-1",
+        owner_user_id: "user-1",
+        name: "Season Main",
+        minimum_legal_card_count: 40,
+        max_copies_per_card: 1,
+        card_count: 3,
+        position: 0,
+        created_at: "2026-06-05T12:00:00Z",
+        updated_at: "2026-06-05T12:00:00Z"
+      }
+    ]
+  };
+}
+
+function seasonDeckEnvelope(): unknown {
+  return {
+    deck: {
+      id: "season-deck-1",
+      season_id: "season-1",
+      owner_user_id: "user-1",
+      name: "Season Main",
+      minimum_legal_card_count: 40,
+      max_copies_per_card: 1,
+      card_count: 3,
+      position: 0,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z"
+    }
+  };
+}
+
+function seasonDeckDetailEnvelope(): unknown {
+  return {
+    deck: {
+      id: "season-deck-1",
+      season_id: "season-1",
+      owner_user_id: "user-1",
+      name: "Season Main",
+      minimum_legal_card_count: 40,
+      max_copies_per_card: 1,
+      card_count: 3,
+      position: 0,
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z",
+      has_minimum_size_warning: true,
+      minimum_size_shortfall: 37,
+      has_ownership_warnings: true,
+      has_copy_limit_warnings: true,
+      groups: [
+        {
+          name: "Helpful Hunter",
+          representative_card: {
+            id: "card-1",
+            name: "Helpful Hunter",
+            set: {
+              id: "set-1",
+              code: "fdn",
+              name: "Foundations",
+              released_at: "2024-11-15"
+            },
+            collector_number: "016",
+            rarity: "common",
+            mana_cost: "{1}{W}",
+            cmc: 2,
+            type_line: "Creature - Cat",
+            oracle_text: "When Helpful Hunter enters, gain 1 life.",
+            image_uris: {
+              small: "https://cards.example.test/helpful-hunter-small.jpg"
+            }
+          },
+          total_quantity: 3,
+          owned_quantity: 2,
+          uncovered_quantity: 1,
+          has_ownership_warning: true,
+          has_copy_limit_warning: true,
+          allowed_quantity: 1,
+          excess_quantity: 2,
+          selected_cards: []
+        }
+      ]
+    }
+  };
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
+
+describe("deck API", () => {
+  it("loads and mutates current-user profile decks through the profile deck endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(profileDeckListEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(profileDeckEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(profileDeckDetailEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(profileDeckDetailEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(profileDeckListEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(profileDeckEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const decks = await loadProfileDecks();
+    const created = await createProfileDeck({
+      minimumLegalCardCount: 60,
+      name: "Profile Burn"
+    });
+    const detail = await loadProfileDeck("deck-1");
+    const saved = await saveProfileDeckCards("deck-1", [
+      { cardPrintingId: "card-1" },
+      { cardPrintingId: "card-2", selectedCardId: "selected-2" }
+    ]);
+    const reordered = await reorderProfileDecks(["deck-1"]);
+    const copied = await copyProfileDeck("deck-1");
+    await deleteProfileDeck("deck-1");
+
+    expect(decks[0]?.name).toBe("Profile Burn");
+    expect(created.name).toBe("Profile Burn");
+    expect(detail.groups[0]?.selectedCards[0]?.selectedCardId).toBe("selected-1");
+    expect(saved.hasOwnershipWarnings).toBe(true);
+    expect(reordered[0]?.cardCount).toBe(2);
+    expect(copied.name).toBe("Profile Burn");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/profile/me/decks",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/profile/me/decks",
+      expect.objectContaining({
+        body: JSON.stringify({
+          minimum_legal_card_count: 60,
+          name: "Profile Burn"
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/profile/me/decks/deck-1/cards",
+      expect.objectContaining({
+        body: JSON.stringify({
+          cards: [
+            { card_printing_id: "card-1" },
+            { card_printing_id: "card-2", selected_card_id: "selected-2" }
+          ]
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/profile/me/decks/reorder",
+      expect.objectContaining({
+        body: JSON.stringify({ deck_ids: ["deck-1"] }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/profile/me/decks/deck-1/copy",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/profile/me/decks/deck-1",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("loads and mutates season decks through season-scoped deck endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonDeckListEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckDetailEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckDetailEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckListEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(profileDeckEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const decks = await loadSeasonDecks("season-1", "user-1");
+    const created = await createSeasonDeck("season-1", { name: "Season Main" });
+    const detail = await loadSeasonDeck("season-1", "user-1", "season-deck-1");
+    const saved = await saveSeasonDeckCards("season-1", "season-deck-1", [
+      { cardPrintingId: "card-1" }
+    ]);
+    const reordered = await reorderSeasonDecks("season-1", ["season-deck-1"]);
+    const copied = await copySeasonDeck("season-1", "season-deck-1");
+    const exported = await exportSeasonDeckToProfile("season-1", "season-deck-1");
+    await deleteSeasonDeck("season-1", "season-deck-1");
+
+    expect(decks[0]?.name).toBe("Season Main");
+    expect(created.name).toBe("Season Main");
+    expect(detail.minimumSizeShortfall).toBe(37);
+    expect(saved.hasCopyLimitWarnings).toBe(true);
+    expect(reordered[0]?.ownerUserId).toBe("user-1");
+    expect(copied.name).toBe("Season Main");
+    expect(exported.name).toBe("Profile Burn");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/decks/user-1",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/decks",
+      expect.objectContaining({
+        body: JSON.stringify({ name: "Season Main" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/decks/season-deck-1/cards",
+      expect.objectContaining({
+        body: JSON.stringify({
+          cards: [{ card_printing_id: "card-1" }]
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "/api/v1/seasons/season-1/decks/reorder",
+      expect.objectContaining({
+        body: JSON.stringify({ deck_ids: ["season-deck-1"] }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/decks/season-deck-1/copy",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/api/v1/seasons/season-1/decks/season-deck-1/export",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      8,
+      "/api/v1/seasons/season-1/decks/season-deck-1",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+});

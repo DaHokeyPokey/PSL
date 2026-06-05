@@ -101,6 +101,7 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
     fake_db = FakeDb()
     sender = CapturingEmailSender()
     user = make_user(status=UserStatus.PENDING_VERIFICATION, verified=False)
+    user.username = "Player"
     preview = EmailPreview(
         recipient_email=user.email,
         purpose=AccountActionTokenType.EMAIL_VERIFICATION,
@@ -112,7 +113,7 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
     async def fake_register_user(*args: object, **kwargs: object) -> RegistrationResult:
         assert args == (fake_db,)
         assert kwargs["email"] == "player@example.com"
-        assert kwargs["username"] == "player"
+        assert kwargs["username"] == "Player"
         return RegistrationResult(user=user, global_roles=(), email_preview=preview)
 
     monkeypatch.setattr(auth_services, "register_user", fake_register_user)
@@ -135,7 +136,7 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
         "user": {
             "id": str(user.id),
             "email": "player@example.com",
-            "username": "player",
+            "username": "Player",
             "display_name": "Player",
             "status": "pending_verification",
             "email_verified": False,

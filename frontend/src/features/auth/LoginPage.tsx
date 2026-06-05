@@ -4,8 +4,15 @@ import { useNavigate } from "react-router-dom";
 import { loginUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
+import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 
-const LOGIN_MANA_ICONS = ["ms-w", "ms-u", "ms-b", "ms-r", "ms-g"] as const;
+const LOGIN_MANA_ICONS: { manaClass: MagicSymbolToneClass; manaIcon: MagicSymbolClass }[] = [
+  { manaClass: "mana-white", manaIcon: "ms-w" },
+  { manaClass: "mana-blue", manaIcon: "ms-u" },
+  { manaClass: "mana-black", manaIcon: "ms-b" },
+  { manaClass: "mana-red", manaIcon: "ms-r" },
+  { manaClass: "mana-green", manaIcon: "ms-g" }
+];
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -46,16 +53,16 @@ export function LoginPage() {
   return (
     <section className="section psl-page-section psl-auth-page">
       <div className="psl-auth-brand login-brand-banner" aria-hidden="true">
+        <h1 className="login-banner-title">Progressive Sealed League</h1>
         <div className="psl-mana-row login-mana-row">
-          {LOGIN_MANA_ICONS.map((manaIcon) => (
-            <i
-              aria-hidden="true"
-              className={`ms ${manaIcon} ms-cost ms-shadow psl-mana-icon`}
-              key={manaIcon}
+          {LOGIN_MANA_ICONS.map((manaSymbol) => (
+            <MagicSymbol
+              className={`psl-page-mana-symbol ${manaSymbol.manaClass}`}
+              key={manaSymbol.manaIcon}
+              symbolClass={manaSymbol.manaIcon}
             />
           ))}
         </div>
-        <h1 className="login-banner-title">Progressive Sealed League</h1>
       </div>
       <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
         <div className="has-text-centered mb-5">

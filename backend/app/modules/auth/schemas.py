@@ -6,16 +6,16 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.modules.auth import services as auth_services
 from app.modules.auth.models import GlobalRole
 from app.modules.users.models import User, UserStatus
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class RegisterRequest(BaseModel):
     email: str = Field(min_length=3, max_length=320)
-    username: str = Field(min_length=3, max_length=64)
+    username: str = Field(min_length=3, max_length=20)
     display_name: str | None = Field(default=None, max_length=120)
     password: str = Field(min_length=1, max_length=128)
 
@@ -30,14 +30,7 @@ class RegisterRequest(BaseModel):
     @field_validator("username")
     @classmethod
     def normalize_username(cls, value: str) -> str:
-        normalized = value.strip().casefold()
-        if len(normalized) < 3 or len(normalized) > 64:
-            raise ValueError("Username must be between 3 and 64 characters.")
-        if not USERNAME_PATTERN.fullmatch(normalized):
-            raise ValueError(
-                "Use lowercase letters, numbers, underscores, and hyphens."
-            )
-        return normalized
+        return auth_services.validate_public_username(value)
 
     @field_validator("display_name")
     @classmethod

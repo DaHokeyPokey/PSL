@@ -96,7 +96,8 @@ function normalizeCurrentUser(response: unknown): CurrentUser {
     emailVerified: readBoolean(body, false, "emailVerified", "email_verified", "isEmailVerified"),
     disabled: readBoolean(body, status === "disabled", "disabled", "isDisabled"),
     roles: readStringArray(body, "roles", "global_roles"),
-    permissions: readStringArray(body, "permissions")
+    permissions: readStringArray(body, "permissions"),
+    titles: readStringArray(body, "titles", "profile_titles", "player_titles")
   };
 }
 

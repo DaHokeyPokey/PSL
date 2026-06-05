@@ -12,6 +12,7 @@ def _import_models_for_metadata() -> None:
         "app.modules.users.models",
         "app.modules.auth.models",
         "app.modules.cards.models",
+        "app.modules.decks.models",
         "app.modules.seasons.models",
         "app.modules.audit.models",
         "app.modules.vault.models",

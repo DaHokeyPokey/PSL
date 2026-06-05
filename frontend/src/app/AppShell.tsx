@@ -1,57 +1,29 @@
-import {
-  Archive,
-  Bell,
-  Bug,
-  Check,
-  ExternalLink,
-  LogOut,
-  Moon,
-  Search,
-  Settings,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sun,
-  UserCheck
-} from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
-import { ApiClientError } from "../api/client";
 import {
-  approveSeasonJoinRequest,
-  archiveNotification,
-  listNotifications,
-  markNotificationRead
-} from "../api/seasons";
-import type { SeasonNotification } from "../api/seasons";
-import { hasAnyPermission } from "../auth/permissions";
+  MagicSymbol,
+  type MagicSymbolClass,
+  type MagicSymbolToneClass
+} from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
-const ADMIN_NOTIFICATION_PERMISSIONS = [
-  "audit.read",
-  "role_management.read",
-  "scryfall_sync.read",
-  "site_health.read",
-  "user_management.read"
-];
-
-const COMMISSIONER_NOTIFICATION_TYPES = new Set([
-  "invite_capacity_failed",
-  "invite_declined",
-  "season_join_request"
-]);
-
 type PslTheme = "dark" | "light";
+type NavbarPageConfig = {
+  iconClass: MagicSymbolClass;
+  manaClass: MagicSymbolToneClass;
+  title: string;
+};
 
 const THEME_STORAGE_KEY = "psl-theme";
-const PROFILE_MENU_CLOSE_DELAY_MS = 120;
 
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [theme, setTheme] = useState<PslTheme>(() => readStoredTheme());
+  const location = useLocation();
   const navigate = useNavigate();
 
   const refreshSession = useCallback(async () => {
@@ -88,6 +60,8 @@ export function AppShell() {
     () => ({ refreshSession, session, setSession }),
     [refreshSession, session]
   );
+  const showNavbar = session.status === "authenticated" || session.status === "unverified";
+  const navbarPage = getNavbarPageConfig(location.pathname);
 
   function handleToggleTheme() {
     setTheme((current) => (current === "dark" ? "light" : "dark"));
@@ -107,46 +81,50 @@ export function AppShell() {
   return (
     <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
-        <header className="navbar psl-navbar" aria-label="main navigation">
-          <div className="navbar-brand">
-            {session.status === "authenticated" ? (
-              <Link className="navbar-item psl-brand" aria-label="PSL" to="/home">
-                <ShieldCheck aria-hidden="true" size={22} />
-                <span>PSL</span>
+        {showNavbar ? (
+          <nav
+            className={`navbar league-navbar psl-navbar${navbarPage ? " psl-navbar-page" : ""}`}
+            aria-label="main navigation"
+          >
+            <div className="navbar-brand">
+              <Link className="navbar-item psl-navbar-brand-link" to="/home" aria-label={navbarPage ? "Home" : undefined}>
+                {navbarPage ? (
+                  <MagicSymbol
+                    className={`psl-navbar-brand-symbol ${navbarPage.manaClass}`}
+                    symbolClass={navbarPage.iconClass}
+                  />
+                ) : (
+                  <strong>PSL</strong>
+                )}
               </Link>
-            ) : (
-              <div className="navbar-item psl-brand" aria-label="PSL">
-                <ShieldCheck aria-hidden="true" size={22} />
-                <span>PSL</span>
-              </div>
-            )}
-          </div>
-          <nav className="navbar-menu is-active">
-            <div className="navbar-start">
-              {session.status === "authenticated" ? (
-                <>
-                  <Link className="navbar-item" to="/home">
-                    <ShieldCheck aria-hidden="true" size={18} />
-                    <span>Home</span>
-                  </Link>
-                  <Link className="navbar-item" to="/cards">
-                    <Search aria-hidden="true" size={18} />
-                    <span>Cards</span>
-                  </Link>
-                </>
-              ) : null}
             </div>
-            <div className="navbar-end">
-              <NavActions
-                isLoggingOut={isLoggingOut}
-                onLogout={handleLogout}
-                onToggleTheme={handleToggleTheme}
-                session={session}
-                theme={theme}
-              />
+
+            {navbarPage ? (
+              <h1 className="psl-navbar-page-title league-title">{navbarPage.title}</h1>
+            ) : null}
+
+            <div className="navbar-menu is-active">
+              <div className="navbar-end">
+                <div className="navbar-item">
+                  <button className="button theme-toggle" onClick={handleToggleTheme} type="button">
+                    {theme === "dark" ? "Light Mode" : "Dark Mode"}
+                  </button>
+                </div>
+
+                <div className="navbar-item">
+                  <button
+                    className="button logout-button"
+                    disabled={isLoggingOut}
+                    onClick={handleLogout}
+                    type="button"
+                  >
+                    {isLoggingOut ? "Logging out" : "Logout"}
+                  </button>
+                </div>
+              </div>
             </div>
           </nav>
-        </header>
+        ) : null}
         <main className="psl-main">
           <div className="container">
             <Outlet />
@@ -157,138 +135,28 @@ export function AppShell() {
   );
 }
 
-function NavActions({
-  isLoggingOut,
-  onLogout,
-  onToggleTheme,
-  session,
-  theme
-}: {
-  isLoggingOut: boolean;
-  onLogout: () => void;
-  onToggleTheme: () => void;
-  session: AuthSessionState;
-  theme: PslTheme;
-}) {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const menuCloseTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      clearMenuCloseTimer();
+function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
+  if (pathname === "/profile") {
+    return {
+      iconClass: "ms-w",
+      manaClass: "mana-white",
+      title: "Profile"
     };
-  }, []);
-
-  function clearMenuCloseTimer() {
-    if (menuCloseTimerRef.current !== null) {
-      window.clearTimeout(menuCloseTimerRef.current);
-      menuCloseTimerRef.current = null;
-    }
   }
 
-  function scheduleMenuClose() {
-    clearMenuCloseTimer();
-    menuCloseTimerRef.current = window.setTimeout(() => {
-      setIsMenuOpen(false);
-      menuCloseTimerRef.current = null;
-    }, PROFILE_MENU_CLOSE_DELAY_MS);
-  }
-
-  if (session.status === "authenticated" || session.status === "unverified") {
-    const initials = session.user ? userInitials(session.user.displayName, session.user.username) : "?";
-    const canLoadNotifications = session.status === "authenticated";
-    const canViewAdminNotifications =
-      session.status === "authenticated" &&
-      hasAnyPermission(session.user.permissions, ADMIN_NOTIFICATION_PERMISSIONS);
-
-    return (
-      <div className="navbar-item psl-navbar-actions">
-        <div
-          className={`psl-profile-menu ${isMenuOpen ? "is-open" : ""}`}
-          onMouseEnter={clearMenuCloseTimer}
-          onMouseLeave={scheduleMenuClose}
-          onPointerEnter={clearMenuCloseTimer}
-          onPointerLeave={scheduleMenuClose}
-        >
-          <button
-            aria-expanded={isMenuOpen}
-            aria-haspopup="menu"
-            aria-label="Open user menu"
-            className="button psl-avatar-button"
-            disabled={isLoggingOut}
-            onClick={() => {
-              clearMenuCloseTimer();
-              setIsMenuOpen((current) => !current);
-            }}
-            type="button"
-          >
-            <span aria-hidden="true">{initials}</span>
-          </button>
-          {isMenuOpen ? (
-            <div className="psl-profile-menu-list" role="menu">
-              {canLoadNotifications ? (
-                <>
-                  <ProfileNotificationsMenu
-                    canViewAdminNotifications={canViewAdminNotifications}
-                    isOpen={isMenuOpen}
-                  />
-                  <div className="psl-profile-menu-divider" />
-                </>
-              ) : null}
-              <ProfileThemeMenuItem onToggle={onToggleTheme} theme={theme} />
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <Settings aria-hidden="true" size={16} />
-                <span>Account settings</span>
-              </button>
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <SlidersHorizontal aria-hidden="true" size={16} />
-                <span>Site settings</span>
-              </button>
-              <button className="psl-profile-menu-item" disabled role="menuitem" type="button">
-                <Bug aria-hidden="true" size={16} />
-                <span>Report a bug</span>
-              </button>
-              <button
-                className="psl-profile-menu-item"
-                disabled={isLoggingOut}
-                onClick={onLogout}
-                role="menuitem"
-                type="button"
-              >
-                <LogOut aria-hidden="true" size={16} />
-                <span>{isLoggingOut ? "Logging out" : "Log out"}</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    );
+  if (isVaultPath(pathname)) {
+    return {
+      iconClass: "ms-r",
+      manaClass: "mana-red",
+      title: "Vault / Deck Builder"
+    };
   }
 
   return null;
 }
 
-function ProfileThemeMenuItem({ onToggle, theme }: { onToggle: () => void; theme: PslTheme }) {
-  const isLight = theme === "light";
-  const Icon = isLight ? Sun : Moon;
-
-  return (
-    <button
-      aria-checked={isLight}
-      className="psl-profile-menu-item psl-profile-theme-item"
-      onClick={onToggle}
-      role="menuitemcheckbox"
-      type="button"
-    >
-      <span className="psl-profile-theme-label">
-        <Icon aria-hidden="true" size={16} />
-        <span>Light mode</span>
-      </span>
-      <span aria-hidden="true" className="psl-profile-theme-toggle">
-        <span />
-      </span>
-    </button>
-  );
+function isVaultPath(pathname: string): boolean {
+  return pathname === "/vault" || pathname.startsWith("/vault/");
 }
 
 function readStoredTheme(): PslTheme {
@@ -297,308 +165,4 @@ function readStoredTheme(): PslTheme {
   } catch {
     return "dark";
   }
-}
-
-function ProfileNotificationsMenu({
-  canViewAdminNotifications,
-  isOpen
-}: {
-  canViewAdminNotifications: boolean;
-  isOpen: boolean;
-}) {
-  const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    let isMounted = true;
-    setIsLoading(true);
-    setError(null);
-    void listNotifications({ limit: 100, status: "unread" })
-      .then((response) => {
-        if (isMounted) {
-          setNotifications(response.items);
-        }
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeProfileError(caught, "We could not load notifications."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isOpen]);
-
-  async function handleMarkRead(notificationId: string) {
-    setError(null);
-    setSuccess(null);
-    try {
-      const updated = await markNotificationRead(notificationId);
-      setNotifications((current) =>
-        current.filter((notification) => notification.id !== updated.id)
-      );
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not update this notification."));
-    }
-  }
-
-  async function handleArchive(notificationId: string) {
-    setError(null);
-    setSuccess(null);
-    try {
-      const updated = await archiveNotification(notificationId);
-      setNotifications((current) =>
-        current.filter((notification) => notification.id !== updated.id)
-      );
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not archive this notification."));
-    }
-  }
-
-  async function handleApproveJoinRequest(notification: SeasonNotification) {
-    if (!notification.seasonId || !notification.resourceId) {
-      setError("We could not identify this join request.");
-      return;
-    }
-
-    setError(null);
-    setSuccess(null);
-    try {
-      await approveSeasonJoinRequest(notification.seasonId, notification.resourceId);
-      setSuccess("Join request approved.");
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not approve this join request."));
-    }
-  }
-
-  const groupedNotifications = groupNotifications(notifications);
-  const visibleGroups = [
-    {
-      key: "season",
-      notifications: groupedNotifications.season,
-      title: "Season notifications"
-    },
-    {
-      key: "commissioner",
-      notifications: groupedNotifications.commissioner,
-      title: "Commissioner notifications"
-    },
-    {
-      key: "admin",
-      notifications: canViewAdminNotifications ? groupedNotifications.admin : [],
-      title: "Admin notifications"
-    }
-  ].filter((group) => group.notifications.length > 0);
-  const unreadCount = notifications.length;
-
-  return (
-    <section className="psl-profile-notifications" aria-labelledby="profile-notifications-menu-heading">
-      <div className="psl-profile-notifications-header">
-        <span className="psl-profile-notifications-title" id="profile-notifications-menu-heading">
-          <Bell aria-hidden="true" size={16} />
-          <span>Notifications</span>
-        </span>
-        {unreadCount > 0 ? (
-          <span className="psl-notification-badge" aria-label={unreadLabel(unreadCount)}>
-            {unreadCount}
-          </span>
-        ) : null}
-      </div>
-
-      {isLoading ? (
-        <div className="psl-profile-notifications-status" role="status">
-          Loading notifications...
-        </div>
-      ) : null}
-      {error ? <div className="psl-profile-notifications-error">{error}</div> : null}
-      {success ? (
-        <div className="psl-profile-notifications-success" role="status">
-          {success}
-        </div>
-      ) : null}
-      {!isLoading && !error && unreadCount === 0 ? (
-        <p className="psl-profile-notifications-empty">No unread notifications.</p>
-      ) : null}
-      {!isLoading && !error && visibleGroups.length > 0 ? (
-        <div className="psl-profile-notification-groups">
-          {visibleGroups.map((group) => (
-            <NotificationGroup
-              key={group.key}
-              notifications={group.notifications}
-              onApproveJoinRequest={handleApproveJoinRequest}
-              onArchive={handleArchive}
-              onMarkRead={handleMarkRead}
-              title={group.title}
-            />
-          ))}
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function NotificationGroup({
-  notifications,
-  onApproveJoinRequest,
-  onArchive,
-  onMarkRead,
-  title
-}: {
-  notifications: SeasonNotification[];
-  onApproveJoinRequest: (notification: SeasonNotification) => void;
-  onArchive: (notificationId: string) => void;
-  onMarkRead: (notificationId: string) => void;
-  title: string;
-}) {
-  return (
-    <section className="psl-profile-notification-group">
-      <h3 className="psl-profile-notification-group-title">{title}</h3>
-      <div className="psl-profile-notification-list">
-        {notifications.map((notification) => (
-          <article
-            aria-label={notification.title}
-            className="psl-profile-notification-item"
-            key={notification.id}
-            role="region"
-          >
-            <div className="psl-profile-notification-copy">
-              <h4>{notification.title}</h4>
-              {notification.body ? <p>{notification.body}</p> : null}
-              {notification.type === "season_invite" ? (
-                <p>Open the invite email link to accept or decline.</p>
-              ) : null}
-            </div>
-            <div className="psl-profile-notification-actions">
-              {notification.seasonId ? (
-                <Link
-                  className="button is-small is-light"
-                  to={`/seasons/${encodeURIComponent(notification.seasonId)}`}
-                >
-                  <ExternalLink aria-hidden="true" size={16} />
-                  <span>View season</span>
-                </Link>
-              ) : null}
-              {notification.resourceType === "season_join_request" ? (
-                <button
-                  className="button is-small is-primary"
-                  onClick={() => onApproveJoinRequest(notification)}
-                  type="button"
-                >
-                  <UserCheck aria-hidden="true" size={16} />
-                  <span>Approve join request</span>
-                </button>
-              ) : null}
-              {notification.status === "unread" ? (
-                <button
-                  className="button is-small is-primary is-light"
-                  onClick={() => onMarkRead(notification.id)}
-                  type="button"
-                >
-                  <Check aria-hidden="true" size={16} />
-                  <span>Mark read</span>
-                </button>
-              ) : null}
-              <button
-                className="button is-small is-light"
-                onClick={() => onArchive(notification.id)}
-                type="button"
-              >
-                <Archive aria-hidden="true" size={16} />
-                <span>Archive</span>
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function userInitials(displayName: string | null, username: string): string {
-  const source = displayName?.trim() || username.trim();
-  const parts = source.split(/\s+/).filter(Boolean);
-
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  }
-
-  return source.slice(0, 2).toUpperCase();
-}
-
-function groupNotifications(notifications: SeasonNotification[]): {
-  admin: SeasonNotification[];
-  commissioner: SeasonNotification[];
-  season: SeasonNotification[];
-} {
-  return notifications.reduce(
-    (groups, notification) => {
-      const group = notificationGroup(notification);
-      groups[group].push(notification);
-      return groups;
-    },
-    { admin: [], commissioner: [], season: [] } as {
-      admin: SeasonNotification[];
-      commissioner: SeasonNotification[];
-      season: SeasonNotification[];
-    }
-  );
-}
-
-function notificationGroup(notification: SeasonNotification): "admin" | "commissioner" | "season" {
-  const metadataScope = notificationMetadataScope(notification);
-
-  if (
-    metadataScope === "admin" ||
-    notification.type.startsWith("admin_") ||
-    notification.resourceType?.startsWith("admin_")
-  ) {
-    return "admin";
-  }
-
-  if (
-    metadataScope === "commissioner" ||
-    COMMISSIONER_NOTIFICATION_TYPES.has(notification.type)
-  ) {
-    return "commissioner";
-  }
-
-  return "season";
-}
-
-function notificationMetadataScope(notification: SeasonNotification): string | null {
-  const scope = notification.metadata.scope;
-  const notificationScope = notification.metadata.notificationScope;
-
-  if (typeof scope === "string") {
-    return scope;
-  }
-
-  if (typeof notificationScope === "string") {
-    return notificationScope;
-  }
-
-  return null;
-}
-
-function unreadLabel(count: number): string {
-  return `${count} unread ${count === 1 ? "notification" : "notifications"}`;
-}
-
-function safeProfileError(error: unknown, fallback: string): string {
-  if (error instanceof ApiClientError) {
-    return error.userMessage;
-  }
-  return fallback;
 }

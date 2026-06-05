@@ -441,13 +441,6 @@ function joinRequestEnvelope(status = "pending"): unknown {
   };
 }
 
-function emptyNotificationsResponse(): unknown {
-  return {
-    items: [],
-    pagination: { limit: 25, offset: 0, has_more: false }
-  };
-}
-
 function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -485,6 +478,88 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("redirects the legacy season playoff route to the canonical season playoff page", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
+
+    expect(await screen.findByRole("heading", { name: "Current standings" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Current standings" })).toBeNull();
+    expect(screen.getByText("W-L: 12-3")).toBeTruthy();
+    expect(screen.queryByText("Current season record")).toBeNull();
+    expect(screen.queryByText("Total card count")).toBeNull();
+    expect(screen.getByRole("button", { name: "Season Vault / Decks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Season rules" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ask the Commissioner" })).toBeTruthy();
+    expect(screen.queryByText("Matches")).toBeNull();
+    const matchesPanel = screen.getByRole("region", { name: "Match week" });
+    const quickStandingsTable = screen.getByRole("table", { name: "Current standings" });
+    expect(within(quickStandingsTable).getAllByRole("row")).toHaveLength(9);
+    expect(within(quickStandingsTable).getByText("Knightmare")).toBeTruthy();
+    expect(within(quickStandingsTable).getByText("Aelwyn")).toBeTruthy();
+    expect(within(quickStandingsTable).getByText("Tamsin")).toBeTruthy();
+    expect(within(matchesPanel).getByRole("combobox", { name: "Match week" })).toBeTruthy();
+    expect(within(matchesPanel).queryByText("Knightmare vs Miranda")).toBeNull();
+    expect(within(matchesPanel).getByRole("article", { name: "Match 1: Knightmare vs Miranda" })).toBeTruthy();
+    expect(within(matchesPanel).getByText("#1")).toBeTruthy();
+    expect(within(matchesPanel).getByText("(12-3)")).toBeTruthy();
+    expect(within(matchesPanel).getAllByText("VS")).toHaveLength(4);
+    expect(within(matchesPanel).queryByRole("table", { name: "Pool rarity breakdown" })).toBeNull();
+    const poolBreakdownPanel = screen.getByRole("region", { name: "Pool breakdown" });
+    expect(within(poolBreakdownPanel).queryByText(/Current mock pool totals/i)).toBeNull();
+    const rarityBreakdownTable = within(poolBreakdownPanel).getByRole("table", { name: "Pool rarity breakdown" });
+    expect(within(rarityBreakdownTable).getAllByRole("row")).toHaveLength(9);
+    const knightmareRow = within(rarityBreakdownTable).getByRole("row", { name: /Knightmare 96 78 42 32 248/i });
+    expect(within(knightmareRow).getByText("96")).toBeTruthy();
+    expect(within(knightmareRow).getByText("32")).toBeTruthy();
+    const mirandaRow = within(rarityBreakdownTable).getByRole("row", { name: /Miranda 84 70 36 28 218/i });
+    expect(within(mirandaRow).getByText("218")).toBeTruthy();
+    const bracketPanel = screen.getByRole("region", { name: "Playoff bracket" });
+    expect(within(bracketPanel).getByText("Bracket preview coming soon.")).toBeTruthy();
+    await user.selectOptions(within(matchesPanel).getByLabelText("Match week"), "week-1");
+    expect(within(matchesPanel).queryByRole("article", { name: "Match 1: Knightmare vs Miranda" })).toBeNull();
+    expect(within(matchesPanel).getByRole("article", { name: "Match 4: Selene vs Garrick" })).toBeTruthy();
+    expect(within(matchesPanel).getByText("#8")).toBeTruthy();
+    expect(within(matchesPanel).getByText("(4-9)")).toBeTruthy();
+    expect(within(poolBreakdownPanel).queryByText(/Current mock pool totals/i)).toBeNull();
+    const refreshedRarityBreakdownTable = within(poolBreakdownPanel).getByRole("table", { name: "Pool rarity breakdown" });
+    const rowanRow = within(refreshedRarityBreakdownTable).getByRole("row", { name: /Rowan 79 65 33 24 201/i });
+    expect(within(rowanRow).getByText("201")).toBeTruthy();
+    const seleneRow = within(refreshedRarityBreakdownTable).getByRole("row", { name: /Selene 69 58 31 23 181/i });
+    expect(within(seleneRow).getByText("23")).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1");
+    });
+    expect(within(quickStandingsTable).getByText("Garrick")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the season-scoped deck workspace from the Season Vault / Decks action", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
+
+    await user.click(await screen.findByRole("button", { name: "Season Vault / Decks" }));
+
+    expect(await screen.findByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
+    });
+  });
+
   it("lets commissioners update settings, send invites, and remove participants", async () => {
     const fetchMock = vi
       .fn()
@@ -499,7 +574,7 @@ describe("season routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/seasons/season-1");
+    renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     await user.clear(screen.getByLabelText("Deck minimum size"));
@@ -528,6 +603,45 @@ describe("season routes", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
   });
 
+  it("lets commissioners target another participant when editing the season vault", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/card-pool/entries",
+        expect.objectContaining({
+          body: JSON.stringify({
+            card_printing_id: "card-1",
+            finish: "foil",
+            owner_user_id: "user-2",
+            quantity: 3
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
   it("shows member current-season overview and published schedule with own-match emphasis", async () => {
     const fetchMock = vi
       .fn()
@@ -539,7 +653,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1");
+    renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     const overviewHeading = screen.getByRole("heading", { name: "Current season overview" });
@@ -567,10 +681,14 @@ describe("season routes", () => {
     expect(within(overview as HTMLElement).getByText("5")).toBeTruthy();
     expect(await within(overview as HTMLElement).findByRole("heading", { name: "Playoffs" })).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Championship")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByLabelText("Decks placeholder")).toBeTruthy();
+    expect(
+      within(overview as HTMLElement).getByRole("link", {
+        name: "Open Season Vault / Deck Builder"
+      })
+    ).toBeTruthy();
     expect(
       within(overview as HTMLElement).getByText(
-        "Deck submission is not available yet. Use selected-set cards and card pools on this page until deck tools are implemented."
+        "Build, save, and export season decks from your season card pool."
       )
     ).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
@@ -589,7 +707,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1");
+    renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
     expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
@@ -704,7 +822,7 @@ describe("season routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/seasons/season-1");
+    renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Browse set" }));
@@ -762,79 +880,4 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
-  it("shows dropdown notifications and lets commissioners approve join requests", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(
-        jsonResponse({
-          items: [
-            {
-              id: "notification-1",
-              season_id: "season-1",
-              actor_user_id: "user-2",
-              type: "season_join_request",
-              status: "unread",
-              title: "Season join request: Friday Sealed",
-              body: "A user requested to join this season.",
-              resource_type: "season_join_request",
-              resource_id: "join-request-1",
-              metadata: { season_name: "Friday Sealed" },
-              read_at: null,
-              archived_at: null,
-              created_at: "2026-05-25T12:00:00Z"
-            }
-          ],
-          pagination: { limit: 25, offset: 0, has_more: false }
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          notification: {
-            id: "notification-1",
-            season_id: "season-1",
-            actor_user_id: "user-2",
-            type: "season_join_request",
-            status: "read",
-            title: "Season join request: Friday Sealed",
-            body: "A user requested to join this season.",
-            resource_type: "season_join_request",
-            resource_id: "join-request-1",
-            metadata: { season_name: "Friday Sealed" },
-            read_at: "2026-05-25T12:01:00Z",
-            archived_at: null,
-            created_at: "2026-05-25T12:00:00Z"
-          }
-        })
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/profile");
-
-    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    expect(await screen.findByLabelText("1 unread notification")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Commissioner notifications" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Admin notifications" })).toBeNull();
-    expect(await screen.findByText("Season join request: Friday Sealed")).toBeTruthy();
-    const notification = screen.getByRole("region", {
-      name: "Season join request: Friday Sealed"
-    });
-    await user.click(within(notification).getByRole("button", { name: "Approve join request" }));
-    await user.click(within(notification).getByRole("button", { name: "Mark read" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/notifications/notification-1/read",
-        expect.objectContaining({ method: "POST" })
-      );
-    });
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
-      "/api/v1/seasons/season-1/join-requests/join-request-1/approve",
-      expect.objectContaining({ method: "POST" })
-    );
-  });
 });

@@ -81,4 +81,58 @@ class SeasonCardPoolEntry(Base):
         onupdate=func.now(),
     )
 
-__all__ = ["SeasonCardPoolEntry"]
+
+class ProfileVaultEntry(Base):
+    __tablename__ = "profile_vault_entries"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "card_printing_id",
+            name="profile_vault_entries_user_card_printing_uq",
+        ),
+        CheckConstraint("personal_quantity >= 0", name="profile_vault_entries_personal_qty_ck"),
+        CheckConstraint(
+            "season_floor_quantity >= 0",
+            name="profile_vault_entries_season_floor_qty_ck",
+        ),
+        Index("profile_vault_entries_user_idx", "user_id"),
+        Index("profile_vault_entries_card_printing_id_idx", "card_printing_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    card_printing_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("card_printings.id"),
+        nullable=False,
+    )
+    personal_quantity: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    season_floor_quantity: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+__all__ = ["ProfileVaultEntry", "SeasonCardPoolEntry"]

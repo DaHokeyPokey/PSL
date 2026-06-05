@@ -34,7 +34,8 @@ describe("loadCurrentUser", () => {
           email_verified: true,
           disabled: false,
           roles: ["member"],
-          permissions: ["profile_vault.read", "scryfall_sync.write"]
+          permissions: ["profile_vault.read", "scryfall_sync.write"],
+          titles: ["League Champion", "Draft Master"]
         }
       })
     );
@@ -59,7 +60,8 @@ describe("loadCurrentUser", () => {
         emailVerified: true,
         disabled: false,
         roles: ["member"],
-        permissions: ["profile_vault.read", "scryfall_sync.write"]
+        permissions: ["profile_vault.read", "scryfall_sync.write"],
+        titles: ["League Champion", "Draft Master"]
       }
     });
   });
@@ -103,6 +105,27 @@ describe("loadCurrentUser", () => {
     await expect(loadCurrentUser()).resolves.toMatchObject({
       status: "authenticated",
       user: { permissions: [] }
+    });
+  });
+
+  it("defaults missing profile titles to an empty array for older auth responses", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "player@example.test",
+          username: "planeswalker",
+          display_name: "Planeswalker",
+          email_verified: true,
+          disabled: false,
+          global_roles: ["admin"]
+        }
+      })
+    ) as unknown as typeof fetch;
+
+    await expect(loadCurrentUser()).resolves.toMatchObject({
+      status: "authenticated",
+      user: { titles: [] }
     });
   });
 
@@ -159,7 +182,8 @@ describe("auth mutations", () => {
         emailVerified: true,
         disabled: false,
         roles: ["member"],
-        permissions: ["season_overview.read"]
+        permissions: ["season_overview.read"],
+        titles: []
       }
     });
 

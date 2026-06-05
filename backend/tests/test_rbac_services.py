@@ -78,7 +78,7 @@ def test_sync_rbac_catalog_creates_roles_permissions_and_role_boundaries() -> No
 
     assert result.roles_created == 3
     assert result.permissions_created == 57
-    assert result.role_permissions_created == 47
+    assert result.role_permissions_created == 48
     assert result.member_roles_backfilled == 0
 
     roles = {item.slug: item for item in db.added if isinstance(item, Role)}
@@ -103,6 +103,7 @@ def test_sync_rbac_catalog_creates_roles_permissions_and_role_boundaries() -> No
     assert "season_settings.*" in grant_keys_by_role["admin"]
     assert "season_settings.read" not in grant_keys_by_role["member"]
     assert "season_settings.write" in grant_keys_by_role["commissioner"]
+    assert "season_vault.write" in grant_keys_by_role["commissioner"]
     assert all(not key.endswith(".*") for key in grant_keys_by_role["member"])
     assert all(not key.endswith(".*") for key in grant_keys_by_role["commissioner"])
     assert "scryfall_sync.write" not in grant_keys_by_role["commissioner"]

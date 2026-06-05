@@ -7,6 +7,7 @@ export interface CurrentUser {
   disabled: boolean;
   roles: string[];
   permissions: string[];
+  titles: string[];
 }
 
 export type CurrentUserSession =

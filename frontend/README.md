@@ -27,12 +27,14 @@ Current status:
 - Story V2-001 added frontend RBAC gates: auth/session normalization preserves assigned `roles` and effective `permissions`, Scryfall sync navigation and route access require `scryfall_sync.read`, manual sync is disabled without `scryfall_sync.write`, and Admin notification grouping uses Admin-facing read permissions instead of the `admin` role name.
 - Story V2-003 removed dead league frontend API/page files and active league-shaped aliases. Active frontend routes and API clients are season-first.
 - Story V2-004 added permission-gated Commissioner and Admin portal shells, member-facing season overview content, lifecycle/publish/archive actions, capability-driven participant controls, and honest Schedule/Disputes/Decks placeholders for future modules.
+- Story V2-006 task 005 wired `/vault` to the real current-user profile-vault APIs, added permitted season-vault owner targeting in season details, and routed the playoffs `Season Vault / Decks` entry into the season details workspace.
+- Story V2-007 task 005 wired `/vault` to the real profile-deck APIs, added `/seasons/:seasonId/season-vault-deck-builder`, and connected season detail/playoff entry points to real season-deck save/copy/delete/reorder/export flows.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
 - No React component library is approved for beta.
-- The refined beta scope now uses season-scoped card pools instead of a profile-wide card vault.
+- The refined beta scope now uses a shared saved-vault contract: `/vault` is the long-lived profile vault, season vaults remain season-scoped, and profile/season deck persistence is live even though the `/profile` deck-count summary still depends on the placeholder backend aggregate.
 - Frontend tooling uses `npm`.
 
 ## Verified local commands
@@ -47,6 +49,7 @@ npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.t
 npm.cmd test -- tests/api/seasons.test.ts tests/app/season-routes.test.tsx
 npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/app/season-routes.test.tsx
 npm.cmd test -- tests/api/cards.test.ts tests/api/seasons.test.ts tests/api/vault.test.ts tests/app/season-routes.test.tsx
+npm.cmd test -- tests/api/decks.test.ts tests/app/vault-routes.test.tsx tests/app/season-routes.test.tsx
 npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/admin-card-routes.test.tsx
 npm.cmd test -- tests/api/seasons.test.ts tests/api/admin.test.ts tests/app/commissioner-portal-routes.test.tsx tests/app/admin-portal-routes.test.tsx tests/app/season-routes.test.tsx tests/app/app-shell.test.tsx
 npm.cmd test
@@ -54,7 +57,7 @@ npm.cmd run typecheck
 npm.cmd run build
 ```
 
-The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 and Story 004 frontend validation is historical and was later superseded by Story 004A season-first frontend coverage plus V2-003 cleanup. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode. Story V2-001 RBAC closeout reran focused frontend RBAC gate tests with 31 tests passing. Story V2-003 cleanup validation reran the current season/card/vault/auth/Admin route regression with 47 tests passing across 7 files, and frontend typecheck/build passed. Story V2-004 closeout reran focused season/Admin/Commissioner/app-shell route tests with 33 tests passing across 6 files, full frontend Vitest with 75 tests passing across 12 files, frontend typecheck, and frontend build.
+The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 and Story 004 frontend validation is historical and was later superseded by Story 004A season-first frontend coverage plus V2-003 cleanup. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode. Story V2-001 RBAC closeout reran focused frontend RBAC gate tests with 31 tests passing. Story V2-003 cleanup validation reran the current season/card/vault/auth/Admin route regression with 47 tests passing across 7 files, and frontend typecheck/build passed. Story V2-004 closeout reran focused season/Admin/Commissioner/app-shell route tests with 33 tests passing across 6 files, full frontend Vitest with 75 tests passing across 12 files, frontend typecheck, and frontend build. Story V2-007 task 005 reran focused deck/vault/season tests with 32 tests passing, and the Task 006 closeout reran full frontend Vitest with `117 passed, 1 failed` because `tests/app/app-shell.test.tsx > AppShell > logs out from the demo top navbar` could not find the accessible `Log in` button after logout; frontend typecheck and build still passed, with the existing Vite chunk-size warning during build.
 
 ## API Base Contract
 
@@ -71,14 +74,17 @@ Implemented frontend routes currently include:
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
 - `/home` - protected compatibility redirect to `/profile`.
-- `/profile` - protected frontend-only profile/dashboard placeholder with username, square profile picture placeholder, current/overall W-L placeholders, and Dashboard/Vault/Decks/Season History sidebar placeholders; notification surfaces now live in the authenticated avatar menu.
+- `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, and a vault summary card; deeper dashboard/history workflows remain partial.
 - `/cards` - protected global image-first card search over locally stored backend data.
+- `/vault` - protected Vault / Deck Builder surface that loads the current-user saved profile vault, loads real profile decks, and requires explicit Save for both vault and deck changes.
 - `/commissioner` - protected Commissioner portal landing; shows a no-current-season state until a season is focused.
 - `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` - protected Commissioner portal shell with Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections.
 - `/admin` and `/admin/:section` - protected Admin portal shell with Users, Roles & Permissions, Scryfall Sync, Health, Audit, and a Commissioner portal link when permitted.
 - `/admin/scryfall-sync` - legacy-compatible protected Admin sync status/control page behavior now reused inside the Admin portal Scryfall Sync section.
-- `/seasons` - protected season search and join-request page.
-- `/seasons/:seasonId` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
+- `/seasons` - protected compatibility redirect to `/home`.
+- `/seasons/:seasonId` - protected season/playoff surface for the active season module.
+- `/seasons/:seasonId/season-vault-deck-builder` - protected season-scoped Vault / Deck Builder workspace backed by the real season-vault and season-deck APIs.
+- `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
@@ -108,13 +114,27 @@ The frontend calls only PSL backend Admin APIs:
 
 The app shell shows the Scryfall sync navigation item for users whose current session permissions include `scryfall_sync.read`. The route is protected with the same permission. The page loads status for users with `scryfall_sync.read` and disables `Run sync` unless the user also has `scryfall_sync.write`. Backend authorization remains authoritative; frontend permission checks are user-experience gates only.
 
+## Vault and Season Vaults
+
+Story V2-006 task 005 wired the live saved-vault frontend:
+
+- `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`.
+- Season detail supports permitted owner-targeted season-vault reads and writes through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` and `PUT /api/v1/seasons/{season_id}/card-pool/entries`.
+- The season playoffs surface routes `Season Vault / Decks` into the season details workspace rather than introducing a separate season-vault route.
+
+Story V2-007 task 005 wired the live deck frontend:
+
+- `/vault` loads profile decks through `GET /api/v1/profile/me/decks`, persists explicit profile-deck saves through `PUT /api/v1/profile/me/decks/{deck_id}/cards`, and supports create/copy/delete/reorder flows against the real backend contract.
+- `/seasons/:seasonId/season-vault-deck-builder` loads season decks through the `/api/v1/seasons/{season_id}/decks...` routes, persists explicit season-deck saves, and supports copy/delete/reorder/export flows against the real backend contract.
+- Season-deck export is one-way only: the frontend creates a new profile-deck snapshot through `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`.
+
 ## Seasons, Portals, Invites, Join Requests, and Notifications
 
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
-- The legacy `/seasons` browser route redirects to `/profile`; season discovery/search belongs in the user profile or archive surfaces, not standalone navigation.
+- The legacy `/seasons` browser route redirects to `/home`; season discovery/search does not currently live on a standalone frontend route.
 - Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, publish/archive, and join-request controls only when permitted by the current user role/capability data.
-- Season detail shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, and honest Schedule/Decks placeholders that do not link to unfinished features.
+- Season detail shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, an honest Schedule placeholder, and a live `Open Season Vault / Deck Builder` CTA for season deck work.
 - Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
 - Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
@@ -127,7 +147,7 @@ Backend authorization remains authoritative. Frontend permission checks are user
 
 Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
 
-Live review handoff: the profile/nav, `/cards`, RBAC, local seed, season-only cleanup, and V2-004 portal foundation passes are complete. Browser practical reviews for V2-004 Tasks 004-007 were attempted but blocked by the in-app Browser runtime setup failure before any local page opened; automated route tests cover the portal and placeholder behavior. Remaining work routes through task-specific v2 approvals starting with V2-005 scheduling, matches, results, standings, and playoffs planning.
+Live review handoff: the profile/nav, `/cards`, RBAC, local seed, season-only cleanup, V2-004 portal foundation, V2-006 vault closeout, and V2-007 deck closeout passes are complete. Browser practical reviews for V2-004 Tasks 004-007 and V2-005 Task 010 were attempted but blocked by the in-app Browser runtime setup failure before any local page opened; V2-006 and V2-007 did not require standalone Browser passes by current user direction. The next routed work is Story V2-008 beta hardening/audit/handoff.
 
 ## Frontend areas
 
@@ -162,7 +182,7 @@ Refined beta frontend scope:
 - Profile-owned season discovery/search and season history surfaces.
 - Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
 - Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, join-request approvals, schedule generation/edit/publish, result overrides, and dispute resolution.
-- Selected-set card browsing and season-scoped card-pool quantity entry.
+- Selected-set card browsing, shared profile-vault load/save, and season-scoped card-pool quantity entry.
 - Season deck list and deck builder with up to 5 decks per user per season, deck minimum validation, and optional max-copies-per-card validation.
 - Match result draft/save/submit flow and dispute status display.
 - Regular-season standings finalization, playoff draft bracket review/edit, bracket finalization, and Admin override states.
@@ -184,7 +204,8 @@ Not implemented yet:
 - Password reset and password change UI.
 - Full profile dashboard content.
 - Profile/account settings UI.
-- Deck, match, standings, playoff, safe Admin health feed, and safe Admin audit feed UI.
+- Deck rename, submitted/active deck state, playoff-specific deck locks, and `/profile` deck-count summary reconciliation for persisted decks.
+- Safe Admin health feed and safe Admin audit feed UI backed by safe backend read endpoints.
 - Backend-backed user search and full invite-list management UI.
 - Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.

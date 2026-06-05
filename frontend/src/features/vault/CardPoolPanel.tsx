@@ -7,11 +7,13 @@ import { CardFinish, updateCardPoolEntry } from "../../api/vault";
 
 export function SelectedSetQuantityControls({
   card,
+  ownerUserId,
   seasonId,
   onError,
   onSaved
 }: {
   card: CardSearchItem;
+  ownerUserId?: string;
   seasonId: string;
   onError: (message: string) => void;
   onSaved: () => void;
@@ -40,6 +42,7 @@ export function SelectedSetQuantityControls({
       const entry = await updateCardPoolEntry({
         cardPrintingId: card.id,
         finish,
+        ownerUserId,
         seasonId,
         quantity: parsedQuantity
       });

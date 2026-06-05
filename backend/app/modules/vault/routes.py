@@ -7,7 +7,10 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.errors import ApiError
 from app.db.session import get_db_session
-from app.modules.auth.dependencies import request_context_from_request, require_verified_user
+from app.modules.auth.dependencies import (
+    request_context_from_request,
+    require_permission,
+)
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.schemas import (
@@ -32,7 +35,7 @@ async def update_card_pool_entry(
     season_id: uuid.UUID,
     payload: CardPoolEntryUpdateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> CardPoolEntryEnvelope:
     request_context = request_context_from_request(request)
@@ -41,6 +44,8 @@ async def update_card_pool_entry(
             db,
             season_id=season_id,
             actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            owner_user_id=payload.owner_user_id,
             card_printing_id=payload.card_printing_id,
             finish=payload.finish,
             quantity=payload.quantity,
@@ -57,7 +62,7 @@ async def list_card_pool(
     owner_user_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> CardPoolResponse:
     try:

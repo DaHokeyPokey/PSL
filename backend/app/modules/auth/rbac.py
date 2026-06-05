@@ -197,6 +197,7 @@ COMMISSIONER_BASELINE_PERMISSIONS = frozenset(
         "season_overview.write",
         "season_settings.write",
         "season_vault.read",
+        "season_vault.write",
         "standings.read",
     }
 )

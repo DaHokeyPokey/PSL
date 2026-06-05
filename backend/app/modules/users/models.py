@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func, text
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -28,12 +28,19 @@ class User(Base):
         UniqueConstraint("email", name="users_email_uq"),
         UniqueConstraint("username", name="users_username_uq"),
         Index("users_status_idx", "status"),
+        Index("users_username_lower_uq", text("lower(username)"), unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     username: Mapped[str] = mapped_column(String(64), nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    selected_title_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("titles.id"),
+        nullable=True,
+    )
+    avatar_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[UserStatus] = mapped_column(
         SqlEnum(UserStatus, name="user_status", values_callable=_enum_values),
@@ -58,5 +65,6 @@ class User(Base):
         onupdate=func.now(),
     )
 
-
 __all__ = ["User", "UserStatus"]
+
+from app.modules.profile import models as _profile_models  # noqa: E402,F401

@@ -35,17 +35,20 @@ Current status:
 - Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
+- Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
+- Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
+- Story V2-007 tasks 002-004 add `profile_decks`, `profile_deck_cards`, `season_decks`, and `season_deck_cards`; current-user `/api/v1/profile/me/decks...` routes; season-scoped `/api/v1/seasons/{season_id}/decks...` routes; exact-printing warning reads; season-owned validation; and one-way season-to-profile export through Alembic revisions `20260604_0015`, `20260605_0016`, and `20260605_0017`.
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.codex-agent/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260531_0009`.
+- The local development database has been migrated through `20260605_0017`.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
 
 - `app/main.py` - FastAPI application factory and health endpoint.
-- `app/api/` - API route composition, currently including auth, cards, Admin, seasons, and card-pool routers.
+- `app/api/` - API route composition, currently including auth, cards, profile, Admin, seasons, and card-pool routers.
 - `app/cli/` - local backend operator commands, currently including Admin bootstrap and local seed users.
 - `app/core/` - settings and shared error handling.
 - `app/db/` - SQLAlchemy base/session setup and Alembic migration environment.
@@ -78,6 +81,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_car
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_schema.py tests/test_profile_services.py tests/test_auth_api.py tests/test_auth_schema.py tests/test_auth_services.py tests/test_app.py
 ```
 
 Run commands from the `backend/` directory.
@@ -109,6 +113,54 @@ Task 004 added these concrete routes under the configured API prefix, currently 
 The session cookie name defaults to `psl_session`. It is HttpOnly, SameSite=Lax, scoped to `/`, non-Secure only in `local`, `development`, and `test` environments, and Secure outside those environments.
 
 Current auth error codes include `registration_failed`, `password_policy_failed`, `invalid_credentials`, `invalid_or_expired_token`, `unauthenticated`, `account_disabled`, `email_verification_required`, and `validation_error`.
+
+## Profile API
+
+The current profile backend surface adds these current-user routes under `/api/v1/profile`:
+
+- `GET /api/v1/profile/me` - returns the current user's profile aggregate, including assigned titles, selected title, avatar reference, current-season summary, finalized league stats, finalized playoff stats, and the current placeholder-safe Vault summary.
+- `GET /api/v1/profile/me/vault` - returns the current user's saved profile vault with owner metadata, exact card-printing identity, personal quantity, season-floor quantity, and effective total quantity.
+- `PUT /api/v1/profile/me/vault` - replaces the current user's saved profile vault through an explicit all-or-nothing save payload keyed by exact card printing.
+- `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
+- `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as raw image bytes with `image/png`, `image/jpeg`, or `image/webp` content type.
+- `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
+- `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
+
+Story V2-006 keeps `/vault` as the user's long-lived main collection. `GET/PUT /profile/me/vault` expose explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
+
+The current `/api/v1/profile/me` aggregate still reports `vault_summary.decks_created = 0`; Task 002 intentionally left `backend/app/modules/profile/services.py` outside its approved source scope, so persisted deck counts are not yet reflected in that summary.
+
+## Deck API
+
+The current deck backend surface adds these profile-deck routes under `/api/v1/profile/me/decks`:
+
+- `GET /api/v1/profile/me/decks`
+- `POST /api/v1/profile/me/decks`
+- `PUT /api/v1/profile/me/decks/reorder`
+- `POST /api/v1/profile/me/decks/{deck_id}/copy`
+- `GET /api/v1/profile/me/decks/{deck_id}`
+- `PUT /api/v1/profile/me/decks/{deck_id}/cards`
+- `DELETE /api/v1/profile/me/decks/{deck_id}`
+
+It also adds these season-deck routes under `/api/v1/seasons/{season_id}/decks`:
+
+- `POST /api/v1/seasons/{season_id}/decks`
+- `PUT /api/v1/seasons/{season_id}/decks/reorder`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}`
+- `GET /api/v1/seasons/{season_id}/decks/{owner_user_id}/{deck_id}`
+- `PUT /api/v1/seasons/{season_id}/decks/{deck_id}/cards`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/copy`
+- `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`
+- `DELETE /api/v1/seasons/{season_id}/decks/{deck_id}`
+
+Verified current behavior:
+
+- Profile-deck warnings derive from the last saved profile-vault state and preserve exact selected printings beneath grouped UI stacks.
+- Season-deck validation uses season settings and season-owned cards rather than profile-deck rules alone.
+- Season-deck export is explicit one-way current-user copy into profile decks; live reverse sync is not implemented.
+- Backend authorization remains explicit through `profile_decks.*` and `season_decks.*` permissions plus service-level season/ownership checks.
+
+Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. The local demo seed command remains available for the existing lower-case local role accounts.
 
 Story 003A task 003 adds a lock-guarded local-process throttle for validated `register`, `verify-email`, and `login` requests, with opportunistic stale-key cleanup once the in-process key map reaches its configured bound. This is a beta abuse-control guard only; it is not a distributed production rate limiter and does not replace the planned Redis-backed production infrastructure. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage. Usernames are checked for declared length after trim/casefold normalization.
 
@@ -263,16 +315,16 @@ Low-entropy audit/session correlation values such as IP addresses and user agent
 
 Invite send, join-request approval, and invite acceptance paths lock the season row before capacity-sensitive counts. New invites and approvals are blocked when active participants plus pending invites and pending join requests reach the participant limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
-## Season Card Pool API
+## Season Vault and Card Pool API
 
 Story 004A task 005 moved card-pool persistence and routes to season scope under the configured API prefix, currently `/api/v1`:
 
-- `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a selected-set card printing and finish.
-- `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets active season participants and global Admins view a pool owned by an active season participant.
+- `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a selected-set card printing and finish, and lets permitted Commissioner/Admin tooling target `owner_user_id` for elevated season-vault edits.
+- `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets permitted participants, Commissioners, and Admins read a season-vault view for an active season participant.
 
-Card-pool entries are keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Quantity changes write `card_pool.update_quantity` audit events with redacted metadata. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
+Season-card-pool entries remain keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected set, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Story V2-006 season-vault writes also synchronize protected season-floor quantities into shared `profile_vault_entries`, record elevated-edit and profile-sync audit metadata, and preserve selected-set enforcement plus explicit RBAC checks. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
-Admin correction tooling, profile-wide vault behavior, deck validation, pack rewards, and physical-card verification are still out of scope. Story 004A task 006 added the active frontend controls for these backend APIs.
+Profile-wide saved-vault behavior is implemented through Story V2-006, and profile/season deck persistence plus deck validation are implemented through Story V2-007. Pack rewards and physical-card verification remain out of scope for the current backend surface. Story 004A task 006, Story V2-006 task 005, and Story V2-007 task 005 added the active frontend controls for these APIs.
 
 ## Configuration
 

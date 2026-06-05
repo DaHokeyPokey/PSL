@@ -5,16 +5,21 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
-from app.modules.seasons.models import Season, SeasonParticipant, SeasonParticipantStatus
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+)
 from app.modules.users.models import User
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
 
 class CardPoolDbSession(Protocol):
@@ -68,6 +73,15 @@ class CardPoolNotFoundError(CardPoolServiceError):
         )
 
 
+class CardPoolForbiddenError(CardPoolServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=403,
+            code="season_vault_permission_denied",
+            message="Season vault permission denied.",
+        )
+
+
 class CardPoolValidationError(CardPoolServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(status_code=422, code=code, message=message)
@@ -101,6 +115,21 @@ async def _load_active_membership(
 async def _load_user(db: CardPoolDbSession, *, user_id: uuid.UUID) -> User | None:
     result = await db.execute(select(User).where(User.id == user_id))
     return cast(User | None, result.scalars().first())
+
+
+async def _load_profile_vault_entry(
+    db: CardPoolDbSession,
+    *,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+) -> ProfileVaultEntry | None:
+    result = await db.execute(
+        select(ProfileVaultEntry).where(
+            ProfileVaultEntry.user_id == owner_user_id,
+            ProfileVaultEntry.card_printing_id == card_printing_id,
+        )
+    )
+    return cast(ProfileVaultEntry | None, result.scalars().first())
 
 
 async def _load_card_and_set(
@@ -140,12 +169,45 @@ async def _load_pool_entry(
     return cast(SeasonCardPoolEntry | None, result.scalars().first())
 
 
+async def _load_total_season_floor_quantity(
+    db: CardPoolDbSession,
+    *,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+) -> int:
+    result = await db.execute(
+        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0)).where(
+            SeasonCardPoolEntry.user_id == owner_user_id,
+            SeasonCardPoolEntry.card_printing_id == card_printing_id,
+        )
+    )
+    quantity = result.scalars().first()
+    return int(quantity or 0)
+
+
 def _validate_quantity(quantity: int) -> None:
     if quantity < 0:
         raise CardPoolValidationError(
             code="invalid_quantity",
             message="Quantity must be non-negative.",
         )
+
+
+async def _require_member_or_admin(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonParticipant | None:
+    actor_participant = await _load_active_membership(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    )
+    if actor_participant is None and not _is_admin(actor_global_roles):
+        raise CardPoolNotFoundError()
+    return actor_participant
 
 
 def _validate_card_for_season(
@@ -177,6 +239,8 @@ async def update_card_pool_entry(
     *,
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    owner_user_id: uuid.UUID | None = None,
     card_printing_id: uuid.UUID,
     finish: CardFinish,
     quantity: int,
@@ -184,17 +248,37 @@ async def update_card_pool_entry(
     now: datetime | None = None,
 ) -> CardPoolEntryResult:
     timestamp = now or utc_now()
+    effective_owner_user_id = owner_user_id or actor_user_id
     try:
         _validate_quantity(quantity)
         season = await _load_season(db, season_id=season_id)
         if season is None:
             raise CardPoolNotFoundError()
-        actor_membership = await _load_active_membership(
+        actor_membership = await _require_member_or_admin(
             db,
-            season_id=season.id,
-            user_id=actor_user_id,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
         )
-        if actor_membership is None:
+        if effective_owner_user_id == actor_user_id:
+            owner_membership = actor_membership
+        else:
+            owner_membership = await _load_active_membership(
+                db,
+                season_id=season.id,
+                user_id=effective_owner_user_id,
+            )
+            if owner_membership is None:
+                raise CardPoolNotFoundError()
+            if not _is_admin(actor_global_roles):
+                if (
+                    actor_membership is None
+                    or actor_membership.role is not SeasonParticipantRole.COMMISSIONER
+                ):
+                    raise CardPoolForbiddenError()
+                if owner_membership.role is SeasonParticipantRole.COMMISSIONER:
+                    raise CardPoolForbiddenError()
+        if owner_membership is None:
             raise CardPoolNotFoundError()
 
         card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
@@ -214,7 +298,7 @@ async def update_card_pool_entry(
         entry = await _load_pool_entry(
             db,
             season_id=season.id,
-            owner_user_id=actor_user_id,
+            owner_user_id=effective_owner_user_id,
             card_printing_id=card.id,
             finish=finish,
         )
@@ -222,7 +306,7 @@ async def update_card_pool_entry(
             entry = SeasonCardPoolEntry(
                 id=uuid.uuid4(),
                 season_id=season.id,
-                user_id=actor_user_id,
+                user_id=effective_owner_user_id,
                 card_printing_id=card.id,
                 finish=finish,
                 quantity=quantity,
@@ -234,6 +318,52 @@ async def update_card_pool_entry(
             entry.quantity = quantity
             entry.updated_at = timestamp
         await db.flush()
+        season_floor_quantity = await _load_total_season_floor_quantity(
+            db,
+            owner_user_id=effective_owner_user_id,
+            card_printing_id=card.id,
+        )
+        profile_entry = await _load_profile_vault_entry(
+            db,
+            owner_user_id=effective_owner_user_id,
+            card_printing_id=card.id,
+        )
+        profile_sync_action = "noop"
+        profile_personal_quantity = 0
+        profile_total_quantity = 0
+        if season_floor_quantity <= 0:
+            if profile_entry is not None:
+                if profile_entry.personal_quantity > 0:
+                    profile_entry.season_floor_quantity = 0
+                    profile_entry.updated_at = timestamp
+                    profile_sync_action = "updated"
+                    profile_personal_quantity = profile_entry.personal_quantity
+                    profile_total_quantity = profile_entry.personal_quantity
+                else:
+                    await db.execute(
+                        delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
+                    )
+                    profile_sync_action = "deleted"
+        elif profile_entry is None:
+            db.add(
+                ProfileVaultEntry(
+                    id=uuid.uuid4(),
+                    user_id=effective_owner_user_id,
+                    card_printing_id=card.id,
+                    personal_quantity=0,
+                    season_floor_quantity=season_floor_quantity,
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                )
+            )
+            profile_sync_action = "created"
+            profile_total_quantity = season_floor_quantity
+        else:
+            profile_entry.season_floor_quantity = season_floor_quantity
+            profile_entry.updated_at = timestamp
+            profile_sync_action = "updated"
+            profile_personal_quantity = profile_entry.personal_quantity
+            profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
 
         await write_audit_event(
             db,
@@ -245,10 +375,15 @@ async def update_card_pool_entry(
             season_id=season.id,
             request_id=request_id,
             metadata={
-                "owner_user_id": str(actor_user_id),
+                "owner_user_id": str(effective_owner_user_id),
                 "card_printing_id": str(card.id),
                 "finish": finish.value,
                 "quantity": quantity,
+                "season_floor_quantity": season_floor_quantity,
+                "elevated_edit": effective_owner_user_id != actor_user_id,
+                "profile_sync_action": profile_sync_action,
+                "profile_personal_quantity": profile_personal_quantity,
+                "profile_total_quantity": profile_total_quantity,
             },
         )
         await db.commit()
@@ -320,6 +455,7 @@ async def list_card_pool(
 __all__ = [
     "CardPoolDbSession",
     "CardPoolEntryResult",
+    "CardPoolForbiddenError",
     "CardPoolNotFoundError",
     "CardPoolPage",
     "CardPoolServiceError",
