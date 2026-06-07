@@ -428,16 +428,27 @@ h3,
 }
 
 .psl-avatar-button {
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2.5rem;
+  height: 2.5rem;
   justify-content: center;
   padding: 0;
-  border-color: var(--psl-border);
+  border-color: rgba(214, 168, 73, 0.4);
   border-radius: 999px;
-  background: var(--psl-surface-soft);
-  color: var(--psl-cream);
+  background: rgba(18, 14, 12, 0.82);
+  color: #fff8e6;
   font-size: 0.8rem;
   font-weight: 700;
+}
+
+.psl-avatar-image {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+}
+
+.psl-avatar-initials {
+  letter-spacing: 0.04em;
 }
 
 .psl-avatar-button:hover,
@@ -472,10 +483,13 @@ h3,
 }
 
 .psl-profile-menu-item {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 0.5rem;
   width: 100%;
+  overflow: hidden;
   padding: 0.5rem 0.55rem;
   border: 0;
   border-radius: 6px;
@@ -484,12 +498,49 @@ h3,
   cursor: pointer;
   font: inherit;
   text-align: left;
+  transition:
+    color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.psl-profile-menu-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgba(214, 168, 73, 0.3) 0%,
+    rgba(214, 168, 73, 0.12) 38%,
+    rgba(214, 168, 73, 0) 100%
+  );
+  opacity: 0;
+  transform: translateX(-0.45rem);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  z-index: -1;
 }
 
 .psl-profile-menu-item:hover,
 .psl-profile-menu-item:focus-visible {
-  background: var(--psl-surface-soft);
+  background: rgba(255, 248, 230, 0.04);
   color: var(--psl-cream);
+  box-shadow:
+    inset 0.18rem 0 0 var(--psl-gold),
+    0 0 1rem rgba(214, 168, 73, 0.14);
+  transform: translateX(0.08rem);
+}
+
+.psl-profile-menu-item:hover::before,
+.psl-profile-menu-item:focus-visible::before {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.psl-profile-menu-item[aria-current="page"] {
+  color: var(--psl-text-muted);
 }
 
 .psl-profile-menu-item:disabled {
@@ -3157,6 +3208,9 @@ body,
 
 .psl-navbar,
 .league-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   border-bottom: 1px solid var(--border-color);
   background: rgba(10, 8, 7, 0.32);
   backdrop-filter: blur(12px);
@@ -3185,10 +3239,24 @@ body,
 }
 
 .psl-navbar-brand-link {
-  min-width: 4rem;
+  min-width: 3.4rem;
   min-height: 3.25rem;
   justify-content: center;
-  padding: 0.25rem 0.5rem;
+  padding: 0;
+}
+
+.psl-navbar-brand-static {
+  cursor: default;
+}
+
+.psl-navbar-brand-link .psl-navbar-brand-image,
+.psl-navbar-brand-static .psl-navbar-brand-image {
+  display: block;
+  width: 3.15rem;
+  height: 3.15rem;
+  max-height: none;
+  object-fit: contain;
+  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));
 }
 
 .psl-mana-token {
@@ -3257,6 +3325,11 @@ body,
 .psl-main {
   min-height: calc(100vh - 3.25rem);
   padding: 0 1rem 3rem;
+}
+
+.psl-main.psl-main-home {
+  padding: 0 1rem 0;
+  overflow: hidden;
 }
 
 .league-title,
@@ -3469,48 +3542,81 @@ body,
 }
 
 .psl-home-page {
-  min-height: calc(100vh - 3.25rem);
-  display: flex;
-  flex-direction: column;
+  --psl-home-card-height: 180px;
+  --psl-home-card-float-offset: 8px;
+  --psl-home-card-center-offset: calc(var(--psl-home-card-height) / 2);
+
+  min-height: calc(100vh - 4.5rem);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   justify-content: center;
+  justify-items: center;
+  align-content: center;
+  padding-top: 0;
+  padding-bottom: 0;
   gap: 0;
   color: var(--text-primary);
+  overflow: hidden;
 }
 
 .psl-home-hero {
-  display: block;
+  display: grid;
+  align-self: end;
+  justify-items: center;
   width: 100%;
-  padding: 2rem 0 0;
+  gap: 0.45rem;
+  padding: 0 0 clamp(6rem, 10vh, 7rem);
+  position: relative;
+  z-index: 1;
   text-align: center;
+}
+
+.psl-home-hero-logo-frame {
+  display: block;
+  width: min(22rem, 60vw);
+  transform: translateY(-0.85rem);
+}
+
+.psl-home-hero-logo {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 0 22px rgba(214, 168, 73, 0.28));
 }
 
 .psl-home-card-grid {
   width: 100%;
-  margin-top: 3rem;
+  align-self: start;
+  margin-top: calc(-1 * var(--psl-home-card-center-offset));
+  position: relative;
+  z-index: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.25rem;
+  gap: 1rem;
 }
 
 .psl-home-card-row {
   display: flex;
   align-items: stretch;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 1.25rem;
   width: 100%;
+  max-width: 980px;
 }
 
 .psl-home-card-row-bottom {
   margin-top: 0.2rem;
+  max-width: 520px;
 }
 
 .psl-home-card {
   position: relative;
   overflow: hidden;
   width: 220px;
-  min-height: 180px;
+  min-height: var(--psl-home-card-height);
   padding: 1.5rem;
   border: 1px solid var(--border-color);
   border-radius: 22px;
@@ -3563,8 +3669,20 @@ body,
 .psl-home-card:focus-visible {
   border-color: var(--mana-border);
   color: var(--text-primary);
-  transform: translateY(-10px) scale(1.03);
+  transform: translateY(calc(-1 * var(--psl-home-card-float-offset))) scale(1.02);
   box-shadow: 0 24px 70px var(--mana-glow);
+}
+
+.psl-home-card-disabled {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.psl-home-card-disabled:hover,
+.psl-home-card-disabled:focus-visible {
+  border-color: var(--border-color);
+  transform: none;
+  box-shadow: 0 18px 50px var(--shadow-color);
 }
 
 .psl-home-card-heading {
@@ -5447,7 +5565,7 @@ body,
   }
 
   50% {
-    translate: 0 -12px;
+    translate: 0 calc(-1 * var(--psl-home-card-float-offset));
   }
 }
 
@@ -5535,11 +5653,6 @@ body,
 }
 
 @media screen and (max-width: 768px) {
-  .psl-home-card-row {
-    flex-direction: column;
-    align-items: center;
-  }
-
   .psl-home-card {
     width: 100%;
     max-width: 320px;
@@ -5660,9 +5773,10 @@ body,
     gap: 0.5rem;
   }
 
-  .psl-navbar.league-navbar .theme-toggle,
-  .psl-navbar.league-navbar .logout-button {
-    width: auto;
+  .psl-profile-menu-list {
+    position: fixed;
+    top: 4.35rem;
+    right: 0.75rem;
   }
 
   .psl-profile-hero {

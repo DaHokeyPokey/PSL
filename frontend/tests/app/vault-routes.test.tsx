@@ -888,10 +888,16 @@ describe("Vault / Deck Builder route", () => {
       expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
     });
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
-    expect(within(mainNavigation).getByRole("link", { name: "Home" }).querySelector(".ms-r")).toBeTruthy();
+    expect(
+      within(mainNavigation).getByRole("link", { name: "Home" }).querySelector('img[src="/psl-symbol.png"]')
+    ).toBeTruthy();
     expect(within(mainNavigation).getByRole("heading", { name: "Vault / Deck Builder" }).className).toContain(
       "psl-navbar-page-title"
     );
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect(screen.queryByRole("menuitem", { name: "Vault / Deck Builder" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(normalizedAppStyles).toContain("width: calc(100vw - 2rem);");
     expect(normalizedAppStyles).toContain("margin-right: calc(50% - 50vw + 1rem);");

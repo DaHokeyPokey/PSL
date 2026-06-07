@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -29,7 +29,17 @@ function verifiedUserResponse(displayName = "Planeswalker"): Response {
   });
 }
 
-function profileResponse(): Response {
+function profileResponse({
+  seasonId = "season-current",
+  seasonMessage = null,
+  seasonName = "League Season Alpha",
+  seasonState = "current"
+}: {
+  seasonId?: string | null;
+  seasonMessage?: string | null;
+  seasonName?: string | null;
+  seasonState?: "current" | "upcoming" | "not_participating" | "none";
+} = {}): Response {
   return jsonResponse({
     profile: {
       id: "user-1",
@@ -39,9 +49,9 @@ function profileResponse(): Response {
       selected_title: null,
       available_titles: [],
       current_season: {
-        state: "none",
-        season_id: null,
-        season_name: null,
+        state: seasonState,
+        season_id: seasonId,
+        season_name: seasonName,
         allowed_set: null,
         allowed_set_display: null,
         start_date: null,
@@ -52,7 +62,7 @@ function profileResponse(): Response {
         current_win_rate: null,
         packs_remaining: null,
         opponent: null,
-        message: "No active season"
+        message: seasonMessage
       },
       league_stats: {
         career_wins: 0,
@@ -196,32 +206,82 @@ describe("auth route behavior", () => {
   });
 
   it("submits the login form and navigates to home without global session status", async () => {
+    const paths: string[] = [];
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(verifiedUserResponse("Season Player"));
+      .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
+      .mockResolvedValueOnce(profileResponse())
+      .mockResolvedValueOnce(profileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/login");
+    renderAt("/login", (path) => paths.push(path));
 
     await user.type(await screen.findByLabelText("Username/Email"), "player@example.test");
     await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Progressive Sealed League" })).toBeTruthy();
-    });
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    expect(
+      within(mainNavigation).getByRole("heading", { name: "Progressive Sealed League" })
+    ).toBeTruthy();
+    expect(within(mainNavigation).getByRole("link", { name: "Home" })).toBeTruthy();
+    expect((await screen.findAllByRole("img", { name: "PSL league symbol" })).length).toBe(2);
     expect(screen.queryByText(/Welcome back/i)).toBeNull();
     expect(screen.queryByText("Signed in as Season Player")).toBeNull();
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
     expect(document.querySelectorAll(".psl-home-card-symbol.psl-mana-token").length).toBeGreaterThanOrEqual(4);
+
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
+
+    await user.click(await screen.findByRole("link", { name: /Season \/ Playoffs/i }));
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-current");
+    });
+
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/login",
       expect.objectContaining({ method: "POST" })
     );
+  });
+
+  it("routes the home History card to the placeholder page", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse("Season Player");
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({
+          seasonId: null,
+          seasonMessage: "No active season",
+          seasonName: null,
+          seasonState: "none"
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/home");
+
+    await screen.findByRole("link", { name: /History/i });
+    await user.click(screen.getByRole("link", { name: /History/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/graveyard is still face down/i)).toBeTruthy();
+    });
+    expect(screen.getByRole("link", { name: "Back to home" })).toBeTruthy();
   });
 
   it("submits signup and shows the verification-required page without a token", async () => {
@@ -289,7 +349,9 @@ describe("auth route behavior", () => {
     renderAt("/profile");
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Logout" }));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    const logoutButton = await screen.findByRole("menuitem", { name: "Logout" });
+    fireEvent.click(logoutButton);
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();

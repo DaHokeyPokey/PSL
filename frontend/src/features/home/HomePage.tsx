@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { loadProfile, type ProfileCurrentSeason } from "../../api/profile";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import {
   ADMIN_PORTAL_PERMISSIONS,
@@ -16,20 +18,48 @@ interface HomeCard {
   description: string;
   manaIcon: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
-  path: string;
+  path: string | null;
   title: string;
 }
 
-const HERO_MANA_ICONS: { manaClass: MagicSymbolToneClass; manaIcon: MagicSymbolClass }[] = [
-  { manaClass: "mana-white", manaIcon: "ms-w" },
-  { manaClass: "mana-blue", manaIcon: "ms-u" },
-  { manaClass: "mana-black", manaIcon: "ms-b" },
-  { manaClass: "mana-red", manaIcon: "ms-r" },
-  { manaClass: "mana-green", manaIcon: "ms-g" }
-];
-
 export function HomePage() {
   const session = useAuthSession();
+  const [seasonCard, setSeasonCard] = useState<Pick<HomeCard, "description" | "path">>({
+    description: "Finding your current season entry point.",
+    path: null
+  });
+
+  useEffect(() => {
+    if (session.status !== "authenticated") {
+      return;
+    }
+
+    let isMounted = true;
+
+    void loadProfile()
+      .then((profile) => {
+        if (!isMounted) {
+          return;
+        }
+
+        setSeasonCard({
+          description: seasonCardDescription(profile.currentSeason),
+          path: currentSeasonPath(profile.currentSeason)
+        });
+      })
+      .catch(() => {
+        if (isMounted) {
+          setSeasonCard({
+            description: "Season details are not available right now.",
+            path: null
+          });
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [session.status]);
 
   if (session.status !== "authenticated") {
     return null;
@@ -50,10 +80,10 @@ export function HomePage() {
       title: "Profile"
     },
     {
-      description: "Track rounds, pairings, standings, playoff bracket, and finals.",
+      description: seasonCard.description,
       manaIcon: "ms-u",
       manaClass: "mana-blue",
-      path: "/seasons/season-1",
+      path: seasonCard.path,
       title: "Season / Playoffs"
     },
     {
@@ -64,10 +94,10 @@ export function HomePage() {
       title: "Vault / Deck Builder"
     },
     {
-      description: "Review past matches, seasons, and achievements.",
+      description: "The graveyard is still face down while the archive spell is on the stack.",
       manaIcon: "ms-g",
       manaClass: "mana-green",
-      path: "/profile",
+      path: "/history",
       title: "History"
     }
   ];
@@ -92,21 +122,21 @@ export function HomePage() {
     });
   }
 
-  const topRowCards = cards.slice(0, 3);
-  const bottomRowCards = cards.slice(3);
+  const topRowCards = cards.slice(0, 4);
+  const bottomRowCards = cards.slice(4);
 
   return (
     <section className="section psl-page-section psl-home-page">
       <div className="psl-home-hero">
-        <h1 className="title is-1 league-title">Progressive Sealed League</h1>
-        <div className="psl-mana-row" aria-hidden="true">
-          {HERO_MANA_ICONS.map((manaSymbol) => (
-            <MagicSymbol
-              className={`psl-page-mana-symbol ${manaSymbol.manaClass}`}
-              key={manaSymbol.manaIcon}
-              symbolClass={manaSymbol.manaIcon}
-            />
-          ))}
+        <h1 className="is-sr-only">Progressive Sealed League</h1>
+        <div className="psl-home-hero-logo-frame">
+          <img
+            alt="PSL league symbol"
+            className="psl-home-hero-logo"
+            height="320"
+            src="/psl-symbol.png"
+            width="320"
+          />
         </div>
         <p className="subtitle league-subtitle">
           Build your Deck. Battle each season. Become a legend.
@@ -119,24 +149,40 @@ export function HomePage() {
             <HomeFeatureCard card={card} key={card.title} />
           ))}
         </div>
-        <div className="psl-home-card-row psl-home-card-row-bottom">
-          {bottomRowCards.map((card) => (
-            <HomeFeatureCard card={card} key={card.title} />
-          ))}
-        </div>
+        {bottomRowCards.length > 0 ? (
+          <div className="psl-home-card-row psl-home-card-row-bottom">
+            {bottomRowCards.map((card) => (
+              <HomeFeatureCard card={card} key={card.title} />
+            ))}
+          </div>
+        ) : null}
       </div>
     </section>
   );
 }
 
 function HomeFeatureCard({ card }: { card: HomeCard }) {
-  return (
-    <Link className={`psl-home-card ${card.manaClass}`} to={card.path}>
+  const content = (
+    <>
       <span className="psl-home-card-heading">
         <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
       </span>
       <span className="psl-home-card-copy">{card.description}</span>
+    </>
+  );
+
+  if (card.path === null) {
+    return (
+      <article aria-disabled="true" className={`psl-home-card psl-home-card-disabled ${card.manaClass}`}>
+        {content}
+      </article>
+    );
+  }
+
+  return (
+    <Link className={`psl-home-card ${card.manaClass}`} to={card.path}>
+      {content}
     </Link>
   );
 }
@@ -148,4 +194,31 @@ function readStoredCommissionerPortalPath(): string | null {
   } catch {
     return null;
   }
+}
+
+function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
+  if (
+    (currentSeason.state === "current" || currentSeason.state === "upcoming") &&
+    currentSeason.seasonId
+  ) {
+    return `/seasons/${currentSeason.seasonId}`;
+  }
+
+  return null;
+}
+
+function seasonCardDescription(currentSeason: ProfileCurrentSeason): string {
+  if (currentSeason.state === "current") {
+    return `Track rounds, standings, and the live playoff race for ${
+      currentSeason.seasonName ?? "your active season"
+    }.`;
+  }
+
+  if (currentSeason.state === "upcoming") {
+    return `Review the launch details for ${
+      currentSeason.seasonName ?? "your upcoming season"
+    } before round one begins.`;
+  }
+
+  return currentSeason.message ?? "No current or upcoming season is linked to your profile yet.";
 }

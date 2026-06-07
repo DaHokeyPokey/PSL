@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
+import { loadProfile, type ProfileCurrentSeason } from "../api/profile";
 import {
   MagicSymbol,
   type MagicSymbolClass,
@@ -10,21 +11,23 @@ import {
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 
-type PslTheme = "dark" | "light";
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
   title: string;
 };
 
-const THEME_STORAGE_KEY = "psl-theme";
-
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [theme, setTheme] = useState<PslTheme>(() => readStoredTheme());
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [menuProfile, setMenuProfile] = useState<{
+    avatarUrl: string | null;
+    currentSeason: ProfileCurrentSeason;
+  } | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
   const refreshSession = useCallback(async () => {
     const nextSession = await loadCurrentUser();
@@ -47,14 +50,49 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-psl-theme", theme);
+    document.documentElement.setAttribute("data-psl-theme", "dark");
+  }, []);
 
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Theme persistence is a convenience; the live selection still applies.
+  useEffect(() => {
+    if (session.status !== "authenticated") {
+      setMenuProfile(null);
+      setIsUserMenuOpen(false);
     }
-  }, [theme]);
+  }, [session.status]);
+
+  useEffect(() => {
+    setIsUserMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!isUserMenuOpen) {
+      return;
+    }
+
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        profileMenuRef.current &&
+        event.target instanceof Node &&
+        !profileMenuRef.current.contains(event.target)
+      ) {
+        setIsUserMenuOpen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsUserMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [isUserMenuOpen]);
 
   const authContext = useMemo(
     () => ({ refreshSession, session, setSession }),
@@ -62,10 +100,8 @@ export function AppShell() {
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
-
-  function handleToggleTheme() {
-    setTheme((current) => (current === "dark" ? "light" : "dark"));
-  }
+  const isHomePage = location.pathname === "/home";
+  const mainClassName = `psl-main${isHomePage ? " psl-main-home" : ""}`;
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -78,6 +114,46 @@ export function AppShell() {
     }
   }
 
+  async function handleUserMenuToggle() {
+    if (!isUserMenuOpen && session.status === "authenticated" && menuProfile === null) {
+      try {
+        const profile = await loadProfile();
+        setMenuProfile({
+          avatarUrl: profile.avatarUrl,
+          currentSeason: profile.currentSeason
+        });
+      } catch {
+        setMenuProfile(null);
+      }
+    }
+
+    setIsUserMenuOpen((current) => !current);
+  }
+
+  function handleUserMenuMouseLeave() {
+    setIsUserMenuOpen(false);
+  }
+
+  function handleUserMenuNavigation(path: string) {
+    setIsUserMenuOpen(false);
+    navigate(path);
+  }
+
+  const avatarLabel =
+    session.status === "authenticated"
+      ? session.user.displayName ?? session.user.username
+      : session.status === "unverified" && session.user
+        ? session.user.displayName ?? session.user.username
+        : "PSL";
+  const seasonPath = menuProfile ? currentSeasonPath(menuProfile.currentSeason) : null;
+  const menuItems =
+    session.status === "authenticated"
+      ? buildUserMenuItems({
+          currentPath: location.pathname,
+          seasonPath
+        })
+      : [];
+
   return (
     <AuthSessionContext.Provider value={authContext}>
       <div className="psl-app">
@@ -87,15 +163,14 @@ export function AppShell() {
             aria-label="main navigation"
           >
             <div className="navbar-brand">
-              <Link className="navbar-item psl-navbar-brand-link" to="/home" aria-label={navbarPage ? "Home" : undefined}>
-                {navbarPage ? (
-                  <MagicSymbol
-                    className={`psl-navbar-brand-symbol ${navbarPage.manaClass}`}
-                    symbolClass={navbarPage.iconClass}
-                  />
-                ) : (
-                  <strong>PSL</strong>
-                )}
+              <Link className="navbar-item psl-navbar-brand-link" to="/home" aria-label="Home">
+                <img
+                  alt="PSL league symbol"
+                  className="psl-navbar-brand-image"
+                  height="96"
+                  src="/psl-symbol.png"
+                  width="96"
+                />
               </Link>
             </div>
 
@@ -106,26 +181,64 @@ export function AppShell() {
             <div className="navbar-menu is-active">
               <div className="navbar-end">
                 <div className="navbar-item">
-                  <button className="button theme-toggle" onClick={handleToggleTheme} type="button">
-                    {theme === "dark" ? "Light Mode" : "Dark Mode"}
-                  </button>
-                </div>
-
-                <div className="navbar-item">
-                  <button
-                    className="button logout-button"
-                    disabled={isLoggingOut}
-                    onClick={handleLogout}
-                    type="button"
+                  <div
+                    className={`psl-profile-menu${isUserMenuOpen ? " is-open" : ""}`}
+                    ref={profileMenuRef}
                   >
-                    {isLoggingOut ? "Logging out" : "Logout"}
-                  </button>
+                    <button
+                      aria-expanded={isUserMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label="Open user menu"
+                      className="button psl-avatar-button"
+                      onClick={() => void handleUserMenuToggle()}
+                      type="button"
+                    >
+                      {menuProfile?.avatarUrl ? (
+                        <img
+                          alt=""
+                          className="psl-avatar-image"
+                          src={menuProfile.avatarUrl}
+                        />
+                      ) : (
+                        <span aria-hidden="true" className="psl-avatar-initials">
+                          {avatarInitials(avatarLabel)}
+                        </span>
+                      )}
+                    </button>
+
+                    {isUserMenuOpen ? (
+                      <div className="psl-profile-menu-list" onMouseLeave={handleUserMenuMouseLeave} role="menu">
+                        {menuItems.map((item) => (
+                          <button
+                            className="psl-profile-menu-item"
+                            disabled={item.path === null}
+                            key={item.label}
+                            onClick={() => item.path && handleUserMenuNavigation(item.path)}
+                            role="menuitem"
+                            type="button"
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                        <div className="psl-profile-menu-divider" />
+                        <button
+                          className="psl-profile-menu-item"
+                          disabled={isLoggingOut}
+                          onClick={() => void handleLogout()}
+                          role="menuitem"
+                          type="button"
+                        >
+                          {isLoggingOut ? "Logging out" : "Logout"}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             </div>
           </nav>
         ) : null}
-        <main className="psl-main">
+        <main className={mainClassName}>
           <div className="container">
             <Outlet />
           </div>
@@ -136,6 +249,14 @@ export function AppShell() {
 }
 
 function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
+  if (pathname === "/home") {
+    return {
+      iconClass: "ms-w",
+      manaClass: "mana-white",
+      title: "Progressive Sealed League"
+    };
+  }
+
   if (pathname === "/profile") {
     return {
       iconClass: "ms-w",
@@ -152,6 +273,62 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
+  if (pathname === "/history") {
+    return {
+      iconClass: "ms-g",
+      manaClass: "mana-green",
+      title: "History"
+    };
+  }
+
+  if (pathname === "/cards") {
+    return {
+      iconClass: "ms-c",
+      manaClass: "mana-commander",
+      title: "Cards"
+    };
+  }
+
+  if (isSeasonVaultPath(pathname)) {
+    return {
+      iconClass: "ms-r",
+      manaClass: "mana-red",
+      title: "Season Vault / Deck Builder"
+    };
+  }
+
+  if (isSeasonRoutePath(pathname)) {
+    return {
+      iconClass: "ms-u",
+      manaClass: "mana-blue",
+      title: "Season / Playoffs"
+    };
+  }
+
+  if (pathname === "/season-invites") {
+    return {
+      iconClass: "ms-w",
+      manaClass: "mana-white",
+      title: "Season Invite"
+    };
+  }
+
+  if (isCommissionerPath(pathname)) {
+    return {
+      iconClass: "ms-c",
+      manaClass: "mana-commander",
+      title: "Commissioner portal"
+    };
+  }
+
+  if (isAdminPath(pathname)) {
+    return {
+      iconClass: "ms-planeswalker",
+      manaClass: "mana-planeswalker",
+      title: "Admin portal"
+    };
+  }
+
   return null;
 }
 
@@ -159,10 +336,86 @@ function isVaultPath(pathname: string): boolean {
   return pathname === "/vault" || pathname.startsWith("/vault/");
 }
 
-function readStoredTheme(): PslTheme {
-  try {
-    return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
-  } catch {
-    return "dark";
+function isSeasonVaultPath(pathname: string): boolean {
+  return /^\/seasons\/[^/]+\/season-vault-deck-builder(?:\/|$)/.test(pathname);
+}
+
+function isSeasonRoutePath(pathname: string): boolean {
+  return /^\/seasons\/[^/]+(?:\/|$)/.test(pathname);
+}
+
+function isCommissionerPath(pathname: string): boolean {
+  return pathname === "/commissioner" || pathname.startsWith("/commissioner/");
+}
+
+function isAdminPath(pathname: string): boolean {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
+}
+
+function currentMenuSection(pathname: string): "history" | "home" | "profile" | "season" | "vault" | null {
+  if (pathname === "/home") {
+    return "home";
   }
+
+  if (pathname === "/profile") {
+    return "profile";
+  }
+
+  if (pathname === "/history") {
+    return "history";
+  }
+
+  if (isSeasonVaultPath(pathname) || isVaultPath(pathname)) {
+    return "vault";
+  }
+
+  if (isSeasonRoutePath(pathname)) {
+    return "season";
+  }
+
+  return null;
+}
+
+function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
+  if (
+    (currentSeason.state === "current" || currentSeason.state === "upcoming") &&
+    currentSeason.seasonId
+  ) {
+    return `/seasons/${currentSeason.seasonId}`;
+  }
+
+  return null;
+}
+
+function buildUserMenuItems({
+  currentPath,
+  seasonPath
+}: {
+  currentPath: string;
+  seasonPath: string | null;
+}) {
+  const currentSection = currentMenuSection(currentPath);
+  const items = [
+    currentSection === "home" ? null : { label: "Home", path: "/home" },
+    currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
+    currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath },
+    currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" },
+    currentSection === "history" ? null : { label: "History", path: "/history" }
+  ].filter((item): item is { label: string; path: string | null } => item !== null);
+
+  return items;
+}
+
+function avatarInitials(value: string): string {
+  const tokens = value
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2);
+
+  if (tokens.length === 0) {
+    return "PS";
+  }
+
+  return tokens.map((token) => token[0]?.toUpperCase() ?? "").join("");
 }
