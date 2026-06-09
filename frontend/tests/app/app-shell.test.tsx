@@ -43,11 +43,13 @@ function verifiedUserResponse(
 function profileResponse({
   avatarUrl = null,
   username = "planeswalker",
-  selectedTitle = null
+  selectedTitle = null,
+  currentSeason
 }: {
   avatarUrl?: string | null;
   username?: string;
   selectedTitle?: { id: string; name: string } | null;
+  currentSeason?: Record<string, unknown>;
 } = {}): Response {
   return jsonResponse({
     profile: {
@@ -60,26 +62,27 @@ function profileResponse({
         { id: "title-1", name: "League Champion" },
         { id: "title-2", name: "Draft Master" }
       ],
-      current_season: {
-        state: "current",
-        season_id: "season-1",
-        season_name: "League Season Alpha",
-        allowed_set: { id: "set-1", code: "fdn", name: "Foundations" },
-        allowed_set_display: "Foundations (FDN)",
-        start_date: "2026-06-03",
-        deck_size: 45,
-        participant_limit: 13,
-        current_record: "7-2",
-        current_standing: "2nd of 13",
-        current_win_rate: "78%",
-        packs_remaining: "1",
-        opponent: {
-          user_id: "user-2",
-          username: "embermage",
-          display_name: "Ember Mage"
+      current_season:
+        currentSeason ?? {
+          state: "current",
+          season_id: "season-1",
+          season_name: "League Season Alpha",
+          allowed_set: { id: "set-1", code: "fdn", name: "Foundations" },
+          allowed_set_display: "Foundations (FDN)",
+          start_date: "2026-06-03",
+          deck_size: 45,
+          participant_limit: 13,
+          current_record: "7-2",
+          current_standing: "2nd of 13",
+          current_win_rate: "78%",
+          packs_remaining: "1",
+          opponent: {
+            user_id: "user-2",
+            username: "embermage",
+            display_name: "Ember Mage"
+          },
+          message: null
         },
-        message: null
-      },
       league_stats: {
         career_wins: 42,
         career_losses: 28,
@@ -208,30 +211,57 @@ describe("AppShell", () => {
     expect(screen.getByText("13")).toBeTruthy();
     expect(screen.getByText("Packs Remaining")).toBeTruthy();
     expect(screen.getByText("1")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Vault" })).toBeTruthy();
-    expect(screen.getByText("Cards Available")).toBeTruthy();
-    expect(screen.getByText("127 (53)")).toBeTruthy();
-    expect(screen.getByText("Decks Created")).toBeTruthy();
-    expect(screen.getByText("3")).toBeTruthy();
-    expect(screen.getByText("Total Vault Value")).toBeTruthy();
-    expect(screen.getByText("Not available")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Vault" })).toBeNull();
+    expect(screen.queryByText("Cards Available")).toBeNull();
+    expect(screen.queryByText("Decks Created")).toBeNull();
+    expect(screen.queryByText("Total Vault Value")).toBeNull();
     expect(screen.getByText("League Stats")).toBeTruthy();
     expect(screen.getByText("Best Regular Season Finish")).toBeTruthy();
+    expect(screen.getByText("Playoff Stats")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: "Playoff win rate 70% with record 7-3"
+      })
+    ).toBeTruthy();
+    expect(screen.getByText("Playoff Record")).toBeTruthy();
+    expect(screen.getByText("7W - 3L")).toBeTruthy();
+    expect(screen.getByText("Playoff Win Rate")).toBeTruthy();
+    expect(screen.getAllByText("70%")).toHaveLength(2);
     expect(screen.getByText("Playoff Appearances")).toBeTruthy();
     expect(screen.getByText("Championships")).toBeTruthy();
-    expect(screen.getByText("Title")).toBeTruthy();
+    expect(screen.queryByText("Best Playoff Finish")).toBeNull();
+    expect(screen.getByText("League Insights")).toBeTruthy();
+    expect(screen.getByText("Insights coming soon.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Request a Feature" }).hasAttribute("disabled")).toBe(
+      true
+    );
+    expect(screen.getByRole("button", { name: "Report a Bug" }).hasAttribute("disabled")).toBe(
+      true
+    );
     expect(screen.queryByText("Friday Night Sealed")).toBeNull();
-    expect(screen.queryByText("Site Settings")).toBeNull();
-    expect(screen.queryByText("Request a Feature")).toBeNull();
-    expect(screen.queryByText("Report a Bug")).toBeNull();
+    expect(screen.queryByText("Title")).toBeNull();
     expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Profile Picture" })).toBeNull();
     const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
     expect(profileSummaryEditButton).toBeTruthy();
+    expect(profileSummaryEditButton.querySelector(".ms-tap")).toBeTruthy();
+    expect(profileSummaryEditButton.querySelector(".ms-untap")).toBeNull();
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
     );
+    const playoffSection = document.querySelector(".psl-profile-playoff-section");
+    expect(playoffSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
+    expect(
+      playoffSection?.querySelector(".psl-profile-playoff-panel.psl-profile-dashboard-metric-layout")
+    ).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-win-rate-ring")).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-league-stat-list")).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-current-season-summary")).toBeNull();
+    const leagueInsightsSection = document.querySelector(".psl-profile-league-insights-section");
+    expect(leagueInsightsSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
+    expect(leagueInsightsSection?.querySelectorAll(".psl-profile-league-stat")).toHaveLength(0);
     const profileHomeLink = within(mainNavigation).getByRole("link", { name: "Home" });
     expect(profileHomeLink.querySelector('img[src="/psl-symbol.png"]')).toBeTruthy();
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
@@ -255,6 +285,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
 
     await user.click(profileSummaryEditButton);
+    expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".ms-untap")).toBeTruthy();
     const profilePictureEditButton = screen.getByRole("button", { name: "Edit Profile Picture" });
     expect(profilePictureEditButton).toBeTruthy();
     expect(profilePictureEditButton.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
@@ -315,6 +346,54 @@ describe("AppShell", () => {
     });
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
+  });
+
+  it("uses the league-stat card presentation for the upcoming season info panel", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({
+          currentSeason: {
+            state: "upcoming",
+            season_id: "season-2",
+            season_name: "League Season Beta",
+            allowed_set: { id: "set-2", code: "pio", name: "Pioneer Masters" },
+            allowed_set_display: "Pioneer Masters (PIO)",
+            start_date: "2026-07-10",
+            deck_size: 60,
+            participant_limit: 16,
+            current_record: null,
+            current_standing: null,
+            current_win_rate: null,
+            packs_remaining: null,
+            opponent: null,
+            message: null
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    expect(screen.getByText("Upcoming Season")).toBeTruthy();
+    expect(screen.getByText("League Season Beta")).toBeTruthy();
+    expect(screen.getByText("Pioneer Masters (PIO)")).toBeTruthy();
+    expect(screen.getByText("Pack Limit")).toBeTruthy();
+    expect(screen.getByText("15")).toBeTruthy();
+    expect(document.querySelector(".psl-profile-season-panel .psl-profile-league-stat-list")).toBeTruthy();
+    expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });
 
   it("keeps role-specific portal links out of the demo top navbar", async () => {

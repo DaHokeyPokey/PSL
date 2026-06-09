@@ -20,15 +20,17 @@ Current status:
 - Story 004 task 002 added an earlier member/Admin selected-set browser on the previous detail pages, backed by the previous selected-set API; this is historical context superseded by Story 004A.
 - Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on the previous detail pages, backed by the previous card-pool APIs; this is historical context superseded by Story 004A.
 - Story 004 task 004 closeout reran focused Story 004 frontend card/competitive/vault validation.
-- Story 004A task 006 replaced the active frontend competitive flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as an authenticated redirect to `/profile`.
+- Story 004A task 006 replaced the active frontend competitive flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as the authenticated app entry point.
 - Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
 - Story 004A task 009 reconciled frontend documentation with the active season-first routes.
-- The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/profile`, replaced the logout nav button with an avatar menu, moved notifications into that menu, added a light/dark mode toggle, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
+- The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/home`, replaced the logout nav button with an avatar menu, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
 - Story V2-001 added frontend RBAC gates: auth/session normalization preserves assigned `roles` and effective `permissions`, Scryfall sync navigation and route access require `scryfall_sync.read`, manual sync is disabled without `scryfall_sync.write`, and Admin notification grouping uses Admin-facing read permissions instead of the `admin` role name.
 - Story V2-003 removed dead league frontend API/page files and active league-shaped aliases. Active frontend routes and API clients are season-first.
 - Story V2-004 added permission-gated Commissioner and Admin portal shells, member-facing season overview content, lifecycle/publish/archive actions, capability-driven participant controls, and honest Schedule/Disputes/Decks placeholders for future modules.
 - Story V2-006 task 005 wired `/vault` to the real current-user profile-vault APIs, added permitted season-vault owner targeting in season details, and routed the playoffs `Season Vault / Decks` entry into the season details workspace.
 - Story V2-007 task 005 wired `/vault` to the real profile-deck APIs, added `/seasons/:seasonId/season-vault-deck-builder`, and connected season detail/playoff entry points to real season-deck save/copy/delete/reorder/export flows.
+- The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, and keeps home/profile/vault/history navigation in the avatar-menu flow.
+- The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, sidebar placeholders, and a placeholder `League Insights` section.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
@@ -70,11 +72,13 @@ The frontend shared API client defaults all credentialed backend requests to the
 Implemented frontend routes currently include:
 
 - `/login` - `Username/Email` plus password login form.
+- `/reset-password` - placeholder route until the approved reset flow/API slice exists.
 - `/signup` - existing self-registration form from Story 001; not linked from the landing page while the account creation workflow is being redesigned.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
-- `/home` - protected compatibility redirect to `/profile`.
-- `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, and a vault summary card; deeper dashboard/history workflows remain partial.
+- `/home` - protected landing page with cards for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin entry points.
+- `/history` - protected placeholder route for future season-history/archive work.
+- `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, sidebar placeholders, and a placeholder `League Insights` section.
 - `/cards` - protected global image-first card search over locally stored backend data.
 - `/vault` - protected Vault / Deck Builder surface that loads the current-user saved profile vault, loads real profile decks, and requires explicit Save for both vault and deck changes.
 - `/commissioner` - protected Commissioner portal landing; shows a no-current-season state until a season is focused.
@@ -88,6 +92,12 @@ Implemented frontend routes currently include:
 - `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
+
+Authenticated shell behavior:
+
+- The PSL navbar brand routes authenticated users to `/home`.
+- The avatar menu swaps between `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History`, omitting the current section and disabling `Season / Playoffs` when no current/upcoming season link exists.
+- The `Season / Playoffs` card on `/home` is derived from `profile.currentSeason`, pointing at the current or upcoming season route when one is available.
 
 ## Card Search
 
@@ -128,7 +138,7 @@ Story V2-007 task 005 wired the live deck frontend:
 - `/seasons/:seasonId/season-vault-deck-builder` loads season decks through the `/api/v1/seasons/{season_id}/decks...` routes, persists explicit season-deck saves, and supports copy/delete/reorder/export flows against the real backend contract.
 - Season-deck export is one-way only: the frontend creates a new profile-deck snapshot through `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`.
 
-## Seasons, Portals, Invites, Join Requests, and Notifications
+## Seasons, Portals, Invites, and Join Requests
 
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
@@ -141,13 +151,11 @@ Story 004A task 006 moved the active competitive frontend to season-first routes
 - The Commissioner portal at `/commissioner` and `/commissioner/seasons/:seasonId/:section` is permission-gated by season-management permissions, appears in primary navigation for permitted users, and provides Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections. The base `/commissioner` landing asks the backend for the current user's season-commissioner focus, preferring current, then upcoming published, then latest completed/archived seasons. Disputes are an honest placeholder until the approved disputes slice. Archives shows the focused season's archive/snapshot state only; a full prior-season archive list needs backend list support in future work.
 - The Admin portal at `/admin` and `/admin/:section` is permission-gated by Admin permissions and provides Users, Roles & Permissions, Scryfall Sync, Health, and Audit sections. Roles & Permissions reads the existing RBAC catalog APIs. Users, Health, and Audit remain honest placeholders because safe backend list/status/audit feed endpoints are not implemented in this slice.
 - Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
-- The authenticated avatar menu lazily loads unread current-user notifications from `GET /api/v1/seasons/notifications`, shows an unread badge, groups notifications into season, Commissioner, and Admin sections where current backend data allows, and supports mark-read/archive plus join-request approval actions.
+- Notification API helpers for `GET /api/v1/seasons/notifications` plus read/archive mutations still exist in `src/api/seasons.ts`, but the current authenticated shell does not yet expose a notification center or unread badge UI.
 
 Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
 
-Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Notification grouping and unread badge counts currently use the existing list endpoint; a backend-owned unread summary and explicit season/Commissioner/Admin notification audience contract still need to be designed. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
-
-Live review handoff: the profile/nav, `/cards`, RBAC, local seed, season-only cleanup, V2-004 portal foundation, V2-006 vault closeout, and V2-007 deck closeout passes are complete. Browser practical reviews for V2-004 Tasks 004-007 and V2-005 Task 010 were attempted but blocked by the in-app Browser runtime setup failure before any local page opened; V2-006 and V2-007 did not require standalone Browser passes by current user direction. The next routed work is Story V2-008 beta hardening/audit/handoff.
+Known limitation: backend user-search and full invite-list endpoints are not implemented yet. Commissioner/Admin invite UI currently asks for the invitee user ID where needed. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
 
 ## Frontend areas
 
@@ -201,9 +209,10 @@ Planned frontend validation focus:
 
 Not implemented yet:
 
-- Password reset and password change UI.
-- Full profile dashboard content.
-- Profile/account settings UI.
+- Password reset API support and the final password reset/password change UI flow.
+- `/history`, profile sidebar actions, and the `League Insights` dashboard section beyond their current placeholder states.
+- Broader profile/account settings beyond username, title, and avatar edits.
+- Frontend notification center and unread badge UI over the existing notification APIs.
 - Deck rename, submitted/active deck state, playoff-specific deck locks, and `/profile` deck-count summary reconciliation for persisted decks.
 - Safe Admin health feed and safe Admin audit feed UI backed by safe backend read endpoints.
 - Backend-backed user search and full invite-list management UI.

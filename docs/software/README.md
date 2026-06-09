@@ -136,6 +136,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 ### Public and auth routes
 
 - `/login`
+- `/reset-password`
 - `/signup`
 - `/verification-required`
 - `/verify-email`
@@ -143,6 +144,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 ### Protected routes
 
 - `/home`
+- `/history`
 - `/profile`
 - `/cards`
 - `/vault`
@@ -162,7 +164,10 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 
 ### Route behavior notes
 
-- `/home` is retained as a compatibility entry point into the authenticated app.
+- `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces.
+- `/history` is an honest authenticated placeholder route for future archive/history work.
+- The authenticated shell routes the PSL brand back to `/home` and uses the avatar menu for `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation.
+- `/profile` currently exposes editable avatar/title/username controls, current-season summary cards, league/playoff stat panels, and placeholder `League Insights` / sidebar actions.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
@@ -230,8 +235,9 @@ Static checks are configured through Ruff, mypy, TypeScript, and Vitest.
 
 Verified missing or incomplete areas:
 
-- Password reset API routes and frontend UI are not implemented.
+- Password reset API routes and the final frontend reset workflow are not implemented; `/reset-password` is placeholder-only.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer read endpoints are added.
 - Backend user search and some Admin/Commissioner read surfaces are still incomplete.
 - Production scheduler startup wiring, multi-process sync coordination, deployment config, and hosted runtime topology are still future work.
+- `/history`, profile sidebar actions, and the `League Insights` dashboard section remain placeholder-only surfaces.
 - Profile and season deck persistence are implemented, but deck rename, submitted/active deck state, playoff deck locks, and `/profile/me` deck-count summary reconciliation remain future work.

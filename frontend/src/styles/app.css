@@ -3869,7 +3869,7 @@ body,
 }
 
 .psl-profile-title-empty {
-  font-style: italic;
+  min-height: 1.15rem;
 }
 
 .psl-profile-summary-editor {
@@ -4062,7 +4062,15 @@ body,
   color: #fff3c9;
 }
 
+.psl-profile-sidebar-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.8;
+}
+
 .psl-profile-sidebar {
+  display: grid;
+  gap: 0.45rem;
+  width: 100%;
   margin-top: 0.75rem;
 }
 
@@ -4145,6 +4153,13 @@ body,
   gap: 1rem;
   justify-items: center;
   text-align: center;
+}
+
+.psl-profile-upcoming-season-panel {
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  text-align: left;
 }
 
 .psl-profile-season-panel-empty {
@@ -4280,16 +4295,16 @@ body,
   margin-top: 2.75rem;
 }
 
-.psl-profile-league-stats .psl-profile-current-season-summary {
-  align-self: center;
-}
-
 .psl-profile-current-season-details {
   gap: 0.85rem;
 }
 
 .psl-profile-current-season-stat-list {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.psl-profile-upcoming-season-stat-list {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .psl-profile-win-rate-ring {
@@ -4344,6 +4359,16 @@ body,
   margin: 0;
 }
 
+.psl-profile-panel-section {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.psl-profile-panel-section + .psl-profile-panel-section {
+  padding-top: 1rem;
+  border-top: 1px solid var(--psl-border-soft);
+}
+
 .psl-profile-league-stat {
   display: grid;
   gap: 0.18rem;
@@ -4377,12 +4402,14 @@ body,
   line-height: 1.1;
 }
 
-.psl-profile-vault-stat-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.85rem;
-  width: 100%;
-  margin: 0.15rem 0 0;
+.psl-profile-league-insights-empty {
+  margin: 0;
+  color: #f3dca7;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
 }
 
 .psl-profile-detail-list {
@@ -5812,6 +5839,11 @@ body,
     justify-items: center;
   }
 
+  .psl-profile-upcoming-season-panel {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
   .psl-profile-current-season-summary,
   .psl-profile-current-season-details {
     width: 100%;
@@ -5822,8 +5854,7 @@ body,
     text-align: center;
   }
 
-  .psl-profile-league-stat-list,
-  .psl-profile-vault-stat-list {
+  .psl-profile-league-stat-list {
     grid-template-columns: 1fr;
   }
 
