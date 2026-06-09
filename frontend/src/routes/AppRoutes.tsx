@@ -7,7 +7,6 @@ import { AuthPlaceholderPage } from "../features/auth/AuthPlaceholderPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
-import { CardSearchPage } from "../features/cards/CardSearchPage";
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
@@ -59,7 +58,6 @@ export function AppRoutes() {
           />
           <Route path="seasons/:seasonId/details" element={<SeasonDetailPage />} />
           <Route path="vault" element={<VaultDeckBuilderPage />} />
-          <Route path="cards" element={<CardSearchPage />} />
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />

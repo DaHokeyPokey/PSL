@@ -281,14 +281,6 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
-  if (pathname === "/cards") {
-    return {
-      iconClass: "ms-c",
-      manaClass: "mana-commander",
-      title: "Cards"
-    };
-  }
-
   if (isSeasonVaultPath(pathname)) {
     return {
       iconClass: "ms-r",
