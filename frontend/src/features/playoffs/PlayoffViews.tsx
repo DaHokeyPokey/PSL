@@ -23,6 +23,7 @@ import {
   publishPlayoffBracket,
   reopenPlayoffBracket
 } from "../../api/seasons";
+import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 interface PlayoffPanelProps {
@@ -134,9 +135,9 @@ export function CommissionerPlayoffSection({ participants, season }: PlayoffPane
         ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
         {success ? (
-          <div className="notification is-success is-light" role="status">
+          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
             {success}
-          </div>
+          </ToastNotification>
         ) : null}
 
         {!isLoading && !bracket ? (

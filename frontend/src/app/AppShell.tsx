@@ -28,6 +28,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const isHomePage = location.pathname === "/home";
+  const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
 
   const refreshSession = useCallback(async () => {
     const nextSession = await loadCurrentUser();
@@ -52,6 +54,14 @@ export function AppShell() {
   useEffect(() => {
     document.documentElement.setAttribute("data-psl-theme", "dark");
   }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("psl-document-vault", isVaultPage);
+
+    return () => {
+      document.documentElement.classList.remove("psl-document-vault");
+    };
+  }, [isVaultPage]);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -100,8 +110,14 @@ export function AppShell() {
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
-  const isHomePage = location.pathname === "/home";
-  const mainClassName = `psl-main${isHomePage ? " psl-main-home" : ""}`;
+  const mainClassName = [
+    "psl-main",
+    isHomePage ? "psl-main-home" : null,
+    isVaultPage ? "psl-main-vault" : null
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const appClassName = `psl-app${isVaultPage ? " psl-app-vault" : ""}`;
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -156,7 +172,7 @@ export function AppShell() {
 
   return (
     <AuthSessionContext.Provider value={authContext}>
-      <div className="psl-app">
+      <div className={appClassName}>
         {showNavbar ? (
           <nav
             className={`navbar league-navbar psl-navbar${navbarPage ? " psl-navbar-page" : ""}`}

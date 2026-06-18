@@ -486,6 +486,9 @@ describe("AppShell", () => {
     expect(normalizedAppStyles).toContain("  padding-bottom: 0;");
     expect(normalizedAppStyles).toContain("  overflow: hidden;\n}");
     expect(normalizedAppStyles).toContain(
+      ".psl-home-hero {\n  display: grid;\n  align-self: end;\n  justify-items: center;\n  width: 100%;\n  gap: 0.45rem;\n  padding: 0 0 clamp(6rem, 10vh, 7rem);\n  position: relative;\n  z-index: 1;\n  pointer-events: none;\n  text-align: center;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
       ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: rgba(214, 168, 73, 0.4);\n  border-radius: 999px;\n  background: rgba(18, 14, 12, 0.82);\n  color: #fff8e6;\n  font-size: 0.8rem;\n  font-weight: 700;\n}"
     );
     expect(normalizedAppStyles).toContain(

@@ -1,9 +1,10 @@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
+import { ToastNotification } from "../../src/components/ToastNotification";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
@@ -483,6 +484,19 @@ function vaultRouteFetch() {
         { status: 201 }
       );
     }
+    if (url.pathname.endsWith("/profile/me/decks/deck-1/copy") && init?.method === "POST") {
+      return jsonResponse(
+        profileDeckEnvelope({
+          deckId: "deck-copy-1",
+          name: "Deck 1 Copy",
+          position: createdDeckCount + 1
+        }),
+        { status: 201 }
+      );
+    }
+    if (url.pathname.endsWith("/profile/me/decks/deck-1") && init?.method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname.endsWith("/profile/me/decks")) {
       return jsonResponse(profileDeckListEnvelope());
     }
@@ -738,6 +752,28 @@ function paneContent(panel: HTMLElement): HTMLElement {
   return panel.parentElement as HTMLElement;
 }
 
+function paneHeading(container: HTMLElement, label: string) {
+  const matchingHeading = [
+    ...container.querySelectorAll(".psl-vault-pane-heading-label, .psl-deck-builder-heading-label, .psl-vault-result-heading")
+  ].find(
+    (element) => element.textContent?.trim() === label
+  );
+  if (!matchingHeading) {
+    throw new Error(`Unable to find pane heading ${label}.`);
+  }
+
+  return matchingHeading as HTMLElement;
+}
+
+function queryPaneHeading(container: HTMLElement, label: string) {
+  const matchingHeading = [
+    ...container.querySelectorAll(".psl-vault-pane-heading-label, .psl-deck-builder-heading-label, .psl-vault-result-heading")
+  ].find(
+    (element) => element.textContent?.trim() === label
+  );
+  return (matchingHeading as HTMLElement | undefined) ?? null;
+}
+
 async function submitPaneSearch(user: ReturnType<typeof userEvent.setup>, panel: HTMLElement) {
   await user.click(within(paneContent(panel)).getByRole("button", { name: "Search" }));
 }
@@ -874,10 +910,35 @@ async function createDeckFromHome(
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("Vault / Deck Builder route", () => {
+  it("auto-dismisses toast notifications after five seconds", () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+
+    render(
+      <ToastNotification onDismiss={onDismiss} tone="success">
+        Saved.
+      </ToastNotification>
+    );
+
+    expect(screen.getByText("Saved.").closest(".psl-toast-notification")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(4999);
+    });
+    expect(screen.getByText("Saved.")).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Saved.")).toBeNull();
+  });
+
   it("renders symmetric module homes and starts Vault and Decks empty before local user actions", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -899,6 +960,24 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
+    expect(document.documentElement.classList.contains("psl-document-vault")).toBe(true);
+    expect(normalizedAppStyles).toContain(
+      "html.psl-document-vault {\n  --bulma-body-overflow-y: hidden;\n  overflow-y: hidden;\n}"
+    );
+    expect(document.querySelector(".psl-app.psl-app-vault")).toBeTruthy();
+    expect(document.querySelector("main.psl-main-vault")).toBeTruthy();
+    expect(normalizedAppStyles).toContain(
+      ".psl-app.psl-app-vault {\n  display: grid;\n  grid-template-rows: auto minmax(0, 1fr);\n  height: 100vh;\n  min-height: 0;\n  overflow: hidden;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-main.psl-main-vault {\n  height: auto;\n  min-height: 0;\n  padding: 0 1rem 0;\n  overflow: hidden;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-main-vault .psl-vault-page {\n  height: 100%;\n  min-height: 0;\n  overflow: hidden;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-main-vault .psl-vault-deck-workspace {\n  height: 100%;\n  min-height: 0;\n}"
+    );
     expect(normalizedAppStyles).toContain("width: calc(100vw - 2rem);");
     expect(normalizedAppStyles).toContain("margin-right: calc(50% - 50vw + 1rem);");
     expect(normalizedAppStyles).toContain("margin-left: calc(50% - 50vw + 1rem);");
@@ -907,11 +986,17 @@ describe("Vault / Deck Builder route", () => {
     expect(normalizedAppStyles).toContain(".psl-vault-deck-workspace {\n    grid-template-columns: 1fr;\n    height: auto;");
     expect(normalizedAppStyles).toContain(".psl-vault-search-panel {\n  position: relative;\n  z-index: 30;");
     expect(normalizedAppStyles).toContain("overflow: visible;");
+    expect(normalizedAppStyles).toContain(".psl-vault-module-panel {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-vault-source-panel-header {\n  grid-column: 1 / -1;");
     expect(normalizedAppStyles).toContain(".psl-vault-search-panel .psl-vault-set-filter .psl-filter-dropdown-menu {\n  width: max(100%, 20rem);");
-    expect(normalizedAppStyles).toContain(".psl-vault-card-list {\n  grid-template-rows: auto minmax(0, 1fr);");
+    expect(normalizedAppStyles).toContain(".psl-vault-card-list {\n  grid-template-rows: minmax(0, 1fr);");
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-module-panel > .psl-vault-card-list,\n.psl-vault-module-panel > .psl-deck-builder-surface {\n  margin-top: -1px;",
+    );
     expect(normalizedAppStyles).toContain(".psl-vault-card-scroll-area {\n  --psl-vault-search-card-gap: 1rem;\n  --psl-vault-search-card-min: 13.5rem;");
     expect(normalizedAppStyles).toContain("align-content: start;");
     expect(normalizedAppStyles).toContain(".psl-vault-card-list > .psl-vault-card-scroll-area {\n  height: 100%;\n  max-height: none;\n  overflow-y: scroll;");
+    expect(normalizedAppStyles).toContain(".psl-vault-search-panel > .psl-vault-source-result-controls {\n  grid-column: 1 / -1;");
     expect(document.querySelector(".psl-vault-page .psl-mana-row")).toBeNull();
     expect(screen.queryByRole("tab", { name: "Search" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Vault" })).toBeNull();
@@ -922,6 +1007,8 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.getByRole("button", { name: /open right card search/i }).className).toContain("psl-source-home-card");
     expect(screen.getByRole("button", { name: /open right vault/i }).className).toContain("psl-source-home-card");
     expect(screen.getByRole("button", { name: /open right decks/i }).className).toContain("psl-source-home-card");
+    expect(screen.getByText("Left pane", { selector: ".psl-deck-builder-heading-label" })).toBeTruthy();
+    expect(screen.getByText("Right pane", { selector: ".psl-deck-builder-heading-label" })).toBeTruthy();
     expect(normalizedAppStyles).toContain(".psl-source-home-grid {\n  --psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("--psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));");
@@ -933,6 +1020,9 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.queryByLabelText("Deck search")).toBeNull();
 
     const searchPanel = await openSourceFromHome(user, "Card Search", "left");
+    const leftPaneContent = paneContent(searchPanel);
+    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
+    expect(queryPaneHeading(leftPaneContent, "Left pane")).toBeNull();
     expect(screen.getByLabelText("Card search")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /open right card search/i })).toBeNull();
     expect(screen.getByRole("button", { name: /open right vault/i })).toBeTruthy();
@@ -947,10 +1037,12 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.getByRole("navigation", { name: "Vault source pages" })).toBeTruthy();
     expect(screen.getByLabelText("Order source cards")).toBeTruthy();
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
-    expect(within(searchPanel).getByText("Results").className).toContain("psl-vault-result-heading");
+    expect(within(paneContent(searchPanel)).getByText("Card Search").className).toContain("psl-vault-pane-heading-label");
+    expect(within(searchPanel).queryByText("Results", { selector: ".psl-vault-result-heading" })).toBeNull();
     const sourceHomeButton = within(searchPanel).getByRole("button", { name: "Left home" });
-    expect(sourceHomeButton.closest(".psl-deck-builder-header")).toBeTruthy();
-    expect(sourceHomeButton.closest(".psl-vault-card-scroll-area")).toBeTruthy();
+    expect(sourceHomeButton.closest(".psl-vault-source-panel-header")).toBeTruthy();
+    expect(sourceHomeButton.closest(".psl-vault-search-panel")).toBeTruthy();
+    expect(sourceHomeButton.closest(".psl-vault-card-scroll-area")).toBeNull();
     expect(searchPanel.parentElement?.className).toContain("psl-vault-source-content");
     expect(within(searchPanel).queryByRole("heading", { name: "Search" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Deck 1" })).toBeNull();
@@ -958,13 +1050,21 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.queryByRole("button", { name: "Create deck" })).toBeNull();
 
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    const rightPaneContent = paneContent(vaultPanel);
+    expect(rightPaneContent.querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
+    expect(paneHeading(rightPaneContent, "Vault")).toBeTruthy();
+    expect(queryPaneHeading(rightPaneContent, "Right pane")).toBeNull();
+    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
     expect(within(vaultPanel).getByText("Search to show Vault cards.")).toBeTruthy();
     const rightVaultPane = vaultPanel.parentElement as HTMLElement;
     await user.click(within(rightVaultPane).getByRole("button", { name: "Search" }));
     expect(within(vaultPanel).getByText("Your Vault is empty.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Right home" }));
+    expect(paneHeading(rightPaneContent, "Right pane")).toBeTruthy();
+    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
     await openPaneModule(user, "right", "Decks");
+    expect(paneHeading(rightPaneContent, "Decks")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /open left decks/i })).toBeNull();
     expect(screen.getByRole("button", { name: "Create deck" }).querySelector(".lucide-wallet-cards")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open Deck 1" })).toBeNull();
@@ -972,6 +1072,17 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.queryByRole("navigation", { name: "Deck pages" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Deck 1" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Profile sections" })).toBeNull();
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-module-panel > .psl-vault-card-list,\n.psl-vault-module-panel > .psl-deck-builder-surface {\n  margin-top: -1px;",
+    );
+    expect(normalizedAppStyles).toContain(".psl-deck-builder-title-block {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-deck-home-open-button {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-toast-notification {\n  position: fixed;");
+    expect(normalizedAppStyles).toContain("top: 1rem;\n  right: 1rem;");
+
+    await user.click(screen.getByRole("button", { name: "Left home" }));
+    expect(paneHeading(leftPaneContent, "Left pane")).toBeTruthy();
   });
 
   it("uses unique search field and source region ids when Search and Vault are open together", async () => {
@@ -1014,6 +1125,54 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.queryByRole("button", { name: /open right decks/i })).toBeNull();
     expect(screen.getByRole("button", { name: /open right card search/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /open right vault/i })).toBeTruthy();
+  });
+
+  it("keeps deck copy and delete actions on deck home instead of the active deck workspace", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    expect(within(deckPanel).queryByRole("button", { name: "Copy Deck" })).toBeNull();
+    expect(within(deckPanel).queryByRole("button", { name: "Delete Deck" })).toBeNull();
+    expect(within(deckPanel).queryByRole("button", { name: "Move Earlier" })).toBeNull();
+    expect(within(deckPanel).queryByRole("button", { name: "Move Later" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    const deckOneCard = screen.getByRole("button", { name: "Open Deck 1" }).closest(".psl-deck-home-card");
+    expect(deckOneCard).toBeTruthy();
+    expect(within(deckOneCard as HTMLElement).getByRole("button", { name: "Copy Deck 1" })).toBeTruthy();
+    expect(within(deckOneCard as HTMLElement).getByRole("button", { name: "Delete Deck 1" })).toBeTruthy();
+
+    await user.click(within(deckOneCard as HTMLElement).getByRole("button", { name: "Copy Deck 1" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/decks/deck-1/copy",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(screen.getByText("Deck copied.").closest(".psl-toast-notification")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open Deck 1 Copy" })).toBeTruthy();
+
+    const deckOneCardAfterCopy = screen.getByRole("button", { name: "Open Deck 1" }).closest(".psl-deck-home-card");
+    expect(deckOneCardAfterCopy).toBeTruthy();
+    await user.click(within(deckOneCardAfterCopy as HTMLElement).getByRole("button", { name: "Delete Deck 1" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/decks/deck-1",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Open Deck 1" })).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: "Open Deck 1 Copy" })).toBeTruthy();
   });
 
   it("renders Vault result tiles and creates decks from the deck home", async () => {
@@ -1067,6 +1226,13 @@ describe("Vault / Deck Builder route", () => {
 
     await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
     const deckOnePanel = await createDeckFromHome(user, "Deck 1");
+    expect(paneContent(deckOnePanel).querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
+    expect(screen.getByRole("button", { name: "Reset deck filters" }).closest(".psl-deck-reset-action-field")).toBeTruthy();
+    expect(paneHeading(paneContent(deckOnePanel), "Decks")).toBeTruthy();
+    expect(within(deckOnePanel).queryByText("Deck", { selector: ".psl-deck-builder-heading-label" })).toBeNull();
+    expect(within(deckOnePanel).getByText("Deck 1 - 60 cards").className).toContain("psl-deck-builder-subheading");
+    expect(within(deckOnePanel).getByRole("button", { name: "Deck home" }).closest(".psl-vault-source-panel-header")).toBeTruthy();
+    expect(within(deckOnePanel).getByRole("navigation", { name: "Deck pages" }).closest(".psl-vault-search-panel")).toBeTruthy();
     await addSearchCardToDeck(user, searchPanel, deckOnePanel, COUNTERSPELL_CARD);
     expect(within(deckOnePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(deckOnePanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { acceptSeasonInvite, declineSeasonInvite } from "../../api/seasons";
+import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "./seasonErrors";
 
 type InviteActionState = "accepted" | "declined" | "idle";
@@ -56,16 +57,20 @@ export function SeasonInvitePage() {
         <p>Review the invite from your email link, then accept or decline it.</p>
       </div>
 
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {error ? (
+        <ToastNotification onDismiss={() => setError(null)} tone="warning">
+          {error}
+        </ToastNotification>
+      ) : null}
       {actionState === "accepted" ? (
-        <div className="notification is-success is-light" role="status">
+        <ToastNotification tone="success">
           Invite accepted.
-        </div>
+        </ToastNotification>
       ) : null}
       {actionState === "declined" ? (
-        <div className="notification is-info is-light" role="status">
+        <ToastNotification tone="info">
           Invite declined.
-        </div>
+        </ToastNotification>
       ) : null}
 
       <div className="box psl-tool-panel">

@@ -24,6 +24,7 @@ import {
   searchSets
 } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
+import { ToastNotification } from "../../components/ToastNotification";
 import {
   copyProfileDeck,
   copySeasonDeck,
@@ -36,8 +37,6 @@ import {
   loadProfileDecks,
   loadSeasonDeck,
   loadSeasonDecks,
-  reorderProfileDecks,
-  reorderSeasonDecks,
   saveProfileDeckCards,
   saveSeasonDeckCards,
   type DeckCardSummary,
@@ -291,7 +290,6 @@ export function VaultDeckBuilderPage({
   const [isSavingDeck, setIsSavingDeck] = useState(false);
   const [isCopyingDeck, setIsCopyingDeck] = useState(false);
   const [isDeletingDeck, setIsDeletingDeck] = useState(false);
-  const [isReorderingDeck, setIsReorderingDeck] = useState(false);
   const [isExportingDeck, setIsExportingDeck] = useState(false);
   const [deckError, setDeckError] = useState<string | null>(null);
   const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
@@ -445,9 +443,6 @@ export function VaultDeckBuilderPage({
     deckExpandedSetGroups.length > 0;
   const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
-  const activeDeckIndex = activeDeck ? decks.findIndex((deck) => deck.deckId === activeDeck.deckId) : -1;
-  const canMoveDeckEarlier = activeDeckIndex > 0;
-  const canMoveDeckLater = activeDeckIndex >= 0 && activeDeckIndex < decks.length - 1;
 
   useEffect(() => {
     setSearchPage(1);
@@ -847,11 +842,7 @@ export function VaultDeckBuilderPage({
     setDeckSelectedCardIds([]);
   }
 
-  async function handleCopyDeck() {
-    if (!activeDeck) {
-      return;
-    }
-
+  async function handleCopyDeck(deckToCopy: VaultDeck) {
     if (isSeasonWorkspace && !seasonId) {
       setDeckError("We could not copy this season deck.");
       return;
@@ -862,11 +853,11 @@ export function VaultDeckBuilderPage({
     setDeckSuccess(null);
     try {
       const copiedDeck = isSeasonWorkspace
-        ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, activeDeck.deckId))
-        : profileVaultDeckFromSummary(await copyProfileDeck(activeDeck.deckId));
-      copiedDeck.cards = cloneDeckCards(activeDeck.savedCards);
-      copiedDeck.savedCards = cloneDeckCards(activeDeck.savedCards);
-      copiedDeck.isLoaded = activeDeck.isLoaded;
+        ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, deckToCopy.deckId))
+        : profileVaultDeckFromSummary(await copyProfileDeck(deckToCopy.deckId));
+      copiedDeck.cards = cloneDeckCards(deckToCopy.savedCards);
+      copiedDeck.savedCards = cloneDeckCards(deckToCopy.savedCards);
+      copiedDeck.isLoaded = deckToCopy.isLoaded;
       setDecks((currentDecks) => [...currentDecks, copiedDeck]);
       setDeckSuccess("Deck copied.");
     } catch (caught) {
@@ -876,11 +867,7 @@ export function VaultDeckBuilderPage({
     }
   }
 
-  async function handleDeleteDeck() {
-    if (!activeDeck) {
-      return;
-    }
-
+  async function handleDeleteDeck(deckToDelete: VaultDeck) {
     if (isSeasonWorkspace && !seasonId) {
       setDeckError("We could not delete this season deck.");
       return;
@@ -891,61 +878,22 @@ export function VaultDeckBuilderPage({
     setDeckSuccess(null);
     try {
       if (isSeasonWorkspace) {
-        await deleteSeasonDeck(seasonId!, activeDeck.deckId);
+        await deleteSeasonDeck(seasonId!, deckToDelete.deckId);
       } else {
-        await deleteProfileDeck(activeDeck.deckId);
+        await deleteProfileDeck(deckToDelete.deckId);
       }
       setDecks((currentDecks) =>
-        currentDecks.filter((currentDeck) => currentDeck.deckId !== activeDeck.deckId)
+        currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
-      setActiveDeckId(null);
-      setDeckPaneView("home");
+      if (activeDeckId === deckToDelete.deckId) {
+        setActiveDeckId(null);
+        setDeckPaneView("home");
+      }
       setDeckSuccess("Deck deleted.");
     } catch (caught) {
       setDeckError(safeDeckPersistenceError(caught, "We could not delete this deck."));
     } finally {
       setIsDeletingDeck(false);
-    }
-  }
-
-  async function moveActiveDeck(direction: "earlier" | "later") {
-    if (!activeDeck) {
-      return;
-    }
-
-    if (isSeasonWorkspace && !seasonId) {
-      setDeckError("We could not reorder this season deck.");
-      return;
-    }
-
-    const currentIndex = decks.findIndex((deck) => deck.deckId === activeDeck.deckId);
-    const nextIndex = direction === "earlier" ? currentIndex - 1 : currentIndex + 1;
-    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= decks.length) {
-      return;
-    }
-
-    const reorderedDecks = reorderDeckList(decks, currentIndex, nextIndex);
-    setIsReorderingDeck(true);
-    setDeckError(null);
-    setDeckSuccess(null);
-    try {
-      if (isSeasonWorkspace) {
-        const seasonDecks = await reorderSeasonDecks(
-          seasonId!,
-          reorderedDecks.map((deck) => deck.deckId)
-        );
-        setDecks(mergeSeasonDeckSummaries(reorderedDecks, seasonDecks));
-      } else {
-        const profileDecks = await reorderProfileDecks(
-          reorderedDecks.map((deck) => deck.deckId)
-        );
-        setDecks(mergeProfileDeckSummaries(reorderedDecks, profileDecks));
-      }
-      setDeckSuccess("Deck order updated.");
-    } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not reorder your decks."));
-    } finally {
-      setIsReorderingDeck(false);
     }
   }
 
@@ -1757,14 +1705,75 @@ export function VaultDeckBuilderPage({
     const paneHomeLabel = vaultPaneHomeLabel(pane);
 
     return (
-      <>
+      <section
+        aria-label={regionLabel}
+        className="psl-vault-module-panel"
+        id={sourcePanelId}
+        onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+        onDragLeave={!isSearchModule ? (event) => leaveVaultDropTarget(event, pane) : undefined}
+        onDragOver={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+        onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
+        onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
+        role="region"
+      >
         <div className={`psl-vault-search-panel ${isSearchModule ? "psl-source-search-panel" : "psl-deck-search-panel"}`}>
-          <div className="field psl-vault-search-field">
-            <label className="label" htmlFor={searchInputId}>
-              Card search
+          <div className="psl-vault-source-panel-header">
+            <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor={searchInputId}>
+              {regionLabel}
             </label>
+            <div className="psl-vault-card-header-actions">
+              {!isSearchModule && !isSeasonWorkspace ? (
+                <>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!vaultIsDirty || isSavingProfileVault}
+                    onClick={() => {
+                      void handleSaveVault();
+                    }}
+                    type="button"
+                  >
+                    <Save aria-hidden="true" size={15} />
+                    <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
+                  </button>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!vaultIsDirty || isSavingProfileVault}
+                    onClick={discardVaultDraft}
+                    type="button"
+                  >
+                    <RotateCcw aria-hidden="true" size={15} />
+                    <span>Discard Vault</span>
+                  </button>
+                </>
+              ) : null}
+              {selectionMode ? (
+                <VaultSelectionActions
+                  allSelected={allVisibleCardsSelected}
+                  onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
+                  onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
+                  selectAllLabel="Select all source cards"
+                  selectNoneLabel="Select none source cards"
+                />
+              ) : null}
+              <VaultModuleSwitchButtons
+                modules={switchableModules(pane, module)}
+                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+              />
+              <button
+                aria-label={paneHomeLabel}
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setPaneHome(pane)}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="field psl-vault-search-field">
             <div className="control has-icons-left">
               <input
+                aria-label="Card search"
                 className="input"
                 id={searchInputId}
                 onChange={(event) => updateModuleSearchQuery(module, event.target.value)}
@@ -1938,24 +1947,7 @@ export function VaultDeckBuilderPage({
               <span>Reset</span>
             </button>
           </div>
-        </div>
 
-        <div
-          aria-label={regionLabel}
-          className={[
-            "psl-vault-card-list",
-            !isSearchModule ? vaultDropTargetClassName(pane) : null
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          id={sourcePanelId}
-          onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
-          onDragLeave={!isSearchModule ? (event) => leaveVaultDropTarget(event, pane) : undefined}
-          onDragOver={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
-          onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
-          onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
-          role="region"
-        >
           <SourceResultControls
             currentPage={pagination.currentPage}
             onOrderChange={(event) => updateModuleOrder(module, event)}
@@ -1966,59 +1958,17 @@ export function VaultDeckBuilderPage({
             rangeText={pagination.rangeText}
             totalPages={pagination.totalPages}
           />
+        </div>
+
+        <div
+          className={[
+            "psl-vault-card-list",
+            !isSearchModule ? vaultDropTargetClassName(pane) : null
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
           <div className={`psl-vault-card-scroll-area psl-vault-card-scroll-area-${module.toLowerCase()}`}>
-            <div className="psl-deck-builder-header">
-              <div>
-                <p className="psl-eyebrow psl-vault-result-heading">Results</p>
-              </div>
-              <div className="psl-vault-card-header-actions">
-                {!isSearchModule && !isSeasonWorkspace ? (
-                  <>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!vaultIsDirty || isSavingProfileVault}
-                      onClick={() => {
-                        void handleSaveVault();
-                      }}
-                      type="button"
-                    >
-                      <Save aria-hidden="true" size={15} />
-                      <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!vaultIsDirty || isSavingProfileVault}
-                      onClick={discardVaultDraft}
-                      type="button"
-                    >
-                      <RotateCcw aria-hidden="true" size={15} />
-                      <span>Discard Vault</span>
-                    </button>
-                  </>
-                ) : null}
-                {selectionMode ? (
-                  <VaultSelectionActions
-                    allSelected={allVisibleCardsSelected}
-                    onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
-                    onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
-                    selectAllLabel="Select all source cards"
-                    selectNoneLabel="Select none source cards"
-                  />
-                ) : null}
-                <VaultModuleSwitchButtons
-                  modules={switchableModules(pane, module)}
-                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-                />
-                <button
-                  aria-label={paneHomeLabel}
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setPaneHome(pane)}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-              </div>
-            </div>
             {isSearchModule ? (
               isSearchingSourceCards ? (
                 <p className="psl-vault-empty-state">Searching cards.</p>
@@ -2087,7 +2037,7 @@ export function VaultDeckBuilderPage({
             )}
           </div>
         </div>
-      </>
+      </section>
     );
   }
 
@@ -2116,9 +2066,9 @@ export function VaultDeckBuilderPage({
           </div>
           {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
           {deckSuccess ? (
-            <div className="notification is-success is-light" role="status">
+            <ToastNotification onDismiss={() => setDeckSuccess(null)} tone="success">
               {deckSuccess}
-            </div>
+            </ToastNotification>
           ) : null}
           <div className="psl-deck-home-grid">
             <button
@@ -2131,24 +2081,55 @@ export function VaultDeckBuilderPage({
               <span>{isSeasonWorkspace ? "Season deck" : "Deck"}</span>
             </button>
             {decks.map((deck) => (
-              <button
-                aria-label={`Open ${deck.name}`}
+              <article
+                aria-label={`${deck.name} deck`}
                 className={`psl-deck-home-card psl-deck-home-existing-card ${deckDropTargetClassName(deck.deckId)}`.trim()}
                 key={deck.deckId}
-                onClick={() => openDeck(deck.deckId)}
                 onDragEnter={(event) => enterDeckDropTarget(event, deck.deckId)}
                 onDragLeave={(event) => leaveDeckDropTarget(event, deck.deckId)}
                 onDragOver={(event) => enterDeckDropTarget(event, deck.deckId)}
                 onDrop={(event) => dropSourceCardsIntoDeck(event, deck.deckId)}
                 onMouseUp={(event) => releaseSourceCardsIntoDeck(event, deck.deckId)}
-                type="button"
               >
-                <span className="psl-deck-home-card-title">{deck.name}</span>
-                <span className="psl-deck-home-card-size">{deck.deckSize} cards</span>
-                <span className="psl-deck-home-card-count">
-                  {(deck.cards.length > 0 ? deckCardTotal(deck.cards) : deck.savedCards.length) || 0} loaded
-                </span>
-              </button>
+                <button
+                  aria-label={`Open ${deck.name}`}
+                  className="psl-deck-home-open-button"
+                  onClick={() => openDeck(deck.deckId)}
+                  type="button"
+                >
+                  <span className="psl-deck-home-card-title">{deck.name}</span>
+                  <span className="psl-deck-home-card-size">{deck.deckSize} cards</span>
+                  <span className="psl-deck-home-card-count">
+                    {(deck.cards.length > 0 ? deckCardTotal(deck.cards) : deck.savedCards.length) || 0} loaded
+                  </span>
+                </button>
+                <div className="psl-deck-home-card-actions">
+                  <button
+                    aria-label={`Copy ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    disabled={isCopyingDeck}
+                    onClick={() => {
+                      void handleCopyDeck(deck);
+                    }}
+                    type="button"
+                  >
+                    <Copy aria-hidden="true" size={14} />
+                    <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
+                  </button>
+                  <button
+                    aria-label={`Delete ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    disabled={isDeletingDeck}
+                    onClick={() => {
+                      void handleDeleteDeck(deck);
+                    }}
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" size={14} />
+                    <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
+                  </button>
+                </div>
+              </article>
             ))}
           </div>
           {isLoadingDecks && decks.length === 0 ? (
@@ -2159,14 +2140,103 @@ export function VaultDeckBuilderPage({
     }
 
     return (
-      <>
+      <section
+        aria-label={activeDeck?.name ?? "Deck"}
+        className={["psl-vault-module-panel", deckDropTargetClassName(activeDeckIdOrFallback)]
+          .filter(Boolean)
+          .join(" ")}
+        id="deck-builder-panel"
+        onDragEnter={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDragOver={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
+        onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
+        role="region"
+      >
         <div className="psl-vault-search-panel psl-deck-search-panel">
+          <div className="psl-vault-source-panel-header">
+            <div className="psl-deck-builder-title-block">
+              <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor="deck-card-search">
+                Decks
+              </label>
+              <p className="psl-deck-builder-subheading">
+                {activeDeck?.name ?? "Deck"} - {activeDeck?.deckSize ?? deckSizeDraft} cards
+              </p>
+            </div>
+            <div className="psl-vault-card-header-actions">
+              {activeDeck ? (
+                <>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!deckIsDirty || isSavingDeck}
+                    onClick={() => {
+                      void handleSaveDeck();
+                    }}
+                    type="button"
+                  >
+                    <Save aria-hidden="true" size={15} />
+                    <span>{isSavingDeck ? "Saving Deck" : "Save Deck"}</span>
+                  </button>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!deckIsDirty || isSavingDeck}
+                    onClick={discardDeckDraft}
+                    type="button"
+                  >
+                    <RotateCcw aria-hidden="true" size={15} />
+                    <span>Discard Deck</span>
+                  </button>
+                  {isSeasonWorkspace ? (
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={isExportingDeck}
+                      onClick={() => {
+                        void handleExportDeck();
+                      }}
+                      type="button"
+                    >
+                      <Upload aria-hidden="true" size={15} />
+                      <span>{isExportingDeck ? "Exporting Deck" : "Export to Profile"}</span>
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {deckSelectionMode ? (
+                <VaultSelectionActions
+                  allSelected={allVisibleDeckCardsSelected}
+                  onSelectAll={selectAllVisibleDeckCards}
+                  onSelectNone={() => setDeckSelectedCardIds([])}
+                  selectAllLabel="Select all deck cards"
+                  selectNoneLabel="Select none deck cards"
+                />
+              ) : null}
+              <VaultModuleSwitchButtons
+                modules={switchableModules(pane, "Deck")}
+                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+              />
+              <button
+                aria-label="Deck home"
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setDeckPaneView("home")}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+              <button
+                aria-label={paneHomeLabel}
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setPaneHome(pane)}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+
           <div className="field psl-vault-search-field">
-            <label className="label" htmlFor="deck-card-search">
-              Deck search
-            </label>
             <div className="control has-icons-left">
               <input
+                aria-label="Deck search"
                 className="input"
                 id="deck-card-search"
                 onChange={(event) => updateDeckSearchQuery(event.target.value)}
@@ -2332,7 +2402,7 @@ export function VaultDeckBuilderPage({
             </div>
           </VaultFilterDropdown>
 
-          <div className="field psl-vault-search-action-field">
+          <div className="field psl-vault-search-action-field psl-deck-reset-action-field">
             <button
               aria-label="Reset deck filters"
               className="button psl-vault-toolbar-button"
@@ -2344,19 +2414,7 @@ export function VaultDeckBuilderPage({
               <span>Reset</span>
             </button>
           </div>
-        </div>
 
-        <div
-          aria-label={activeDeck?.name ?? "Deck"}
-          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
-          id="deck-builder-panel"
-          onDragEnter={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDragOver={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
-          onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
-          role="region"
-        >
           <SourceResultControls
             currentPage={deckPagination.currentPage}
             firstPageLabel="First deck page"
@@ -2375,132 +2433,17 @@ export function VaultDeckBuilderPage({
             rangeText={deckPagination.rangeText}
             totalPages={deckPagination.totalPages}
           />
+        </div>
+
+        <div
+          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
+        >
           <div className="psl-vault-card-scroll-area psl-deck-card-scroll-area">
-            <div className="psl-deck-builder-header">
-              <div>
-                <p className="psl-eyebrow psl-deck-builder-heading-label">Deck</p>
-                <p className="psl-deck-builder-subheading">
-                  {activeDeck?.name ?? "Deck"} - {activeDeck?.deckSize ?? deckSizeDraft} cards
-                </p>
-              </div>
-              <div className="psl-vault-card-header-actions">
-                {activeDeck ? (
-                  <>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!deckIsDirty || isSavingDeck}
-                      onClick={() => {
-                        void handleSaveDeck();
-                      }}
-                      type="button"
-                    >
-                      <Save aria-hidden="true" size={15} />
-                      <span>{isSavingDeck ? "Saving Deck" : "Save Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!deckIsDirty || isSavingDeck}
-                      onClick={discardDeckDraft}
-                      type="button"
-                    >
-                      <RotateCcw aria-hidden="true" size={15} />
-                      <span>Discard Deck</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={isCopyingDeck}
-                      onClick={() => {
-                        void handleCopyDeck();
-                      }}
-                      type="button"
-                    >
-                      <Copy aria-hidden="true" size={15} />
-                      <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={isDeletingDeck}
-                      onClick={() => {
-                        void handleDeleteDeck();
-                      }}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" size={15} />
-                      <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!canMoveDeckEarlier || isReorderingDeck}
-                      onClick={() => {
-                        void moveActiveDeck("earlier");
-                      }}
-                      type="button"
-                    >
-                      <ChevronRight aria-hidden="true" size={15} />
-                      <span>Move Earlier</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!canMoveDeckLater || isReorderingDeck}
-                      onClick={() => {
-                        void moveActiveDeck("later");
-                      }}
-                      type="button"
-                    >
-                      <ChevronDown aria-hidden="true" size={15} />
-                      <span>Move Later</span>
-                    </button>
-                    {isSeasonWorkspace ? (
-                      <button
-                        className="button psl-vault-toolbar-button"
-                        disabled={isExportingDeck}
-                        onClick={() => {
-                          void handleExportDeck();
-                        }}
-                        type="button"
-                      >
-                        <Upload aria-hidden="true" size={15} />
-                        <span>{isExportingDeck ? "Exporting Deck" : "Export to Profile"}</span>
-                      </button>
-                    ) : null}
-                  </>
-                ) : null}
-                {deckSelectionMode ? (
-                  <VaultSelectionActions
-                    allSelected={allVisibleDeckCardsSelected}
-                    onSelectAll={selectAllVisibleDeckCards}
-                    onSelectNone={() => setDeckSelectedCardIds([])}
-                    selectAllLabel="Select all deck cards"
-                    selectNoneLabel="Select none deck cards"
-                  />
-                ) : null}
-                <VaultModuleSwitchButtons
-                  modules={switchableModules(pane, "Deck")}
-                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-                />
-                <button
-                  aria-label="Deck home"
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setDeckPaneView("home")}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-                <button
-                  aria-label={paneHomeLabel}
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setPaneHome(pane)}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-              </div>
-            </div>
             {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
             {deckSuccess ? (
-              <div className="notification is-success is-light" role="status">
+              <ToastNotification onDismiss={() => setDeckSuccess(null)} tone="success">
                 {deckSuccess}
-              </div>
+              </ToastNotification>
             ) : null}
             {activeDeckSummary?.hasOwnershipWarnings ? (
               <div className="notification is-warning is-light">
@@ -2550,7 +2493,7 @@ export function VaultDeckBuilderPage({
             )}
           </div>
         </div>
-      </>
+      </section>
     );
   }
 
@@ -3921,13 +3864,6 @@ function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: SeasonDeckDet
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
-}
-
-function reorderDeckList(decks: VaultDeck[], fromIndex: number, toIndex: number): VaultDeck[] {
-  const nextDecks = [...decks];
-  const [movedDeck] = nextDecks.splice(fromIndex, 1);
-  nextDecks.splice(toIndex, 0, movedDeck);
-  return nextDecks;
 }
 
 function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCardSummary[]): OwnedVaultCard[] {
