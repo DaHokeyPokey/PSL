@@ -5,7 +5,7 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 ## Current Status
 
 - Auth, cookie-session, and email-verification foundations are implemented.
-- Scryfall-backed set/card sync and authenticated card search are implemented.
+- Scryfall-backed set/card sync, shared card-search APIs, and authenticated card search inside vault and season flows are implemented.
 - Season lifecycle, participants, invites, join requests, notifications, and selected-set browsing are implemented.
 - Commissioner/Admin portal shells are implemented.
 - Schedule, result submission, standings, and playoff backend/frontend foundations are implemented.
@@ -31,7 +31,8 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 ## Current App Surface
 
 - Public/auth routes: `/login`, `/reset-password`, `/signup`, `/verification-required`, `/verify-email`
-- Protected routes: `/home`, `/history`, `/profile`, `/cards`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
+- Protected routes: `/home`, `/history`, `/profile`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
+- Shared card search now lives inside `/vault` and season selected-set browsing; the standalone `/cards` page was removed.
 - Elevated routes: `/commissioner/...`, `/admin/...`
 - Compatibility redirects: `/seasons` redirects to `/home`, and `/seasons/:seasonId/playoff` redirects to the main season route
 

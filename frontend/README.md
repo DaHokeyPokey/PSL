@@ -21,7 +21,7 @@ Current status:
 - Story 004 task 003 added frontend card-pool quantity controls and member-visible pool views on the previous detail pages, backed by the previous card-pool APIs; this is historical context superseded by Story 004A.
 - Story 004 task 004 closeout reran focused Story 004 frontend card/competitive/vault validation.
 - Story 004A task 006 replaced the active frontend competitive flows with `/profile`, `/seasons`, `/seasons/:seasonId`, and `/season-invites`, with `/home` kept as the authenticated app entry point.
-- Story 004A task 007 made `/cards` image-first with set/color/rarity/mana-value filters and a card-detail modal.
+- Story 004A task 007 made the former standalone `/cards` experience image-first with set/color/rarity/mana-value filters and a card-detail modal.
 - Story 004A task 009 reconciled frontend documentation with the active season-first routes.
 - The live walkthrough UI pass applied the requested dark palette, simplified the login-only landing page, made the unauthenticated PSL brand inert, routes the authenticated PSL brand to `/home`, replaced the logout nav button with an avatar menu, added frontend-only profile header/sidebar placeholders, and removed navbar click-focus boxes.
 - Story V2-001 added frontend RBAC gates: auth/session normalization preserves assigned `roles` and effective `permissions`, Scryfall sync navigation and route access require `scryfall_sync.read`, manual sync is disabled without `scryfall_sync.write`, and Admin notification grouping uses Admin-facing read permissions instead of the `admin` role name.
@@ -29,6 +29,7 @@ Current status:
 - Story V2-004 added permission-gated Commissioner and Admin portal shells, member-facing season overview content, lifecycle/publish/archive actions, capability-driven participant controls, and honest Schedule/Disputes/Decks placeholders for future modules.
 - Story V2-006 task 005 wired `/vault` to the real current-user profile-vault APIs, added permitted season-vault owner targeting in season details, and routed the playoffs `Season Vault / Decks` entry into the season details workspace.
 - Story V2-007 task 005 wired `/vault` to the real profile-deck APIs, added `/seasons/:seasonId/season-vault-deck-builder`, and connected season detail/playoff entry points to real season-deck save/copy/delete/reorder/export flows.
+- Story V2-008 subtask 006 removed the deprecated standalone `/cards` route/page while preserving the shared cards API contract for vault and season-selected-set search.
 - The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, and keeps home/profile/vault/history navigation in the avatar-menu flow.
 - The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, sidebar placeholders, and a placeholder `League Insights` section.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
@@ -79,7 +80,6 @@ Implemented frontend routes currently include:
 - `/home` - protected landing page with cards for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin entry points.
 - `/history` - protected placeholder route for future season-history/archive work.
 - `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, sidebar placeholders, and a placeholder `League Insights` section.
-- `/cards` - protected global image-first card search over locally stored backend data.
 - `/vault` - protected Vault / Deck Builder surface that loads the current-user saved profile vault, loads real profile decks, and requires explicit Save for both vault and deck changes.
 - `/commissioner` - protected Commissioner portal landing; shows a no-current-season state until a season is focused.
 - `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` - protected Commissioner portal shell with Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections.
@@ -101,9 +101,9 @@ Authenticated shell behavior:
 
 ## Card Search
 
-Story 002 task 004 added a global authenticated card/set search page at `/cards`.
-Story 004A task 007 made it image-first with set, color, rarity, mana-value,
-ordering, blank A-Z browse, and card-detail modal behavior.
+Story 002 task 004 introduced shared authenticated card/set search flows.
+Story 004A task 007 made the former standalone `/cards` experience image-first with set, color, rarity, mana-value, ordering, blank A-Z browse, and card-detail modal behavior.
+Story V2-008 subtask 006 later removed the standalone `/cards` route/page, so live card search now appears through `/vault` and season selected-set browsing instead.
 
 The frontend calls only PSL backend APIs:
 

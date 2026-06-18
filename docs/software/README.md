@@ -51,7 +51,7 @@ Implemented under `backend/app/modules/cards/`:
 - `GET /api/v1/cards/search`
 - `GET /api/v1/cards/sets/search`
 
-These routes query locally stored Scryfall-backed PostgreSQL data rather than calling Scryfall directly at request time.
+These routes query locally stored Scryfall-backed PostgreSQL data rather than calling Scryfall directly at request time. They continue to back the shared card-search flows used by `/vault` and season selected-set browsing even though there is no longer a standalone authenticated frontend `/cards` route.
 
 ### Profile
 
@@ -146,7 +146,6 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/home`
 - `/history`
 - `/profile`
-- `/cards`
 - `/vault`
 - `/season-invites`
 - `/seasons/:seasonId`
@@ -167,6 +166,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces.
 - `/history` is an honest authenticated placeholder route for future archive/history work.
 - The authenticated shell routes the PSL brand back to `/home` and uses the avatar menu for `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation.
+- There is no standalone `/cards` route anymore; live card search is surfaced through `/vault` and season selected-set browsing.
 - `/profile` currently exposes editable avatar/title/username controls, current-season summary cards, league/playoff stat panels, and placeholder `League Insights` / sidebar actions.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.

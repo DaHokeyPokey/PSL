@@ -3,6 +3,7 @@
 # These files are not intended to be shared or tracked in the repo.
 prompts/
 .codex-agent/
+.lazytrails/
 
 # Local-only Codex instructions
 AGENTS.md
@@ -74,6 +75,7 @@ $RECYCLE.BIN/
 # Codex Agent local-only package
 prompts/
 .codex-agent/
+.lazytrails/
 .codexignore
 
 # Local-only Codex instructions
