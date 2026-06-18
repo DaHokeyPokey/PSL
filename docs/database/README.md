@@ -2,7 +2,7 @@
 
 ## Overview
 
-PSL uses PostgreSQL as its durable application database. Implemented schema state lives in SQLAlchemy models and Alembic revisions under `backend/app/db/migrations/versions/`. The DBML file at `.codex-agent/schema/psl.dbml` remains useful for planned or not-yet-migrated areas, but it is not the authoritative source for tables that already exist in the repo.
+PSL uses PostgreSQL as its durable application database. Implemented schema state lives in SQLAlchemy models and Alembic revisions under `backend/app/db/migrations/versions/`. The DBML file at `.lazytrails/schema/psl.dbml` remains useful for planned or not-yet-migrated areas, but it is not the authoritative source for tables that already exist in the repo.
 
 Redis is still planned for future production cache/session/job coordination, but it is not part of the durable schema described here.
 
@@ -15,7 +15,7 @@ Implemented database state is verified from:
 
 Planning-only or partially implemented areas still appear in:
 
-- `.codex-agent/schema/psl.dbml`
+- `.lazytrails/schema/psl.dbml`
 
 Use the live models and migrations first when they disagree with older planning notes.
 
@@ -241,4 +241,4 @@ The planning artifact still covers areas that are not fully migrated into the li
 - future vault/deck summary or reporting tables beyond the current `profile_vault_entries`, `profile_decks`, and `season_decks` foundations
 - any future reporting or archival summary tables beyond the current snapshot/history set
 
-When documenting those areas, treat `.codex-agent/schema/psl.dbml` as planning context rather than live schema.
+When documenting those areas, treat `.lazytrails/schema/psl.dbml` as planning context rather than live schema.

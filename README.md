@@ -20,13 +20,13 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 - `frontend/` - React/Vite frontend, typed API clients, feature routes, and tests.
 - `docs/software/README.md` - software architecture, runtime surface, routes, commands, and known gaps.
 - `docs/database/README.md` - implemented schema, migrations, and database notes.
-- `.codex-agent/` - workflow state, plans, sessions, and design artifacts used by the local Codex workflow.
+- `.lazytrails/` - workflow state, plans, sessions, schema, and design artifacts used by the local LazyTrails workflow.
 
 ## Verified Stack
 
 - Backend: Python 3.14, FastAPI, SQLAlchemy async, Alembic, asyncpg, httpx, APScheduler, `uv`.
 - Frontend: React 19, React Router 7, Vite 6, TypeScript 5, Bulma, Vitest.
-- Database: PostgreSQL, with `.codex-agent/schema/psl.dbml` retained as a planning artifact for not-yet-migrated areas.
+- Database: PostgreSQL, with `.lazytrails/schema/psl.dbml` retained as a planning artifact for not-yet-migrated areas.
 
 ## Current App Surface
 
