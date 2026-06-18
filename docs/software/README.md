@@ -141,6 +141,8 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/verification-required`
 - `/verify-email`
 
+`/signup` remains implemented, but the current login and landing flow does not promote it while account-creation UX is still under review.
+
 ### Protected routes
 
 - `/home`
@@ -164,6 +166,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 ### Route behavior notes
 
 - `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces.
+- `/reset-password` is an honest placeholder route until a later approved auth slice adds backend reset APIs and the final frontend flow.
 - `/history` is an honest authenticated placeholder route for future archive/history work.
 - The authenticated shell routes the PSL brand back to `/home` and uses the avatar menu for `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation.
 - There is no standalone `/cards` route anymore; live card search is surfaced through `/vault` and season selected-set browsing.
