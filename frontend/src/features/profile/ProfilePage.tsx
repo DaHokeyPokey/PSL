@@ -20,6 +20,9 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { MagicSymbol } from "../../components/MagicSymbol";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
+const PROFILE_SIDEBAR_PLACEHOLDERS = ["Site Settings", "Request a Feature", "Report a Bug"] as const;
+// Deferred until season settings exposes a real pack-limit contract.
+const UPCOMING_PACK_LIMIT_PLACEHOLDER = "15";
 
 export function ProfilePage() {
   const session = useAuthSession();
@@ -253,7 +256,7 @@ export function ProfilePage() {
     );
   }
 
-  const profileTitle = profile.selectedTitle?.name ?? PROFILE_TITLE_PLACEHOLDER;
+  const profileTitle = profile.selectedTitle?.name ?? "";
 
   return (
     <section className="section psl-page-section psl-profile-page">
@@ -268,7 +271,11 @@ export function ProfilePage() {
             title={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
             type="button"
           >
-            <MagicSymbol className="psl-tap-action-symbol" symbolClass="ms-tap" variant="glyph" />
+            <MagicSymbol
+              className="psl-tap-action-symbol"
+              symbolClass={isEditingProfileSummary ? "ms-untap" : "ms-tap"}
+              variant="glyph"
+            />
           </button>
           {isEditingProfileSummary ? (
             <button
@@ -334,6 +341,13 @@ export function ProfilePage() {
               >
                 {profileTitle}
               </p>
+              <nav aria-label="Profile actions" className="psl-profile-sidebar">
+                {PROFILE_SIDEBAR_PLACEHOLDERS.map((label) => (
+                  <button className="psl-profile-sidebar-item" disabled key={label} type="button">
+                    {label}
+                  </button>
+                ))}
+              </nav>
             </>
           )}
         </aside>
@@ -347,9 +361,6 @@ export function ProfilePage() {
               leagueStats={profile.leagueStats}
               playoffStats={profile.playoffStats}
             />
-          </section>
-          <section className="psl-profile-section-page" aria-labelledby="dashboard-vault-heading">
-            <DashboardVaultPanel profile={profile} />
           </section>
         </div>
       </div>
@@ -467,19 +478,22 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
 
   if (summary.state === "upcoming") {
     return (
-      <article className="psl-profile-season-panel">
-        <p className="psl-profile-season-kicker">Upcoming Season</p>
-        <div className="psl-profile-season-title-row">
-          <h2 id="profile-section-heading">
-            {summary.seasonName ?? "Upcoming season"}{" "}
-            <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
-          </h2>
+      <article className="psl-profile-season-panel psl-profile-upcoming-season-panel">
+        <div className="psl-profile-current-season-summary">
+          <h2 id="profile-section-heading">Upcoming Season</h2>
         </div>
-        <dl className="psl-profile-season-stat-list">
-          <SeasonStat label="Start Date" value={formatDate(summary.startDate)} />
-          <SeasonStat label="Deck Size" value={formatInteger(summary.deckSize)} />
-          <SeasonStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
-        </dl>
+        <div className="psl-profile-current-season-details">
+          <div className="psl-profile-current-season-heading">
+            <h3>{summary.seasonName ?? "Upcoming season"}</h3>
+            <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
+          </div>
+          <dl className="psl-profile-league-stat-list psl-profile-upcoming-season-stat-list">
+            <LeagueStat label="Start Date" value={formatDate(summary.startDate)} />
+            <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
+            <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
+            <LeagueStat label="Pack Limit" value={UPCOMING_PACK_LIMIT_PLACEHOLDER} />
+          </dl>
+        </div>
       </article>
     );
   }
@@ -532,83 +546,100 @@ function DashboardLeagueStatsPanel({
 }) {
   return (
     <>
-      <div className="psl-profile-section-header">
-        <div className="psl-profile-section-title-group">
-          <h2 id="dashboard-league-stats-heading">League Stats</h2>
+      <div className="psl-profile-panel-section psl-profile-league-stats-section">
+        <DashboardMetricSectionHeader
+          id="dashboard-league-stats-heading"
+          title="League Stats"
+        />
+        <div className="psl-profile-dashboard-metric-layout psl-profile-league-stats">
+          <div
+            aria-label={`Career win rate ${leagueStats.careerWinRate} with ${leagueStats.careerWins} wins and ${leagueStats.careerLosses} losses`}
+            className="psl-profile-win-rate-ring"
+            role="img"
+            style={winRateRingStyle(leagueStats.careerWinRate)}
+          >
+            <div className="psl-profile-win-rate-center">
+              <strong>{leagueStats.careerWinRate}</strong>
+              <span>Win Rate</span>
+            </div>
+          </div>
+          <dl className="psl-profile-league-stat-list">
+            <LeagueStat
+              label="Career Record"
+              value={`${leagueStats.careerWins}W - ${leagueStats.careerLosses}L`}
+            />
+            <LeagueStat
+              label="Most Wins In A Season"
+              value={formatInteger(leagueStats.mostWinsInASeason)}
+            />
+            <LeagueStat
+              label="Best Regular Season Finish"
+              value={leagueStats.bestRegularSeasonFinish ?? "Not available"}
+            />
+            <LeagueStat
+              label="Longest Win Streak"
+              value={formatInteger(leagueStats.longestWinStreak)}
+            />
+          </dl>
         </div>
       </div>
-      <div className="psl-profile-dashboard-metric-layout psl-profile-league-stats">
-        <div
-          aria-label={`Career win rate ${leagueStats.careerWinRate} with ${leagueStats.careerWins} wins and ${leagueStats.careerLosses} losses`}
-          className="psl-profile-win-rate-ring"
-          role="img"
-          style={winRateRingStyle(leagueStats.careerWinRate)}
-        >
-          <div className="psl-profile-win-rate-center">
-            <strong>{leagueStats.careerWinRate}</strong>
-            <span>Win Rate</span>
+      <div className="psl-profile-panel-section psl-profile-playoff-section">
+        <DashboardMetricSectionHeader
+          id="dashboard-playoff-stats-heading"
+          title="Playoff Stats"
+        />
+        <div className="psl-profile-dashboard-metric-layout psl-profile-playoff-panel">
+          <div
+            aria-label={`Playoff win rate ${playoffStats.winRate} with record ${playoffStats.wins}-${playoffStats.losses}`}
+            className="psl-profile-win-rate-ring"
+            role="img"
+            style={winRateRingStyle(playoffStats.winRate)}
+          >
+            <div className="psl-profile-win-rate-center">
+              <strong>{playoffStats.winRate}</strong>
+              <span>Win Rate</span>
+            </div>
           </div>
+          <dl className="psl-profile-league-stat-list">
+            <LeagueStat
+              label="Playoff Appearances"
+              value={formatInteger(playoffStats.appearances)}
+            />
+            <LeagueStat
+              label="Playoff Record"
+              value={`${playoffStats.wins}W - ${playoffStats.losses}L`}
+            />
+            <LeagueStat label="Playoff Win Rate" value={playoffStats.winRate} />
+            <LeagueStat label="Championships" value={formatInteger(playoffStats.championships)} />
+          </dl>
         </div>
-        <dl className="psl-profile-league-stat-list">
-          <LeagueStat
-            label="Career Record"
-            value={`${leagueStats.careerWins}W - ${leagueStats.careerLosses}L`}
-          />
-          <LeagueStat
-            label="Most Wins In A Season"
-            value={formatInteger(leagueStats.mostWinsInASeason)}
-          />
-          <LeagueStat
-            label="Best Regular Season Finish"
-            value={leagueStats.bestRegularSeasonFinish ?? "Not available"}
-          />
-          <LeagueStat
-            label="Longest Win Streak"
-            value={formatInteger(leagueStats.longestWinStreak)}
-          />
-          <LeagueStat
-            label="Playoff Appearances"
-            value={formatInteger(playoffStats.appearances)}
-          />
-          <LeagueStat label="Championships" value={formatInteger(playoffStats.championships)} />
-        </dl>
+      </div>
+      <div className="psl-profile-panel-section psl-profile-league-insights-section">
+        <DashboardMetricSectionHeader
+          id="dashboard-league-insights-heading"
+          title="League Insights"
+        />
+        <div className="psl-profile-league-insights-panel">
+          <p className="psl-profile-league-insights-empty">Insights coming soon.</p>
+        </div>
       </div>
     </>
   );
 }
 
-function DashboardVaultPanel({ profile }: { profile: ProfileDetail }) {
+function DashboardMetricSectionHeader({ id, title }: { id: string; title: string }) {
   return (
-    <>
-      <div className="psl-profile-section-header">
-        <div className="psl-profile-section-title-group">
-          <h2 id="dashboard-vault-heading">Vault</h2>
-        </div>
+    <div className="psl-profile-section-header">
+      <div className="psl-profile-section-title-group">
+        <h2 id={id}>{title}</h2>
       </div>
-      <dl className="psl-profile-vault-stat-list">
-        <SeasonStat label="Cards Available" value={profile.vaultSummary.cardsAvailableDisplay} />
-        <SeasonStat label="Decks Created" value={String(profile.vaultSummary.decksCreated)} />
-        <SeasonStat
-          label="Total Vault Value"
-          value={profile.vaultSummary.totalVaultValueDisplay}
-        />
-      </dl>
-    </>
+    </div>
   );
 }
 
 function LeagueStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="psl-profile-league-stat">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
-}
-
-function SeasonStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="psl-profile-season-stat">
       <dt>{label}</dt>
       <dd>{value}</dd>
     </div>

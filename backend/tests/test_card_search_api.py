@@ -315,7 +315,7 @@ def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) 
         params={
             "q": " Test Card ",
             "set": " Test Set ",
-            "colors": " g, W ",
+            "colors": " g, c, W ",
             "rarity": " Rare ",
             "mana_value": "2",
             "limit": "10",
@@ -328,7 +328,7 @@ def test_card_search_passes_normalized_filters(monkeypatch: pytest.MonkeyPatch) 
     filters = calls[0].get("filters")
     assert filters is not None
     assert getattr(filters, "set_query") == "Test Set"
-    assert getattr(filters, "colors") == ("G", "W")
+    assert getattr(filters, "colors") == ("G", "C", "W")
     assert getattr(filters, "rarities") == ("rare",)
     assert getattr(filters, "mana_values") == (Decimal("2"),)
     assert getattr(filters, "mana_value_min") is None
@@ -369,7 +369,7 @@ def test_card_search_passes_multi_select_filters(monkeypatch: pytest.MonkeyPatch
         "/api/v1/cards/search",
         params={
             "sets": " FDN, m11, fdn ",
-            "colors": " g, W ",
+            "colors": " g, c, W ",
             "rarity": " Rare, mythic, rare ",
             "mana_value": "0,2,10+",
         },
@@ -380,7 +380,7 @@ def test_card_search_passes_multi_select_filters(monkeypatch: pytest.MonkeyPatch
     filters = calls[0].get("filters")
     assert filters is not None
     assert getattr(filters, "set_codes") == ("fdn", "m11")
-    assert getattr(filters, "colors") == ("G", "W")
+    assert getattr(filters, "colors") == ("G", "C", "W")
     assert getattr(filters, "rarities") == ("rare", "mythic")
     assert getattr(filters, "mana_values") == (Decimal("0"), Decimal("2"))
     assert getattr(filters, "mana_value_min") == Decimal("10")
@@ -471,6 +471,24 @@ def test_card_search_rejects_unsupported_color_filter(
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_card_search_service_treats_colorless_as_empty_color_array() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            db,
+            query=None,
+            filters=card_services.CardSearchFilters(colors=("C", "G")),
+            limit=25,
+            offset=0,
+        )
+    )
+
+    statement_text = str(cast(Any, db.statements[0]).whereclause)
+    assert "card_printings.colors = " in statement_text
+    assert "card_printings.colors @>" in statement_text
 
 
 def test_card_search_allows_blank_query_for_a_to_z_browse(monkeypatch: pytest.MonkeyPatch) -> None:

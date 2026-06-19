@@ -28,6 +28,7 @@ import {
   submitMatchResult
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { ToastNotification } from "../../components/ToastNotification";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -124,9 +125,9 @@ export function MatchResultPanel({ currentUserId, match, season }: MatchResultPa
       </div>
 
       {success ? (
-        <div className="notification is-success is-light" role="status">
+        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
           {success}
-        </div>
+        </ToastNotification>
       ) : null}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {isLoading ? <p role="status">Loading result...</p> : null}
@@ -287,9 +288,9 @@ export function CommissionerDisputesSection({ season }: { season: SeasonDetail }
         </div>
 
         {success ? (
-          <div className="notification is-success is-light" role="status">
+          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
             {success}
-          </div>
+          </ToastNotification>
         ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
         {isLoading ? (

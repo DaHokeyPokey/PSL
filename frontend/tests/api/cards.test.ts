@@ -92,7 +92,7 @@ describe("card search API", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await searchCards({
-      colors: ["r", "W", "R"],
+      colors: ["r", "c", "W", "R"],
       limit: 10,
       manaValues: [" 2 ", "10+"],
       offset: 0,
@@ -103,7 +103,7 @@ describe("card search API", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/cards/search?sets=fdn%2Cm11&colors=R%2CW&rarity=rare%2Cmythic&mana_value=2%2C10%2B&order=mana_desc&limit=10&offset=0",
+      "/api/v1/cards/search?sets=fdn%2Cm11&colors=R%2CC%2CW&rarity=rare%2Cmythic&mana_value=2%2C10%2B&order=mana_desc&limit=10&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });

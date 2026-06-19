@@ -51,7 +51,7 @@ Implemented under `backend/app/modules/cards/`:
 - `GET /api/v1/cards/search`
 - `GET /api/v1/cards/sets/search`
 
-These routes query locally stored Scryfall-backed PostgreSQL data rather than calling Scryfall directly at request time.
+These routes query locally stored Scryfall-backed PostgreSQL data rather than calling Scryfall directly at request time. They continue to back the shared card-search flows used by `/vault` and season selected-set browsing even though there is no longer a standalone authenticated frontend `/cards` route.
 
 ### Profile
 
@@ -136,15 +136,18 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 ### Public and auth routes
 
 - `/login`
+- `/reset-password`
 - `/signup`
 - `/verification-required`
 - `/verify-email`
 
+`/signup` remains implemented, but the current login and landing flow does not promote it while account-creation UX is still under review.
+
 ### Protected routes
 
 - `/home`
+- `/history`
 - `/profile`
-- `/cards`
 - `/vault`
 - `/season-invites`
 - `/seasons/:seasonId`
@@ -162,7 +165,12 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 
 ### Route behavior notes
 
-- `/home` is retained as a compatibility entry point into the authenticated app.
+- `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces.
+- `/reset-password` is an honest placeholder route until a later approved auth slice adds backend reset APIs and the final frontend flow.
+- `/history` is an honest authenticated placeholder route for future archive/history work.
+- The authenticated shell routes the PSL brand back to `/home` and uses the avatar menu for `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation.
+- There is no standalone `/cards` route anymore; live card search is surfaced through `/vault` and season selected-set browsing.
+- `/profile` currently exposes editable avatar/title/username controls, current-season summary cards, league/playoff stat panels, and placeholder `League Insights` / sidebar actions.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
@@ -230,8 +238,9 @@ Static checks are configured through Ruff, mypy, TypeScript, and Vitest.
 
 Verified missing or incomplete areas:
 
-- Password reset API routes and frontend UI are not implemented.
+- Password reset API routes and the final frontend reset workflow are not implemented; `/reset-password` is placeholder-only.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer read endpoints are added.
 - Backend user search and some Admin/Commissioner read surfaces are still incomplete.
 - Production scheduler startup wiring, multi-process sync coordination, deployment config, and hosted runtime topology are still future work.
+- `/history`, profile sidebar actions, and the `League Insights` dashboard section remain placeholder-only surfaces.
 - Profile and season deck persistence are implemented, but deck rename, submitted/active deck state, playoff deck locks, and `/profile/me` deck-count summary reconciliation remain future work.

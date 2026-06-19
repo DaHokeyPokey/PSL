@@ -1,21 +1,21 @@
-﻿# Codex Agent local-only package
-# Keep Codex prompts, workflows, state, planning, sessions, templates, tools, and AGENTS.md files local.
+# Local workflow package
+# Keep local workflow prompts, state, planning, sessions, templates, tools, and AGENTS.md files local.
 # These files are not intended to be shared or tracked in the repo.
 prompts/
-.codex-agent/
+.lazytrails/
 
 # Local-only Codex instructions
 AGENTS.md
 **/AGENTS.md
 
-# Local-only Codex planning artifacts
-# These paths are already covered by `.codex-agent/`, but are listed to document intent.
-.codex-agent/design-doc.md
-.codex-agent/architecture-plan.md
-.codex-agent/implementation-plan.md
-.codex-agent/execution-plan.md
-.codex-agent/state/
-.codex-agent/sessions/
+# Local workflow planning artifacts
+# These paths are already covered by `.lazytrails/`, but are listed to document intent.
+.lazytrails/design-doc.md
+.lazytrails/architecture-plan.md
+.lazytrails/implementation-plan-v2.md
+.lazytrails/execution-plan-v2.md
+.lazytrails/state/
+.lazytrails/sessions/
 
 # Local environment and secrets
 .env
@@ -70,38 +70,27 @@ $RECYCLE.BIN/
 *.swo
 *~
 
-# BEGIN CodexAgents local-only package
-# Codex Agent local-only package
+# BEGIN local workflow package
+# Local workflow package
 prompts/
-.codex-agent/
+.lazytrails/
 .codexignore
 
 # Local-only Codex instructions
 AGENTS.md
 **/AGENTS.md
 
-# Local-only Codex planning artifacts
-# These paths are already covered by `.codex-agent/`, but are listed to document intent.
-.codex-agent/repo-map.md
-.codex-agent/existing-repo-assessment.md
-.codex-agent/existing-repo-risk-audit.md
-.codex-agent/legacy-modernization-plan.md
-.codex-agent/work-intake.md
-.codex-agent/design-doc.md
-.codex-agent/architecture-plan.md
-.codex-agent/implementation-plan.md
-.codex-agent/execution-plan.md
-.codex-agent/documentation-plan.md
-.codex-agent/state/
-.codex-agent/state/context-scope-changes.md
-.codex-agent/state/current-workflow.md
-.codex-agent/state/current-task.md
-.codex-agent/state/active-decisions.md
-.codex-agent/state/decision-index.md
-.codex-agent/state/session-index.md
-.codex-agent/state/archive/
-.codex-agent/maps/route-test-map.md
-.codex-agent/tasks/current/
-.codex-agent/sessions/
-# END CodexAgents local-only package
-
+# Local workflow planning artifacts
+# These paths are already covered by `.lazytrails/`, but are listed to document intent.
+.lazytrails/design-doc.md
+.lazytrails/architecture-plan.md
+.lazytrails/implementation-plan-v2.md
+.lazytrails/execution-plan-v2.md
+.lazytrails/state/
+.lazytrails/state/context-scope-changes.md
+.lazytrails/state/decision-index.md
+.lazytrails/state/decision-log.md
+.lazytrails/state/archive/
+.lazytrails/schema/
+.lazytrails/sessions/
+# END local workflow package

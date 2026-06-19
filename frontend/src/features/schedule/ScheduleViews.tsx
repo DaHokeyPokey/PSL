@@ -32,6 +32,7 @@ import {
   shuffleDraftSchedule
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -235,9 +236,9 @@ export function CommissionerScheduleSection({
         ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
         {success ? (
-          <div className="notification is-success is-light" role="status">
+          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
             {success}
-          </div>
+          </ToastNotification>
         ) : null}
 
         <div className="psl-schedule-action-row">
@@ -559,9 +560,9 @@ export function SeasonMatchPage() {
         </div>
 
         {success ? (
-          <div className="notification is-success is-light" role="status">
+          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
             {success}
-          </div>
+          </ToastNotification>
         ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
 

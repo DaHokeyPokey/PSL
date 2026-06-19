@@ -2,7 +2,7 @@
 
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
@@ -43,11 +43,13 @@ function verifiedUserResponse(
 function profileResponse({
   avatarUrl = null,
   username = "planeswalker",
-  selectedTitle = null
+  selectedTitle = null,
+  currentSeason
 }: {
   avatarUrl?: string | null;
   username?: string;
   selectedTitle?: { id: string; name: string } | null;
+  currentSeason?: Record<string, unknown>;
 } = {}): Response {
   return jsonResponse({
     profile: {
@@ -60,26 +62,27 @@ function profileResponse({
         { id: "title-1", name: "League Champion" },
         { id: "title-2", name: "Draft Master" }
       ],
-      current_season: {
-        state: "current",
-        season_id: "season-1",
-        season_name: "League Season Alpha",
-        allowed_set: { id: "set-1", code: "fdn", name: "Foundations" },
-        allowed_set_display: "Foundations (FDN)",
-        start_date: "2026-06-03",
-        deck_size: 45,
-        participant_limit: 13,
-        current_record: "7-2",
-        current_standing: "2nd of 13",
-        current_win_rate: "78%",
-        packs_remaining: "1",
-        opponent: {
-          user_id: "user-2",
-          username: "embermage",
-          display_name: "Ember Mage"
+      current_season:
+        currentSeason ?? {
+          state: "current",
+          season_id: "season-1",
+          season_name: "League Season Alpha",
+          allowed_set: { id: "set-1", code: "fdn", name: "Foundations" },
+          allowed_set_display: "Foundations (FDN)",
+          start_date: "2026-06-03",
+          deck_size: 45,
+          participant_limit: 13,
+          current_record: "7-2",
+          current_standing: "2nd of 13",
+          current_win_rate: "78%",
+          packs_remaining: "1",
+          opponent: {
+            user_id: "user-2",
+            username: "embermage",
+            display_name: "Ember Mage"
+          },
+          message: null
         },
-        message: null
-      },
       league_stats: {
         career_wins: 42,
         career_losses: 28,
@@ -208,45 +211,81 @@ describe("AppShell", () => {
     expect(screen.getByText("13")).toBeTruthy();
     expect(screen.getByText("Packs Remaining")).toBeTruthy();
     expect(screen.getByText("1")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Vault" })).toBeTruthy();
-    expect(screen.getByText("Cards Available")).toBeTruthy();
-    expect(screen.getByText("127 (53)")).toBeTruthy();
-    expect(screen.getByText("Decks Created")).toBeTruthy();
-    expect(screen.getByText("3")).toBeTruthy();
-    expect(screen.getByText("Total Vault Value")).toBeTruthy();
-    expect(screen.getByText("Not available")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Vault" })).toBeNull();
+    expect(screen.queryByText("Cards Available")).toBeNull();
+    expect(screen.queryByText("Decks Created")).toBeNull();
+    expect(screen.queryByText("Total Vault Value")).toBeNull();
     expect(screen.getByText("League Stats")).toBeTruthy();
     expect(screen.getByText("Best Regular Season Finish")).toBeTruthy();
+    expect(screen.getByText("Playoff Stats")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: "Playoff win rate 70% with record 7-3"
+      })
+    ).toBeTruthy();
+    expect(screen.getByText("Playoff Record")).toBeTruthy();
+    expect(screen.getByText("7W - 3L")).toBeTruthy();
+    expect(screen.getByText("Playoff Win Rate")).toBeTruthy();
+    expect(screen.getAllByText("70%")).toHaveLength(2);
     expect(screen.getByText("Playoff Appearances")).toBeTruthy();
     expect(screen.getByText("Championships")).toBeTruthy();
-    expect(screen.getByText("Title")).toBeTruthy();
+    expect(screen.queryByText("Best Playoff Finish")).toBeNull();
+    expect(screen.getByText("League Insights")).toBeTruthy();
+    expect(screen.getByText("Insights coming soon.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Request a Feature" }).hasAttribute("disabled")).toBe(
+      true
+    );
+    expect(screen.getByRole("button", { name: "Report a Bug" }).hasAttribute("disabled")).toBe(
+      true
+    );
     expect(screen.queryByText("Friday Night Sealed")).toBeNull();
-    expect(screen.queryByText("Site Settings")).toBeNull();
-    expect(screen.queryByText("Request a Feature")).toBeNull();
-    expect(screen.queryByText("Report a Bug")).toBeNull();
+    expect(screen.queryByText("Title")).toBeNull();
     expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Profile Picture" })).toBeNull();
     const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
     expect(profileSummaryEditButton).toBeTruthy();
+    expect(profileSummaryEditButton.querySelector(".ms-tap")).toBeTruthy();
+    expect(profileSummaryEditButton.querySelector(".ms-untap")).toBeNull();
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
     );
+    const playoffSection = document.querySelector(".psl-profile-playoff-section");
+    expect(playoffSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
+    expect(
+      playoffSection?.querySelector(".psl-profile-playoff-panel.psl-profile-dashboard-metric-layout")
+    ).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-win-rate-ring")).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-league-stat-list")).toBeTruthy();
+    expect(playoffSection?.querySelector(".psl-profile-current-season-summary")).toBeNull();
+    const leagueInsightsSection = document.querySelector(".psl-profile-league-insights-section");
+    expect(leagueInsightsSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
+    expect(leagueInsightsSection?.querySelectorAll(".psl-profile-league-stat")).toHaveLength(0);
     const profileHomeLink = within(mainNavigation).getByRole("link", { name: "Home" });
-    expect(profileHomeLink.querySelector(".psl-navbar-brand-symbol .ms-w")).toBeTruthy();
-    expect(profileHomeLink.querySelector(".psl-mana-token")).toBeTruthy();
+    expect(profileHomeLink.querySelector('img[src="/psl-symbol.png"]')).toBeTruthy();
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(document.querySelector(".psl-profile-page .psl-mana-row")).toBeNull();
     expect(
       screen.queryByText("Your planeswalker record and vault summary for the Progressive Sealed League.")
     ).toBeNull();
-    expect(screen.getByRole("button", { name: "Light Mode" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Logout" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Light Mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Logout" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Cards" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    expect(userMenuButton).toBeTruthy();
     expect(screen.queryByText("Notifications")).toBeNull();
 
+    await user.click(userMenuButton);
+    expect(screen.getByRole("menuitem", { name: "Home" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "History" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
+
     await user.click(profileSummaryEditButton);
+    expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".ms-untap")).toBeTruthy();
     const profilePictureEditButton = screen.getByRole("button", { name: "Edit Profile Picture" });
     expect(profilePictureEditButton).toBeTruthy();
     expect(profilePictureEditButton.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
@@ -307,6 +346,54 @@ describe("AppShell", () => {
     });
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
+  });
+
+  it("uses the league-stat card presentation for the upcoming season info panel", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({
+          currentSeason: {
+            state: "upcoming",
+            season_id: "season-2",
+            season_name: "League Season Beta",
+            allowed_set: { id: "set-2", code: "pio", name: "Pioneer Masters" },
+            allowed_set_display: "Pioneer Masters (PIO)",
+            start_date: "2026-07-10",
+            deck_size: 60,
+            participant_limit: 16,
+            current_record: null,
+            current_standing: null,
+            current_win_rate: null,
+            packs_remaining: null,
+            opponent: null,
+            message: null
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    expect(screen.getByText("Upcoming Season")).toBeTruthy();
+    expect(screen.getByText("League Season Beta")).toBeTruthy();
+    expect(screen.getByText("Pioneer Masters (PIO)")).toBeTruthy();
+    expect(screen.getByText("Pack Limit")).toBeTruthy();
+    expect(screen.getByText("15")).toBeTruthy();
+    expect(document.querySelector(".psl-profile-season-panel .psl-profile-league-stat-list")).toBeTruthy();
+    expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });
 
   it("keeps role-specific portal links out of the demo top navbar", async () => {
@@ -325,7 +412,19 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Scryfall sync" })).toBeNull();
   });
 
-  it("toggles light and dark mode from the demo top navbar", async () => {
+  it("keeps the navbar pinned and the avatar menu styling in the live app theme", async () => {
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    });
+    expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+  });
+
+  it("closes the user menu when the pointer leaves the menu list", async () => {
     globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -334,24 +433,20 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    await waitFor(() => {
-      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
-    });
 
-    await user.click(screen.getByRole("button", { name: "Light Mode" }));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    const userMenu = screen.getByRole("menu");
 
-    await waitFor(() => {
-      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("light");
-    });
-    expect(window.localStorage.getItem("psl-theme")).toBe("light");
-    expect(screen.getByRole("button", { name: "Dark Mode" })).toBeTruthy();
+    fireEvent.mouseLeave(userMenuButton);
 
-    await user.click(screen.getByRole("button", { name: "Dark Mode" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+
+    fireEvent.mouseLeave(userMenu);
 
     await waitFor(() => {
-      expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+      expect(screen.queryByRole("menu")).toBeNull();
     });
-    expect(window.localStorage.getItem("psl-theme")).toBe("dark");
   });
 
   it("self-hosts the demo font pair and uses the example theme tokens", () => {
@@ -370,13 +465,34 @@ describe("AppShell", () => {
 
   it("uses the demo navbar and text button styling", () => {
     expect(normalizedAppStyles).toContain(
-      ".psl-navbar,\n.league-navbar {\n  border-bottom: 1px solid var(--border-color);\n  background: rgba(10, 8, 7, 0.32);\n  backdrop-filter: blur(12px);\n}"
+      ".psl-navbar,\n.league-navbar {\n  position: sticky;\n  top: 0;\n  z-index: 40;\n  border-bottom: 1px solid var(--border-color);\n  background: rgba(10, 8, 7, 0.32);\n  backdrop-filter: blur(12px);\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".theme-toggle,\n.logout-button {\n  border: 1px solid var(--psl-border);\n  background: transparent;\n  color: var(--psl-text);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  text-transform: none;\n}"
+      ".psl-main.psl-main-home {\n  padding: 0 1rem 0;\n  overflow: hidden;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".theme-toggle:hover,\n.theme-toggle:focus-visible,\n.logout-button:hover,\n.logout-button:focus-visible {\n  border-color: var(--psl-gold);\n  color: var(--psl-gold);\n}"
+      ".psl-navbar-brand-link {\n  min-width: 3.4rem;\n  min-height: 3.25rem;\n  justify-content: center;\n  padding: 0;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 3.15rem;\n  height: 3.15rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
+    );
+    expect(normalizedAppStyles).toContain(".psl-home-page {");
+    expect(normalizedAppStyles).toContain("  min-height: calc(100vh - 4.5rem);");
+    expect(normalizedAppStyles).toContain("  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);");
+    expect(normalizedAppStyles).toContain("  justify-content: center;");
+    expect(normalizedAppStyles).toContain("  align-content: center;");
+    expect(normalizedAppStyles).toContain("  justify-items: center;");
+    expect(normalizedAppStyles).toContain("  padding-top: 0;");
+    expect(normalizedAppStyles).toContain("  padding-bottom: 0;");
+    expect(normalizedAppStyles).toContain("  overflow: hidden;\n}");
+    expect(normalizedAppStyles).toContain(
+      ".psl-home-hero {\n  display: grid;\n  align-self: end;\n  justify-items: center;\n  width: 100%;\n  gap: 0.45rem;\n  padding: 0 0 clamp(6rem, 10vh, 7rem);\n  position: relative;\n  z-index: 1;\n  pointer-events: none;\n  text-align: center;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: rgba(214, 168, 73, 0.4);\n  border-radius: 999px;\n  background: rgba(18, 14, 12, 0.82);\n  color: #fff8e6;\n  font-size: 0.8rem;\n  font-weight: 700;\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-profile-menu-list {\n  position: absolute;\n  z-index: 10;\n  top: calc(100% + 0.5rem);\n  right: 0;"
     );
   });
 
@@ -399,7 +515,9 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    await user.click(screen.getByRole("button", { name: "Logout" }));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    const logoutButton = await screen.findByRole("menuitem", { name: "Logout" });
+    fireEvent.click(logoutButton);
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -407,7 +525,9 @@ describe("AppShell", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
+    });
   });
 
   it("keeps backend details out of user-facing session errors", async () => {

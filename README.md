@@ -5,11 +5,12 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 ## Current Status
 
 - Auth, cookie-session, and email-verification foundations are implemented.
-- Scryfall-backed set/card sync and authenticated card search are implemented.
+- Scryfall-backed set/card sync, shared card-search APIs, and authenticated card search inside vault and season flows are implemented.
 - Season lifecycle, participants, invites, join requests, notifications, and selected-set browsing are implemented.
 - Commissioner/Admin portal shells are implemented.
 - Schedule, result submission, standings, and playoff backend/frontend foundations are implemented.
 - Profile, saved-vault, and deck foundations are implemented, including `/api/v1/profile/me`, `/api/v1/profile/me/vault`, current-user profile deck APIs, season deck APIs, title selection, avatar upload/remove, season-vault sync rules, explicit `/vault` load/save behavior, and the season-scoped deck workspace route.
+- The authenticated shell now uses `/home` as the landing page, includes an honest `/history` placeholder route, and keeps `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation in the avatar-menu flow.
 - Database migrations currently run through `20260605_0017`.
 - Backend user search, Admin health/audit data feeds, profile dashboard deck-count summary reconciliation, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
 
@@ -19,20 +20,22 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 - `frontend/` - React/Vite frontend, typed API clients, feature routes, and tests.
 - `docs/software/README.md` - software architecture, runtime surface, routes, commands, and known gaps.
 - `docs/database/README.md` - implemented schema, migrations, and database notes.
-- `.codex-agent/` - workflow state, plans, sessions, and design artifacts used by the local Codex workflow.
+- `.lazytrails/` - workflow state, plans, sessions, schema, and design artifacts used by the local LazyTrails workflow.
 
 ## Verified Stack
 
 - Backend: Python 3.14, FastAPI, SQLAlchemy async, Alembic, asyncpg, httpx, APScheduler, `uv`.
 - Frontend: React 19, React Router 7, Vite 6, TypeScript 5, Bulma, Vitest.
-- Database: PostgreSQL, with `.codex-agent/schema/psl.dbml` retained as a planning artifact for not-yet-migrated areas.
+- Database: PostgreSQL, with `.lazytrails/schema/psl.dbml` retained as a planning artifact for not-yet-migrated areas.
 
 ## Current App Surface
 
-- Public/auth routes: `/login`, `/signup`, `/verification-required`, `/verify-email`
-- Protected routes: `/profile`, `/cards`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
+- Public/auth routes: `/login`, `/reset-password`, `/signup`, `/verification-required`, `/verify-email`
+- `/signup` remains implemented, but the current login and landing flow does not promote it while account-creation UX is still under review.
+- Protected routes: `/home`, `/history`, `/profile`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
+- Shared card search now lives inside `/vault` and season selected-set browsing; the standalone `/cards` page was removed.
 - Elevated routes: `/commissioner/...`, `/admin/...`
-- Compatibility redirects: `/home` redirects into the authenticated experience, and `/seasons/:seasonId/playoff` redirects to the main season route
+- Compatibility redirects: `/seasons` redirects to `/home`, and `/seasons/:seasonId/playoff` redirects to the main season route
 
 ## Documentation
 
@@ -43,7 +46,8 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 
 ## Known Gaps
 
-- Password reset routes and UI are not implemented yet.
+- The final password reset workflow is not implemented yet; `/reset-password` is still a placeholder route.
 - Profile-vault persistence, profile-deck persistence, and season-deck persistence are implemented, but the `/api/v1/profile/me` deck-count summary still does not reflect persisted deck rows.
+- `/history`, profile sidebar actions, and deeper `League Insights` and archive workflows remain placeholder-only surfaces.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer backend read endpoints are added.
 - Production topology, background scheduler wiring, external worker coordination, and deployment config remain future work.

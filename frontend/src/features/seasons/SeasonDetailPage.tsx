@@ -32,6 +32,7 @@ import {
 } from "../../api/seasons";
 import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { ToastNotification } from "../../components/ToastNotification";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
@@ -441,9 +442,9 @@ export function SeasonDetailPage() {
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {success ? (
-        <div className="notification is-success is-light" role="status">
+        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
           {success}
-        </div>
+        </ToastNotification>
       ) : null}
 
       <SeasonSummary season={season} />

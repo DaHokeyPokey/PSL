@@ -185,8 +185,14 @@ async def search_cards(
     if active_filters.set_codes:
         conditions.append(ScryfallSet.code.in_(active_filters.set_codes))
     if active_filters.colors:
+        color_conditions = [
+            CardPrinting.colors == cast(list[str], [])
+            if color == "C"
+            else CardPrinting.colors.contains([color])
+            for color in active_filters.colors
+        ]
         conditions.append(
-            or_(*(CardPrinting.colors.contains([color]) for color in active_filters.colors))
+            or_(*color_conditions)
         )
     if active_filters.rarities:
         conditions.append(CardPrinting.rarity.in_(active_filters.rarities))

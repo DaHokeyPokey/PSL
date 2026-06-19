@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Copy,
   Home,
+  Minus,
+  Plus,
   RotateCcw,
   Save,
   Search,
@@ -24,6 +26,7 @@ import {
   searchSets
 } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
+import { ToastNotification } from "../../components/ToastNotification";
 import {
   copyProfileDeck,
   copySeasonDeck,
@@ -36,8 +39,6 @@ import {
   loadProfileDecks,
   loadSeasonDeck,
   loadSeasonDecks,
-  reorderProfileDecks,
-  reorderSeasonDecks,
   saveProfileDeckCards,
   saveSeasonDeckCards,
   type DeckCardSummary,
@@ -176,7 +177,8 @@ const VAULT_MANA_FILTERS = [
   { icon: "ms-u", symbol: "U" },
   { icon: "ms-b", symbol: "B" },
   { icon: "ms-r", symbol: "R" },
-  { icon: "ms-g", symbol: "G" }
+  { icon: "ms-g", symbol: "G" },
+  { icon: "ms-c", symbol: "C" }
 ] as const;
 const VAULT_RARITY_OPTIONS = [
   { label: "Common", value: "common" },
@@ -291,18 +293,22 @@ export function VaultDeckBuilderPage({
   const [isSavingDeck, setIsSavingDeck] = useState(false);
   const [isCopyingDeck, setIsCopyingDeck] = useState(false);
   const [isDeletingDeck, setIsDeletingDeck] = useState(false);
-  const [isReorderingDeck, setIsReorderingDeck] = useState(false);
   const [isExportingDeck, setIsExportingDeck] = useState(false);
   const [deckError, setDeckError] = useState<string | null>(null);
   const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
+  const [deckPendingDelete, setDeckPendingDelete] = useState<VaultDeck | null>(null);
+  const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
+  const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(60);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
+  const [searchSelectedCardQuantities, setSearchSelectedCardQuantities] = useState<Record<string, number>>({});
   const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
+  const [vaultSelectedCardQuantities, setVaultSelectedCardQuantities] = useState<Record<string, number>>({});
   const [deckSelectedCardIds, setDeckSelectedCardIds] = useState<string[]>([]);
   const [sourceDragSelectionIds, setSourceDragSelectionIds] = useState<string[]>([]);
   const [sourceDragModule, setSourceDragModule] = useState<Extract<VaultModule, "Search" | "Vault"> | null>(null);
@@ -367,6 +373,14 @@ export function VaultDeckBuilderPage({
   const filteredDeckCardStacks = activeDeckStacks.filter((deckCardStack) =>
     cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)
   );
+  const filteredOwnedCardTotal = filteredOwnedCards.reduce(
+    (totalQuantity, ownedCard) => totalQuantity + ownedCard.quantity,
+    0
+  );
+  const filteredDeckCardTotal = filteredDeckCardStacks.reduce(
+    (totalQuantity, deckCardStack) => totalQuantity + deckCardStack.quantity,
+    0
+  );
   const deckCardsForFilters = activeDeckStacks.map((deckCardStack) => deckCardStack.card);
   const deckSetFilterCards = facetDeckCards(deckCardsForFilters, "set", currentDeckFilters);
   const deckManaFilterCards = facetDeckCards(deckCardsForFilters, "mana", currentDeckFilters);
@@ -374,7 +388,7 @@ export function VaultDeckBuilderPage({
   const deckManaValueFilterCards = facetDeckCards(deckCardsForFilters, "totalMana", currentDeckFilters);
   const deckSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(deckSetFilterCards), deckSetFilterQuery));
   const deckManaFilterOptions = VAULT_MANA_FILTERS.filter((manaColor) =>
-    deckManaFilterCards.some((card) => card.colors.includes(manaColor.symbol))
+    deckManaFilterCards.some((card) => cardMatchesManaColor(card, manaColor.symbol))
   );
   const deckRarityOptions = VAULT_RARITY_OPTIONS.filter((rarityOption) =>
     deckRarityFilterCards.some((card) => card.rarity.toLowerCase() === rarityOption.value)
@@ -390,6 +404,7 @@ export function VaultDeckBuilderPage({
   const sortedDeckCardStacks = orderDeckCardStacks(filteredDeckCardStacks, deckOrder);
   const deckPagination = vaultPagination(sortedDeckCardStacks.length, deckPageSize, deckPage);
   const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
+  const activeDeckTotalCardCount = activeDeck ? vaultDeckTotalCardCount(activeDeck) : 0;
   const visibleSearchSelectionIds = paginatedSearchCards.map(sourceCardSelectionKey);
   const visibleVaultSelectionIds = paginatedOwnedCards.map(vaultCardSelectionKey);
   const visibleDeckSelectionIds = activeDeck
@@ -445,9 +460,6 @@ export function VaultDeckBuilderPage({
     deckExpandedSetGroups.length > 0;
   const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
-  const activeDeckIndex = activeDeck ? decks.findIndex((deck) => deck.deckId === activeDeck.deckId) : -1;
-  const canMoveDeckEarlier = activeDeckIndex > 0;
-  const canMoveDeckLater = activeDeckIndex >= 0 && activeDeckIndex < decks.length - 1;
 
   useEffect(() => {
     setSearchPage(1);
@@ -456,6 +468,22 @@ export function VaultDeckBuilderPage({
   useEffect(() => {
     setVaultPage(1);
   }, [vaultOrder, vaultPageSize]);
+
+  useEffect(() => {
+    setSearchSelectedCardQuantities((currentQuantities) =>
+      syncSelectedCardQuantities(currentQuantities, searchSelectedCardIds)
+    );
+  }, [searchSelectedCardIds]);
+
+  useEffect(() => {
+    setVaultSelectedCardQuantities((currentQuantities) =>
+      syncSelectedCardQuantities(
+        currentQuantities,
+        vaultSelectedCardIds,
+        new Map(ownedCards.map((ownedCard) => [vaultCardSelectionKey(ownedCard), ownedCard.quantity]))
+      )
+    );
+  }, [ownedCards, vaultSelectedCardIds]);
 
   useEffect(() => {
     setDeckPage(1);
@@ -755,6 +783,18 @@ export function VaultDeckBuilderPage({
     setDeckSizeDraft(60);
   }
 
+  function openDeleteSelectedDeckCardsDialog() {
+    if (!activeDeck || deckSelectedCardIds.length === 0) {
+      return;
+    }
+
+    setIsDeleteSelectedDeckCardsDialogOpen(true);
+  }
+
+  function closeDeleteSelectedDeckCardsDialog() {
+    setIsDeleteSelectedDeckCardsDialogOpen(false);
+  }
+
   async function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextDeckName = deckNameDraft.trim();
@@ -847,11 +887,7 @@ export function VaultDeckBuilderPage({
     setDeckSelectedCardIds([]);
   }
 
-  async function handleCopyDeck() {
-    if (!activeDeck) {
-      return;
-    }
-
+  async function handleCopyDeck(deckToCopy: VaultDeck) {
     if (isSeasonWorkspace && !seasonId) {
       setDeckError("We could not copy this season deck.");
       return;
@@ -862,11 +898,11 @@ export function VaultDeckBuilderPage({
     setDeckSuccess(null);
     try {
       const copiedDeck = isSeasonWorkspace
-        ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, activeDeck.deckId))
-        : profileVaultDeckFromSummary(await copyProfileDeck(activeDeck.deckId));
-      copiedDeck.cards = cloneDeckCards(activeDeck.savedCards);
-      copiedDeck.savedCards = cloneDeckCards(activeDeck.savedCards);
-      copiedDeck.isLoaded = activeDeck.isLoaded;
+        ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, deckToCopy.deckId))
+        : profileVaultDeckFromSummary(await copyProfileDeck(deckToCopy.deckId));
+      copiedDeck.cards = cloneDeckCards(deckToCopy.savedCards);
+      copiedDeck.savedCards = cloneDeckCards(deckToCopy.savedCards);
+      copiedDeck.isLoaded = deckToCopy.isLoaded;
       setDecks((currentDecks) => [...currentDecks, copiedDeck]);
       setDeckSuccess("Deck copied.");
     } catch (caught) {
@@ -876,11 +912,7 @@ export function VaultDeckBuilderPage({
     }
   }
 
-  async function handleDeleteDeck() {
-    if (!activeDeck) {
-      return;
-    }
-
+  async function handleDeleteDeck(deckToDelete: VaultDeck) {
     if (isSeasonWorkspace && !seasonId) {
       setDeckError("We could not delete this season deck.");
       return;
@@ -891,15 +923,17 @@ export function VaultDeckBuilderPage({
     setDeckSuccess(null);
     try {
       if (isSeasonWorkspace) {
-        await deleteSeasonDeck(seasonId!, activeDeck.deckId);
+        await deleteSeasonDeck(seasonId!, deckToDelete.deckId);
       } else {
-        await deleteProfileDeck(activeDeck.deckId);
+        await deleteProfileDeck(deckToDelete.deckId);
       }
       setDecks((currentDecks) =>
-        currentDecks.filter((currentDeck) => currentDeck.deckId !== activeDeck.deckId)
+        currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
-      setActiveDeckId(null);
-      setDeckPaneView("home");
+      if (activeDeckId === deckToDelete.deckId) {
+        setActiveDeckId(null);
+        setDeckPaneView("home");
+      }
       setDeckSuccess("Deck deleted.");
     } catch (caught) {
       setDeckError(safeDeckPersistenceError(caught, "We could not delete this deck."));
@@ -908,45 +942,24 @@ export function VaultDeckBuilderPage({
     }
   }
 
-  async function moveActiveDeck(direction: "earlier" | "later") {
-    if (!activeDeck) {
+  function openDeleteDeckDialog(deckToDelete: VaultDeck) {
+    setDeckPendingDelete(deckToDelete);
+    setIsDeleteDeckDialogOpen(true);
+  }
+
+  function closeDeleteDeckDialog() {
+    setDeckPendingDelete(null);
+    setIsDeleteDeckDialogOpen(false);
+  }
+
+  function confirmDeleteDeck() {
+    if (!deckPendingDelete) {
       return;
     }
 
-    if (isSeasonWorkspace && !seasonId) {
-      setDeckError("We could not reorder this season deck.");
-      return;
-    }
-
-    const currentIndex = decks.findIndex((deck) => deck.deckId === activeDeck.deckId);
-    const nextIndex = direction === "earlier" ? currentIndex - 1 : currentIndex + 1;
-    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= decks.length) {
-      return;
-    }
-
-    const reorderedDecks = reorderDeckList(decks, currentIndex, nextIndex);
-    setIsReorderingDeck(true);
-    setDeckError(null);
-    setDeckSuccess(null);
-    try {
-      if (isSeasonWorkspace) {
-        const seasonDecks = await reorderSeasonDecks(
-          seasonId!,
-          reorderedDecks.map((deck) => deck.deckId)
-        );
-        setDecks(mergeSeasonDeckSummaries(reorderedDecks, seasonDecks));
-      } else {
-        const profileDecks = await reorderProfileDecks(
-          reorderedDecks.map((deck) => deck.deckId)
-        );
-        setDecks(mergeProfileDeckSummaries(reorderedDecks, profileDecks));
-      }
-      setDeckSuccess("Deck order updated.");
-    } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not reorder your decks."));
-    } finally {
-      setIsReorderingDeck(false);
-    }
+    const deckToDelete = deckPendingDelete;
+    closeDeleteDeckDialog();
+    void handleDeleteDeck(deckToDelete);
   }
 
   async function handleExportDeck() {
@@ -985,6 +998,51 @@ export function VaultDeckBuilderPage({
     setDeckSelectedCardIds((currentSelectionIds) =>
       updateSelectionIds(currentSelectionIds, selectionId, isSelected)
     );
+  }
+
+  function selectedSourceCardQuantity(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionId: string,
+    maxQuantity?: number
+  ): number {
+    const selectedCardQuantities =
+      module === "Search" ? searchSelectedCardQuantities : vaultSelectedCardQuantities;
+    return normalizeSelectedCardQuantity(selectedCardQuantities[selectionId], maxQuantity);
+  }
+
+  function adjustSourceCardQuantity(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionId: string,
+    delta: number,
+    maxQuantity?: number
+  ) {
+    const currentQuantity = selectedSourceCardQuantity(module, selectionId, maxQuantity);
+    if (delta < 0 && currentQuantity <= 1) {
+      if (module === "Search") {
+        setSearchSelectedCardIds((currentSelectionIds) =>
+          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+        );
+      } else {
+        setVaultSelectedCardIds((currentSelectionIds) =>
+          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+        );
+      }
+      return;
+    }
+
+    const nextQuantity = normalizeSelectedCardQuantity(currentQuantity + delta, maxQuantity);
+    if (module === "Search") {
+      setSearchSelectedCardQuantities((currentQuantities) => ({
+        ...currentQuantities,
+        [selectionId]: nextQuantity
+      }));
+      return;
+    }
+
+    setVaultSelectedCardQuantities((currentQuantities) => ({
+      ...currentQuantities,
+      [selectionId]: nextQuantity
+    }));
   }
 
   function deleteVaultCard(ownershipId: string) {
@@ -1053,6 +1111,37 @@ export function VaultDeckBuilderPage({
     );
   }
 
+  function deleteSelectedDeckCardStacks() {
+    if (!activeDeck) {
+      return;
+    }
+
+    const selectedStackKeys = new Set(
+      deckSelectedCardIds
+        .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
+        .filter((stackKey): stackKey is string => stackKey !== null)
+    );
+
+    if (selectedStackKeys.size === 0) {
+      return;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === activeDeck.deckId
+          ? {
+              ...deck,
+              cards: deck.cards.filter(
+                (deckCard) => !selectedStackKeys.has(deckCardStackKey(deckCard.card))
+              )
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds([]);
+    setIsDeleteSelectedDeckCardsDialogOpen(false);
+  }
+
   function selectAllVisibleSearchCards() {
     setSearchSelectedCardIds(visibleSearchSelectionIds);
   }
@@ -1071,10 +1160,24 @@ export function VaultDeckBuilderPage({
   ): VaultCardSummary[] {
     const selectedIds = new Set(selectionIds);
     if (module === "Search") {
-      return paginatedSearchCards.filter((card) => selectedIds.has(sourceCardSelectionKey(card)));
+      return paginatedSearchCards.flatMap((card) => {
+        const selectionId = sourceCardSelectionKey(card);
+        if (!selectedIds.has(selectionId)) {
+          return [];
+        }
+
+        return repeatSelectedCard(card, selectedSourceCardQuantity("Search", selectionId));
+      });
     }
 
-    return paginatedOwnedCards.filter((card) => selectedIds.has(vaultCardSelectionKey(card)));
+    return paginatedOwnedCards.flatMap((card) => {
+      const selectionId = vaultCardSelectionKey(card);
+      if (!selectedIds.has(selectionId)) {
+        return [];
+      }
+
+      return repeatSelectedCard(card, selectedSourceCardQuantity("Vault", selectionId, card.quantity));
+    });
   }
 
   function selectedCardIdsForModule(module: Extract<VaultModule, "Search" | "Vault">): string[] {
@@ -1757,14 +1860,75 @@ export function VaultDeckBuilderPage({
     const paneHomeLabel = vaultPaneHomeLabel(pane);
 
     return (
-      <>
+      <section
+        aria-label={regionLabel}
+        className="psl-vault-module-panel"
+        id={sourcePanelId}
+        onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+        onDragLeave={!isSearchModule ? (event) => leaveVaultDropTarget(event, pane) : undefined}
+        onDragOver={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
+        onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
+        onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
+        role="region"
+      >
         <div className={`psl-vault-search-panel ${isSearchModule ? "psl-source-search-panel" : "psl-deck-search-panel"}`}>
-          <div className="field psl-vault-search-field">
-            <label className="label" htmlFor={searchInputId}>
-              Card search
+          <div className="psl-vault-source-panel-header">
+            <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor={searchInputId}>
+              {regionLabel}
             </label>
+            <div className="psl-vault-card-header-actions">
+              {!isSearchModule && !isSeasonWorkspace ? (
+                <>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!vaultIsDirty || isSavingProfileVault}
+                    onClick={() => {
+                      void handleSaveVault();
+                    }}
+                    type="button"
+                  >
+                    <Save aria-hidden="true" size={15} />
+                    <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
+                  </button>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!vaultIsDirty || isSavingProfileVault}
+                    onClick={discardVaultDraft}
+                    type="button"
+                  >
+                    <RotateCcw aria-hidden="true" size={15} />
+                    <span>Discard Vault</span>
+                  </button>
+                </>
+              ) : null}
+              {selectionMode ? (
+                <VaultSelectionActions
+                  allSelected={allVisibleCardsSelected}
+                  onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
+                  onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
+                  selectAllLabel="Select all source cards"
+                  selectNoneLabel="Select none source cards"
+                />
+              ) : null}
+              <VaultModuleSwitchButtons
+                modules={switchableModules(pane, module)}
+                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+              />
+              <button
+                aria-label={paneHomeLabel}
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setPaneHome(pane)}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="field psl-vault-search-field">
             <div className="control has-icons-left">
               <input
+                aria-label="Card search"
                 className="input"
                 id={searchInputId}
                 onChange={(event) => updateModuleSearchQuery(module, event.target.value)}
@@ -1938,24 +2102,7 @@ export function VaultDeckBuilderPage({
               <span>Reset</span>
             </button>
           </div>
-        </div>
 
-        <div
-          aria-label={regionLabel}
-          className={[
-            "psl-vault-card-list",
-            !isSearchModule ? vaultDropTargetClassName(pane) : null
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          id={sourcePanelId}
-          onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
-          onDragLeave={!isSearchModule ? (event) => leaveVaultDropTarget(event, pane) : undefined}
-          onDragOver={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
-          onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
-          onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
-          role="region"
-        >
           <SourceResultControls
             currentPage={pagination.currentPage}
             onOrderChange={(event) => updateModuleOrder(module, event)}
@@ -1964,61 +2111,20 @@ export function VaultDeckBuilderPage({
             order={order}
             pageSize={pageSize}
             rangeText={pagination.rangeText}
+            totalCardCountText={!isSearchModule ? totalCardCountLabel(filteredOwnedCardTotal) : undefined}
             totalPages={pagination.totalPages}
           />
+        </div>
+
+        <div
+          className={[
+            "psl-vault-card-list",
+            !isSearchModule ? vaultDropTargetClassName(pane) : null
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
           <div className={`psl-vault-card-scroll-area psl-vault-card-scroll-area-${module.toLowerCase()}`}>
-            <div className="psl-deck-builder-header">
-              <div>
-                <p className="psl-eyebrow psl-vault-result-heading">Results</p>
-              </div>
-              <div className="psl-vault-card-header-actions">
-                {!isSearchModule && !isSeasonWorkspace ? (
-                  <>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!vaultIsDirty || isSavingProfileVault}
-                      onClick={() => {
-                        void handleSaveVault();
-                      }}
-                      type="button"
-                    >
-                      <Save aria-hidden="true" size={15} />
-                      <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!vaultIsDirty || isSavingProfileVault}
-                      onClick={discardVaultDraft}
-                      type="button"
-                    >
-                      <RotateCcw aria-hidden="true" size={15} />
-                      <span>Discard Vault</span>
-                    </button>
-                  </>
-                ) : null}
-                {selectionMode ? (
-                  <VaultSelectionActions
-                    allSelected={allVisibleCardsSelected}
-                    onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
-                    onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
-                    selectAllLabel="Select all source cards"
-                    selectNoneLabel="Select none source cards"
-                  />
-                ) : null}
-                <VaultModuleSwitchButtons
-                  modules={switchableModules(pane, module)}
-                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-                />
-                <button
-                  aria-label={paneHomeLabel}
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setPaneHome(pane)}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-              </div>
-            </div>
             {isSearchModule ? (
               isSearchingSourceCards ? (
                 <p className="psl-vault-empty-state">Searching cards.</p>
@@ -2034,12 +2140,19 @@ export function VaultDeckBuilderPage({
                         isSelected={selectedCardIds.includes(selectionId)}
                         isDraggable={selectedCardIds.includes(selectionId)}
                         key={card.cardId}
+                        onDecreaseQuantity={() => adjustSourceCardQuantity("Search", selectionId, -1)}
                         onDragEnd={endSourceCardDrag}
                         onDragStart={(event) => startSourceCardDrag(event, selectionId, card, "Search")}
+                        onIncreaseQuantity={() => adjustSourceCardQuantity("Search", selectionId, 1)}
                         onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Search")}
                         onMouseUp={endSourceCardDrag}
                         onSelect={setSelectedCard}
                         onSelectionChange={(isSelected) => toggleSearchCardSelection(selectionId, isSelected)}
+                        selectedQuantity={
+                          selectedCardIds.includes(selectionId)
+                            ? selectedSourceCardQuantity("Search", selectionId)
+                            : undefined
+                        }
                         selectionMode={selectionMode}
                       />
                     );
@@ -2066,15 +2179,26 @@ export function VaultDeckBuilderPage({
                       isSelected={selectedCardIds.includes(selectionId)}
                       isDraggable={selectedCardIds.includes(selectionId)}
                       key={ownedCard.ownershipId}
+                      onDecreaseQuantity={() =>
+                        adjustSourceCardQuantity("Vault", selectionId, -1, ownedCard.quantity)
+                      }
                       onDelete={
                         isSeasonWorkspace ? undefined : () => deleteVaultCard(ownedCard.ownershipId)
                       }
                       onDragEnd={endSourceCardDrag}
                       onDragStart={(event) => startSourceCardDrag(event, selectionId, ownedCard, "Vault")}
+                      onIncreaseQuantity={() =>
+                        adjustSourceCardQuantity("Vault", selectionId, 1, ownedCard.quantity)
+                      }
                       onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
                       onMouseUp={endSourceCardDrag}
                       onSelect={setSelectedCard}
                       onSelectionChange={(isSelected) => toggleVaultCardSelection(selectionId, isSelected)}
+                      selectedQuantity={
+                        selectedCardIds.includes(selectionId)
+                          ? selectedSourceCardQuantity("Vault", selectionId, ownedCard.quantity)
+                          : undefined
+                      }
                       selectionMode={selectionMode}
                     />
                   );
@@ -2087,7 +2211,7 @@ export function VaultDeckBuilderPage({
             )}
           </div>
         </div>
-      </>
+      </section>
     );
   }
 
@@ -2116,9 +2240,9 @@ export function VaultDeckBuilderPage({
           </div>
           {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
           {deckSuccess ? (
-            <div className="notification is-success is-light" role="status">
+            <ToastNotification onDismiss={() => setDeckSuccess(null)} tone="success">
               {deckSuccess}
-            </div>
+            </ToastNotification>
           ) : null}
           <div className="psl-deck-home-grid">
             <button
@@ -2131,24 +2255,55 @@ export function VaultDeckBuilderPage({
               <span>{isSeasonWorkspace ? "Season deck" : "Deck"}</span>
             </button>
             {decks.map((deck) => (
-              <button
-                aria-label={`Open ${deck.name}`}
+              <article
+                aria-label={`${deck.name} deck`}
                 className={`psl-deck-home-card psl-deck-home-existing-card ${deckDropTargetClassName(deck.deckId)}`.trim()}
                 key={deck.deckId}
-                onClick={() => openDeck(deck.deckId)}
                 onDragEnter={(event) => enterDeckDropTarget(event, deck.deckId)}
                 onDragLeave={(event) => leaveDeckDropTarget(event, deck.deckId)}
                 onDragOver={(event) => enterDeckDropTarget(event, deck.deckId)}
                 onDrop={(event) => dropSourceCardsIntoDeck(event, deck.deckId)}
                 onMouseUp={(event) => releaseSourceCardsIntoDeck(event, deck.deckId)}
-                type="button"
               >
-                <span className="psl-deck-home-card-title">{deck.name}</span>
-                <span className="psl-deck-home-card-size">{deck.deckSize} cards</span>
-                <span className="psl-deck-home-card-count">
-                  {(deck.cards.length > 0 ? deckCardTotal(deck.cards) : deck.savedCards.length) || 0} loaded
-                </span>
-              </button>
+                <button
+                  aria-label={`Open ${deck.name}`}
+                  className="psl-deck-home-open-button"
+                  onClick={() => openDeck(deck.deckId)}
+                  type="button"
+                >
+                  <span className="psl-deck-home-card-title">{deck.name}</span>
+                  <span className="psl-deck-home-card-size">{vaultDeckTotalCardCount(deck)} cards</span>
+                  <span className="psl-deck-home-card-count">
+                    Minimum {deck.deckSize}
+                  </span>
+                </button>
+                <div className="psl-deck-home-card-actions">
+                  <button
+                    aria-label={`Copy ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    disabled={isCopyingDeck}
+                    onClick={() => {
+                      void handleCopyDeck(deck);
+                    }}
+                    type="button"
+                  >
+                    <Copy aria-hidden="true" size={14} />
+                    <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
+                  </button>
+                  <button
+                    aria-label={`Delete ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    disabled={isDeletingDeck}
+                    onClick={() => {
+                      openDeleteDeckDialog(deck);
+                    }}
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" size={14} />
+                    <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
+                  </button>
+                </div>
+              </article>
             ))}
           </div>
           {isLoadingDecks && decks.length === 0 ? (
@@ -2159,14 +2314,114 @@ export function VaultDeckBuilderPage({
     }
 
     return (
-      <>
+      <section
+        aria-label={activeDeck?.name ?? "Deck"}
+        className={["psl-vault-module-panel", deckDropTargetClassName(activeDeckIdOrFallback)]
+          .filter(Boolean)
+          .join(" ")}
+        id="deck-builder-panel"
+        onDragEnter={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDragOver={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
+        onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
+        role="region"
+      >
         <div className="psl-vault-search-panel psl-deck-search-panel">
+          <div className="psl-vault-source-panel-header">
+            <div className="psl-deck-builder-title-block">
+              <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor="deck-card-search">
+                Decks
+              </label>
+              <p className="psl-deck-builder-subheading">
+                {activeDeck?.name ?? "Deck"} - {activeDeckTotalCardCount} cards
+              </p>
+            </div>
+            <div className="psl-vault-card-header-actions">
+              {activeDeck ? (
+                <>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!deckIsDirty || isSavingDeck}
+                    onClick={() => {
+                      void handleSaveDeck();
+                    }}
+                    type="button"
+                  >
+                    <Save aria-hidden="true" size={15} />
+                    <span>{isSavingDeck ? "Saving Deck" : "Save Deck"}</span>
+                  </button>
+                  <button
+                    className="button psl-vault-toolbar-button"
+                    disabled={!deckIsDirty || isSavingDeck}
+                    onClick={discardDeckDraft}
+                    type="button"
+                  >
+                    <RotateCcw aria-hidden="true" size={15} />
+                    <span>Discard Deck</span>
+                  </button>
+                  {isSeasonWorkspace ? (
+                    <button
+                      className="button psl-vault-toolbar-button"
+                      disabled={isExportingDeck}
+                      onClick={() => {
+                        void handleExportDeck();
+                      }}
+                      type="button"
+                    >
+                      <Upload aria-hidden="true" size={15} />
+                      <span>{isExportingDeck ? "Exporting Deck" : "Export to Profile"}</span>
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {deckSelectionMode ? (
+                <VaultSelectionActions
+                  allSelected={allVisibleDeckCardsSelected}
+                    extraAction={
+                      <button
+                        aria-label="Delete selected deck cards"
+                        className="button psl-vault-toolbar-button psl-vault-selection-button"
+                        onClick={openDeleteSelectedDeckCardsDialog}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={14} />
+                        <span>Delete</span>
+                    </button>
+                  }
+                  onSelectAll={selectAllVisibleDeckCards}
+                  onSelectNone={() => setDeckSelectedCardIds([])}
+                  selectAllLabel="Select all deck cards"
+                  selectNoneLabel="Select none deck cards"
+                />
+              ) : null}
+              <VaultModuleSwitchButtons
+                modules={switchableModules(pane, "Deck")}
+                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+              />
+              <button
+                aria-label="Deck home"
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setDeckPaneView("home")}
+                type="button"
+              >
+                <WalletCards aria-hidden="true" size={15} />
+              </button>
+              <button
+                aria-label={paneHomeLabel}
+                className="button psl-vault-toolbar-button psl-deck-home-button"
+                onClick={() => setPaneHome(pane)}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </div>
+
           <div className="field psl-vault-search-field">
-            <label className="label" htmlFor="deck-card-search">
-              Deck search
-            </label>
             <div className="control has-icons-left">
               <input
+                aria-label="Deck search"
                 className="input"
                 id="deck-card-search"
                 onChange={(event) => updateDeckSearchQuery(event.target.value)}
@@ -2332,7 +2587,7 @@ export function VaultDeckBuilderPage({
             </div>
           </VaultFilterDropdown>
 
-          <div className="field psl-vault-search-action-field">
+          <div className="field psl-vault-search-action-field psl-deck-reset-action-field">
             <button
               aria-label="Reset deck filters"
               className="button psl-vault-toolbar-button"
@@ -2344,19 +2599,7 @@ export function VaultDeckBuilderPage({
               <span>Reset</span>
             </button>
           </div>
-        </div>
 
-        <div
-          aria-label={activeDeck?.name ?? "Deck"}
-          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
-          id="deck-builder-panel"
-          onDragEnter={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDragOver={(event) => enterDeckDropTarget(event, activeDeckIdOrFallback)}
-          onDrop={(event) => dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
-          onMouseUp={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
-          role="region"
-        >
           <SourceResultControls
             currentPage={deckPagination.currentPage}
             firstPageLabel="First deck page"
@@ -2373,150 +2616,24 @@ export function VaultDeckBuilderPage({
             pageSizeAriaLabel="Deck cards per page"
             previousPageLabel="Previous deck page"
             rangeText={deckPagination.rangeText}
+            totalCardCountText={totalCardCountLabel(filteredDeckCardTotal)}
             totalPages={deckPagination.totalPages}
           />
+        </div>
+
+        <div
+          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
+        >
           <div className="psl-vault-card-scroll-area psl-deck-card-scroll-area">
-            <div className="psl-deck-builder-header">
-              <div>
-                <p className="psl-eyebrow psl-deck-builder-heading-label">Deck</p>
-                <p className="psl-deck-builder-subheading">
-                  {activeDeck?.name ?? "Deck"} - {activeDeck?.deckSize ?? deckSizeDraft} cards
-                </p>
-              </div>
-              <div className="psl-vault-card-header-actions">
-                {activeDeck ? (
-                  <>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!deckIsDirty || isSavingDeck}
-                      onClick={() => {
-                        void handleSaveDeck();
-                      }}
-                      type="button"
-                    >
-                      <Save aria-hidden="true" size={15} />
-                      <span>{isSavingDeck ? "Saving Deck" : "Save Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!deckIsDirty || isSavingDeck}
-                      onClick={discardDeckDraft}
-                      type="button"
-                    >
-                      <RotateCcw aria-hidden="true" size={15} />
-                      <span>Discard Deck</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={isCopyingDeck}
-                      onClick={() => {
-                        void handleCopyDeck();
-                      }}
-                      type="button"
-                    >
-                      <Copy aria-hidden="true" size={15} />
-                      <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={isDeletingDeck}
-                      onClick={() => {
-                        void handleDeleteDeck();
-                      }}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" size={15} />
-                      <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!canMoveDeckEarlier || isReorderingDeck}
-                      onClick={() => {
-                        void moveActiveDeck("earlier");
-                      }}
-                      type="button"
-                    >
-                      <ChevronRight aria-hidden="true" size={15} />
-                      <span>Move Earlier</span>
-                    </button>
-                    <button
-                      className="button psl-vault-toolbar-button"
-                      disabled={!canMoveDeckLater || isReorderingDeck}
-                      onClick={() => {
-                        void moveActiveDeck("later");
-                      }}
-                      type="button"
-                    >
-                      <ChevronDown aria-hidden="true" size={15} />
-                      <span>Move Later</span>
-                    </button>
-                    {isSeasonWorkspace ? (
-                      <button
-                        className="button psl-vault-toolbar-button"
-                        disabled={isExportingDeck}
-                        onClick={() => {
-                          void handleExportDeck();
-                        }}
-                        type="button"
-                      >
-                        <Upload aria-hidden="true" size={15} />
-                        <span>{isExportingDeck ? "Exporting Deck" : "Export to Profile"}</span>
-                      </button>
-                    ) : null}
-                  </>
-                ) : null}
-                {deckSelectionMode ? (
-                  <VaultSelectionActions
-                    allSelected={allVisibleDeckCardsSelected}
-                    onSelectAll={selectAllVisibleDeckCards}
-                    onSelectNone={() => setDeckSelectedCardIds([])}
-                    selectAllLabel="Select all deck cards"
-                    selectNoneLabel="Select none deck cards"
-                  />
-                ) : null}
-                <VaultModuleSwitchButtons
-                  modules={switchableModules(pane, "Deck")}
-                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-                />
-                <button
-                  aria-label="Deck home"
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setDeckPaneView("home")}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-                <button
-                  aria-label={paneHomeLabel}
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setPaneHome(pane)}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-              </div>
-            </div>
             {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
             {deckSuccess ? (
-              <div className="notification is-success is-light" role="status">
+              <ToastNotification onDismiss={() => setDeckSuccess(null)} tone="success">
                 {deckSuccess}
-              </div>
-            ) : null}
-            {activeDeckSummary?.hasOwnershipWarnings ? (
-              <div className="notification is-warning is-light">
-                Ownership warnings match your last saved Vault state.
-              </div>
+              </ToastNotification>
             ) : null}
             {activeDeckSummary?.hasCopyLimitWarnings ? (
               <div className="notification is-warning is-light">
                 This deck exceeds the configured copy limit for at least one card.
-              </div>
-            ) : null}
-            {activeDeckSummary?.hasMinimumSizeWarning ? (
-              <div className="notification is-info is-light">
-                {activeDeckSummary.minimumSizeShortfall} more card
-                {activeDeckSummary.minimumSizeShortfall === 1 ? "" : "s"} needed to reach{" "}
-                {activeDeckSummary.minimumLegalCardCount}.
               </div>
             ) : null}
             {isLoadingActiveDeck ? (
@@ -2550,7 +2667,7 @@ export function VaultDeckBuilderPage({
             )}
           </div>
         </div>
-      </>
+      </section>
     );
   }
 
@@ -2675,6 +2792,30 @@ export function VaultDeckBuilderPage({
           </section>
         </div>
       ) : null}
+      <VaultConfirmationDialog
+        closeAriaLabel="Close delete deck confirmation"
+        confirmLabel="Delete"
+        headingId="delete-deck-dialog-heading"
+        isOpen={isDeleteDeckDialogOpen}
+        onCancel={closeDeleteDeckDialog}
+        onConfirm={confirmDeleteDeck}
+        title={deckPendingDelete ? `Delete ${deckPendingDelete.name}` : "Delete deck"}
+      >
+        <p>Are you sure you want to delete this deck?</p>
+        <p>This removes the full deck and its current draft cards.</p>
+      </VaultConfirmationDialog>
+      <VaultConfirmationDialog
+        closeAriaLabel="Close delete selected deck cards confirmation"
+        confirmLabel="Delete"
+        headingId="delete-selected-deck-cards-dialog-heading"
+        isOpen={isDeleteSelectedDeckCardsDialogOpen}
+        onCancel={closeDeleteSelectedDeckCardsDialog}
+        onConfirm={deleteSelectedDeckCardStacks}
+        title="Delete selected deck cards"
+      >
+        <p>Are you sure you want to delete the selected cards from this deck?</p>
+        <p>This removes the selected deck stacks from the current draft.</p>
+      </VaultConfirmationDialog>
       {selectedCard ? (
         <VaultCardDetailModal card={selectedCard} onClose={() => setSelectedCard(null)} />
       ) : null}
@@ -2682,36 +2823,108 @@ export function VaultDeckBuilderPage({
   );
 }
 
+function VaultConfirmationDialog({
+  children,
+  closeAriaLabel,
+  confirmLabel,
+  headingId,
+  isOpen,
+  onCancel,
+  onConfirm,
+  title
+}: {
+  children: ReactNode;
+  closeAriaLabel: string;
+  confirmLabel: string;
+  headingId: string;
+  isOpen: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  title: string;
+}) {
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <div className="psl-vault-modal-backdrop">
+      <section
+        aria-labelledby={headingId}
+        aria-modal="true"
+        className="psl-vault-modal"
+        role="dialog"
+      >
+        <div className="psl-vault-modal-header">
+          <h2 id={headingId}>{title}</h2>
+          <button
+            aria-label={closeAriaLabel}
+            className="psl-vault-modal-close"
+            onClick={onCancel}
+            type="button"
+          >
+            X
+          </button>
+        </div>
+        <div className="psl-vault-confirmation-copy">{children}</div>
+        <div className="psl-vault-confirmation-actions">
+          <button
+            className="button psl-vault-action-button"
+            onClick={onCancel}
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            className="button psl-vault-action-button"
+            onClick={onConfirm}
+            type="button"
+          >
+            <Trash2 aria-hidden="true" size={15} />
+            <span>{confirmLabel}</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function VaultSearchCardTile({
   card,
   isSelected,
   isDraggable = false,
+  onDecreaseQuantity,
   onDragEnd,
   onDragStart,
   onDelete,
+  onIncreaseQuantity,
   onMouseDown,
   onMouseUp,
   onSelectionChange,
   selectionMode,
   onSelect,
+  selectedQuantity,
   stackCount
 }: {
   card: VaultCardSummary;
   isSelected: boolean;
   isDraggable?: boolean;
+  onDecreaseQuantity?: () => void;
   onDragEnd?: () => void;
   onDragStart?: (event: DragEvent<HTMLElement>) => void;
   onDelete?: () => void;
+  onIncreaseQuantity?: () => void;
   onMouseDown?: (event: MouseEvent<HTMLElement>) => void;
   onMouseUp?: () => void;
   onSelectionChange: (isSelected: boolean) => void;
   onSelect: (card: VaultCardSummary) => void;
+  selectedQuantity?: number;
   selectionMode: boolean;
   stackCount?: number;
 }) {
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
   const canFlip = vaultCardFaceImageUri(card, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
+  const showSelectedQuantity = typeof selectedQuantity === "number" && selectedQuantity > 0;
   const tileClassName = [
     "psl-vault-search-card-tile",
     canFlip ? "psl-vault-search-card-tile-flippable" : null,
@@ -2774,7 +2987,42 @@ function VaultSearchCardTile({
             <VaultDeleteIcon />
           </button>
         ) : null}
-        {stackCount && stackCount > 1 ? (
+        {showSelectedQuantity ? (
+          <div className="psl-vault-card-quantity-controls">
+            <button
+              aria-label={`Remove one ${card.name}`}
+              className="psl-profile-edit-button psl-vault-card-quantity-button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDecreaseQuantity?.();
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+              onMouseUp={(event) => event.stopPropagation()}
+              type="button"
+            >
+              <Minus aria-hidden="true" size={14} />
+            </button>
+            <span
+              aria-label={`${selectedQuantity} selected ${card.name} card${selectedQuantity === 1 ? "" : "s"}`}
+              className="psl-deck-card-stack-count"
+            >
+              x{selectedQuantity}
+            </span>
+            <button
+              aria-label={`Add one ${card.name}`}
+              className="psl-profile-edit-button psl-vault-card-quantity-button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onIncreaseQuantity?.();
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+              onMouseUp={(event) => event.stopPropagation()}
+              type="button"
+            >
+              <Plus aria-hidden="true" size={14} />
+            </button>
+          </div>
+        ) : stackCount && stackCount > 1 ? (
           <span
             aria-label={`${stackCount} cards in ${card.name} stack`}
             className="psl-deck-card-stack-count"
@@ -2834,12 +3082,14 @@ function VaultModuleSwitchButtons({
 
 function VaultSelectionActions({
   allSelected,
+  extraAction,
   onSelectAll,
   onSelectNone,
   selectAllLabel,
   selectNoneLabel
 }: {
   allSelected: boolean;
+  extraAction?: ReactNode;
   onSelectAll: () => void;
   onSelectNone: () => void;
   selectAllLabel: string;
@@ -2857,6 +3107,7 @@ function VaultSelectionActions({
         <Check aria-hidden="true" size={14} />
         <span>All</span>
       </button>
+      {extraAction}
       <button
         aria-label={selectNoneLabel}
         className="button psl-vault-toolbar-button psl-vault-selection-button"
@@ -3269,6 +3520,7 @@ function SourceResultControls({
   pageSizeAriaLabel = "Cards per page",
   previousPageLabel = "Previous source page",
   rangeText,
+  totalCardCountText,
   totalPages
 }: {
   currentPage: number;
@@ -3286,6 +3538,7 @@ function SourceResultControls({
   pageSizeAriaLabel?: string;
   previousPageLabel?: string;
   rangeText: string;
+  totalCardCountText?: string;
   totalPages: number;
 }) {
   return (
@@ -3309,6 +3562,7 @@ function SourceResultControls({
           <span>cards</span>
         </label>
         <span className="psl-vault-source-range">{rangeText}</span>
+        {totalCardCountText ? <span className="psl-vault-source-total">{totalCardCountText}</span> : null}
       </div>
 
       <nav aria-label={pageNavLabel} className="psl-vault-source-pagination">
@@ -3695,7 +3949,8 @@ function cardMatchesVaultFilters(card: VaultCardSummary, filters: VaultCardFilte
   const setMatches =
     normalizedSetCodes.length === 0 || normalizedSetCodes.includes(card.setCode.toLowerCase());
   const manaMatches =
-    filters.manaColors.length === 0 || filters.manaColors.some((manaColor) => card.colors.includes(manaColor));
+    filters.manaColors.length === 0 ||
+    filters.manaColors.some((manaColor) => cardMatchesManaColor(card, manaColor));
   const rarityMatches =
     normalizedRarities.length === 0 || normalizedRarities.includes(card.rarity.toLowerCase());
   const totalManaMatches =
@@ -3703,6 +3958,10 @@ function cardMatchesVaultFilters(card: VaultCardSummary, filters: VaultCardFilte
     filters.manaValues.some((manaValue) => cardMatchesManaValue(card, manaValue));
 
   return queryMatches && setMatches && manaMatches && rarityMatches && totalManaMatches;
+}
+
+function cardMatchesManaColor(card: VaultCardSummary, manaColor: string): boolean {
+  return manaColor === "C" ? card.colors.length === 0 : card.colors.includes(manaColor);
 }
 
 function cardMatchesManaValue(card: VaultCardSummary, manaValue: string): boolean {
@@ -3753,6 +4012,59 @@ function orderDeckCardStacks(deckCardStacks: DeckCardStack[], order: VaultCardOr
 
 function deckCardTotal(deckCards: DeckCard[]): number {
   return deckCards.length;
+}
+
+function vaultDeckTotalCardCount(deck: VaultDeck): number {
+  if (deck.cards.length > 0 || deck.isLoaded) {
+    return deckCardTotal(deck.cards);
+  }
+
+  return deckCardTotal(deck.savedCards);
+}
+
+function totalCardCountLabel(totalCardCount: number): string {
+  return `${totalCardCount} total card${totalCardCount === 1 ? "" : "s"}`;
+}
+
+function repeatSelectedCard<TCard>(card: TCard, quantity: number): TCard[] {
+  return Array.from({ length: normalizeSelectedCardQuantity(quantity) }, () => card);
+}
+
+function normalizeSelectedCardQuantity(quantity: number | undefined, maxQuantity?: number): number {
+  const normalizedQuantity =
+    typeof quantity === "number" && Number.isFinite(quantity) ? Math.max(1, Math.floor(quantity)) : 1;
+  if (typeof maxQuantity !== "number") {
+    return normalizedQuantity;
+  }
+
+  return Math.min(normalizedQuantity, Math.max(1, Math.floor(maxQuantity)));
+}
+
+function syncSelectedCardQuantities(
+  currentQuantities: Record<string, number>,
+  selectedCardIds: string[],
+  maxQuantitiesBySelectionId?: Map<string, number>
+): Record<string, number> {
+  const nextQuantities: Record<string, number> = {};
+  for (const selectionId of selectedCardIds) {
+    nextQuantities[selectionId] = normalizeSelectedCardQuantity(
+      currentQuantities[selectionId],
+      maxQuantitiesBySelectionId?.get(selectionId)
+    );
+  }
+
+  const currentKeys = Object.keys(currentQuantities);
+  const nextKeys = Object.keys(nextQuantities);
+  if (currentKeys.length === nextKeys.length) {
+    const isUnchanged = nextKeys.every(
+      (selectionId) => currentQuantities[selectionId] === nextQuantities[selectionId]
+    );
+    if (isUnchanged) {
+      return currentQuantities;
+    }
+  }
+
+  return nextQuantities;
 }
 
 function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSummary {
@@ -3921,13 +4233,6 @@ function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: SeasonDeckDet
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
-}
-
-function reorderDeckList(decks: VaultDeck[], fromIndex: number, toIndex: number): VaultDeck[] {
-  const nextDecks = [...decks];
-  const [movedDeck] = nextDecks.splice(fromIndex, 1);
-  nextDecks.splice(toIndex, 0, movedDeck);
-  return nextDecks;
 }
 
 function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCardSummary[]): OwnedVaultCard[] {

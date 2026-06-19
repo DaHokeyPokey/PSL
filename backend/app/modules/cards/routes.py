@@ -14,7 +14,7 @@ from app.modules.cards.schemas import GlobalCardSearchResponse, SetSearchRespons
 
 router = APIRouter(prefix="/cards", tags=["cards"])
 
-_ALLOWED_COLOR_FILTERS = frozenset({"W", "U", "B", "R", "G"})
+_ALLOWED_COLOR_FILTERS = frozenset({"W", "U", "B", "R", "G", "C"})
 _MAX_CARD_SEARCH_OFFSET = 100_000
 
 

@@ -29,6 +29,58 @@ function verifiedUserResponse(roles: string[] = ["user"]): Response {
   });
 }
 
+function menuProfileResponse(seasonId = "season-1"): Response {
+  return jsonResponse({
+    profile: {
+      id: "user-1",
+      username: "planeswalker",
+      display_name: "Planeswalker",
+      avatar_url: null,
+      selected_title: null,
+      available_titles: [],
+      current_season: {
+        state: "current",
+        season_id: seasonId,
+        season_name: "Friday Sealed",
+        allowed_set: null,
+        allowed_set_display: null,
+        start_date: null,
+        deck_size: null,
+        participant_limit: null,
+        current_record: null,
+        current_standing: null,
+        current_win_rate: null,
+        packs_remaining: null,
+        opponent: null,
+        message: null
+      },
+      league_stats: {
+        career_wins: 0,
+        career_losses: 0,
+        career_win_rate: "0%",
+        most_wins_in_a_season: 0,
+        best_regular_season_finish: null,
+        longest_win_streak: 0
+      },
+      playoff_stats: {
+        appearances: 0,
+        wins: 0,
+        losses: 0,
+        win_rate: "0%",
+        championships: 0,
+        best_playoff_finish: null
+      },
+      vault_summary: {
+        cards_available: 0,
+        unique_printings: 0,
+        cards_available_display: "0 (0)",
+        decks_created: 0,
+        total_vault_value_display: "Not available"
+      }
+    }
+  });
+}
+
 function seasonEnvelope(
   role: "commissioner" | "member" | null = "commissioner",
   status = "draft"
@@ -467,21 +519,30 @@ afterEach(() => {
 
 describe("season routes", () => {
   it("redirects the removed season search route to the home page", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
+    const paths: string[] = [];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(menuProfileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons");
+    renderAt("/seasons", (path) => paths.push(path));
 
-    expect(await screen.findByRole("heading", { name: "Progressive Sealed League" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
     expect(screen.queryByLabelText("Search seasons")).toBeNull();
     expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("redirects the legacy season playoff route to the canonical season playoff page", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
-    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(menuProfileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
@@ -534,7 +595,12 @@ describe("season routes", () => {
       expect(paths.at(-1)).toBe("/seasons/season-1");
     });
     expect(within(quickStandingsTable).getByText("Garrick")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Season / Playoffs" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect(screen.queryByRole("menuitem", { name: "Season / Playoffs" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("opens the season-scoped deck workspace from the Season Vault / Decks action", async () => {
@@ -554,7 +620,8 @@ describe("season routes", () => {
 
     await user.click(await screen.findByRole("button", { name: "Season Vault / Decks" }));
 
-    expect(await screen.findByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
     });

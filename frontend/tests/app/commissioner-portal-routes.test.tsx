@@ -402,7 +402,8 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner");
 
-    expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "No current season" })).toBeTruthy();
     expect(
       screen.getByText(
@@ -525,7 +526,8 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/seasons/season-1");
 
-    expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
     expect(screen.getByText("2/8 active")).toBeTruthy();

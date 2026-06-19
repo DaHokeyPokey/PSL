@@ -1,18 +1,9 @@
 import { FormEvent, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { loginUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
-import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
-
-const LOGIN_MANA_ICONS: { manaClass: MagicSymbolToneClass; manaIcon: MagicSymbolClass }[] = [
-  { manaClass: "mana-white", manaIcon: "ms-w" },
-  { manaClass: "mana-blue", manaIcon: "ms-u" },
-  { manaClass: "mana-black", manaIcon: "ms-b" },
-  { manaClass: "mana-red", manaIcon: "ms-r" },
-  { manaClass: "mana-green", manaIcon: "ms-g" }
-];
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -52,24 +43,18 @@ export function LoginPage() {
 
   return (
     <section className="section psl-page-section psl-auth-page">
-      <div className="psl-auth-brand login-brand-banner" aria-hidden="true">
-        <h1 className="login-banner-title">Progressive Sealed League</h1>
-        <div className="psl-mana-row login-mana-row">
-          {LOGIN_MANA_ICONS.map((manaSymbol) => (
-            <MagicSymbol
-              className={`psl-page-mana-symbol ${manaSymbol.manaClass}`}
-              key={manaSymbol.manaIcon}
-              symbolClass={manaSymbol.manaIcon}
-            />
-          ))}
-        </div>
-      </div>
       <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
         <div className="has-text-centered mb-5">
-          <p className="league-rune" aria-hidden="true">
-            {"\u2726"}
-          </p>
-          <h2 className="title is-1 login-psl-title">PSL</h2>
+          <div className="login-symbol-frame">
+            <img
+              alt="PSL league symbol"
+              className="login-symbol-image"
+              height="320"
+              src="/psl-symbol.png"
+              width="320"
+            />
+          </div>
+          <h1 className="title is-3 login-form-title">Log in</h1>
           <p className="subtitle login-slogan">
             Build your Deck. Battle each season. Become a legend.
           </p>
@@ -110,15 +95,20 @@ export function LoginPage() {
 
         {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
 
-        <div className="field is-grouped is-align-items-center psl-form-actions">
+        <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
           <div className="control">
             <button
-              className="button is-primary psl-login-button login-button is-fullwidth"
+              className="button is-primary psl-login-button login-button"
               disabled={isSubmitting}
               type="submit"
             >
               <span>{isSubmitting ? "Logging in" : "Log in"}</span>
             </button>
+          </div>
+          <div className="control">
+            <Link className="button login-secondary-button" to="/reset-password">
+              Reset password
+            </Link>
           </div>
         </div>
       </form>
