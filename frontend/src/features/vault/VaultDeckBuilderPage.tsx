@@ -296,6 +296,7 @@ export function VaultDeckBuilderPage({
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
+  const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(60);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
@@ -750,6 +751,18 @@ export function VaultDeckBuilderPage({
     setDeckSizeDraft(60);
   }
 
+  function openDeleteSelectedDeckCardsDialog() {
+    if (!activeDeck || deckSelectedCardIds.length === 0) {
+      return;
+    }
+
+    setIsDeleteSelectedDeckCardsDialogOpen(true);
+  }
+
+  function closeDeleteSelectedDeckCardsDialog() {
+    setIsDeleteSelectedDeckCardsDialogOpen(false);
+  }
+
   async function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextDeckName = deckNameDraft.trim();
@@ -999,6 +1012,37 @@ export function VaultDeckBuilderPage({
     setDeckSelectedCardIds((currentSelectionIds) =>
       currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
     );
+  }
+
+  function deleteSelectedDeckCardStacks() {
+    if (!activeDeck) {
+      return;
+    }
+
+    const selectedStackKeys = new Set(
+      deckSelectedCardIds
+        .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
+        .filter((stackKey): stackKey is string => stackKey !== null)
+    );
+
+    if (selectedStackKeys.size === 0) {
+      return;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === activeDeck.deckId
+          ? {
+              ...deck,
+              cards: deck.cards.filter(
+                (deckCard) => !selectedStackKeys.has(deckCardStackKey(deckCard.card))
+              )
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds([]);
+    setIsDeleteSelectedDeckCardsDialogOpen(false);
   }
 
   function selectAllVisibleSearchCards() {
@@ -2204,6 +2248,17 @@ export function VaultDeckBuilderPage({
               {deckSelectionMode ? (
                 <VaultSelectionActions
                   allSelected={allVisibleDeckCardsSelected}
+                    extraAction={
+                      <button
+                        aria-label="Delete selected deck cards"
+                        className="button psl-vault-toolbar-button psl-vault-selection-button"
+                        onClick={openDeleteSelectedDeckCardsDialog}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={14} />
+                        <span>Delete</span>
+                    </button>
+                  }
                   onSelectAll={selectAllVisibleDeckCards}
                   onSelectNone={() => setDeckSelectedCardIds([])}
                   selectAllLabel="Select all deck cards"
@@ -2220,7 +2275,7 @@ export function VaultDeckBuilderPage({
                 onClick={() => setDeckPaneView("home")}
                 type="button"
               >
-                <Home aria-hidden="true" size={15} />
+                <WalletCards aria-hidden="true" size={15} />
               </button>
               <button
                 aria-label={paneHomeLabel}
@@ -2445,21 +2500,9 @@ export function VaultDeckBuilderPage({
                 {deckSuccess}
               </ToastNotification>
             ) : null}
-            {activeDeckSummary?.hasOwnershipWarnings ? (
-              <div className="notification is-warning is-light">
-                Ownership warnings match your last saved Vault state.
-              </div>
-            ) : null}
             {activeDeckSummary?.hasCopyLimitWarnings ? (
               <div className="notification is-warning is-light">
                 This deck exceeds the configured copy limit for at least one card.
-              </div>
-            ) : null}
-            {activeDeckSummary?.hasMinimumSizeWarning ? (
-              <div className="notification is-info is-light">
-                {activeDeckSummary.minimumSizeShortfall} more card
-                {activeDeckSummary.minimumSizeShortfall === 1 ? "" : "s"} needed to reach{" "}
-                {activeDeckSummary.minimumLegalCardCount}.
               </div>
             ) : null}
             {isLoadingActiveDeck ? (
@@ -2615,6 +2658,49 @@ export function VaultDeckBuilderPage({
                 <span>Save</span>
               </button>
             </form>
+          </section>
+        </div>
+      ) : null}
+      {isDeleteSelectedDeckCardsDialogOpen ? (
+        <div className="psl-vault-modal-backdrop">
+          <section
+            aria-labelledby="delete-selected-deck-cards-dialog-heading"
+            aria-modal="true"
+            className="psl-vault-modal"
+            role="dialog"
+          >
+            <div className="psl-vault-modal-header">
+              <h2 id="delete-selected-deck-cards-dialog-heading">Delete selected deck cards</h2>
+              <button
+                aria-label="Close delete selected deck cards confirmation"
+                className="psl-vault-modal-close"
+                onClick={closeDeleteSelectedDeckCardsDialog}
+                type="button"
+              >
+                X
+              </button>
+            </div>
+            <div className="psl-vault-confirmation-copy">
+              <p>Are you sure you want to delete the selected cards from this deck?</p>
+              <p>This removes the selected deck stacks from the current draft.</p>
+            </div>
+            <div className="psl-vault-confirmation-actions">
+              <button
+                className="button psl-vault-action-button"
+                onClick={closeDeleteSelectedDeckCardsDialog}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button psl-vault-action-button"
+                onClick={deleteSelectedDeckCardStacks}
+                type="button"
+              >
+                <Trash2 aria-hidden="true" size={15} />
+                <span>Delete</span>
+              </button>
+            </div>
           </section>
         </div>
       ) : null}
@@ -2777,12 +2863,14 @@ function VaultModuleSwitchButtons({
 
 function VaultSelectionActions({
   allSelected,
+  extraAction,
   onSelectAll,
   onSelectNone,
   selectAllLabel,
   selectNoneLabel
 }: {
   allSelected: boolean;
+  extraAction?: ReactNode;
   onSelectAll: () => void;
   onSelectNone: () => void;
   selectAllLabel: string;
@@ -2800,6 +2888,7 @@ function VaultSelectionActions({
         <Check aria-hidden="true" size={14} />
         <span>All</span>
       </button>
+      {extraAction}
       <button
         aria-label={selectNoneLabel}
         className="button psl-vault-toolbar-button psl-vault-selection-button"

@@ -5006,7 +5006,8 @@ html.psl-document-vault {
   scrollbar-width: thin;
 }
 
-.psl-vault-card-list > .psl-vault-card-scroll-area {
+.psl-vault-card-list > .psl-vault-card-scroll-area,
+.psl-deck-builder-surface > .psl-vault-card-scroll-area {
   height: 100%;
   max-height: none;
   overflow-y: scroll;
@@ -5736,6 +5737,22 @@ html.psl-document-vault {
   color: var(--text-secondary);
   cursor: pointer;
   font-weight: 800;
+}
+
+.psl-vault-confirmation-copy {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.psl-vault-confirmation-copy p {
+  margin: 0;
+}
+
+.psl-vault-confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
 }
 
 .psl-create-deck-form {

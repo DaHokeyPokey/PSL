@@ -995,7 +995,9 @@ describe("Vault / Deck Builder route", () => {
     );
     expect(normalizedAppStyles).toContain(".psl-vault-card-scroll-area {\n  --psl-vault-search-card-gap: 1rem;\n  --psl-vault-search-card-min: 13.5rem;");
     expect(normalizedAppStyles).toContain("align-content: start;");
-    expect(normalizedAppStyles).toContain(".psl-vault-card-list > .psl-vault-card-scroll-area {\n  height: 100%;\n  max-height: none;\n  overflow-y: scroll;");
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-card-list > .psl-vault-card-scroll-area,\n.psl-deck-builder-surface > .psl-vault-card-scroll-area {\n  height: 100%;\n  max-height: none;\n  overflow-y: scroll;",
+    );
     expect(normalizedAppStyles).toContain(".psl-vault-search-panel > .psl-vault-source-result-controls {\n  grid-column: 1 / -1;");
     expect(document.querySelector(".psl-vault-page .psl-mana-row")).toBeNull();
     expect(screen.queryByRole("tab", { name: "Search" })).toBeNull();
@@ -1139,6 +1141,9 @@ describe("Vault / Deck Builder route", () => {
     });
 
     const deckPanel = await createDeckFromHome(user, "Deck 1");
+    const deckHomeButton = screen.getByRole("button", { name: "Deck home" });
+    expect(deckHomeButton.querySelector(".lucide-wallet-cards")).toBeTruthy();
+    expect(deckHomeButton.querySelector(".lucide-home")).toBeNull();
     expect(within(deckPanel).queryByRole("button", { name: "Copy Deck" })).toBeNull();
     expect(within(deckPanel).queryByRole("button", { name: "Delete Deck" })).toBeNull();
     expect(within(deckPanel).queryByRole("button", { name: "Move Earlier" })).toBeNull();
@@ -1603,6 +1608,52 @@ describe("Vault / Deck Builder route", () => {
     expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
   }, 10000);
 
+  it("deletes all selected deck stacks from the active deck workspace", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+
+    const lightningBoltTile = within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    const serraAngelTile = within(deckPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name });
+    await user.click(within(lightningBoltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(serraAngelTile).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
+    const confirmDialog = screen.getByRole("dialog", { name: "Delete selected deck cards" });
+    expect(
+      within(confirmDialog).getByText("Are you sure you want to delete the selected cards from this deck?")
+    ).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
+    expect(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" })).toBeTruthy();
+
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete selected deck cards" })).toBeNull();
+    expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
+    const confirmedDialog = screen.getByRole("dialog", { name: "Delete selected deck cards" });
+    await user.click(within(confirmedDialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => {
+      expect(within(deckPanel).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
+      expect(within(deckPanel).queryByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeNull();
+    });
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("button", { name: "Delete selected deck cards" })).toBeNull();
+  }, 10000);
+
   it("shows tile delete actions for selected Vault and deck cards", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1778,6 +1829,72 @@ describe("Vault / Deck Builder route", () => {
         })
       );
     });
+  });
+
+  it("hides ownership and minimum-size notification banners in the active deck workspace", async () => {
+    const savedDeckCard = BASE_SEARCH_CARDS[2];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
+        return jsonResponse(
+          profileDeckListEnvelope([
+            {
+              id: "deck-1",
+              name: "Deck 1",
+              minimum_legal_card_count: 40,
+              card_count: 1,
+              position: 0,
+              created_at: "2026-06-05T12:00:00Z",
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ])
+        );
+      }
+      if (url.pathname.endsWith("/profile/me/decks/deck-1")) {
+        return jsonResponse(
+          profileDeckDetailEnvelope({
+            cards: [
+              {
+                cardId: savedDeckCard?.id ?? "serra-angel-dmu-32",
+                collectorNumber: savedDeckCard?.collector_number ?? "32",
+                manaCost: savedDeckCard?.mana_cost ?? "{3}{W}{W}",
+                manaValue: savedDeckCard?.cmc ?? "5",
+                name: savedDeckCard?.name ?? "Serra Angel",
+                rarity: savedDeckCard?.rarity ?? "uncommon",
+                selectedCardId: "selected-serra-1",
+                setCode: savedDeckCard?.set.code ?? "dmu",
+                setName: savedDeckCard?.set.name ?? "Dominaria United",
+                typeLine: savedDeckCard?.type_line ?? "Creature - Angel"
+              }
+            ],
+            minimumLegalCardCount: 40
+          })
+        );
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
+    expect(screen.queryByText("Ownership warnings match your last saved Vault state.")).toBeNull();
+    expect(screen.queryByText("39 more cards needed to reach 40.")).toBeNull();
   });
 
   it("lets players flip transform cards and open styled card details from Vault Search", async () => {
