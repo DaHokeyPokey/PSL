@@ -5116,12 +5116,7 @@ html.psl-document-vault {
   box-shadow:
     0 0.55rem 1.1rem rgba(0, 0, 0, 0.46),
     0 0 0 1px rgba(255, 248, 230, 0.08) inset;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 140ms ease,
-    transform 140ms ease;
-  transform: translateY(-50%) scale(0.88);
+  transform: translateY(-50%);
 }
 
 .psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:first-child {
@@ -5130,14 +5125,6 @@ html.psl-document-vault {
 
 .psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:last-child {
   left: calc(100% + 0.3rem);
-}
-
-.psl-vault-search-card-tile:hover .psl-vault-card-quantity-button,
-.psl-vault-search-card-tile:focus-within .psl-vault-card-quantity-button,
-.psl-vault-card-quantity-button:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) scale(1);
 }
 
 .psl-vault-card-quantity-button:hover,

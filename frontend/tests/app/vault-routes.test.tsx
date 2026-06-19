@@ -1561,15 +1561,38 @@ describe("Vault / Deck Builder route", () => {
     const deckPanel = await createDeckFromHome(user, "Quantity Deck");
 
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
-    const searchLightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    const getSearchPanel = () => screen.getByRole("region", { name: "Card Search" });
+    const getSearchLightningTile = () => getNamedCardTile(getSearchPanel(), BASE_LIGHTNING_BOLT_CARD);
+    let searchLightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(within(searchLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    searchLightningTile = getSearchLightningTile();
     const searchQuantityBadge = within(searchLightningTile).getByLabelText("1 selected Lightning Bolt card");
     expect(searchQuantityBadge.textContent).toBe("x1");
+    await user.unhover(searchLightningTile);
+    expect(within(searchLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
     await user.hover(searchLightningTile);
-    await user.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    await user.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    await user.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    expect(within(searchLightningTile).getByLabelText("4 selected Lightning Bolt cards").textContent).toBe("x4");
+    await waitFor(() => {
+      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+    });
+    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    searchLightningTile = getSearchLightningTile();
+    await user.hover(searchLightningTile);
+    await waitFor(() => {
+      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+    });
+    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    searchLightningTile = getSearchLightningTile();
+    await user.hover(searchLightningTile);
+    await waitFor(() => {
+      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+    });
+    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    searchLightningTile = getSearchLightningTile();
+    await waitFor(() => {
+      expect(within(searchLightningTile).getByLabelText("4 selected Lightning Bolt cards").textContent).toBe("x4");
+    });
+    await user.unhover(searchLightningTile);
+    expect(within(searchLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
 
     dragSelectedTileToTarget(searchLightningTile, deckPanel);
     await waitFor(() => {
@@ -1579,19 +1602,76 @@ describe("Vault / Deck Builder route", () => {
     await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
     await searchPaneCards(user, leftVaultPanel, BASE_LIGHTNING_BOLT_CARD.query);
-    const vaultLightningTile = await findNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    const getLeftVaultPanel = () => screen.getByRole("region", { name: "Vault" });
+    const getVaultLightningTile = () => getNamedCardTile(getLeftVaultPanel(), BASE_LIGHTNING_BOLT_CARD);
+    let vaultLightningTile = await findNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(within(vaultLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    vaultLightningTile = getVaultLightningTile();
     const vaultQuantityBadge = within(vaultLightningTile).getByLabelText("1 selected Lightning Bolt card");
     expect(vaultQuantityBadge.textContent).toBe("x1");
+    await user.unhover(vaultLightningTile);
+    expect(within(vaultLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
     await user.hover(vaultLightningTile);
-    await user.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    await user.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    expect(within(vaultLightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    await waitFor(() => {
+      expect(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+    });
+    fireEvent.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    vaultLightningTile = getVaultLightningTile();
+    await user.hover(vaultLightningTile);
+    await waitFor(() => {
+      expect(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+    });
+    fireEvent.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    vaultLightningTile = getVaultLightningTile();
+    await waitFor(() => {
+      expect(within(vaultLightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    });
+    await user.unhover(vaultLightningTile);
+    expect(within(vaultLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
 
     dragSelectedTileToTarget(vaultLightningTile, deckPanel);
     await waitFor(() => {
       expect(within(deckPanel).getByLabelText("7 cards in Lightning Bolt stack").textContent).toBe("x7");
     });
+  }, 20000);
+
+  it("clears selected source cards when the search page changes", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel);
+    await waitFor(() => {
+      expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+    });
+
+    const avatarTile = within(searchPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });
+    await user.click(within(avatarTile).getByRole("checkbox", { name: `Select ${AVATAR_AANG_CARD.name}` }));
+
+    expect(within(searchPanel).getByRole("button", { name: "Select all source cards" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /open right vault/i }).className).toContain(
+      "psl-vault-drop-target"
+    );
+
+    await user.click(screen.getByRole("button", { name: "Next source page" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("26-50 out of 305 cards")).toBeTruthy();
+    });
+    expect(
+      within(screen.getByRole("region", { name: "Card Search" })).queryByRole("button", {
+        name: "Select all source cards"
+      })
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: /open right vault/i }).className).not.toContain(
+      "psl-vault-drop-target"
+    );
   }, 20000);
 
   it("supports the colorless mana filter in Card Search, Vault, and active deck filters", async () => {
@@ -1790,7 +1870,7 @@ describe("Vault / Deck Builder route", () => {
     expect(normalizedAppStyles).toContain("top: 0.48rem;");
     expect(normalizedAppStyles).toContain("transform: translateX(-50%);");
     expect(normalizedAppStyles).toContain("pointer-events: none;");
-    expect(normalizedAppStyles).toContain(".psl-vault-search-card-tile:hover .psl-vault-card-quantity-button,");
+    expect(normalizedAppStyles).not.toContain(".psl-vault-search-card-tile:focus-within .psl-vault-card-quantity-button,");
     expect(normalizedAppStyles).toContain(".psl-vault-search-card-frame > .psl-deck-card-stack-count {");
     expect(normalizedAppStyles).toContain("transform: translate(-50%, -50%);");
     expect(normalizedAppStyles).toContain(".psl-vault-card-delete-button");
@@ -1799,36 +1879,48 @@ describe("Vault / Deck Builder route", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await addSearchCardToVault(user, searchPanel, vaultPanel, SERRA_ANGEL_CARD);
-    const vaultLightningTile = await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    const getVaultPanel = () => screen.getByRole("region", { name: "Vault" });
+    let vaultLightningTile = await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
     expect(within(vaultLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
 
     await user.click(within(vaultLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    vaultLightningTile = within(getVaultPanel()).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    await user.unhover(vaultLightningTile);
+    expect(within(vaultLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
+    await user.hover(vaultLightningTile);
     const deleteVaultLightningButton = within(vaultLightningTile).getByRole("button", {
       name: "Delete Lightning Bolt"
     });
     expect(deleteVaultLightningButton.querySelector(".psl-vault-delete-symbol .ms-x")).toBeTruthy();
-    await user.click(deleteVaultLightningButton);
-
-    expect(within(vaultPanel).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
-    expect(within(vaultPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
+    fireEvent.click(deleteVaultLightningButton);
+    await waitFor(() => {
+      expect(within(getVaultPanel()).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
+    });
+    expect(within(getVaultPanel()).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
 
     await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
     const deckPanel = await createDeckFromHome(user, "Deck 1");
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 4);
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
-    const deckLightningTile = within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    const getDeckPanel = () => screen.getByRole("region", { name: "Deck 1" });
+    let deckLightningTile = within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
     expect(within(deckLightningTile).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
     expect(within(deckLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
 
     await user.click(within(deckLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    deckLightningTile = within(getDeckPanel()).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    await user.unhover(deckLightningTile);
+    expect(within(deckLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
+    await user.hover(deckLightningTile);
     const deleteDeckLightningButton = within(deckLightningTile).getByRole("button", {
       name: "Delete Lightning Bolt"
     });
     expect(deleteDeckLightningButton.querySelector(".psl-vault-delete-symbol .ms-x")).toBeTruthy();
-    await user.click(deleteDeckLightningButton);
-
-    expect(within(deckPanel).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
-    expect(within(deckPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
+    fireEvent.click(deleteDeckLightningButton);
+    await waitFor(() => {
+      expect(within(getDeckPanel()).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
+    });
+    expect(within(getDeckPanel()).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
     expect(within(deckPanel).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
   }, 20000);
