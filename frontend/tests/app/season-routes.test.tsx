@@ -536,84 +536,82 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("redirects the legacy season playoff route to the canonical season playoff page", async () => {
+  it("redirects the legacy season playoff route to the season page", async () => {
     const paths: string[] = [];
-    const user = userEvent.setup();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(menuProfileResponse());
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
 
     expect(await screen.findByRole("heading", { name: "Current standings" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Current standings" })).toBeNull();
-    expect(screen.getByText("W-L: 12-3")).toBeTruthy();
-    expect(screen.queryByText("Current season record")).toBeNull();
-    expect(screen.queryByText("Total card count")).toBeNull();
     expect(screen.getByRole("button", { name: "Season Vault / Decks" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Season rules" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ask the Commissioner" })).toBeTruthy();
-    expect(screen.queryByText("Matches")).toBeNull();
-    const matchesPanel = screen.getByRole("region", { name: "Match week" });
-    const quickStandingsTable = screen.getByRole("table", { name: "Current standings" });
-    expect(within(quickStandingsTable).getAllByRole("row")).toHaveLength(9);
-    expect(within(quickStandingsTable).getByText("Knightmare")).toBeTruthy();
-    expect(within(quickStandingsTable).getByText("Aelwyn")).toBeTruthy();
-    expect(within(quickStandingsTable).getByText("Tamsin")).toBeTruthy();
-    expect(within(matchesPanel).getByRole("combobox", { name: "Match week" })).toBeTruthy();
-    expect(within(matchesPanel).queryByText("Knightmare vs Miranda")).toBeNull();
-    expect(within(matchesPanel).getByRole("article", { name: "Match 1: Knightmare vs Miranda" })).toBeTruthy();
-    expect(within(matchesPanel).getByText("#1")).toBeTruthy();
-    expect(within(matchesPanel).getByText("(12-3)")).toBeTruthy();
-    expect(within(matchesPanel).getAllByText("VS")).toHaveLength(4);
-    expect(within(matchesPanel).queryByRole("table", { name: "Pool rarity breakdown" })).toBeNull();
-    const poolBreakdownPanel = screen.getByRole("region", { name: "Pool breakdown" });
-    expect(within(poolBreakdownPanel).queryByText(/Current mock pool totals/i)).toBeNull();
-    const rarityBreakdownTable = within(poolBreakdownPanel).getByRole("table", { name: "Pool rarity breakdown" });
-    expect(within(rarityBreakdownTable).getAllByRole("row")).toHaveLength(9);
-    const knightmareRow = within(rarityBreakdownTable).getByRole("row", { name: /Knightmare 96 78 42 32 248/i });
-    expect(within(knightmareRow).getByText("96")).toBeTruthy();
-    expect(within(knightmareRow).getByText("32")).toBeTruthy();
-    const mirandaRow = within(rarityBreakdownTable).getByRole("row", { name: /Miranda 84 70 36 28 218/i });
-    expect(within(mirandaRow).getByText("218")).toBeTruthy();
-    const bracketPanel = screen.getByRole("region", { name: "Playoff bracket" });
-    expect(within(bracketPanel).getByText("Bracket preview coming soon.")).toBeTruthy();
-    await user.selectOptions(within(matchesPanel).getByLabelText("Match week"), "week-1");
-    expect(within(matchesPanel).queryByRole("article", { name: "Match 1: Knightmare vs Miranda" })).toBeNull();
-    expect(within(matchesPanel).getByRole("article", { name: "Match 4: Selene vs Garrick" })).toBeTruthy();
-    expect(within(matchesPanel).getByText("#8")).toBeTruthy();
-    expect(within(matchesPanel).getByText("(4-9)")).toBeTruthy();
-    expect(within(poolBreakdownPanel).queryByText(/Current mock pool totals/i)).toBeNull();
-    const refreshedRarityBreakdownTable = within(poolBreakdownPanel).getByRole("table", { name: "Pool rarity breakdown" });
-    const rowanRow = within(refreshedRarityBreakdownTable).getByRole("row", { name: /Rowan 79 65 33 24 201/i });
-    expect(within(rowanRow).getByText("201")).toBeTruthy();
-    const seleneRow = within(refreshedRarityBreakdownTable).getByRole("row", { name: /Selene 69 58 31 23 181/i });
-    expect(within(seleneRow).getByText("23")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Match week" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Pool breakdown" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Playoff bracket" })).toBeTruthy();
+    expect(screen.getAllByText("Planeswalker").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Member").length).toBeGreaterThan(0);
+    expect(screen.getByText("1-0")).toBeTruthy();
+    expect(screen.getByLabelText("Match 1: Planeswalker vs Member")).toBeTruthy();
+    const poolBreakdown = screen.getByRole("table", { name: "Pool rarity breakdown" });
+    expect(await within(poolBreakdown).findByText("Planeswalker")).toBeTruthy();
+    expect(await within(poolBreakdown).findByText("Member")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(poolBreakdown).getAllByText("3").length).toBeGreaterThan(0);
+    });
+    expect(screen.getByText("Published bracket")).toBeTruthy();
+    expect(screen.queryByText("Knightmare")).toBeNull();
+    expect(screen.queryByText("Grand Champion")).toBeNull();
+    expect(screen.queryByText("Aelwyn")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Current season overview" })).toBeNull();
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1");
     });
-    expect(within(quickStandingsTable).getByText("Garrick")).toBeTruthy();
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Season / Playoffs" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    expect(screen.queryByRole("menuitem", { name: "Season / Playoffs" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/standings",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/schedule?view=published",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/playoffs",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
   });
 
-  it("opens the season-scoped deck workspace from the Season Vault / Decks action", async () => {
+  it("opens the season-scoped deck workspace from the season page action", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
