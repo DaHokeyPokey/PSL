@@ -27,6 +27,9 @@ AGENTS.md
 uv-cache/
 **/uv-cache/
 
+# Local-only test/seed data
+local-data/
+
 # Frontend local dependencies and generated output
 frontend/node_modules/
 frontend/dist/
