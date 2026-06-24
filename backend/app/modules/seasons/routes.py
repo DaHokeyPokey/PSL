@@ -53,6 +53,7 @@ from app.modules.seasons.schemas import (
     SchedulePublishedMatchEditRequest,
     ScheduleValidationEnvelope,
     SeasonCreateRequest,
+    SeasonDraftListResponse,
     SeasonEnvelope,
     SeasonInviteCreateRequest,
     SeasonInviteEnvelope,
@@ -62,7 +63,7 @@ from app.modules.seasons.schemas import (
     SeasonJoinRequestEnvelope,
     SeasonParticipantsResponse,
     SeasonSearchResponse,
-    SeasonSettingsRequest,
+    SeasonUpdateRequest,
     StandingsResponse,
 )
 
@@ -151,6 +152,8 @@ async def create_season(
             playoff_slots=payload.playoff_slots,
             participant_limit=payload.participant_limit,
             deck_minimum_size=payload.deck_minimum_size,
+            initial_pack_count=payload.initial_pack_count,
+            season_pack_count=payload.season_pack_count,
             max_copies_per_card=payload.max_copies_per_card,
             visibility=payload.visibility,
             week_start_day=payload.week_start_day,
@@ -195,6 +198,26 @@ async def get_commissioner_season_focus(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return CommissionerSeasonFocusResponse.from_result(result)
+
+
+@router.get("/drafts", response_model=SeasonDraftListResponse)
+async def list_commissioner_draft_seasons(
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonDraftListResponse:
+    try:
+        page = await season_services.list_commissioner_draft_seasons(
+            db,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_user_id=context.user.id,
+            limit=limit,
+            offset=offset,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonDraftListResponse.from_page(page)
 
 
 @router.get("/{season_id}/selected-set/cards", response_model=CardSearchResponse)
@@ -1052,7 +1075,7 @@ async def reopen_playoff_bracket(
 @router.put("/{season_id}/settings", response_model=SeasonEnvelope)
 async def update_season_settings(
     season_id: uuid.UUID,
-    payload: SeasonSettingsRequest,
+    payload: SeasonUpdateRequest,
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_verified_user),
     db: season_services.SeasonDbSession = Depends(get_db_session),
@@ -1065,6 +1088,9 @@ async def update_season_settings(
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             selected_set_id=payload.selected_set_id,
+            name=payload.name,
+            description=payload.description,
+            description_is_set="description" in payload.model_fields_set,
             season_start_date=payload.season_start_date,
             week_start_day=payload.week_start_day,
             business_timezone=payload.business_timezone,
@@ -1075,6 +1101,8 @@ async def update_season_settings(
             playoff_slots=payload.playoff_slots,
             participant_limit=payload.participant_limit,
             deck_minimum_size=payload.deck_minimum_size,
+            initial_pack_count=payload.initial_pack_count,
+            season_pack_count=payload.season_pack_count,
             max_copies_per_card=payload.max_copies_per_card,
             visibility=payload.visibility,
             request_id=request_context.request_id,

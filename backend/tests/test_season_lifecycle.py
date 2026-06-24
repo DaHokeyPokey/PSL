@@ -110,6 +110,8 @@ def _season(actor_user_id: uuid.UUID, set_id: uuid.UUID | None, **overrides: obj
         "playoff_slots": 4,
         "participant_limit": 8,
         "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
         "max_copies_per_card": None,
     }
     values.update(overrides)
@@ -145,6 +147,8 @@ def test_create_season_allows_incomplete_draft_settings() -> None:
             playoff_slots=4,
             participant_limit=8,
             deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
             max_copies_per_card=None,
             visibility=SeasonVisibility.PRIVATE,
             week_start_day=WeekDay.SATURDAY,
@@ -298,6 +302,9 @@ async def publish_locked_update(
         actor_user_id=actor_user_id,
         actor_is_admin=False,
         selected_set_id=replacement_set_id,
+        name=None,
+        description=None,
+        description_is_set=False,
         season_start_date=season.season_start_date,
         week_start_day=season.week_start_day,
         business_timezone=season.business_timezone,
@@ -308,6 +315,8 @@ async def publish_locked_update(
         playoff_slots=season.playoff_slots,
         participant_limit=season.participant_limit,
         deck_minimum_size=season.deck_minimum_size,
+        initial_pack_count=season.initial_pack_count,
+        season_pack_count=season.season_pack_count,
         max_copies_per_card=season.max_copies_per_card,
         visibility=season.visibility,
     )

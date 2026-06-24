@@ -40,6 +40,7 @@ from app.modules.seasons.services import (
     CommissionerSeasonFocusResult,
     NotificationPage,
     SeasonDetailResult,
+    SeasonDraftPage,
     SeasonInviteMutationResult,
     SeasonJoinRequestMutationResult,
     SeasonParticipantResult,
@@ -90,6 +91,8 @@ class SeasonSettingsRequest(BaseModel):
     playoff_slots: int = Field(default=4)
     participant_limit: int = Field(default=8, ge=1)
     deck_minimum_size: int = Field(default=40, ge=1)
+    initial_pack_count: int = Field(default=6, ge=0)
+    season_pack_count: int = Field(default=15, ge=0)
     max_copies_per_card: int | None = Field(default=None, ge=1)
     visibility: SeasonVisibility = SeasonVisibility.PRIVATE
 
@@ -107,6 +110,8 @@ class SeasonSettingsRequest(BaseModel):
             and self.playoff_end_date < self.playoff_start_date
         ):
             raise ValueError("Playoff end date must be on or after playoff start date.")
+        if self.initial_pack_count > self.season_pack_count:
+            raise ValueError("Initial pack count cannot exceed season pack count.")
         return self
 
     @field_validator("business_timezone")
@@ -141,6 +146,29 @@ class SeasonCreateRequest(SeasonSettingsRequest):
         return normalized or None
 
 
+class SeasonUpdateRequest(SeasonSettingsRequest):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Season name is required.")
+        return normalized
+
+    @field_validator("description")
+    @classmethod
+    def normalize_optional_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
 class SeasonDetailResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -161,6 +189,8 @@ class SeasonDetailResponse(BaseModel):
     playoff_slots: int
     participant_limit: int
     deck_minimum_size: int
+    initial_pack_count: int
+    season_pack_count: int
     max_copies_per_card: int | None
     active_participant_count: int
     pending_invite_count: int
@@ -205,6 +235,8 @@ class SeasonDetailResponse(BaseModel):
             playoff_slots=season.playoff_slots,
             participant_limit=season.participant_limit,
             deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
             max_copies_per_card=season.max_copies_per_card,
             active_participant_count=result.active_participant_count,
             pending_invite_count=result.pending_invite_count,
@@ -241,6 +273,22 @@ class CommissionerSeasonFocusResponse(BaseModel):
                 SeasonDetailResponse.from_result(result.detail)
                 if result.detail is not None
                 else None
+            ),
+        )
+
+
+class SeasonDraftListResponse(BaseModel):
+    items: list[SeasonDetailResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: SeasonDraftPage) -> Self:
+        return cls(
+            items=[SeasonDetailResponse.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
             ),
         )
 
@@ -1046,6 +1094,7 @@ __all__ = [
     "ScheduleValidationEnvelope",
     "CommissionerSeasonFocusResponse",
     "SeasonCreateRequest",
+    "SeasonDraftListResponse",
     "SeasonEnvelope",
     "SeasonInviteCreateRequest",
     "SeasonInviteEnvelope",
@@ -1057,5 +1106,6 @@ __all__ = [
     "SeasonParticipantsResponse",
     "SeasonSearchResponse",
     "SeasonSettingsRequest",
+    "SeasonUpdateRequest",
     "StandingsResponse",
 ]

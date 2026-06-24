@@ -2265,6 +2265,85 @@ h3,
   margin-bottom: 0.35rem;
 }
 
+.psl-create-season-workspace {
+  display: grid;
+  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-create-season-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.psl-create-season-heading .title {
+  margin-bottom: 0;
+}
+
+.psl-season-drafts-panel {
+  position: sticky;
+  top: 1rem;
+}
+
+.psl-season-draft-list,
+.psl-season-set-results {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.psl-season-draft-list .button,
+.psl-season-set-results .button {
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.psl-create-season-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-create-season-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.psl-create-season-form legend {
+  margin-bottom: 0.65rem;
+  color: var(--psl-text-strong);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.psl-create-season-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.psl-create-season-wide {
+  grid-column: 1 / -1;
+}
+
+.psl-set-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.psl-selected-set-label {
+  margin: 0.4rem 0 0.75rem;
+  color: var(--psl-text-strong);
+  font-weight: 700;
+}
+
 .psl-commissioner-metrics,
 .psl-commissioner-settings-grid {
   display: grid;

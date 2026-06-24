@@ -100,6 +100,14 @@ class CommissionerSeasonFocusResult:
 
 
 @dataclass(frozen=True)
+class SeasonDraftPage:
+    results: list[SeasonDetailResult]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+@dataclass(frozen=True)
 class SeasonSearchResult:
     season: Season
     selected_set: ScryfallSet
@@ -429,6 +437,12 @@ def _publish_blockers(season: Season) -> tuple[str, ...]:
         blockers.append("playoff_start_date_required")
     if season.playoff_slots not in {2, 4, 6, 8}:
         blockers.append("valid_playoff_slots_required")
+    if (
+        season.initial_pack_count < 0
+        or season.season_pack_count < 0
+        or season.initial_pack_count > season.season_pack_count
+    ):
+        blockers.append("valid_pack_counts_required")
     if (
         season.season_start_date is not None
         and season.season_end_date is not None
@@ -997,6 +1011,8 @@ def _validate_settings(
     playoff_slots: int,
     participant_limit: int,
     deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
     max_copies_per_card: int | None,
     business_timezone: str,
 ) -> None:
@@ -1038,6 +1054,21 @@ def _validate_settings(
             code="invalid_deck_minimum_size",
             message="Deck minimum size must be greater than zero.",
         )
+    if initial_pack_count < 0:
+        raise SeasonValidationError(
+            code="invalid_initial_pack_count",
+            message="Initial pack count cannot be negative.",
+        )
+    if season_pack_count < 0:
+        raise SeasonValidationError(
+            code="invalid_season_pack_count",
+            message="Season pack count cannot be negative.",
+        )
+    if initial_pack_count > season_pack_count:
+        raise SeasonValidationError(
+            code="invalid_pack_counts",
+            message="Initial pack count cannot exceed season pack count.",
+        )
     if max_copies_per_card is not None and max_copies_per_card < 1:
         raise SeasonValidationError(
             code="invalid_max_copies_per_card",
@@ -1051,6 +1082,8 @@ def _validate_settings_mutability(
     selected_set_id: uuid.UUID | None,
     season_start_date: date | None,
     week_start_day: WeekDay,
+    initial_pack_count: int,
+    season_pack_count: int,
     season_end_date: date | None,
     playoff_start_date: date | None,
     playoff_end_date: date | None,
@@ -1090,6 +1123,18 @@ def _validate_settings_mutability(
             message="Week start day cannot be changed after the season start date has passed.",
         )
     if (
+        season.season_start_date is not None
+        and today > season.season_start_date
+        and (
+            initial_pack_count != season.initial_pack_count
+            or season_pack_count != season.season_pack_count
+        )
+    ):
+        raise SeasonValidationError(
+            code="pack_settings_locked",
+            message="Pack settings cannot be changed after the season start date has passed.",
+        )
+    if (
         season.season_end_date is not None
         and today > season.season_end_date
         and season_end_date != season.season_end_date
@@ -1125,6 +1170,8 @@ async def create_season(
     playoff_slots: int,
     participant_limit: int,
     deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
     max_copies_per_card: int | None,
     visibility: SeasonVisibility,
     week_start_day: WeekDay,
@@ -1141,6 +1188,8 @@ async def create_season(
             playoff_slots=playoff_slots,
             participant_limit=participant_limit,
             deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
@@ -1170,6 +1219,8 @@ async def create_season(
             playoff_slots=playoff_slots,
             participant_limit=participant_limit,
             deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
             max_copies_per_card=max_copies_per_card,
         )
         db.add(season)
@@ -1404,6 +1455,57 @@ async def get_season_detail(
     )
 
 
+async def list_commissioner_draft_seasons(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool = False,
+    limit: int,
+    offset: int,
+) -> SeasonDraftPage:
+    fetch_limit = limit + 1
+    statement = select(Season).where(Season.status == SeasonStatus.DRAFT)
+    if not actor_is_admin:
+        statement = statement.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    statement = (
+        statement.order_by(Season.updated_at.desc(), Season.created_at.desc(), Season.name.asc())
+        .limit(fetch_limit)
+        .offset(offset)
+    )
+    result = await db.execute(statement)
+    seasons = cast(list[Season], result.scalars().all())
+    page_seasons = seasons[:limit]
+    details: list[SeasonDetailResult] = []
+    for season in page_seasons:
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+        if season.selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        details.append(
+            await _build_detail_result(
+                db,
+                season=season,
+                selected_set=selected_set,
+                actor_user_id=actor_user_id,
+            )
+        )
+    return SeasonDraftPage(
+        results=details,
+        limit=limit,
+        offset=offset,
+        has_more=len(seasons) > limit,
+    )
+
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -1411,6 +1513,9 @@ async def update_season_settings(
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
     selected_set_id: uuid.UUID | None,
+    name: str | None,
+    description: str | None,
+    description_is_set: bool,
     season_start_date: date | None,
     week_start_day: WeekDay,
     business_timezone: str,
@@ -1421,6 +1526,8 @@ async def update_season_settings(
     playoff_slots: int,
     participant_limit: int,
     deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
     max_copies_per_card: int | None,
     visibility: SeasonVisibility,
     request_id: str | None = None,
@@ -1434,6 +1541,8 @@ async def update_season_settings(
             playoff_slots=playoff_slots,
             participant_limit=participant_limit,
             deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
@@ -1458,6 +1567,8 @@ async def update_season_settings(
             selected_set_id=selected_set_id,
             season_start_date=season_start_date,
             week_start_day=week_start_day,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
             season_end_date=season_end_date,
             playoff_start_date=playoff_start_date,
             playoff_end_date=playoff_end_date,
@@ -1471,6 +1582,12 @@ async def update_season_settings(
         changed_fields = [
             field_name
             for field_name, old_value, new_value in (
+                ("name", season.name, name if name is not None else season.name),
+                (
+                    "description",
+                    season.description,
+                    description if description_is_set else season.description,
+                ),
                 ("selected_set_id", season.selected_set_id, selected_set_id),
                 ("season_start_date", season.season_start_date, season_start_date),
                 ("week_start_day", season.week_start_day, week_start_day),
@@ -1482,12 +1599,18 @@ async def update_season_settings(
                 ("playoff_slots", season.playoff_slots, playoff_slots),
                 ("participant_limit", season.participant_limit, participant_limit),
                 ("deck_minimum_size", season.deck_minimum_size, deck_minimum_size),
+                ("initial_pack_count", season.initial_pack_count, initial_pack_count),
+                ("season_pack_count", season.season_pack_count, season_pack_count),
                 ("max_copies_per_card", season.max_copies_per_card, max_copies_per_card),
                 ("visibility", season.visibility, visibility),
             )
             if old_value != new_value
         ]
 
+        if name is not None:
+            season.name = name
+        if description_is_set:
+            season.description = description
         season.selected_set_id = selected_set_id
         season.season_start_date = season_start_date
         season.week_start_day = week_start_day
@@ -1499,6 +1622,8 @@ async def update_season_settings(
         season.playoff_slots = playoff_slots
         season.participant_limit = participant_limit
         season.deck_minimum_size = deck_minimum_size
+        season.initial_pack_count = initial_pack_count
+        season.season_pack_count = season_pack_count
         season.max_copies_per_card = max_copies_per_card
         season.visibility = visibility
         await db.flush()
@@ -1612,6 +1737,8 @@ async def publish_season(
             playoff_slots=season.playoff_slots,
             participant_limit=season.participant_limit,
             deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
             max_copies_per_card=season.max_copies_per_card,
             business_timezone=season.business_timezone,
         )
@@ -2478,6 +2605,7 @@ __all__ = [
     "CommissionerSeasonFocusResult",
     "SeasonDbSession",
     "SeasonDetailResult",
+    "SeasonDraftPage",
     "SeasonForbiddenError",
     "SeasonInviteCapacityError",
     "SeasonInviteMutationResult",
@@ -2509,6 +2637,7 @@ __all__ = [
     "decline_season_join_request",
     "get_commissioner_season_focus",
     "get_season_detail",
+    "list_commissioner_draft_seasons",
     "list_notifications",
     "list_season_participants",
     "mark_notification_read",

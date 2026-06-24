@@ -152,6 +152,12 @@ class Season(Base):
         CheckConstraint("playoff_slots IN (2, 4, 6, 8)", name="seasons_playoff_slots_ck"),
         CheckConstraint("participant_limit > 0", name="seasons_participant_limit_ck"),
         CheckConstraint("deck_minimum_size > 0", name="seasons_deck_minimum_size_ck"),
+        CheckConstraint("initial_pack_count >= 0", name="seasons_initial_pack_count_ck"),
+        CheckConstraint("season_pack_count >= 0", name="seasons_season_pack_count_ck"),
+        CheckConstraint(
+            "initial_pack_count <= season_pack_count",
+            name="seasons_pack_counts_ck",
+        ),
         CheckConstraint(
             "max_copies_per_card IS NULL OR max_copies_per_card > 0",
             name="seasons_max_copies_per_card_ck",
@@ -224,6 +230,18 @@ class Season(Base):
         nullable=False,
         default=40,
         server_default=text("40"),
+    )
+    initial_pack_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=6,
+        server_default=text("6"),
+    )
+    season_pack_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=15,
+        server_default=text("15"),
     )
     max_copies_per_card: Mapped[int | None] = mapped_column(Integer, nullable=True)
     regular_season_finalized_at: Mapped[datetime | None] = mapped_column(

@@ -51,6 +51,8 @@ interface SeasonSettingsForm {
   playoffSlots: string;
   participantLimit: string;
   deckMinimumSize: string;
+  initialPackCount: string;
+  seasonPackCount: string;
   maxCopiesPerCard: string;
   visibility: SeasonVisibility;
 }
@@ -601,6 +603,11 @@ function CurrentSeasonOverview({
           }
         />
         <SeasonOverviewItem
+          label="Packs"
+          value={`${season.initialPackCount} initial`}
+          detail={`${season.seasonPackCount} total season packs.`}
+        />
+        <SeasonOverviewItem
           label="Rules timezone"
           value={season.businessTimezone}
           detail={`Join policy: ${formatJoinPolicy(season.joinPolicy)}.`}
@@ -1123,6 +1130,48 @@ function SeasonSettingsFields({
       </div>
       <div className="columns">
         <div className="column">
+          <label className="label" htmlFor="initial-pack-count">
+            Initial pack count
+          </label>
+          <input
+            className="input"
+            id="initial-pack-count"
+            min={0}
+            onChange={(event) => update("initialPackCount", event.target.value)}
+            type="number"
+            value={form.initialPackCount}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="season-pack-count">
+            Season packs
+          </label>
+          <input
+            className="input"
+            id="season-pack-count"
+            min={0}
+            onChange={(event) => update("seasonPackCount", event.target.value)}
+            type="number"
+            value={form.seasonPackCount}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="max-copies-per-card">
+            Max copies per card
+          </label>
+          <input
+            className="input"
+            id="max-copies-per-card"
+            min={1}
+            onChange={(event) => update("maxCopiesPerCard", event.target.value)}
+            placeholder="No limit"
+            type="number"
+            value={form.maxCopiesPerCard}
+          />
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
           <label className="label" htmlFor="playoff-start-date">
             Playoff start date
           </label>
@@ -1161,20 +1210,6 @@ function SeasonSettingsFields({
         </div>
       </div>
       <div className="columns">
-        <div className="column">
-          <label className="label" htmlFor="max-copies-per-card">
-            Max copies per card
-          </label>
-          <input
-            className="input"
-            id="max-copies-per-card"
-            min={1}
-            onChange={(event) => update("maxCopiesPerCard", event.target.value)}
-            placeholder="No limit"
-            type="number"
-            value={form.maxCopiesPerCard}
-          />
-        </div>
         <div className="column">
           <label className="label" htmlFor="season-visibility">
             Visibility
@@ -1524,6 +1559,7 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
   return {
     businessTimezone: season.businessTimezone,
     deckMinimumSize: String(season.deckMinimumSize),
+    initialPackCount: String(season.initialPackCount),
     joinPolicy: season.joinPolicy,
     maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
     participantLimit: String(season.participantLimit),
@@ -1531,6 +1567,7 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
     playoffSlots: String(season.playoffSlots),
     playoffStartDate: season.playoffStartDate ?? "",
     seasonEndDate: season.seasonEndDate ?? "",
+    seasonPackCount: String(season.seasonPackCount),
     seasonStartDate: season.seasonStartDate ?? "",
     selectedSetId: season.selectedSetId ?? "",
     visibility: season.visibility,
@@ -1548,6 +1585,7 @@ function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
   return {
     businessTimezone: form.businessTimezone.trim() || "America/New_York",
     deckMinimumSize: numberField(form.deckMinimumSize, 40),
+    initialPackCount: numberField(form.initialPackCount, 6, 0),
     joinPolicy: form.joinPolicy,
     maxCopiesPerCard: form.maxCopiesPerCard.trim()
       ? numberField(form.maxCopiesPerCard, 1)
@@ -1557,6 +1595,7 @@ function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
     playoffSlots: numberField(form.playoffSlots, 4),
     playoffStartDate: form.playoffStartDate || null,
     seasonEndDate: form.seasonEndDate || null,
+    seasonPackCount: numberField(form.seasonPackCount, 15, 0),
     seasonStartDate: form.seasonStartDate || null,
     selectedSetId: form.selectedSetId || null,
     visibility: form.visibility,
@@ -1564,9 +1603,9 @@ function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
   };
 }
 
-function numberField(value: string, fallback: number): number {
+function numberField(value: string, fallback: number, min = 1): number {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
 function formatDateTime(value: string): string {

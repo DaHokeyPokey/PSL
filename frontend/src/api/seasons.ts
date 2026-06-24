@@ -77,8 +77,15 @@ export interface SeasonSettingsPayload {
   playoffSlots: number;
   participantLimit: number;
   deckMinimumSize: number;
+  initialPackCount: number;
+  seasonPackCount: number;
   maxCopiesPerCard: number | null;
   visibility: SeasonVisibility;
+}
+
+export interface SeasonCreatePayload extends SeasonSettingsPayload {
+  name: string;
+  description: string | null;
 }
 
 export interface SeasonDetail extends SeasonSettingsPayload {
@@ -124,6 +131,11 @@ export interface SeasonSearchResponse {
 export interface CommissionerSeasonFocusResponse {
   focus: CommissionerSeasonFocusKind;
   season: SeasonDetail | null;
+}
+
+export interface CommissionerDraftSeasonsResponse {
+  items: SeasonDetail[];
+  pagination: SearchPagination;
 }
 
 export interface SeasonParticipant {
@@ -410,8 +422,43 @@ export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonF
   };
 }
 
+export async function listCommissionerDraftSeasons({
+  limit = 25,
+  offset = 0
+}: PagedRequest = {}): Promise<CommissionerDraftSeasonsResponse> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset)
+  });
+  const response = await apiFetch<unknown>(`/seasons/drafts?${params.toString()}`);
+  const body = requireRecord(response, "Invalid commissioner draft seasons response.");
+  return {
+    items: readArray(body, "items").map(normalizeSeasonDetail),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
 export async function loadSeason(seasonId: string): Promise<SeasonDetail> {
   const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}`);
+  return normalizeSeasonEnvelope(response);
+}
+
+export async function createSeason(payload: SeasonCreatePayload): Promise<SeasonDetail> {
+  const response = await apiFetch<unknown>("/seasons", {
+    body: createSeasonRequestBody(payload),
+    method: "POST"
+  });
+  return normalizeSeasonEnvelope(response);
+}
+
+export async function updateSeasonDraft(
+  seasonId: string,
+  payload: SeasonCreatePayload
+): Promise<SeasonDetail> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
+    body: createSeasonRequestBody(payload),
+    method: "PUT"
+  });
   return normalizeSeasonEnvelope(response);
 }
 
@@ -824,8 +871,18 @@ function settingsRequestBody(payload: SeasonSettingsPayload): Record<string, unk
     playoff_slots: payload.playoffSlots,
     participant_limit: payload.participantLimit,
     deck_minimum_size: payload.deckMinimumSize,
+    initial_pack_count: payload.initialPackCount,
+    season_pack_count: payload.seasonPackCount,
     max_copies_per_card: payload.maxCopiesPerCard,
     visibility: payload.visibility
+  };
+}
+
+function createSeasonRequestBody(payload: SeasonCreatePayload): Record<string, unknown> {
+  return {
+    name: payload.name.trim(),
+    description: payload.description?.trim() || null,
+    ...settingsRequestBody(payload)
   };
 }
 
@@ -873,6 +930,8 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
     playoffSlots: readNumber(season, "playoff_slots", "Invalid season response."),
     participantLimit: readNumber(season, "participant_limit", "Invalid season response."),
     deckMinimumSize: readNumber(season, "deck_minimum_size", "Invalid season response."),
+    initialPackCount: readNumber(season, "initial_pack_count", "Invalid season response."),
+    seasonPackCount: readNumber(season, "season_pack_count", "Invalid season response."),
     maxCopiesPerCard: readNullableNumber(season, "max_copies_per_card"),
     activeParticipantCount: readNumber(
       season,

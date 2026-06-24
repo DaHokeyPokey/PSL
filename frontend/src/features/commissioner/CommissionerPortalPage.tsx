@@ -1,6 +1,8 @@
 import { CalendarDays, CalendarPlus, LayoutDashboard } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { CreateSeasonForm } from "./CreateSeasonForm";
+
 export function CommissionerPortalPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -57,19 +59,17 @@ export function CommissionerPortalPage() {
         </nav>
 
         <div className="psl-commissioner-content">
-          <div className="psl-commissioner-focus">
-            <div>
-              <p className="heading">Section</p>
-              <h2 className="title is-4">
-                {isCreateSeasonActive ? "Create a Season" : "Dashboard"}
-              </h2>
-            </div>
-            {isCreateSeasonActive ? (
-              <CalendarPlus aria-hidden="true" size={24} />
-            ) : (
+          {isCreateSeasonActive ? (
+            <CreateSeasonForm />
+          ) : (
+            <div className="psl-commissioner-focus">
+              <div>
+                <p className="heading">Section</p>
+                <h2 className="title is-4">Dashboard</h2>
+              </div>
               <LayoutDashboard aria-hidden="true" size={24} />
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </section>

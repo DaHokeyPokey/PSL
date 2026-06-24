@@ -6,6 +6,7 @@ import {
   approveSeasonJoinRequest,
   archiveNotification,
   declineSeasonInvite,
+  createSeason,
   denySeasonJoinRequest,
   finalizePlayoffBracket,
   generateDraftSchedule,
@@ -16,6 +17,7 @@ import {
   loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeason,
+  listCommissionerDraftSeasons,
   loadSeasonParticipants,
   loadSeasonStandings,
   markNotificationRead,
@@ -36,6 +38,7 @@ import {
   setScheduleAgreedTime,
   shuffleDraftSchedule,
   submitMatchResult,
+  updateSeasonDraft,
   updateSeasonSettings,
   validateDraftSchedule
 } from "../../src/api/seasons";
@@ -69,6 +72,8 @@ function seasonEnvelope(): unknown {
       playoff_slots: 4,
       participant_limit: 8,
       deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
       max_copies_per_card: null,
       active_participant_count: 1,
       pending_invite_count: 0,
@@ -418,6 +423,123 @@ describe("season API", () => {
     expect(result.season?.currentUserRole).toBe("commissioner");
   });
 
+  it("creates and lists Commissioner season drafts through scoped endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [(seasonEnvelope() as { season: unknown }).season],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const created = await createSeason({
+      name: " Friday Sealed ",
+      description: " Weekly sealed season ",
+      selectedSetId: "set-1",
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      joinPolicy: "request_to_join",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      maxCopiesPerCard: null,
+      visibility: "private"
+    });
+    const updated = await updateSeasonDraft("season-1", {
+      name: " Friday Sealed Reloaded ",
+      description: null,
+      selectedSetId: "set-1",
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      joinPolicy: "request_to_join",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      maxCopiesPerCard: null,
+      visibility: "private"
+    });
+    const drafts = await listCommissionerDraftSeasons();
+
+    expect(created.initialPackCount).toBe(6);
+    expect(updated.seasonPackCount).toBe(15);
+    expect(created.seasonPackCount).toBe(15);
+    expect(drafts.items[0].name).toBe("Friday Sealed");
+    expect(drafts.items[0].initialPackCount).toBe(6);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons",
+      expect.objectContaining({
+        body: JSON.stringify({
+          name: "Friday Sealed",
+          description: "Weekly sealed season",
+          selected_set_id: "set-1",
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          join_policy: "request_to_join",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          max_copies_per_card: null,
+          visibility: "private"
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({
+        body: JSON.stringify({
+          name: "Friday Sealed Reloaded",
+          description: null,
+          selected_set_id: "set-1",
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          join_policy: "request_to_join",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          max_copies_per_card: null,
+          visibility: "private"
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/drafts?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
   it("loads and mutates commissioner season resources through scoped endpoints", async () => {
     const fetchMock = vi
       .fn()
@@ -444,6 +566,8 @@ describe("season API", () => {
       playoffSlots: 4,
       participantLimit: 8,
       deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
       maxCopiesPerCard: null,
       visibility: "private"
     });
@@ -466,6 +590,30 @@ describe("season API", () => {
       2,
       "/api/v1/seasons/season-1/participants?limit=50&offset=0",
       expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({
+        body: JSON.stringify({
+          selected_set_id: "set-1",
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          join_policy: "request_to_join",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          max_copies_per_card: null,
+          visibility: "private"
+        }),
+        method: "PUT"
+      })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       4,
