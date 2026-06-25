@@ -1186,6 +1186,26 @@ async def archive_season(
     return SeasonEnvelope.from_result(result)
 
 
+@router.post("/{season_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_upcoming_season(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> None:
+    request_context = request_context_from_request(request)
+    try:
+        await season_services.cancel_upcoming_season(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+
+
 @router.delete(
     "/{season_id}/participants/{participant_user_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -1240,6 +1260,32 @@ async def send_season_invite(
         _raise_api_error(exc)
     if result.email_preview is not None:
         await email_sender.send_season_invite_email(result.email_preview)
+    return SeasonInviteEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/invites/{invite_id}/cancel",
+    response_model=SeasonInviteEnvelope,
+)
+async def cancel_season_invite(
+    season_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_invites.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.cancel_season_invite(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            invite_id=invite_id,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
     return SeasonInviteEnvelope.from_result(result)
 
 

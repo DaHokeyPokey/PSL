@@ -2515,6 +2515,12 @@ h3,
   gap: 1rem;
 }
 
+.psl-upcoming-season-item {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
 .psl-upcoming-season-details {
   display: grid;
   gap: 1rem;
@@ -2669,6 +2675,31 @@ h3,
   flex-wrap: wrap;
 }
 
+.button.psl-upcoming-cancel-season-button {
+  border-color: rgba(157, 45, 36, 0.78);
+  background: rgba(70, 31, 28, 0.88);
+}
+
+.button.psl-upcoming-cancel-season-button:hover,
+.button.psl-upcoming-cancel-season-button:focus-visible {
+  border-color: var(--psl-red);
+  background: rgba(120, 39, 33, 0.96);
+  color: #fff8e6;
+}
+
+.psl-upcoming-collapsible-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.psl-upcoming-member-details {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
 .psl-upcoming-checkbox-field {
   grid-template-rows: auto minmax(2.5rem, auto);
 }
@@ -2678,6 +2709,10 @@ h3,
   grid-template-columns: minmax(12rem, 1fr) auto;
   gap: 0.75rem;
   align-items: end;
+}
+
+.psl-upcoming-member-search .psl-create-season-field {
+  margin-bottom: 0;
 }
 
 .psl-upcoming-search-button {
@@ -2724,6 +2759,30 @@ h3,
   color: var(--psl-text-muted);
   font-weight: 800;
   white-space: nowrap;
+}
+
+.psl-upcoming-invite-button {
+  justify-content: center;
+  min-height: 2.25rem;
+  min-width: 6.75rem;
+}
+
+.psl-upcoming-cancel-invite-button {
+  position: relative;
+}
+
+.psl-upcoming-invite-hover-label {
+  display: none;
+}
+
+.psl-upcoming-cancel-invite-button:hover .psl-upcoming-invite-default-label,
+.psl-upcoming-cancel-invite-button:focus-visible .psl-upcoming-invite-default-label {
+  display: none;
+}
+
+.psl-upcoming-cancel-invite-button:hover .psl-upcoming-invite-hover-label,
+.psl-upcoming-cancel-invite-button:focus-visible .psl-upcoming-invite-hover-label {
+  display: inline;
 }
 
 .psl-upcoming-invite-action-group {

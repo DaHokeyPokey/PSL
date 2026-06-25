@@ -305,6 +305,7 @@ class SeasonInviteCreateRequest(BaseModel):
 class SeasonInviteCandidateResponse(BaseModel):
     user_id: uuid.UUID
     username: str
+    invite_id: uuid.UUID | None
     invite_status: str
     can_invite: bool
 
@@ -313,6 +314,7 @@ class SeasonInviteCandidateResponse(BaseModel):
         return cls(
             user_id=result.user.id,
             username=result.user.username,
+            invite_id=result.invite.id if result.invite is not None else None,
             invite_status=result.invite_status,
             can_invite=result.can_invite,
         )

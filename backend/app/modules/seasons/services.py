@@ -17,20 +17,34 @@ from app.modules.audit.service import write_audit_event
 from app.modules.auth.email import SeasonInviteEmailPreview, build_season_invite_preview
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
+from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
     NotificationType,
     Season,
+    SeasonFinalSnapshot,
+    SeasonHistoryEvent,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonMatch,
+    SeasonMatchResult,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
     SeasonStatus,
+    SeasonWeeklySnapshot,
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
+from app.modules.vault.models import SeasonCardPoolEntry
 
 INVITE_TOKEN_TTL = timedelta(days=7)
 INVITE_TOKEN_HASH_PURPOSE = "season-invite-token"
@@ -1499,6 +1513,113 @@ async def delete_draft_season(
         raise
 
 
+async def _delete_published_season_owned_rows(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> None:
+    season_schedule_ids = (
+        select(SeasonSchedule.id).where(SeasonSchedule.season_id == season_id).scalar_subquery()
+    )
+    season_bracket_ids = (
+        select(SeasonPlayoffBracket.id)
+        .where(SeasonPlayoffBracket.season_id == season_id)
+        .scalar_subquery()
+    )
+    season_deck_ids = (
+        select(SeasonDeck.id).where(SeasonDeck.season_id == season_id).scalar_subquery()
+    )
+
+    await db.execute(
+        delete(SeasonPlayoffMatch).where(SeasonPlayoffMatch.bracket_id.in_(season_bracket_ids))
+    )
+    await db.execute(
+        delete(SeasonPlayoffSeed).where(SeasonPlayoffSeed.bracket_id.in_(season_bracket_ids))
+    )
+    await db.execute(
+        delete(SeasonPlayoffBracket).where(SeasonPlayoffBracket.season_id == season_id)
+    )
+    await db.execute(
+        delete(SeasonResultSubmission).where(SeasonResultSubmission.season_id == season_id)
+    )
+    await db.execute(delete(SeasonMatchResult).where(SeasonMatchResult.season_id == season_id))
+    await db.execute(delete(SeasonMatch).where(SeasonMatch.season_id == season_id))
+    await db.execute(
+        delete(SeasonScheduleParticipant).where(
+            SeasonScheduleParticipant.schedule_id.in_(season_schedule_ids)
+        )
+    )
+    await db.execute(
+        delete(SeasonScheduleRound).where(SeasonScheduleRound.schedule_id.in_(season_schedule_ids))
+    )
+    await db.execute(delete(SeasonSchedule).where(SeasonSchedule.season_id == season_id))
+    await db.execute(
+        delete(SeasonDeckCard).where(SeasonDeckCard.season_deck_id.in_(season_deck_ids))
+    )
+    await db.execute(delete(SeasonDeck).where(SeasonDeck.season_id == season_id))
+    await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
+    await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))
+    await db.execute(
+        delete(SeasonWeeklySnapshot).where(SeasonWeeklySnapshot.season_id == season_id)
+    )
+    await db.execute(delete(SeasonHistoryEvent).where(SeasonHistoryEvent.season_id == season_id))
+    await db.execute(delete(Notification).where(Notification.season_id == season_id))
+    await db.execute(delete(SeasonInvite).where(SeasonInvite.season_id == season_id))
+    await db.execute(delete(SeasonParticipant).where(SeasonParticipant.season_id == season_id))
+    await db.execute(delete(Season).where(Season.id == season_id))
+
+
+async def cancel_upcoming_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+) -> None:
+    try:
+        timestamp = utc_now()
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        lifecycle = _lifecycle_state(season, now=timestamp)
+        if season.status is not SeasonStatus.SCHEDULED or lifecycle.phase != "scheduled":
+            raise SeasonValidationError(
+                code="season_cancel_not_allowed",
+                message="Only upcoming scheduled seasons can be canceled.",
+            )
+
+        await write_audit_event(
+            db,
+            action="season.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=None,
+            request_id=request_id,
+            metadata={
+                "season_name": season.name,
+                "previous_status": season.status.value,
+                "previous_phase": lifecycle.phase,
+            },
+        )
+        await db.execute(
+            update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
+        )
+        await _delete_published_season_owned_rows(db, season_id=season.id)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -2285,6 +2406,67 @@ async def send_season_invite(
         raise
 
 
+async def cancel_season_invite(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    invite_id: uuid.UUID,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    timestamp = now or utc_now()
+    try:
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        invite = await _load_invite(db, invite_id=invite_id)
+        if invite is None or invite.season_id != season.id:
+            raise SeasonInviteNotFoundError()
+        if invite.status is not SeasonInviteStatus.PENDING:
+            raise SeasonInviteValidationError(
+                code="invite_not_pending",
+                message="Only pending invites can be canceled.",
+                status_code=409,
+            )
+        invitee = await _load_user(db, user_id=invite.invitee_user_id)
+        actor = await _load_user(db, user_id=actor_user_id)
+        if invitee is None or actor is None:
+            raise SeasonInviteNotFoundError()
+
+        invite.status = SeasonInviteStatus.CANCELED
+        invite.canceled_at = timestamp
+        invite.canceled_by_user_id = actor_user_id
+        await write_audit_event(
+            db,
+            action="invite.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"invitee_user_id": str(invitee.id)},
+        )
+        await db.commit()
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=actor,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def accept_season_invite(
     db: SeasonDbSession,
     *,
@@ -2534,6 +2716,8 @@ __all__ = [
     "accept_season_invite",
     "archive_season",
     "archive_notification",
+    "cancel_season_invite",
+    "cancel_upcoming_season",
     "create_season",
     "delete_draft_season",
     "derive_playoff_end_date",

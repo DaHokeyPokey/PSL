@@ -4,6 +4,8 @@ import {
   acceptSeasonInvite,
   adjustDraftPlayoffSeeds,
   archiveNotification,
+  cancelSeasonInvite,
+  cancelUpcomingSeason,
   declineSeasonInvite,
   createSeason,
   deleteSeasonDraft,
@@ -358,12 +360,14 @@ describe("season API", () => {
             {
               user_id: "user-2",
               username: "embermage",
+              invite_id: null,
               invite_status: "inviteable",
               can_invite: true
             },
             {
               user_id: "user-3",
               username: "declinedmage",
+              invite_id: "invite-3",
               invite_status: "declined",
               can_invite: true
             }
@@ -392,16 +396,52 @@ describe("season API", () => {
       {
         userId: "user-2",
         username: "embermage",
+        inviteId: null,
         inviteStatus: "inviteable",
         canInvite: true
       },
       {
         userId: "user-3",
         username: "declinedmage",
+        inviteId: "invite-3",
         inviteStatus: "declined",
         canInvite: true
       }
     ]);
+  });
+
+  it("cancels a pending season invite through the scoped invite endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        invite: {
+          id: "invite-1",
+          season_id: "season-1",
+          invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "canceled",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: "2026-06-25T13:00:00Z",
+          available_actions: []
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const invite = await cancelSeasonInvite("season-1", "invite-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/invites/invite-1/cancel",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(invite.status).toBe("canceled");
+    expect(invite.canceledAt).toBe("2026-06-25T13:00:00Z");
   });
 
   it("creates and lists Commissioner season drafts through scoped endpoints", async () => {
@@ -696,6 +736,21 @@ describe("season API", () => {
       2,
       "/api/v1/seasons/season-1/archive",
       expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("cancels an upcoming season through the scoped lifecycle endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await cancelUpcomingSeason("season-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/cancel",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
     );
   });
 

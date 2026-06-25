@@ -100,30 +100,35 @@ function inviteSearchResponse(): Response {
       {
         user_id: "user-2",
         username: "embermage",
+        invite_id: null,
         invite_status: "inviteable",
         can_invite: true
       },
       {
         user_id: "user-3",
         username: "sentmage",
+        invite_id: "invite-sent",
         invite_status: "pending",
         can_invite: false
       },
       {
         user_id: "user-4",
         username: "acceptedmage",
+        invite_id: "invite-accepted",
         invite_status: "accepted",
         can_invite: false
       },
       {
         user_id: "user-5",
         username: "declinedmage",
+        invite_id: "invite-declined",
         invite_status: "declined",
         can_invite: true
       },
       {
         user_id: "user-6",
         username: "failmage",
+        invite_id: null,
         invite_status: "inviteable",
         can_invite: true
       }
@@ -273,10 +278,25 @@ describe("Commissioner portal routes", () => {
       within(portalSections).getByRole("button", { name: "Upcoming Seasons" }).getAttribute("aria-pressed")
     ).toBe("true");
     expect((await screen.findAllByText("Upcoming Season")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Expand upcoming season" }).getAttribute("aria-expanded")).toBe(
+      "false"
+    );
     expect(screen.getByText("Regular season start")).toBeTruthy();
     expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
+    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+    expect(screen.getByText("1/8")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    expect(screen.getByRole("button", { name: "Collapse upcoming season" }).getAttribute("aria-expanded")).toBe(
+      "true"
+    );
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Season Info")).toBeTruthy();
+    expect(screen.queryByText("Required fields")).toBeNull();
+    expect(screen.queryByText("Season name")).toBeNull();
+    expect(screen.queryByText("Edit section")).toBeNull();
+    expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
     expect(screen.getByText("Jun 6, 2026 - Aug 29, 2026")).toBeTruthy();
     expect(screen.getByText("Week starts on")).toBeTruthy();
@@ -288,6 +308,11 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Playoff end date")).toBeNull();
     expect(screen.getByText("Participant limit")).toBeTruthy();
     expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand members" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Search members")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand members" }));
+    expect(screen.getByRole("button", { name: "Collapse members" }).getAttribute("aria-expanded")).toBe("true");
     expect(await screen.findByText("embermage")).toBeTruthy();
 
     const collapseButton = screen.getByRole("button", { name: "Collapse upcoming season" });
@@ -330,8 +355,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        4,
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/settings",
         expect.objectContaining({
           body: expect.stringContaining("\"participant_limit\":10"),
@@ -342,6 +366,91 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("shows all upcoming seasons as collapsed rows ordered by regular season start date", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse([
+        seasonDetail({
+          id: "season-early",
+          active_participant_count: 1,
+          lifecycle_phase: "scheduled",
+          name: "July League",
+          season_start_date: "2026-07-04",
+          status: "scheduled"
+        }),
+        seasonDetail({
+          id: "season-late",
+          active_participant_count: 2,
+          lifecycle_phase: "scheduled",
+          name: "August League",
+          participant_limit: 10,
+          season_start_date: "2026-08-01",
+          status: "scheduled"
+        })
+      ]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("July League")).toBeTruthy();
+    expect(screen.getByText("August League")).toBeTruthy();
+    expect(screen.getByText("Jul 4, 2026")).toBeTruthy();
+    expect(screen.getByText("Aug 1, 2026")).toBeTruthy();
+    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getByText("2/10")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(2);
+    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+
+    const julyRowName = screen.getByText("July League");
+    const augustRowName = screen.getByText("August League");
+    expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("cancels an upcoming season from the open edit section after two confirmations", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        verifiedUserResponse(["season_settings.write", "season_invites.write", "season_lifecycle.write"])
+      )
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findByText("Commissioner Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+
+    const cancelSeason = screen.getByRole("button", { name: "Cancel season" });
+    expect(cancelSeason.className).toContain("psl-vault-action-button");
+    fireEvent.click(cancelSeason);
+
+    const firstDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season" });
+    expect(within(firstDialog).getByText(/cancel and delete/i)).toBeTruthy();
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
+
+    const finalDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season Permanently" });
+    expect(within(finalDialog).getByText(/action is final/i)).toBeTruthy();
+    fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        4,
+        "/api/v1/seasons/season-1/cancel",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Upcoming season canceled.")).toBeTruthy();
+    expect(screen.getByText("No upcoming seasons.")).toBeTruthy();
+    expect(screen.queryByText("Upcoming Season")).toBeNull();
+  });
+
   it("searches invite candidates by private fields while showing usernames and supports partial invite sends", async () => {
     const fetchMock = vi
       .fn()
@@ -349,6 +458,22 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(jsonResponse({
+        invite: {
+          id: "invite-sent",
+          season_id: "season-1",
+          invitee: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "canceled",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: "2026-06-25T13:00:00Z",
+          available_actions: []
+        }
+      }))
       .mockResolvedValueOnce(jsonResponse({
         invite: {
           id: "invite-1",
@@ -387,6 +512,8 @@ describe("Commissioner portal routes", () => {
     renderAt("/commissioner/upcoming-seasons");
 
     await screen.findByText("Commissioner Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
     expect(await screen.findByText("embermage")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ember@example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Search members" }));
@@ -397,15 +524,36 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("declinedmage")).toBeTruthy();
     expect(screen.queryByText("ember@example.test")).toBeNull();
     expect(screen.queryByText("Ember Mage")).toBeNull();
-    expect(screen.getByRole("button", { name: "Invite embermage" })).toBeTruthy();
-    expect(screen.getByText("Invite sent")).toBeTruthy();
+    expect(normalizedAppStyles).toContain(".psl-upcoming-member-search .psl-create-season-field");
+    expect(normalizedAppStyles).toContain("margin-bottom: 0;");
+    const sendSelectedInvites = screen.getByRole("button", { name: "Send selected invites" });
+    expect(sendSelectedInvites.className).toContain("psl-vault-action-button");
+    expect(screen.getByRole("button", { name: "Invite embermage" }).className).toContain(
+      "psl-vault-action-button"
+    );
+    const pendingInvite = screen.getByRole("button", { name: "Cancel invite sentmage" });
+    expect(pendingInvite.textContent).toContain("Invite sent");
+    expect(pendingInvite.className).toContain("psl-vault-action-button");
     expect(screen.getByText("Invite accepted")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Invite again declinedmage" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invite again declinedmage" }).className).toContain(
+      "psl-vault-action-button"
+    );
+
+    fireEvent.click(pendingInvite);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/invites/invite-sent/cancel",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Invite canceled for sentmage.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invite sentmage" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-2" }),
@@ -421,7 +569,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-5" }),
@@ -429,7 +577,7 @@ describe("Commissioner portal routes", () => {
         })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        8,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-6" }),

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, RotateCcw, Save, Search, Send, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, RotateCcw, Save, Search, Send, Trash2, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -6,6 +6,8 @@ import {
   SeasonInviteCandidate,
   SeasonSettingsPayload,
   WeekDay,
+  cancelSeasonInvite,
+  cancelUpcomingSeason,
   listCommissionerUpcomingSeasons,
   searchSeasonInviteCandidates,
   sendSeasonInvite,
@@ -26,6 +28,8 @@ interface UpcomingSeasonEditState {
   playoffSlots: string;
 }
 
+type CancelSeasonDialogStep = "first" | "final";
+
 const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
 const DECK_MINIMUM_SIZE_OPTIONS = ["40", "60", "100"];
 const MAX_COPIES_OPTIONS = [
@@ -42,8 +46,9 @@ const PLAYOFF_SLOT_OPTIONS = ["2", "4", "6", "8"];
 export function UpcomingSeasonsPage() {
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
+  const [expandedSeasonId, setExpandedSeasonId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [isSeasonCollapsed, setIsSeasonCollapsed] = useState(false);
+  const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editForm, setEditForm] = useState<UpcomingSeasonEditState>(emptyEditForm());
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
@@ -54,7 +59,11 @@ export function UpcomingSeasonsPage() {
   const [isSearchingMembers, setIsSearchingMembers] = useState(false);
   const [hasLoadedCandidates, setHasLoadedCandidates] = useState(false);
   const [invitingUserIds, setInvitingUserIds] = useState<Set<string>>(() => new Set());
+  const [cancelingInviteIds, setCancelingInviteIds] = useState<Set<string>>(() => new Set());
   const [isSendingSelectedInvites, setIsSendingSelectedInvites] = useState(false);
+  const [cancelSeasonDialogStep, setCancelSeasonDialogStep] =
+    useState<CancelSeasonDialogStep | null>(null);
+  const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,8 +76,9 @@ export function UpcomingSeasonsPage() {
           return;
         }
         setSeasons(response.items);
-        setSelectedSeasonId(response.items[0]?.id ?? "");
-        setEditForm(response.items[0] ? editFormFromSeason(response.items[0]) : emptyEditForm());
+        setSelectedSeasonId("");
+        setExpandedSeasonId("");
+        setEditForm(emptyEditForm());
         setError(null);
       })
       .catch((caught) => {
@@ -88,7 +98,7 @@ export function UpcomingSeasonsPage() {
   }, []);
 
   const selectedSeason = useMemo(() => {
-    return seasons.find((season) => season.id === selectedSeasonId) ?? seasons[0] ?? null;
+    return seasons.find((season) => season.id === selectedSeasonId) ?? null;
   }, [seasons, selectedSeasonId]);
 
   useEffect(() => {
@@ -137,16 +147,16 @@ export function UpcomingSeasonsPage() {
     (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
   ).length;
 
-  function handleSelectSeason(seasonId: string) {
-    const nextSeason = seasons.find((season) => season.id === seasonId);
-    setSelectedSeasonId(seasonId);
-    setIsSeasonCollapsed(false);
+  function resetSeasonScopedState(nextSeason: SeasonDetail | null) {
+    setIsMembersCollapsed(true);
     setIsEditorOpen(false);
     setIsSaveDialogOpen(false);
-    setEditForm(nextSeason ? editFormFromSeason(nextSeason) : emptyEditForm());
+    setEditForm(nextSeason === null ? emptyEditForm() : editFormFromSeason(nextSeason));
     setSearchQuery("");
     setCandidates([]);
     setSelectedCandidateIds(new Set());
+    setCancelingInviteIds(new Set());
+    setCancelSeasonDialogStep(null);
     setHasLoadedCandidates(false);
     setNotice(null);
     setError(null);
@@ -172,20 +182,42 @@ export function UpcomingSeasonsPage() {
     setError(null);
   }
 
-  function toggleSeasonCollapsed() {
-    if (!selectedSeason) {
-      return;
-    }
-    if (!isSeasonCollapsed && isEditorOpen) {
+  function toggleSeasonCollapsed(season: SeasonDetail) {
+    const isExpanded = expandedSeasonId === season.id;
+    if (isExpanded && isEditorOpen) {
       if (hasEditedSettings) {
         setIsSaveDialogOpen(true);
         return;
       }
-      setEditForm(editFormFromSeason(selectedSeason));
+      setEditForm(editFormFromSeason(season));
       setIsSaveDialogOpen(false);
       setIsEditorOpen(false);
     }
-    setIsSeasonCollapsed((current) => !current);
+    if (isExpanded) {
+      setExpandedSeasonId("");
+      setIsMembersCollapsed(true);
+      return;
+    }
+    if (isEditorOpen && hasEditedSettings) {
+      setIsSaveDialogOpen(true);
+      return;
+    }
+    setExpandedSeasonId(season.id);
+    if (selectedSeasonId === season.id) {
+      setIsMembersCollapsed(true);
+      setIsEditorOpen(false);
+      setIsSaveDialogOpen(false);
+      setEditForm(editFormFromSeason(season));
+      setNotice(null);
+      setError(null);
+      return;
+    }
+    setSelectedSeasonId(season.id);
+    resetSeasonScopedState(season);
+  }
+
+  function toggleMembersCollapsed() {
+    setIsMembersCollapsed((current) => !current);
   }
 
   function updateEditField<K extends keyof UpcomingSeasonEditState>(
@@ -226,6 +258,46 @@ export function UpcomingSeasonsPage() {
       setError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
     } finally {
       setIsSavingSettings(false);
+    }
+  }
+
+  function requestCancelSeason() {
+    if (!selectedSeason) {
+      return;
+    }
+    setCancelSeasonDialogStep("first");
+    setNotice(null);
+    setError(null);
+  }
+
+  async function confirmCancelSeason() {
+    if (!selectedSeason) {
+      return;
+    }
+    const canceledSeasonId = selectedSeason.id;
+    setIsCancelingSeason(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await cancelUpcomingSeason(canceledSeasonId);
+      setSeasons((current) => current.filter((season) => season.id !== canceledSeasonId));
+      setSelectedSeasonId("");
+      setExpandedSeasonId("");
+      setIsMembersCollapsed(true);
+      setIsEditorOpen(false);
+      setIsSaveDialogOpen(false);
+      setCancelSeasonDialogStep(null);
+      setEditForm(emptyEditForm());
+      setSearchQuery("");
+      setCandidates([]);
+      setSelectedCandidateIds(new Set());
+      setCancelingInviteIds(new Set());
+      setHasLoadedCandidates(false);
+      setNotice("Upcoming season canceled.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "Upcoming season could not be canceled."));
+    } finally {
+      setIsCancelingSeason(false);
     }
   }
 
@@ -276,8 +348,8 @@ export function UpcomingSeasonsPage() {
     setError(null);
     setNotice(null);
     try {
-      await sendSeasonInvite(selectedSeason.id, candidate.userId);
-      markCandidatePending(candidate.userId);
+      const invite = await sendSeasonInvite(selectedSeason.id, candidate.userId);
+      markCandidatePending(candidate.userId, invite.id);
       setNotice(`Invite sent to ${candidate.username}.`);
     } catch (caught) {
       setError(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
@@ -308,9 +380,9 @@ export function UpcomingSeasonsPage() {
     let failedCount = 0;
     for (const candidate of selectedCandidates) {
       try {
-        await sendSeasonInvite(selectedSeason.id, candidate.userId);
+        const invite = await sendSeasonInvite(selectedSeason.id, candidate.userId);
         sentCount += 1;
-        markCandidatePending(candidate.userId);
+        markCandidatePending(candidate.userId, invite.id);
       } catch (caught) {
         void caught;
         failedCount += 1;
@@ -321,11 +393,49 @@ export function UpcomingSeasonsPage() {
     setNotice(batchInviteMessage(sentCount, failedCount));
   }
 
-  function markCandidatePending(userId: string) {
+  async function cancelCandidateInvite(candidate: SeasonInviteCandidate) {
+    if (!selectedSeason || candidate.inviteStatus !== "pending" || !candidate.inviteId) {
+      return;
+    }
+    const inviteId = candidate.inviteId;
+    setCancelingInviteIds((current) => new Set(current).add(inviteId));
+    setError(null);
+    setNotice(null);
+    try {
+      await cancelSeasonInvite(selectedSeason.id, inviteId);
+      markCandidateInviteable(candidate.userId);
+      setNotice(`Invite canceled for ${candidate.username}.`);
+    } catch (caught) {
+      setError(safeSeasonError(caught, `Invite could not be canceled for ${candidate.username}.`));
+    } finally {
+      setCancelingInviteIds((current) => {
+        const next = new Set(current);
+        next.delete(inviteId);
+        return next;
+      });
+    }
+  }
+
+  function markCandidatePending(userId: string, inviteId: string) {
     setCandidates((current) =>
       current.map((candidate) =>
         candidate.userId === userId
-          ? { ...candidate, canInvite: false, inviteStatus: "pending" }
+          ? { ...candidate, canInvite: false, inviteId, inviteStatus: "pending" }
+          : candidate
+      )
+    );
+    setSelectedCandidateIds((current) => {
+      const next = new Set(current);
+      next.delete(userId);
+      return next;
+    });
+  }
+
+  function markCandidateInviteable(userId: string) {
+    setCandidates((current) =>
+      current.map((candidate) =>
+        candidate.userId === userId
+          ? { ...candidate, canInvite: true, inviteId: null, inviteStatus: "inviteable" }
           : candidate
       )
     );
@@ -347,25 +457,29 @@ export function UpcomingSeasonsPage() {
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
         {isLoading ? <p role="status">Loading upcoming seasons.</p> : null}
-        {!isLoading && selectedSeason === null ? <p>No upcoming seasons.</p> : null}
+        {!isLoading && seasons.length === 0 ? <p>No upcoming seasons.</p> : null}
 
-        {selectedSeason ? (
+        {seasons.length > 0 ? (
           <div className="psl-upcoming-season-stack">
+            {seasons.map((selectedSeason) => {
+              const isSeasonExpanded = expandedSeasonId === selectedSeason.id;
+              return (
+                <div className="psl-upcoming-season-item" key={selectedSeason.id}>
             <div className="psl-upcoming-season-collapse-row">
               <button
-                aria-controls="upcoming-season-details"
-                aria-expanded={!isSeasonCollapsed}
+                aria-controls={`upcoming-season-details-${selectedSeason.id}`}
+                aria-expanded={isSeasonExpanded}
                 aria-label={
-                  isSeasonCollapsed ? "Expand upcoming season" : "Collapse upcoming season"
+                  isSeasonExpanded ? "Collapse upcoming season" : "Expand upcoming season"
                 }
                 className="button psl-vault-action-button psl-upcoming-collapse-button"
-                onClick={toggleSeasonCollapsed}
+                onClick={() => toggleSeasonCollapsed(selectedSeason)}
                 type="button"
               >
-                {isSeasonCollapsed ? (
-                  <ChevronRight aria-hidden="true" size={16} />
-                ) : (
+                {isSeasonExpanded ? (
                   <ChevronDown aria-hidden="true" size={16} />
+                ) : (
+                  <ChevronRight aria-hidden="true" size={16} />
                 )}
               </button>
               <div className="psl-upcoming-collapse-cell">
@@ -382,34 +496,15 @@ export function UpcomingSeasonsPage() {
               </div>
             </div>
 
-            {!isSeasonCollapsed ? (
-              <div className="psl-upcoming-season-details" id="upcoming-season-details">
-                {seasons.length > 1 ? (
-                  <label className="field psl-create-season-field psl-upcoming-season-picker">
-                    <span className="label">Upcoming season</span>
-                    <span className="control">
-                      <span className="select is-fullwidth">
-                        <select
-                          aria-label="Upcoming season"
-                          onChange={(event) => handleSelectSeason(event.target.value)}
-                          value={selectedSeason.id}
-                        >
-                          {seasons.map((season) => (
-                            <option key={season.id} value={season.id}>
-                              {season.name}
-                            </option>
-                          ))}
-                        </select>
-                      </span>
-                    </span>
-                  </label>
-                ) : null}
-
-                <section className="psl-upcoming-season-summary" aria-label="Upcoming season required fields">
+            {isSeasonExpanded ? (
+              <div
+                className="psl-upcoming-season-details"
+                id={`upcoming-season-details-${selectedSeason.id}`}
+              >
+                <section className="psl-upcoming-season-summary" aria-label="Upcoming season info">
                   <div className="psl-upcoming-season-title-row">
                     <div>
-                      <p className="heading">Required fields</p>
-                      <p className="psl-upcoming-season-name-label">Season name</p>
+                      <p className="heading">Season Info</p>
                       <h3 className="title is-5">{selectedSeason.name}</h3>
                     </div>
                     <div className="psl-upcoming-season-participants" aria-label="Accepted participants">
@@ -447,10 +542,20 @@ export function UpcomingSeasonsPage() {
                 <section className="psl-upcoming-edit-section" aria-label="Edit section">
                   <div className="psl-upcoming-section-heading">
                     <div>
-                      <p className="heading">Edit section</p>
                       <h4 className="title is-6">Optional settings</h4>
                     </div>
                     <div className="psl-upcoming-edit-actions">
+                      {isEditorOpen ? (
+                        <button
+                          className="button psl-vault-action-button psl-upcoming-cancel-season-button"
+                          disabled={isCancelingSeason}
+                          onClick={requestCancelSeason}
+                          type="button"
+                        >
+                          <Trash2 aria-hidden="true" size={16} />
+                          <span>Cancel season</span>
+                        </button>
+                      ) : null}
                       <button
                         aria-label={
                           isEditorOpen
@@ -579,71 +684,102 @@ export function UpcomingSeasonsPage() {
 
                 <section className="psl-upcoming-invite-section" aria-label="Member invite search">
                   <div className="psl-upcoming-section-heading">
-                    <div>
-                      <p className="heading">Search section</p>
+                    <div className="psl-upcoming-collapsible-heading">
+                      <button
+                        aria-controls={`upcoming-member-details-${selectedSeason.id}`}
+                        aria-expanded={!isMembersCollapsed}
+                        aria-label={isMembersCollapsed ? "Expand members" : "Collapse members"}
+                        className="button psl-vault-action-button psl-upcoming-collapse-button"
+                        onClick={toggleMembersCollapsed}
+                        type="button"
+                      >
+                        {isMembersCollapsed ? (
+                          <ChevronRight aria-hidden="true" size={16} />
+                        ) : (
+                          <ChevronDown aria-hidden="true" size={16} />
+                        )}
+                      </button>
                       <h4 className="title is-6">Members</h4>
                     </div>
-                    <button
-                      className="button is-primary"
-                      disabled={isSendingSelectedInvites || selectedInviteCount === 0}
-                      onClick={() => void sendSelectedInvites()}
-                      type="button"
-                    >
-                      <Send aria-hidden="true" size={16} />
-                      <span>Send selected invites</span>
-                    </button>
-                  </div>
-                  <div className="psl-upcoming-member-search">
-                    <label className="field psl-create-season-field" htmlFor="upcoming-member-search">
-                      <span className="label">Search members</span>
-                      <span className="control">
-                        <input
-                          className="input"
-                          id="upcoming-member-search"
-                          onChange={(event) => setSearchQuery(event.target.value)}
-                          type="search"
-                          value={searchQuery}
-                        />
-                      </span>
-                    </label>
-                    <button
-                      className="button psl-vault-action-button psl-upcoming-search-button"
-                      disabled={isSearchingMembers}
-                      onClick={() => void handleSearchMembers()}
-                      type="button"
-                    >
-                      <Search aria-hidden="true" size={16} />
-                      <span>Search members</span>
-                    </button>
-                  </div>
-                  <div className="psl-upcoming-candidate-list">
-                    {isSearchingMembers ? <p role="status">Loading members.</p> : null}
-                    {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
-                      <p>No member results.</p>
+                    {!isMembersCollapsed ? (
+                      <button
+                        className="button psl-vault-action-button"
+                        disabled={isSendingSelectedInvites || selectedInviteCount === 0}
+                        onClick={() => void sendSelectedInvites()}
+                        type="button"
+                      >
+                        <Send aria-hidden="true" size={16} />
+                        <span>Send selected invites</span>
+                      </button>
                     ) : null}
-                    {candidates.map((candidate) => (
-                      <div className="psl-upcoming-candidate-row" key={candidate.userId}>
-                        <label className="psl-upcoming-candidate-select">
-                          <input
-                            aria-label={`Select ${candidate.username}`}
-                            checked={selectedCandidateIds.has(candidate.userId)}
-                            disabled={!candidate.canInvite || invitingUserIds.has(candidate.userId)}
-                            onChange={() => toggleCandidateSelection(candidate)}
-                            type="checkbox"
-                          />
-                          <span>{candidate.username}</span>
-                        </label>
-                        <InviteCandidateAction
-                          candidate={candidate}
-                          isInviting={invitingUserIds.has(candidate.userId)}
-                          onInvite={() => void inviteCandidate(candidate)}
-                        />
-                      </div>
-                    ))}
                   </div>
+                  {!isMembersCollapsed ? (
+                    <div
+                      className="psl-upcoming-member-details"
+                      id={`upcoming-member-details-${selectedSeason.id}`}
+                    >
+                      <div className="psl-upcoming-member-search">
+                        <label className="field psl-create-season-field" htmlFor="upcoming-member-search">
+                          <span className="label">Search members</span>
+                          <span className="control">
+                            <input
+                              className="input"
+                              id="upcoming-member-search"
+                              onChange={(event) => setSearchQuery(event.target.value)}
+                              type="search"
+                              value={searchQuery}
+                            />
+                          </span>
+                        </label>
+                        <button
+                          className="button psl-vault-action-button psl-upcoming-search-button"
+                          disabled={isSearchingMembers}
+                          onClick={() => void handleSearchMembers()}
+                          type="button"
+                        >
+                          <Search aria-hidden="true" size={16} />
+                          <span>Search members</span>
+                        </button>
+                      </div>
+                      <div className="psl-upcoming-candidate-list">
+                        {isSearchingMembers ? <p role="status">Loading members.</p> : null}
+                        {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
+                          <p>No member results.</p>
+                        ) : null}
+                        {candidates.map((candidate) => (
+                          <div className="psl-upcoming-candidate-row" key={candidate.userId}>
+                            <label className="psl-upcoming-candidate-select">
+                              <input
+                                aria-label={`Select ${candidate.username}`}
+                                checked={selectedCandidateIds.has(candidate.userId)}
+                                disabled={!candidate.canInvite || invitingUserIds.has(candidate.userId)}
+                                onChange={() => toggleCandidateSelection(candidate)}
+                                type="checkbox"
+                              />
+                              <span>{candidate.username}</span>
+                            </label>
+                            <InviteCandidateAction
+                              candidate={candidate}
+                              isCanceling={
+                                candidate.inviteId
+                                  ? cancelingInviteIds.has(candidate.inviteId)
+                                  : false
+                              }
+                              isInviting={invitingUserIds.has(candidate.userId)}
+                              onCancel={() => void cancelCandidateInvite(candidate)}
+                              onInvite={() => void inviteCandidate(candidate)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </section>
               </div>
             ) : null}
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </section>
@@ -655,21 +791,49 @@ export function UpcomingSeasonsPage() {
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
       />
+      <CancelSeasonDialog
+        isCanceling={isCancelingSeason}
+        onBack={() => setCancelSeasonDialogStep("first")}
+        onCancel={() => setCancelSeasonDialogStep(null)}
+        onConfirm={() => void confirmCancelSeason()}
+        onContinue={() => setCancelSeasonDialogStep("final")}
+        seasonName={selectedSeason?.name ?? ""}
+        step={cancelSeasonDialogStep}
+      />
     </div>
   );
 }
 
 function InviteCandidateAction({
   candidate,
+  isCanceling,
   isInviting,
+  onCancel,
   onInvite
 }: {
   candidate: SeasonInviteCandidate;
+  isCanceling: boolean;
   isInviting: boolean;
+  onCancel: () => void;
   onInvite: () => void;
 }) {
   if (candidate.inviteStatus === "pending") {
-    return <span className="psl-upcoming-invite-status">Invite sent</span>;
+    return (
+      <button
+        aria-label={`Cancel invite ${candidate.username}`}
+        className="button psl-vault-action-button psl-upcoming-invite-button psl-upcoming-cancel-invite-button"
+        disabled={isCanceling || !candidate.inviteId}
+        onClick={onCancel}
+        type="button"
+      >
+        <span className="psl-upcoming-invite-default-label">
+          {isCanceling ? "Canceling" : "Invite sent"}
+        </span>
+        <span className="psl-upcoming-invite-hover-label">
+          {isCanceling ? "Canceling" : "Cancel invite"}
+        </span>
+      </button>
+    );
   }
   if (candidate.inviteStatus === "accepted") {
     return <span className="psl-upcoming-invite-status">Invite accepted</span>;
@@ -681,7 +845,7 @@ function InviteCandidateAction({
         {candidate.canInvite ? (
           <button
             aria-label={`Invite again ${candidate.username}`}
-            className="button is-small"
+            className="button psl-vault-action-button psl-upcoming-invite-button"
             disabled={isInviting}
             onClick={onInvite}
             type="button"
@@ -695,7 +859,7 @@ function InviteCandidateAction({
   return (
     <button
       aria-label={`Invite ${candidate.username}`}
-      className="button is-small"
+      className="button psl-vault-action-button psl-upcoming-invite-button"
       disabled={isInviting || !candidate.canInvite}
       onClick={onInvite}
       type="button"
@@ -749,6 +913,90 @@ function SaveChangesDialog({
             <Save aria-hidden="true" size={16} />
             <span>{isSaving ? "Saving" : "Confirm changes"}</span>
           </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CancelSeasonDialog({
+  isCanceling,
+  onBack,
+  onCancel,
+  onConfirm,
+  onContinue,
+  seasonName,
+  step
+}: {
+  isCanceling: boolean;
+  onBack: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+  onContinue: () => void;
+  seasonName: string;
+  step: CancelSeasonDialogStep | null;
+}) {
+  if (step === null) {
+    return null;
+  }
+
+  const displayName = seasonName || "this season";
+  const isFinalStep = step === "final";
+  const headingId = isFinalStep
+    ? "cancel-upcoming-season-final-dialog-heading"
+    : "cancel-upcoming-season-dialog-heading";
+
+  return (
+    <div className="psl-vault-modal-backdrop">
+      <section
+        aria-labelledby={headingId}
+        aria-modal="true"
+        className="psl-vault-modal"
+        role="dialog"
+      >
+        <header className="psl-vault-modal-header">
+          <h2 id={headingId}>
+            {isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
+          </h2>
+        </header>
+        <div className="psl-vault-confirmation-copy">
+          {isFinalStep ? (
+            <>
+              <p>
+                Canceling will delete {displayName}, release all members, and remove outstanding
+                invites.
+              </p>
+              <p>This action is final.</p>
+            </>
+          ) : (
+            <>
+              <p>
+                This will cancel and delete {displayName}. All members and pending invites will be
+                released from this season.
+              </p>
+              <p>Continue only if this upcoming season should be permanently removed.</p>
+            </>
+          )}
+        </div>
+        <div className="psl-vault-confirmation-actions">
+          {isFinalStep ? (
+            <button className="button" disabled={isCanceling} onClick={onBack} type="button">
+              Back
+            </button>
+          ) : null}
+          <button className="button" disabled={isCanceling} onClick={onCancel} type="button">
+            Keep season
+          </button>
+          {isFinalStep ? (
+            <button className="button is-danger" disabled={isCanceling} onClick={onConfirm} type="button">
+              <Trash2 aria-hidden="true" size={16} />
+              <span>{isCanceling ? "Canceling" : "Cancel and delete season"}</span>
+            </button>
+          ) : (
+            <button className="button psl-vault-action-button" onClick={onContinue} type="button">
+              Continue
+            </button>
+          )}
         </div>
       </section>
     </div>

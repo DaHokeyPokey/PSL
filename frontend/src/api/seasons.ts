@@ -112,6 +112,7 @@ export interface CommissionerUpcomingSeasonsResponse {
 export interface SeasonInviteCandidate {
   userId: string;
   username: string;
+  inviteId: string | null;
   inviteStatus: SeasonInviteCandidateStatus;
   canInvite: boolean;
 }
@@ -459,6 +460,12 @@ export async function archiveSeason(seasonId: string): Promise<SeasonDetail> {
   return normalizeSeasonEnvelope(response);
 }
 
+export async function cancelUpcomingSeason(seasonId: string): Promise<void> {
+  await apiFetch<undefined>(`/seasons/${encodeURIComponent(seasonId)}/cancel`, {
+    method: "POST"
+  });
+}
+
 export async function loadSeasonSchedule(
   seasonId: string,
   view: SeasonScheduleView = "published"
@@ -752,6 +759,17 @@ export async function sendSeasonInvite(
   return normalizeInviteEnvelope(response);
 }
 
+export async function cancelSeasonInvite(
+  seasonId: string,
+  inviteId: string
+): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/invites/${encodeURIComponent(inviteId)}/cancel`,
+    { method: "POST" }
+  );
+  return normalizeInviteEnvelope(response);
+}
+
 export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
   const response = await apiFetch<unknown>("/seasons/invites/accept", {
     body: { token: token.trim() },
@@ -927,6 +945,7 @@ function normalizeInviteCandidate(value: unknown): SeasonInviteCandidate {
   return {
     userId: readString(candidate, "user_id", "Invalid season invite candidate response."),
     username: readString(candidate, "username", "Invalid season invite candidate response."),
+    inviteId: readNullableString(candidate, "invite_id"),
     inviteStatus: readString(
       candidate,
       "invite_status",
