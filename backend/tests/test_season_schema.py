@@ -3,8 +3,6 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     SeasonInviteStatus,
-    SeasonJoinPolicy,
-    SeasonJoinRequestStatus,
     SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipantRole,
@@ -13,7 +11,6 @@ from app.modules.seasons.models import (
     SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 
@@ -30,7 +27,6 @@ def test_season_tables_are_registered_without_league_tables() -> None:
     assert {
         "notifications",
         "season_invites",
-        "season_join_requests",
         "season_participants",
         "season_final_snapshots",
         "season_history_events",
@@ -51,6 +47,18 @@ def test_season_tables_are_registered_without_league_tables() -> None:
     assert "league_invites" not in Base.metadata.tables
 
 
+def test_invite_only_seasons_remove_public_join_request_schema() -> None:
+    seasons = Base.metadata.tables["seasons"]
+
+    assert "description" not in seasons.c
+    assert "visibility" not in seasons.c
+    assert "join_policy" not in seasons.c
+    assert "season_join_requests" not in Base.metadata.tables
+
+    index_names = {index.name for index in seasons.indexes}
+    assert "seasons_visibility_idx" not in index_names
+
+
 def test_season_enums_match_approved_beta_states() -> None:
     assert {day.value for day in WeekDay} == {
         "sunday",
@@ -68,16 +76,6 @@ def test_season_enums_match_approved_beta_states() -> None:
         "completed",
         "archived",
     }
-    assert {policy.value for policy in SeasonJoinPolicy} == {
-        "invite_only",
-        "request_to_join",
-        "open",
-    }
-    assert {visibility.value for visibility in SeasonVisibility} == {
-        "public",
-        "unlisted",
-        "private",
-    }
     assert {role.value for role in SeasonParticipantRole} == {"member", "commissioner"}
     assert {status.value for status in SeasonParticipantStatus} == {
         "active",
@@ -91,17 +89,8 @@ def test_season_enums_match_approved_beta_states() -> None:
         "canceled",
         "expired",
     }
-    assert {status.value for status in SeasonJoinRequestStatus} == {
-        "pending",
-        "approved",
-        "declined",
-        "canceled",
-    }
     assert {kind.value for kind in NotificationType} == {
         "season_invite",
-        "season_join_request",
-        "join_request_approved",
-        "join_request_declined",
         "invite_declined",
         "invite_capacity_failed",
         "match_dispute",
@@ -144,14 +133,15 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
     assert "seasons_slug_uq" in _constraint_names("seasons")
     assert seasons.c.created_by_user_id.nullable is False
     assert seasons.c.selected_set_id.nullable is True
+    assert seasons.c.secondary_selected_set_id.nullable is True
     assert seasons.c.season_start_date.nullable is True
     assert seasons.c.week_start_day.nullable is False
     assert seasons.c.business_timezone.nullable is False
-    assert seasons.c.join_policy.nullable is False
     assert seasons.c.season_end_date.nullable is True
     assert seasons.c.playoff_slots.nullable is False
     assert seasons.c.participant_limit.nullable is False
     assert seasons.c.deck_minimum_size.nullable is False
+    assert seasons.c.secondary_season_pack_count.nullable is False
     assert seasons.c.max_copies_per_card.nullable is True
     assert seasons.c.regular_season_finalized_by_user_id.nullable is True
     assert seasons.c.playoffs_finalized_at.nullable is True
@@ -166,6 +156,8 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
         "seasons_playoff_slots_ck",
         "seasons_participant_limit_ck",
         "seasons_deck_minimum_size_ck",
+        "seasons_secondary_season_pack_count_ck",
+        "seasons_secondary_pack_requires_set_ck",
         "seasons_max_copies_per_card_ck",
     }.issubset(_constraint_names("seasons"))
 
@@ -173,9 +165,9 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
     assert {
         "seasons_name_idx",
         "seasons_status_idx",
-        "seasons_visibility_idx",
         "seasons_created_by_user_id_idx",
         "seasons_selected_set_id_idx",
+        "seasons_secondary_selected_set_id_idx",
         "seasons_season_start_date_idx",
     }.issubset(index_names)
 
@@ -220,25 +212,6 @@ def test_invites_store_hash_only_tokens_and_pending_capacity_index() -> None:
         "season_invites_invitee_status_idx",
         "season_invites_pending_season_invitee_uq",
         "season_invites_season_status_idx",
-    }.issubset(index_names)
-
-
-def test_join_requests_are_season_scoped_and_decidable() -> None:
-    join_requests = Base.metadata.tables["season_join_requests"]
-
-    assert join_requests.c.season_id.nullable is False
-    assert join_requests.c.requester_user_id.nullable is False
-    assert join_requests.c.status.nullable is False
-    assert join_requests.c.request_note.nullable is True
-    assert join_requests.c.decided_by_user_id.nullable is True
-    assert join_requests.c.decided_at.nullable is True
-
-    index_names = {index.name for index in join_requests.indexes}
-    assert {
-        "season_join_requests_decider_idx",
-        "season_join_requests_requester_idx",
-        "season_join_requests_season_status_idx",
-        "season_join_requests_user_status_idx",
     }.issubset(index_names)
 
 

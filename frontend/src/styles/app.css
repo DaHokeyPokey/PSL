@@ -2267,7 +2267,6 @@ h3,
 
 .psl-create-season-workspace {
   display: grid;
-  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
@@ -2284,21 +2283,150 @@ h3,
   margin-bottom: 0;
 }
 
-.psl-season-drafts-panel {
-  position: sticky;
-  top: 1rem;
-}
-
-.psl-season-draft-list,
 .psl-season-set-results {
   display: grid;
   gap: 0.5rem;
 }
 
-.psl-season-draft-list .button,
 .psl-season-set-results .button {
   justify-content: flex-start;
   white-space: normal;
+}
+
+.button.psl-create-season-draft-action-button {
+  min-height: 2.35rem;
+  justify-content: center;
+  padding-inline: 0.75rem;
+  border-color: rgba(184, 134, 47, 0.72);
+  background: rgba(44, 34, 31, 0.82);
+  color: #fff8e6;
+}
+
+.psl-create-season-row-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.psl-create-season-season-grid,
+.psl-create-season-set-grid,
+.psl-create-season-decks-grid,
+.psl-create-season-three-column-grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+.psl-create-season-field {
+  min-width: 0;
+  margin-bottom: 0;
+  display: grid;
+  grid-template-rows: auto minmax(2.5rem, auto);
+  align-content: start;
+}
+
+.psl-create-season-field .label {
+  min-height: 1.25rem;
+  margin-bottom: 0.35rem;
+  display: flex;
+  align-items: flex-end;
+}
+
+.psl-create-season-required-marker {
+  color: #b8202a;
+  font-weight: 800;
+  margin-left: 0.25rem;
+}
+
+.psl-create-season-field .control,
+.psl-create-season-field .select,
+.psl-create-season-field .input,
+.psl-create-season-field select,
+.psl-create-season-set-trigger {
+  width: 100%;
+}
+
+.psl-create-season-toggle-control {
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #fff8e6;
+  font-size: 0.85rem;
+  line-height: 1.2;
+}
+
+.psl-create-season-toggle-control input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #b8862f;
+  flex: 0 0 auto;
+}
+
+.psl-create-season-span-3 {
+  grid-column: span 3;
+}
+
+.psl-create-season-span-4 {
+  grid-column: span 4;
+}
+
+.psl-create-season-span-6 {
+  grid-column: span 6;
+}
+
+.psl-create-season-span-8 {
+  grid-column: span 8;
+}
+
+.psl-create-season-set-picker {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.psl-create-season-set-trigger {
+  min-height: 2.5rem;
+}
+
+.psl-create-season-set-menu {
+  width: min(100%, 22rem);
+}
+
+.psl-create-season-set-option-list {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.button.psl-create-season-set-option {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 2.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--psl-text);
+  box-shadow: none;
+}
+
+.button.psl-create-season-set-option:hover,
+.button.psl-create-season-set-option:focus-visible {
+  background: var(--psl-blue-soft);
+  color: var(--psl-text-strong);
+}
+
+.psl-create-season-draft-controls {
+  display: grid;
+  grid-template-columns: minmax(11rem, 18rem) auto;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.psl-create-season-draft-controls .field,
+.psl-create-season-draft-actions {
+  margin-bottom: 0;
+}
+
+.psl-create-season-draft-controls .help {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 .psl-create-season-form {
@@ -2338,10 +2466,22 @@ h3,
   align-items: end;
 }
 
-.psl-selected-set-label {
+.psl-selected-set-label,
+.psl-create-season-editing-indicator {
   margin: 0.4rem 0 0.75rem;
   color: var(--psl-text-strong);
   font-weight: 700;
+}
+
+.psl-selected-set-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.psl-create-season-editing-indicator {
+  margin-top: -0.35rem;
 }
 
 .psl-commissioner-metrics,
@@ -6055,6 +6195,27 @@ html.psl-document-vault {
 
   .psl-deck-search-panel .psl-deck-reset-action-field {
     grid-column: auto;
+  }
+
+  .psl-create-season-heading,
+  .psl-create-season-draft-controls,
+  .psl-create-season-row-grid,
+  .psl-create-season-season-grid,
+  .psl-create-season-set-grid,
+  .psl-create-season-decks-grid,
+  .psl-create-season-three-column-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-create-season-span-3,
+  .psl-create-season-span-4,
+  .psl-create-season-span-6,
+  .psl-create-season-span-8 {
+    grid-column: 1 / -1;
+  }
+
+  .psl-create-season-heading {
+    display: grid;
   }
 
   .psl-vault-source-workspace,

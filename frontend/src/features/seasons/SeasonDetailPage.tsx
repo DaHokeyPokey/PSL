@@ -1,4 +1,4 @@
-import { Archive, Check, Eye, MailPlus, Rocket, Search, UserMinus, X } from "lucide-react";
+import { Archive, Eye, MailPlus, Rocket, Search, UserMinus } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -13,16 +13,11 @@ import {
 import {
   SeasonDetail,
   SeasonInvite,
-  SeasonJoinRequest,
-  SeasonJoinPolicy,
   SeasonParticipant,
   SeasonParticipantsResponse,
   SeasonSettingsPayload,
-  SeasonVisibility,
   WeekDay,
   archiveSeason,
-  approveSeasonJoinRequest,
-  denySeasonJoinRequest,
   loadSeason,
   loadSeasonParticipants,
   publishSeason,
@@ -44,7 +39,6 @@ interface SeasonSettingsForm {
   seasonStartDate: string;
   weekStartDay: WeekDay;
   businessTimezone: string;
-  joinPolicy: SeasonJoinPolicy;
   seasonEndDate: string;
   playoffStartDate: string;
   playoffEndDate: string;
@@ -54,7 +48,6 @@ interface SeasonSettingsForm {
   initialPackCount: string;
   seasonPackCount: string;
   maxCopiesPerCard: string;
-  visibility: SeasonVisibility;
 }
 
 export function SeasonDetailPage() {
@@ -79,7 +72,6 @@ export function SeasonDetailPage() {
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [decidingJoinRequestId, setDecidingJoinRequestId] = useState<string | null>(null);
   const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(null);
 
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
@@ -342,68 +334,6 @@ export function SeasonDetailPage() {
     }
   }
 
-  async function handleApproveJoinRequest(joinRequest: SeasonJoinRequest) {
-    if (!seasonId) {
-      return;
-    }
-    setError(null);
-    setSuccess(null);
-    setDecidingJoinRequestId(joinRequest.id);
-    try {
-      await approveSeasonJoinRequest(seasonId, joinRequest.id);
-      setParticipants(await loadSeasonParticipants(seasonId));
-      setSeason((current) =>
-        current
-          ? {
-              ...current,
-              activeParticipantCount: current.activeParticipantCount + 1,
-              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
-            }
-          : current
-      );
-      setSuccess("Join request approved.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not approve this join request."));
-    } finally {
-      setDecidingJoinRequestId(null);
-    }
-  }
-
-  async function handleDenyJoinRequest(joinRequest: SeasonJoinRequest) {
-    if (!seasonId) {
-      return;
-    }
-    setError(null);
-    setSuccess(null);
-    setDecidingJoinRequestId(joinRequest.id);
-    try {
-      await denySeasonJoinRequest(seasonId, joinRequest.id);
-      setParticipants((current) =>
-        current
-          ? {
-              ...current,
-              pendingJoinRequests: current.pendingJoinRequests.filter(
-                (item) => item.id !== joinRequest.id
-              )
-            }
-          : current
-      );
-      setSeason((current) =>
-        current
-          ? {
-              ...current,
-              pendingJoinRequestCount: Math.max(0, current.pendingJoinRequestCount - 1)
-            }
-          : current
-      );
-      setSuccess("Join request denied.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not deny this join request."));
-    } finally {
-      setDecidingJoinRequestId(null);
-    }
-  }
-
   if (isLoading) {
     return (
       <section className="section psl-page-section">
@@ -429,7 +359,6 @@ export function SeasonDetailPage() {
       <div className="content">
         <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Season</p>
         <h1>{season.name}</h1>
-        {season.description ? <p>{season.description}</p> : null}
       </div>
       {canManage ? (
         <div className="buttons">
@@ -538,13 +467,7 @@ export function SeasonDetailPage() {
         </form>
       ) : null}
 
-      <SeasonParticipationPanel
-        decidingJoinRequestId={decidingJoinRequestId}
-        onApproveJoinRequest={handleApproveJoinRequest}
-        onDenyJoinRequest={handleDenyJoinRequest}
-        pendingInvites={participants?.pendingInvites ?? []}
-        pendingJoinRequests={participants?.pendingJoinRequests ?? []}
-      />
+      <SeasonParticipationPanel pendingInvites={participants?.pendingInvites ?? []} />
 
       <SeasonParticipants
         onRemove={handleRemoveParticipant}
@@ -610,7 +533,7 @@ function CurrentSeasonOverview({
         <SeasonOverviewItem
           label="Rules timezone"
           value={season.businessTimezone}
-          detail={`Join policy: ${formatJoinPolicy(season.joinPolicy)}.`}
+          detail="Participation is invite only."
         />
       </div>
 
@@ -691,16 +614,12 @@ function SeasonSummary({ season }: { season: SeasonDetail }) {
           <p className="heading">Participants</p>
           <p>
             {season.activeParticipantCount}/{season.participantLimit} active,{" "}
-            {season.pendingInviteCount} invites, {season.pendingJoinRequestCount} requests
+            {season.pendingInviteCount} invites
           </p>
         </div>
         <div>
           <p className="heading">Your role</p>
           <p>{season.currentUserRole ?? "participant"}</p>
-        </div>
-        <div>
-          <p className="heading">Join policy</p>
-          <p>{formatJoinPolicy(season.joinPolicy)}</p>
         </div>
       </div>
     </article>
@@ -1026,22 +945,6 @@ function SeasonSettingsFields({
             </div>
           ) : null}
         </div>
-        <div className="column">
-          <label className="label" htmlFor="join-policy">
-            Join policy
-          </label>
-          <div className="select is-fullwidth">
-            <select
-              id="join-policy"
-              onChange={(event) => update("joinPolicy", event.target.value as SeasonJoinPolicy)}
-              value={form.joinPolicy}
-            >
-              <option value="request_to_join">Request to join</option>
-              <option value="invite_only">Invite only</option>
-              <option value="open">Open</option>
-            </select>
-          </div>
-        </div>
       </div>
       <div className="columns">
         <div className="column">
@@ -1207,24 +1110,6 @@ function SeasonSettingsFields({
             type="number"
             value={form.playoffSlots}
           />
-        </div>
-      </div>
-      <div className="columns">
-        <div className="column">
-          <label className="label" htmlFor="season-visibility">
-            Visibility
-          </label>
-          <div className="select is-fullwidth">
-            <select
-              id="season-visibility"
-              onChange={(event) => update("visibility", event.target.value as SeasonVisibility)}
-              value={form.visibility}
-            >
-              <option value="private">Private</option>
-              <option value="public">Public</option>
-              <option value="unlisted">Unlisted</option>
-            </select>
-          </div>
         </div>
       </div>
     </>
@@ -1393,24 +1278,12 @@ function poolImageUri(entry: CardPoolEntry, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function SeasonParticipationPanel({
-  decidingJoinRequestId,
-  onApproveJoinRequest,
-  onDenyJoinRequest,
-  pendingInvites,
-  pendingJoinRequests
-}: {
-  decidingJoinRequestId: string | null;
-  onApproveJoinRequest: (joinRequest: SeasonJoinRequest) => void;
-  onDenyJoinRequest: (joinRequest: SeasonJoinRequest) => void;
-  pendingInvites: SeasonInvite[];
-  pendingJoinRequests: SeasonJoinRequest[];
-}) {
+function SeasonParticipationPanel({ pendingInvites }: { pendingInvites: SeasonInvite[] }) {
   return (
     <section className="box psl-tool-panel">
-      <h2 className="title is-5">Participation requests</h2>
-      {pendingInvites.length === 0 && pendingJoinRequests.length === 0 ? (
-        <div className="notification is-light">No pending participation requests.</div>
+      <h2 className="title is-5">Pending invites</h2>
+      {pendingInvites.length === 0 ? (
+        <div className="notification is-light">No pending invites.</div>
       ) : null}
       {pendingInvites.length > 0 ? (
         <div className="psl-result-list">
@@ -1431,52 +1304,6 @@ function SeasonParticipationPanel({
               <span className="tag is-warning is-light">{invite.status}</span>
             </article>
           ))}
-        </div>
-      ) : null}
-      {pendingJoinRequests.length > 0 ? (
-        <div className="psl-result-list">
-          {pendingJoinRequests.map((joinRequest) => {
-            const requesterLabel =
-              joinRequest.requester?.displayName ?? joinRequest.requester?.username ?? "Requester";
-            const isDeciding = decidingJoinRequestId === joinRequest.id;
-            return (
-              <article
-                aria-label={`Join request from ${requesterLabel}`}
-                className="box psl-result-item"
-                key={joinRequest.id}
-                role="region"
-              >
-                <div>
-                  <h3 className="title is-6">{requesterLabel}</h3>
-                  {joinRequest.requestNote ? <p>{joinRequest.requestNote}</p> : null}
-                </div>
-                <div className="buttons">
-                  {joinRequest.availableActions.includes("approve") ? (
-                    <button
-                      className="button is-small is-success"
-                      disabled={isDeciding}
-                      onClick={() => onApproveJoinRequest(joinRequest)}
-                      type="button"
-                    >
-                      <Check aria-hidden="true" size={16} />
-                      <span>Approve {requesterLabel}</span>
-                    </button>
-                  ) : null}
-                  {joinRequest.availableActions.includes("deny") ? (
-                    <button
-                      className="button is-small is-danger is-light"
-                      disabled={isDeciding}
-                      onClick={() => onDenyJoinRequest(joinRequest)}
-                      type="button"
-                    >
-                      <X aria-hidden="true" size={16} />
-                      <span>Deny {requesterLabel}</span>
-                    </button>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
         </div>
       ) : null}
     </section>
@@ -1560,7 +1387,6 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
     businessTimezone: season.businessTimezone,
     deckMinimumSize: String(season.deckMinimumSize),
     initialPackCount: String(season.initialPackCount),
-    joinPolicy: season.joinPolicy,
     maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
     participantLimit: String(season.participantLimit),
     playoffEndDate: season.playoffEndDate ?? "",
@@ -1570,7 +1396,6 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
     seasonPackCount: String(season.seasonPackCount),
     seasonStartDate: season.seasonStartDate ?? "",
     selectedSetId: season.selectedSetId ?? "",
-    visibility: season.visibility,
     weekStartDay: season.weekStartDay
   };
 }
@@ -1586,7 +1411,6 @@ function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
     businessTimezone: form.businessTimezone.trim() || "America/New_York",
     deckMinimumSize: numberField(form.deckMinimumSize, 40),
     initialPackCount: numberField(form.initialPackCount, 6, 0),
-    joinPolicy: form.joinPolicy,
     maxCopiesPerCard: form.maxCopiesPerCard.trim()
       ? numberField(form.maxCopiesPerCard, 1)
       : null,
@@ -1598,7 +1422,6 @@ function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
     seasonPackCount: numberField(form.seasonPackCount, 15, 0),
     seasonStartDate: form.seasonStartDate || null,
     selectedSetId: form.selectedSetId || null,
-    visibility: form.visibility,
     weekStartDay: form.weekStartDay
   };
 }
@@ -1618,14 +1441,6 @@ function formatDateTime(value: string): string {
 
 function formatDateValue(value: string | null): string {
   return value ?? "Not set";
-}
-
-function formatJoinPolicy(value: SeasonJoinPolicy): string {
-  return {
-    invite_only: "Invite only",
-    open: "Open",
-    request_to_join: "Request to join"
-  }[value];
 }
 
 function formatLifecyclePhase(value: string): string {

@@ -87,10 +87,10 @@ These routes back the real profile-deck side of `/vault`. Deck saves are explici
 
 Implemented under `backend/app/modules/seasons/`:
 
-- Season create/search/detail/settings/publish/archive routes
+- Season create/draft-list/detail/settings/draft-delete/publish/archive routes
 - Commissioner focus route
 - Participant list and participant removal routes
-- Invite accept/decline and join-request mutation routes
+- Commissioner-sent invite routes plus invite accept/decline routes
 - Notification list/read/archive routes
 - Selected-set browse route
 

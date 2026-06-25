@@ -17,7 +17,6 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 from app.modules.seasons.schedules import (
@@ -92,9 +91,7 @@ def _season(actor_user_id: uuid.UUID, **overrides: object) -> Season:
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": None,
         "status": SeasonStatus.DRAFT,
-        "visibility": SeasonVisibility.PRIVATE,
         "created_by_user_id": actor_user_id,
         "selected_set_id": uuid.uuid4(),
         "season_start_date": date(2099, 6, 1),

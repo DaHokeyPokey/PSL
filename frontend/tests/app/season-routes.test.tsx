@@ -89,30 +89,26 @@ function seasonEnvelope(
     season: {
       id: "season-1",
       name: "Friday Sealed",
-      description: "Weekly sealed season",
       status,
-      visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
       selected_set_id: "set-1",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
-      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
       playoff_slots: 4,
       participant_limit: 8,
       deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
       max_copies_per_card: null,
       active_participant_count: 2,
       pending_invite_count: 1,
-      pending_join_request_count: 1,
       current_user_role: role,
       user_is_participant: role !== null,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false,
-      available_actions: role === null ? ["request_join"] : [],
       lifecycle_phase: status === "draft" ? "draft" : "regular_season",
       can_publish: status === "draft",
       publish_blockers: [],
@@ -140,7 +136,7 @@ function participantsResponse(canManage = true): unknown {
         user: { id: "user-2", username: "member", display_name: "Member" },
         role: "member",
         status: "active",
-        joined_via: "join_request_approval",
+        joined_via: "invite_acceptance",
         joined_at: "2026-05-25T12:00:00Z",
         removed_at: null,
         available_actions: canManage ? ["remove"] : []
@@ -164,29 +160,9 @@ function participantsResponse(canManage = true): unknown {
           }
         ]
       : [],
-    pending_join_requests: canManage
-      ? [
-          {
-            id: "join-request-1",
-            season_id: "season-1",
-            requester: { id: "user-4", username: "requester", display_name: "Requester" },
-            status: "pending",
-            request_note: "I would like to join.",
-            decided_by_user_id: null,
-            decided_at: null,
-            decision_note: null,
-            available_actions: ["approve", "deny"]
-          }
-        ]
-      : [],
     capabilities: {
       can_invite_users: canManage,
-      can_request_join: false,
-      can_approve_join_requests: canManage,
-      can_deny_join_requests: canManage,
-      can_remove_participants: canManage,
-      join_request_cutoff_date: "2026-06-12",
-      join_request_cutoff_passed: false
+      can_remove_participants: canManage
     },
     pagination: { limit: 50, offset: 0, has_more: false }
   };
@@ -477,22 +453,6 @@ function inviteEnvelope(status = "pending"): unknown {
   };
 }
 
-function joinRequestEnvelope(status = "pending"): unknown {
-  return {
-    join_request: {
-      id: "join-request-1",
-      season_id: "season-1",
-      requester: { id: "user-2", username: "requester", display_name: "Requester" },
-      status,
-      request_note: null,
-      decided_by_user_id: null,
-      decided_at: null,
-      decision_note: null,
-      available_actions: status === "pending" ? ["approve", "deny"] : []
-    }
-  };
-}
-
 function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -634,7 +594,6 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("declined")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -650,13 +609,6 @@ describe("season routes", () => {
     expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
-    await user.click(screen.getByRole("button", { name: "Deny Requester" }));
-    expect(await screen.findByText("Join request denied.")).toBeTruthy();
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      7,
-      "/api/v1/seasons/season-1/join-requests/join-request-1/decline",
-      expect.objectContaining({ method: "POST" })
-    );
     await user.click(screen.getByRole("button", { name: "Remove Member" }));
 
     await waitFor(() => {

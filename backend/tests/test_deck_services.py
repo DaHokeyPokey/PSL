@@ -13,12 +13,10 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Season,
-    SeasonJoinPolicy,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
@@ -102,15 +100,12 @@ def make_season(
     return Season(
         id=uuid.uuid4(),
         name="Season One",
-        description=None,
         status=SeasonStatus.DRAFT,
-        visibility=SeasonVisibility.PRIVATE,
         created_by_user_id=created_by_user_id,
         selected_set_id=selected_set_id,
         season_start_date=datetime(2026, 6, 7, tzinfo=UTC).date(),
         week_start_day=WeekDay.SATURDAY,
         business_timezone="America/New_York",
-        join_policy=SeasonJoinPolicy.REQUEST_TO_JOIN,
         season_end_date=None,
         playoff_start_date=None,
         playoff_end_date=None,

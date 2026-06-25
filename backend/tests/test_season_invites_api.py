@@ -6,22 +6,14 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
-    Notification,
-    NotificationStatus,
-    NotificationType,
     Season,
-    SeasonJoinPolicy,
-    SeasonJoinRequest,
-    SeasonJoinRequestStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
@@ -108,15 +100,12 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": "A private description for participants.",
         "status": SeasonStatus.DRAFT,
-        "visibility": SeasonVisibility.PUBLIC,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
         "season_start_date": date(2026, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
         "business_timezone": "America/New_York",
-        "join_policy": SeasonJoinPolicy.REQUEST_TO_JOIN,
         "season_end_date": date(2026, 8, 31),
         "playoff_start_date": date(2026, 9, 7),
         "playoff_end_date": date(2026, 9, 14),
@@ -143,223 +132,6 @@ def _participant(
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="commissioner_action",
     )
-
-
-def _join_request(
-    *,
-    season_id: uuid.UUID,
-    requester_user_id: uuid.UUID,
-) -> SeasonJoinRequest:
-    return SeasonJoinRequest(
-        id=uuid.uuid4(),
-        season_id=season_id,
-        requester_user_id=requester_user_id,
-        status=SeasonJoinRequestStatus.PENDING,
-        request_note="I would like to play.",
-    )
-
-
-def test_request_participation_creates_pending_join_request_and_notifies_commissioners() -> None:
-    requester = _user(username="requester")
-    commissioner = _user(username="commish")
-    set_record = _set_record()
-    season = _season(set_record.id, commissioner.id)
-    commissioner_participant = _participant(
-        season_id=season.id,
-        user_id=commissioner.id,
-        role=SeasonParticipantRole.COMMISSIONER,
-    )
-    db = FakeSeasonSession(
-        execute_results=[
-            [season],
-            [commissioner_participant],
-            [],
-            [commissioner_participant],
-        ]
-    )
-
-    result = asyncio.run(
-        season_services.request_season_participation(
-            db,
-            season_id=season.id,
-            actor_user_id=requester.id,
-            request_note=" I would like to play. ",
-            request_id="request-123",
-            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
-        )
-    )
-
-    join_request = next(item for item in db.added if isinstance(item, SeasonJoinRequest))
-    notification = next(item for item in db.added if isinstance(item, Notification))
-    audit_log = next(item for item in db.added if isinstance(item, AuditLog))
-    assert result.join_request is join_request
-    assert join_request.season_id == season.id
-    assert join_request.requester_user_id == requester.id
-    assert join_request.status is SeasonJoinRequestStatus.PENDING
-    assert join_request.request_note == "I would like to play."
-    assert notification.user_id == commissioner.id
-    assert notification.type is NotificationType.SEASON_JOIN_REQUEST
-    assert audit_log.action == "join_request.create"
-    assert audit_log.outcome is AuditOutcome.SUCCEEDED
-    assert audit_log.season_id == season.id
-    assert db.commit_count == 1
-    assert db.rollback_count == 0
-
-
-def test_approve_join_request_directly_adds_participant_and_audits() -> None:
-    commissioner = _user(username="commish")
-    requester = _user(username="requester")
-    set_record = _set_record()
-    season = _season(set_record.id, commissioner.id)
-    commissioner_participant = _participant(
-        season_id=season.id,
-        user_id=commissioner.id,
-        role=SeasonParticipantRole.COMMISSIONER,
-    )
-    join_request = _join_request(season_id=season.id, requester_user_id=requester.id)
-    db = FakeSeasonSession(
-        execute_results=[
-            [season],
-            [commissioner_participant],
-            [join_request],
-            [requester],
-            [commissioner_participant],
-            [],
-        ]
-    )
-
-    result = asyncio.run(
-        season_services.approve_season_join_request(
-            db,
-            season_id=season.id,
-            join_request_id=join_request.id,
-            actor_user_id=commissioner.id,
-            actor_is_admin=False,
-            request_id="request-123",
-            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
-        )
-    )
-
-    created_participant = next(item for item in db.added if isinstance(item, SeasonParticipant))
-    notification = next(item for item in db.added if isinstance(item, Notification))
-    audit_log = next(item for item in db.added if isinstance(item, AuditLog))
-    assert result.join_request is join_request
-    assert result.participant is created_participant
-    assert join_request.status is SeasonJoinRequestStatus.APPROVED
-    assert join_request.decided_by_user_id == commissioner.id
-    assert join_request.decided_at == datetime(2026, 5, 25, 12, 0, tzinfo=UTC)
-    assert created_participant.season_id == season.id
-    assert created_participant.user_id == requester.id
-    assert created_participant.role is SeasonParticipantRole.MEMBER
-    assert created_participant.joined_via == "join_request_approval"
-    assert notification.user_id == requester.id
-    assert notification.type is NotificationType.JOIN_REQUEST_APPROVED
-    assert notification.status is NotificationStatus.UNREAD
-    assert audit_log.action == "join_request.approve"
-    assert audit_log.outcome is AuditOutcome.SUCCEEDED
-    assert audit_log.season_id == season.id
-    assert db.commit_count == 1
-    assert db.rollback_count == 0
-
-
-def test_decline_join_request_marks_request_declined_and_audits() -> None:
-    commissioner = _user(username="commish")
-    requester = _user(username="requester")
-    set_record = _set_record()
-    season = _season(set_record.id, commissioner.id)
-    commissioner_participant = _participant(
-        season_id=season.id,
-        user_id=commissioner.id,
-        role=SeasonParticipantRole.COMMISSIONER,
-    )
-    join_request = _join_request(season_id=season.id, requester_user_id=requester.id)
-    db = FakeSeasonSession(
-        execute_results=[
-            [season],
-            [commissioner_participant],
-            [join_request],
-            [requester],
-        ]
-    )
-
-    result = asyncio.run(
-        season_services.decline_season_join_request(
-            db,
-            season_id=season.id,
-            join_request_id=join_request.id,
-            actor_user_id=commissioner.id,
-            actor_is_admin=False,
-            decision_note=" Not this season. ",
-            request_id="request-123",
-            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
-        )
-    )
-
-    notification = next(item for item in db.added if isinstance(item, Notification))
-    audit_log = next(item for item in db.added if isinstance(item, AuditLog))
-    assert result.join_request is join_request
-    assert join_request.status is SeasonJoinRequestStatus.DECLINED
-    assert join_request.decided_by_user_id == commissioner.id
-    assert join_request.decided_at == datetime(2026, 5, 25, 12, 0, tzinfo=UTC)
-    assert join_request.decision_note == "Not this season."
-    assert notification.user_id == requester.id
-    assert notification.type is NotificationType.JOIN_REQUEST_DECLINED
-    assert audit_log.action == "join_request.decline"
-    assert audit_log.outcome is AuditOutcome.SUCCEEDED
-    assert audit_log.season_id == season.id
-    assert db.commit_count == 1
-    assert db.rollback_count == 0
-
-
-def test_request_participation_requires_enabled_policy_and_open_window() -> None:
-    requester = _user(username="requester")
-    commissioner = _user(username="commish")
-    set_record = _set_record()
-    season = _season(
-        set_record.id,
-        commissioner.id,
-        join_policy=SeasonJoinPolicy.INVITE_ONLY,
-    )
-    db = FakeSeasonSession(execute_results=[[season]])
-
-    with pytest.raises(season_services.SeasonJoinRequestValidationError) as exc_info:
-        asyncio.run(
-            season_services.request_season_participation(
-                db,
-                season_id=season.id,
-                actor_user_id=requester.id,
-                request_note=None,
-                now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
-            )
-        )
-
-    assert exc_info.value.code == "join_requests_disabled"
-    assert db.commit_count == 0
-    assert db.rollback_count == 1
-
-    closed_season = _season(
-        set_record.id,
-        commissioner.id,
-        status=SeasonStatus.ACTIVE,
-        season_start_date=date(2026, 6, 6),
-        week_start_day=WeekDay.SATURDAY,
-    )
-    db = FakeSeasonSession(execute_results=[[closed_season]])
-
-    with pytest.raises(season_services.SeasonJoinRequestValidationError) as exc_info:
-        asyncio.run(
-            season_services.request_season_participation(
-                db,
-                season_id=closed_season.id,
-                actor_user_id=requester.id,
-                request_note=None,
-                now=datetime(2026, 6, 13, 16, 0, tzinfo=UTC),
-            )
-        )
-
-    assert exc_info.value.code == "join_request_window_closed"
-    assert db.commit_count == 0
-    assert db.rollback_count == 1
 
 
 def test_remove_participant_blocks_after_season_start() -> None:

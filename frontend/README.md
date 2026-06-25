@@ -30,6 +30,7 @@ Current status:
 - Story V2-006 task 005 wired `/vault` to the real current-user profile-vault APIs, added permitted season-vault owner targeting in season details, and routed the playoffs `Season Vault / Decks` entry into the season details workspace.
 - Story V2-007 task 005 wired `/vault` to the real profile-deck APIs, added `/seasons/:seasonId/season-vault-deck-builder`, and connected season detail/playoff entry points to real season-deck save/copy/delete/reorder/export flows.
 - Story V2-008 subtask 006 removed the deprecated standalone `/cards` route/page while preserving the shared cards API contract for vault and season-selected-set search.
+- Story V2-008 subtask 023 removed active season visibility, description, join policy, season search, and join-request workflows so seasons are invite-only through commissioner-sent invites.
 - The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, and keeps home/profile/vault/history navigation in the avatar-menu flow.
 - The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, sidebar placeholders, and a placeholder `League Insights` section.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
@@ -88,7 +89,7 @@ Implemented frontend routes currently include:
 - `/seasons` - protected compatibility redirect to `/home`.
 - `/seasons/:seasonId` - protected season/playoff surface for the active season module.
 - `/seasons/:seasonId/season-vault-deck-builder` - protected season-scoped Vault / Deck Builder workspace backed by the real season-vault and season-deck APIs.
-- `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, invite, and join-request controls where permitted.
+- `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, and invite controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
@@ -138,12 +139,12 @@ Story V2-007 task 005 wired the live deck frontend:
 - `/seasons/:seasonId/season-vault-deck-builder` loads season decks through the `/api/v1/seasons/{season_id}/decks...` routes, persists explicit season-deck saves, and supports copy/delete/reorder/export flows against the real backend contract.
 - Season-deck export is one-way only: the frontend creates a new profile-deck snapshot through `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`.
 
-## Seasons, Portals, Invites, and Join Requests
+## Seasons, Portals, and Invites
 
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
 - The legacy `/seasons` browser route redirects to `/home`; season discovery/search does not currently live on a standalone frontend route.
-- Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, publish/archive, and join-request controls only when permitted by the current user role/capability data.
+- Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, and publish/archive controls only when permitted by the current user role/capability data.
 - Season detail shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, an honest Schedule placeholder, and a live `Open Season Vault / Deck Builder` CTA for season deck work.
 - Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
@@ -189,7 +190,7 @@ Refined beta frontend scope:
 - Profile dashboard with season invite notifications, upcoming match context, result reminders, card-pool summaries, and deck shortcuts.
 - Profile-owned season discovery/search and season history surfaces.
 - Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
-- Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, join-request approvals, schedule generation/edit/publish, result overrides, and dispute resolution.
+- Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, schedule generation/edit/publish, result overrides, and dispute resolution.
 - Selected-set card browsing, shared profile-vault load/save, and season-scoped card-pool quantity entry.
 - Season deck list and deck builder with up to 5 decks per user per season, deck minimum validation, and optional max-copies-per-card validation.
 - Match result draft/save/submit flow and dispute status display.

@@ -43,18 +43,6 @@ class SeasonStatus(StrEnum):
     ARCHIVED = "archived"
 
 
-class SeasonJoinPolicy(StrEnum):
-    INVITE_ONLY = "invite_only"
-    REQUEST_TO_JOIN = "request_to_join"
-    OPEN = "open"
-
-
-class SeasonVisibility(StrEnum):
-    PUBLIC = "public"
-    UNLISTED = "unlisted"
-    PRIVATE = "private"
-
-
 class SeasonParticipantRole(StrEnum):
     MEMBER = "member"
     COMMISSIONER = "commissioner"
@@ -72,13 +60,6 @@ class SeasonInviteStatus(StrEnum):
     DECLINED = "declined"
     CANCELED = "canceled"
     EXPIRED = "expired"
-
-
-class SeasonJoinRequestStatus(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    DECLINED = "declined"
-    CANCELED = "canceled"
 
 
 class SeasonScheduleStatus(StrEnum):
@@ -115,9 +96,6 @@ class SeasonPlayoffBracketStatus(StrEnum):
 
 class NotificationType(StrEnum):
     SEASON_INVITE = "season_invite"
-    SEASON_JOIN_REQUEST = "season_join_request"
-    JOIN_REQUEST_APPROVED = "join_request_approved"
-    JOIN_REQUEST_DECLINED = "join_request_declined"
     INVITE_DECLINED = "invite_declined"
     INVITE_CAPACITY_FAILED = "invite_capacity_failed"
     MATCH_DISPUTE = "match_dispute"
@@ -155,8 +133,16 @@ class Season(Base):
         CheckConstraint("initial_pack_count >= 0", name="seasons_initial_pack_count_ck"),
         CheckConstraint("season_pack_count >= 0", name="seasons_season_pack_count_ck"),
         CheckConstraint(
+            "secondary_season_pack_count >= 0",
+            name="seasons_secondary_season_pack_count_ck",
+        ),
+        CheckConstraint(
             "initial_pack_count <= season_pack_count",
             name="seasons_pack_counts_ck",
+        ),
+        CheckConstraint(
+            "secondary_selected_set_id IS NOT NULL OR secondary_season_pack_count = 0",
+            name="seasons_secondary_pack_requires_set_ck",
         ),
         CheckConstraint(
             "max_copies_per_card IS NULL OR max_copies_per_card > 0",
@@ -164,27 +150,20 @@ class Season(Base):
         ),
         Index("seasons_name_idx", "name"),
         Index("seasons_status_idx", "status"),
-        Index("seasons_visibility_idx", "visibility"),
         Index("seasons_created_by_user_id_idx", "created_by_user_id"),
         Index("seasons_selected_set_id_idx", "selected_set_id"),
+        Index("seasons_secondary_selected_set_id_idx", "secondary_selected_set_id"),
         Index("seasons_season_start_date_idx", "season_start_date"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     slug: Mapped[str | None] = mapped_column(String(180), nullable=True)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[SeasonStatus] = mapped_column(
         SqlEnum(SeasonStatus, name="season_status", values_callable=_enum_values),
         nullable=False,
         default=SeasonStatus.DRAFT,
         server_default=SeasonStatus.DRAFT.value,
-    )
-    visibility: Mapped[SeasonVisibility] = mapped_column(
-        SqlEnum(SeasonVisibility, name="season_visibility", values_callable=_enum_values),
-        nullable=False,
-        default=SeasonVisibility.PRIVATE,
-        server_default=SeasonVisibility.PRIVATE.value,
     )
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -192,6 +171,11 @@ class Season(Base):
         nullable=False,
     )
     selected_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("scryfall_sets.id"),
+        nullable=True,
+    )
+    secondary_selected_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("scryfall_sets.id"),
         nullable=True,
@@ -209,12 +193,6 @@ class Season(Base):
         default="America/New_York",
         server_default="America/New_York",
     )
-    join_policy: Mapped[SeasonJoinPolicy] = mapped_column(
-        SqlEnum(SeasonJoinPolicy, name="season_join_policy", values_callable=_enum_values),
-        nullable=False,
-        default=SeasonJoinPolicy.REQUEST_TO_JOIN,
-        server_default=SeasonJoinPolicy.REQUEST_TO_JOIN.value,
-    )
     season_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     playoff_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     playoff_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -225,6 +203,12 @@ class Season(Base):
         server_default=text("4"),
     )
     participant_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    include_commissioner_as_member: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
     deck_minimum_size: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -242,6 +226,12 @@ class Season(Base):
         nullable=False,
         default=15,
         server_default=text("15"),
+    )
+    secondary_season_pack_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
     )
     max_copies_per_card: Mapped[int | None] = mapped_column(Integer, nullable=True)
     regular_season_finalized_at: Mapped[datetime | None] = mapped_column(
@@ -404,62 +394,6 @@ class SeasonInvite(Base):
         ForeignKey("users.id"),
         nullable=True,
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        onupdate=func.now(),
-    )
-
-
-class SeasonJoinRequest(Base):
-    __tablename__ = "season_join_requests"
-    __table_args__ = (
-        Index(
-            "season_join_requests_user_status_idx",
-            "season_id",
-            "requester_user_id",
-            "status",
-        ),
-        Index("season_join_requests_season_status_idx", "season_id", "status"),
-        Index("season_join_requests_requester_idx", "requester_user_id"),
-        Index("season_join_requests_decider_idx", "decided_by_user_id"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    season_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("seasons.id"),
-        nullable=False,
-    )
-    requester_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id"),
-        nullable=False,
-    )
-    status: Mapped[SeasonJoinRequestStatus] = mapped_column(
-        SqlEnum(
-            SeasonJoinRequestStatus,
-            name="season_join_request_status",
-            values_callable=_enum_values,
-        ),
-        nullable=False,
-        default=SeasonJoinRequestStatus.PENDING,
-        server_default=SeasonJoinRequestStatus.PENDING.value,
-    )
-    request_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id"),
-        nullable=True,
-    )
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -1320,9 +1254,6 @@ __all__ = [
     "SeasonHistoryEvent",
     "SeasonInvite",
     "SeasonInviteStatus",
-    "SeasonJoinPolicy",
-    "SeasonJoinRequest",
-    "SeasonJoinRequestStatus",
     "SeasonMatch",
     "SeasonMatchResult",
     "SeasonMatchResultStatus",
@@ -1341,7 +1272,6 @@ __all__ = [
     "SeasonScheduleRound",
     "SeasonScheduleStatus",
     "SeasonStatus",
-    "SeasonVisibility",
     "SeasonWeeklySnapshot",
     "WeekDay",
 ]

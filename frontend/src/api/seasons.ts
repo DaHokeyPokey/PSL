@@ -1,12 +1,9 @@
 import { apiFetch } from "./client";
 
 export type SeasonStatus = "archived" | "draft" | "scheduled" | "active" | "completed";
-export type SeasonVisibility = "private" | "public" | "unlisted";
-export type SeasonJoinPolicy = "invite_only" | "request_to_join" | "open";
 export type SeasonRole = "commissioner" | "member";
 export type SeasonParticipantStatus = "active" | "banned" | "removed";
 export type SeasonInviteStatus = "accepted" | "canceled" | "declined" | "expired" | "pending";
-export type SeasonJoinRequestStatus = "approved" | "canceled" | "declined" | "pending";
 export type NotificationStatus = "archived" | "read" | "unread";
 export type SeasonMatchStatus = "cancelled" | "completed" | "forfeit" | "scheduled";
 export type SeasonMatchResultStatus =
@@ -23,10 +20,7 @@ export type CommissionerSeasonFocusKind = "current" | "upcoming" | "latest_compl
 export type NotificationType =
   | "invite_capacity_failed"
   | "invite_declined"
-  | "join_request_approved"
-  | "join_request_declined"
   | "season_invite"
-  | "season_join_request"
   | string;
 export type WeekDay =
   | "friday"
@@ -49,83 +43,54 @@ export interface SeasonSelectedSet {
   name: string;
 }
 
-export interface PublicSeasonSelectedSet {
-  code: string;
-  name: string;
-}
-
 export interface SeasonUserSummary {
   id: string;
   username: string;
   displayName: string | null;
 }
 
-export interface SeasonCommissionerSummary {
-  username: string;
-  displayName: string | null;
-}
-
 export interface SeasonSettingsPayload {
   selectedSetId: string | null;
+  secondarySelectedSetId?: string | null;
   seasonStartDate: string | null;
   weekStartDay: WeekDay;
   businessTimezone: string;
-  joinPolicy: SeasonJoinPolicy;
   seasonEndDate: string | null;
   playoffStartDate: string | null;
   playoffEndDate: string | null;
   playoffSlots: number;
   participantLimit: number;
+  includeCommissionerAsMember?: boolean;
   deckMinimumSize: number;
   initialPackCount: number;
   seasonPackCount: number;
+  secondarySeasonPackCount?: number;
   maxCopiesPerCard: number | null;
-  visibility: SeasonVisibility;
 }
 
 export interface SeasonCreatePayload extends SeasonSettingsPayload {
   name: string;
-  description: string | null;
 }
 
 export interface SeasonDetail extends SeasonSettingsPayload {
   id: string;
   name: string;
-  description: string | null;
   status: SeasonStatus;
   selectedSet: SeasonSelectedSet | null;
+  secondarySelectedSet: SeasonSelectedSet | null;
+  secondarySelectedSetId: string | null;
+  secondarySeasonPackCount: number;
+  includeCommissionerAsMember: boolean;
   activeParticipantCount: number;
   pendingInviteCount: number;
-  pendingJoinRequestCount: number;
   currentUserRole: SeasonRole | null;
   userIsParticipant: boolean;
   userHasPendingInvite: boolean;
-  userHasPendingJoinRequest: boolean;
   lifecyclePhase: string;
   canPublish: boolean;
   publishBlockers: string[];
   canArchive: boolean;
   autoArchiveDueAt: string | null;
-}
-
-export interface SeasonSearchItem {
-  id: string;
-  name: string;
-  selectedSet: PublicSeasonSelectedSet;
-  seasonStartDate: string;
-  status: SeasonStatus;
-  activeParticipantCount: number;
-  participantLimit: number;
-  commissioner: SeasonCommissionerSummary;
-  userIsParticipant: boolean;
-  userHasPendingInvite: boolean;
-  userHasPendingJoinRequest: boolean;
-  availableActions: string[];
-}
-
-export interface SeasonSearchResponse {
-  items: SeasonSearchItem[];
-  pagination: SearchPagination;
 }
 
 export interface CommissionerSeasonFocusResponse {
@@ -151,18 +116,12 @@ export interface SeasonParticipant {
 
 export interface SeasonParticipationCapabilities {
   canInviteUsers: boolean;
-  canRequestJoin: boolean;
-  canApproveJoinRequests: boolean;
-  canDenyJoinRequests: boolean;
   canRemoveParticipants: boolean;
-  joinRequestCutoffDate: string | null;
-  joinRequestCutoffPassed: boolean;
 }
 
 export interface SeasonParticipantsResponse {
   items: SeasonParticipant[];
   pendingInvites: SeasonInvite[];
-  pendingJoinRequests: SeasonJoinRequest[];
   capabilities: SeasonParticipationCapabilities;
   pagination: SearchPagination;
 }
@@ -179,18 +138,6 @@ export interface SeasonInvite {
   acceptedAt: string | null;
   declinedAt: string | null;
   canceledAt: string | null;
-  availableActions: string[];
-}
-
-export interface SeasonJoinRequest {
-  id: string;
-  seasonId: string;
-  requester: SeasonUserSummary | null;
-  status: SeasonJoinRequestStatus;
-  requestNote: string | null;
-  decidedByUserId: string | null;
-  decidedAt: string | null;
-  decisionNote: string | null;
   availableActions: string[];
 }
 
@@ -381,12 +328,6 @@ export interface ReplaceDraftSchedulePayload {
   replaceExisting: boolean;
 }
 
-export interface SeasonSearchRequest {
-  query: string;
-  limit?: number;
-  offset?: number;
-}
-
 export interface PagedRequest {
   limit?: number;
   offset?: number;
@@ -394,19 +335,6 @@ export interface PagedRequest {
 
 export interface NotificationListRequest extends PagedRequest {
   status?: NotificationStatus | "all";
-}
-
-export async function searchSeasons({
-  query,
-  limit = 25,
-  offset = 0
-}: SeasonSearchRequest): Promise<SeasonSearchResponse> {
-  const response = await apiFetch<unknown>(searchPath("/seasons/search", query, limit, offset));
-  const body = requireRecord(response, "Invalid season search response.");
-  return {
-    items: readArray(body, "items").map(normalizeSeasonSearchItem),
-    pagination: normalizePagination(body.pagination)
-  };
 }
 
 export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonFocusResponse> {
@@ -436,6 +364,12 @@ export async function listCommissionerDraftSeasons({
     items: readArray(body, "items").map(normalizeSeasonDetail),
     pagination: normalizePagination(body.pagination)
   };
+}
+
+export async function deleteSeasonDraft(seasonId: string): Promise<void> {
+  await apiFetch<undefined>(`/seasons/${encodeURIComponent(seasonId)}/draft`, {
+    method: "DELETE"
+  });
 }
 
 export async function loadSeason(seasonId: string): Promise<SeasonDetail> {
@@ -731,7 +665,6 @@ export async function loadSeasonParticipants(
   return {
     items: readArray(body, "items").map(normalizeSeasonParticipant),
     pendingInvites: readArray(body, "pending_invites").map(normalizeInvite),
-    pendingJoinRequests: readArray(body, "pending_join_requests").map(normalizeJoinRequest),
     capabilities: normalizeParticipationCapabilities(body.capabilities),
     pagination: normalizePagination(body.pagination)
   };
@@ -758,54 +691,6 @@ export async function sendSeasonInvite(
     method: "POST"
   });
   return normalizeInviteEnvelope(response);
-}
-
-export async function requestSeasonParticipation(
-  seasonId: string,
-  requestNote: string | null = null
-): Promise<SeasonJoinRequest> {
-  const response = await apiFetch<unknown>(
-    `/seasons/${encodeURIComponent(seasonId)}/join-requests`,
-    {
-      body: { request_note: requestNote?.trim() || null },
-      method: "POST"
-    }
-  );
-  return normalizeJoinRequestEnvelope(response);
-}
-
-export async function approveSeasonJoinRequest(
-  seasonId: string,
-  joinRequestId: string,
-  decisionNote: string | null = null
-): Promise<SeasonJoinRequest> {
-  const response = await apiFetch<unknown>(
-    `/seasons/${encodeURIComponent(seasonId)}/join-requests/${encodeURIComponent(
-      joinRequestId
-    )}/approve`,
-    {
-      body: { decision_note: decisionNote?.trim() || null },
-      method: "POST"
-    }
-  );
-  return normalizeJoinRequestEnvelope(response);
-}
-
-export async function denySeasonJoinRequest(
-  seasonId: string,
-  joinRequestId: string,
-  decisionNote: string | null = null
-): Promise<SeasonJoinRequest> {
-  const response = await apiFetch<unknown>(
-    `/seasons/${encodeURIComponent(seasonId)}/join-requests/${encodeURIComponent(
-      joinRequestId
-    )}/decline`,
-    {
-      body: { decision_note: decisionNote?.trim() || null },
-      method: "POST"
-    }
-  );
-  return normalizeJoinRequestEnvelope(response);
 }
 
 export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
@@ -861,10 +746,10 @@ export async function archiveNotification(notificationId: string): Promise<Seaso
 function settingsRequestBody(payload: SeasonSettingsPayload): Record<string, unknown> {
   return {
     selected_set_id: payload.selectedSetId || null,
+    secondary_selected_set_id: payload.secondarySelectedSetId || null,
     season_start_date: payload.seasonStartDate || null,
     week_start_day: payload.weekStartDay,
     business_timezone: payload.businessTimezone,
-    join_policy: payload.joinPolicy,
     season_end_date: payload.seasonEndDate || null,
     playoff_start_date: payload.playoffStartDate || null,
     playoff_end_date: payload.playoffEndDate || null,
@@ -873,26 +758,17 @@ function settingsRequestBody(payload: SeasonSettingsPayload): Record<string, unk
     deck_minimum_size: payload.deckMinimumSize,
     initial_pack_count: payload.initialPackCount,
     season_pack_count: payload.seasonPackCount,
-    max_copies_per_card: payload.maxCopiesPerCard,
-    visibility: payload.visibility
+    secondary_season_pack_count: payload.secondarySeasonPackCount ?? 0,
+    include_commissioner_as_member: payload.includeCommissionerAsMember ?? true,
+    max_copies_per_card: payload.maxCopiesPerCard
   };
 }
 
 function createSeasonRequestBody(payload: SeasonCreatePayload): Record<string, unknown> {
   return {
     name: payload.name.trim(),
-    description: payload.description?.trim() || null,
     ...settingsRequestBody(payload)
   };
-}
-
-function searchPath(path: string, query: string, limit: number, offset: number): string {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-    offset: String(offset)
-  });
-  return `${path}?${params.toString()}`;
 }
 
 function normalizeSeasonEnvelope(response: unknown): SeasonDetail {
@@ -903,12 +779,13 @@ function normalizeSeasonEnvelope(response: unknown): SeasonDetail {
 function normalizeSeasonDetail(value: unknown): SeasonDetail {
   const season = requireRecord(value, "Invalid season response.");
   const selectedSet = isRecord(season.selected_set) ? season.selected_set : null;
+  const secondarySelectedSet = isRecord(season.secondary_selected_set)
+    ? season.secondary_selected_set
+    : null;
   return {
     id: readString(season, "id", "Invalid season response."),
     name: readString(season, "name", "Invalid season response."),
-    description: readNullableString(season, "description"),
     status: readString(season, "status", "Invalid season response.") as SeasonStatus,
-    visibility: readString(season, "visibility", "Invalid season response.") as SeasonVisibility,
     selectedSet:
       selectedSet === null
         ? null
@@ -917,21 +794,39 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
             code: readString(selectedSet, "code", "Invalid season response."),
             name: readString(selectedSet, "name", "Invalid season response.")
           },
+    secondarySelectedSet:
+      secondarySelectedSet === null
+        ? null
+        : {
+            id: readString(secondarySelectedSet, "id", "Invalid season response."),
+            code: readString(secondarySelectedSet, "code", "Invalid season response."),
+            name: readString(secondarySelectedSet, "name", "Invalid season response.")
+          },
     selectedSetId:
       readNullableString(season, "selected_set_id") ??
       (selectedSet === null ? null : readString(selectedSet, "id", "Invalid season response.")),
+    secondarySelectedSetId:
+      readNullableString(season, "secondary_selected_set_id") ??
+      (secondarySelectedSet === null
+        ? null
+        : readString(secondarySelectedSet, "id", "Invalid season response.")),
     seasonStartDate: readNullableString(season, "season_start_date"),
     weekStartDay: readString(season, "week_start_day", "Invalid season response.") as WeekDay,
     businessTimezone: readString(season, "business_timezone", "Invalid season response."),
-    joinPolicy: readString(season, "join_policy", "Invalid season response.") as SeasonJoinPolicy,
     seasonEndDate: readNullableString(season, "season_end_date"),
     playoffStartDate: readNullableString(season, "playoff_start_date"),
     playoffEndDate: readNullableString(season, "playoff_end_date"),
     playoffSlots: readNumber(season, "playoff_slots", "Invalid season response."),
     participantLimit: readNumber(season, "participant_limit", "Invalid season response."),
+    includeCommissionerAsMember: season.include_commissioner_as_member !== false,
     deckMinimumSize: readNumber(season, "deck_minimum_size", "Invalid season response."),
     initialPackCount: readNumber(season, "initial_pack_count", "Invalid season response."),
     seasonPackCount: readNumber(season, "season_pack_count", "Invalid season response."),
+    secondarySeasonPackCount: readNumber(
+      season,
+      "secondary_season_pack_count",
+      "Invalid season response."
+    ),
     maxCopiesPerCard: readNullableNumber(season, "max_copies_per_card"),
     activeParticipantCount: readNumber(
       season,
@@ -939,50 +834,14 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
       "Invalid season response."
     ),
     pendingInviteCount: readNumber(season, "pending_invite_count", "Invalid season response."),
-    pendingJoinRequestCount: readNumber(
-      season,
-      "pending_join_request_count",
-      "Invalid season response."
-    ),
     currentUserRole: readNullableString(season, "current_user_role") as SeasonRole | null,
     userIsParticipant: readBoolean(season, "user_is_participant"),
     userHasPendingInvite: readBoolean(season, "user_has_pending_invite"),
-    userHasPendingJoinRequest: readBoolean(season, "user_has_pending_join_request"),
     lifecyclePhase: readString(season, "lifecycle_phase", "Invalid season response."),
     canPublish: readBoolean(season, "can_publish"),
     publishBlockers: readStringArray(season, "publish_blockers"),
     canArchive: readBoolean(season, "can_archive"),
     autoArchiveDueAt: readNullableString(season, "auto_archive_due_at")
-  };
-}
-
-function normalizeSeasonSearchItem(value: unknown): SeasonSearchItem {
-  const item = requireRecord(value, "Invalid season search response.");
-  const selectedSet = requireRecord(item.selected_set, "Invalid season search response.");
-  const commissioner = requireRecord(item.commissioner, "Invalid season search response.");
-  return {
-    id: readString(item, "id", "Invalid season search response."),
-    name: readString(item, "name", "Invalid season search response."),
-    selectedSet: {
-      code: readString(selectedSet, "code", "Invalid season search response."),
-      name: readString(selectedSet, "name", "Invalid season search response.")
-    },
-    seasonStartDate: readString(item, "season_start_date", "Invalid season search response."),
-    status: readString(item, "status", "Invalid season search response.") as SeasonStatus,
-    activeParticipantCount: readNumber(
-      item,
-      "active_participant_count",
-      "Invalid season search response."
-    ),
-    participantLimit: readNumber(item, "participant_limit", "Invalid season search response."),
-    commissioner: {
-      username: readString(commissioner, "username", "Invalid season search response."),
-      displayName: readNullableString(commissioner, "display_name")
-    },
-    userIsParticipant: readBoolean(item, "user_is_participant"),
-    userHasPendingInvite: readBoolean(item, "user_has_pending_invite"),
-    userHasPendingJoinRequest: readBoolean(item, "user_has_pending_join_request"),
-    availableActions: readOptionalStringArray(item, "available_actions")
   };
 }
 
@@ -1008,12 +867,7 @@ function normalizeParticipationCapabilities(value: unknown): SeasonParticipation
   const capabilities = requireRecord(value, "Invalid season participants response.");
   return {
     canInviteUsers: readBoolean(capabilities, "can_invite_users"),
-    canRequestJoin: readBoolean(capabilities, "can_request_join"),
-    canApproveJoinRequests: readBoolean(capabilities, "can_approve_join_requests"),
-    canDenyJoinRequests: readBoolean(capabilities, "can_deny_join_requests"),
-    canRemoveParticipants: readBoolean(capabilities, "can_remove_participants"),
-    joinRequestCutoffDate: readNullableString(capabilities, "join_request_cutoff_date"),
-    joinRequestCutoffPassed: readBoolean(capabilities, "join_request_cutoff_passed")
+    canRemoveParticipants: readBoolean(capabilities, "can_remove_participants")
   };
 }
 
@@ -1037,33 +891,6 @@ function normalizeInvite(value: unknown): SeasonInvite {
     declinedAt: readNullableString(invite, "declined_at"),
     canceledAt: readNullableString(invite, "canceled_at"),
     availableActions: readOptionalStringArray(invite, "available_actions")
-  };
-}
-
-function normalizeJoinRequestEnvelope(response: unknown): SeasonJoinRequest {
-  const body = requireRecord(response, "Invalid season join request response.");
-  return normalizeJoinRequest(body.join_request);
-}
-
-function normalizeJoinRequest(value: unknown): SeasonJoinRequest {
-  const joinRequest = requireRecord(value, "Invalid season join request response.");
-  const requester = joinRequest.requester;
-  return {
-    id: readString(joinRequest, "id", "Invalid season join request response."),
-    seasonId: readString(joinRequest, "season_id", "Invalid season join request response."),
-    requester: isRecord(requester)
-      ? normalizeUserSummary(requester, "Invalid season join request response.")
-      : null,
-    status: readString(
-      joinRequest,
-      "status",
-      "Invalid season join request response."
-    ) as SeasonJoinRequestStatus,
-    requestNote: readNullableString(joinRequest, "request_note"),
-    decidedByUserId: readNullableString(joinRequest, "decided_by_user_id"),
-    decidedAt: readNullableString(joinRequest, "decided_at"),
-    decisionNote: readNullableString(joinRequest, "decision_note"),
-    availableActions: readOptionalStringArray(joinRequest, "available_actions")
   };
 }
 

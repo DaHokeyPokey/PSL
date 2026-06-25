@@ -209,7 +209,6 @@ def _build_season_snapshot(season: Season) -> dict[str, object]:
         "id": str(season.id),
         "name": season.name,
         "status": season.status.value,
-        "visibility": season.visibility.value,
         "selected_set_id": str(season.selected_set_id) if season.selected_set_id else None,
         "season_start_date": (
             season.season_start_date.isoformat() if season.season_start_date else None
