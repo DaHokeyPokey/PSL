@@ -558,6 +558,81 @@ def test_commissioner_draft_list_returns_scoped_drafts(
     assert response.json()["items"][0]["season_pack_count"] == 15
 
 
+def test_commissioner_upcoming_list_returns_scoped_scheduled_future_seasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 7, 4),
+        season_end_date=date(2026, 8, 29),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_commissioner_upcoming_seasons(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonListPage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonListPage(
+            results=[detail],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "list_commissioner_upcoming_seasons",
+        fake_list_commissioner_upcoming_seasons,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner/upcoming?limit=25&offset=0")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["id"] == str(season.id)
+    assert response.json()["items"][0]["status"] == "scheduled"
+    assert response.json()["items"][0]["active_participant_count"] == 1
+
+
 def test_commissioner_can_delete_own_draft_season(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -952,6 +1027,104 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
     assert "token" not in response.text
 
 
+def test_commissioner_invite_search_matches_private_fields_but_returns_username_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", email="ember@example.test", display_name="Ember Mage")
+    declined_member = _user(
+        username="declinedmage",
+        email="declined@example.test",
+        display_name="Declined Mage",
+    )
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.SCHEDULED)
+    declined_invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=declined_member.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:declined",
+        status=SeasonInviteStatus.DECLINED,
+        expires_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        declined_at=datetime(2026, 5, 26, 12, 0, tzinfo=UTC),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_season_invite_candidates(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonInviteCandidatePage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonInviteCandidatePage(
+            results=[
+                season_services.SeasonInviteCandidateResult(
+                    user=member,
+                    invite_status="inviteable",
+                    can_invite=True,
+                ),
+                season_services.SeasonInviteCandidateResult(
+                    user=declined_member,
+                    invite=declined_invite,
+                    invite_status="declined",
+                    can_invite=True,
+                ),
+            ],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "search_season_invite_candidates",
+        fake_search_season_invite_candidates,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_invites.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season.id}/invites/search?q=ember&limit=25&offset=0")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+            "query": "ember",
+            "season_id": season.id,
+        }
+    ]
+    assert response.json() == {
+        "items": [
+            {
+                "user_id": str(member.id),
+                "username": "embermage",
+                "invite_status": "inviteable",
+                "can_invite": True,
+            },
+            {
+                "user_id": str(declined_member.id),
+                "username": "declinedmage",
+                "invite_status": "declined",
+                "can_invite": True,
+            },
+        ],
+        "pagination": {"limit": 25, "offset": 0, "has_more": False},
+    }
+    assert "ember@example.test" not in response.text
+    assert "Ember Mage" not in response.text
+
+
 def test_create_season_adds_creator_commissioner_participant_and_audit_event() -> None:
     actor = _user()
     set_record = _set_record()
@@ -964,8 +1137,8 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
             name="Season One",
             selected_set_id=set_record.id,
             secondary_selected_set_id=None,
-            season_start_date=date(2026, 6, 1),
-            season_end_date=date(2026, 8, 31),
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
             playoff_slots=4,
@@ -1014,8 +1187,8 @@ def test_create_season_can_exclude_commissioner_from_member_count() -> None:
             name="Season One",
             selected_set_id=set_record.id,
             secondary_selected_set_id=None,
-            season_start_date=date(2026, 6, 1),
-            season_end_date=date(2026, 8, 31),
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
             playoff_slots=4,
@@ -1127,6 +1300,87 @@ def test_create_season_rejects_initial_pack_count_above_season_pack_count() -> N
         )
 
     assert error.value.code == "invalid_pack_counts"
+    assert db.rollback_count == 1
+
+
+def test_create_season_rejects_start_date_before_business_today(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user()
+    db = FakeSeasonSession(execute_results=[[]])
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor.id,
+                name="Season One",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=date(2026, 6, 24),
+                season_end_date=date(2026, 8, 31),
+                playoff_start_date=date(2026, 9, 7),
+                playoff_end_date=date(2026, 9, 14),
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert error.value.code == "season_start_date_in_past"
+    assert db.rollback_count == 1
+
+
+def test_create_season_rejects_overlapping_draft_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user()
+    set_record = _set_record()
+    existing_draft = _season(
+        set_record.id,
+        actor.id,
+        name="Existing Draft",
+        status=SeasonStatus.DRAFT,
+        season_start_date=date(2026, 7, 1),
+        season_end_date=date(2026, 8, 1),
+        playoff_start_date=date(2026, 8, 8),
+        playoff_end_date=date(2026, 8, 15),
+    )
+    db = FakeSeasonSession(execute_results=[[], [existing_draft]])
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+
+    with pytest.raises(season_services.SeasonConflictError) as error:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor.id,
+                name="New Draft",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=date(2026, 7, 15),
+                season_end_date=date(2026, 9, 1),
+                playoff_start_date=date(2026, 9, 8),
+                playoff_end_date=date(2026, 9, 15),
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert error.value.code == "season_lifecycle_conflict"
     assert db.rollback_count == 1
 
 

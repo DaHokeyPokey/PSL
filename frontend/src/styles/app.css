@@ -2201,6 +2201,25 @@ h3,
   background: var(--psl-surface);
 }
 
+.psl-commissioner-sidebar-title {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.55rem 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--psl-border-soft);
+  margin-bottom: 0.25rem;
+}
+
+.psl-commissioner-sidebar-title .heading,
+.psl-commissioner-sidebar-title .title {
+  margin: 0;
+}
+
+.psl-commissioner-sidebar-title .title {
+  color: var(--psl-text-strong);
+  overflow-wrap: anywhere;
+}
+
 .psl-commissioner-sidebar-item {
   display: flex;
   align-items: center;
@@ -2482,6 +2501,237 @@ h3,
 
 .psl-create-season-editing-indicator {
   margin-top: -0.35rem;
+}
+
+.psl-upcoming-seasons-page,
+.psl-upcoming-season-stack {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-upcoming-season-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-upcoming-season-details {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-upcoming-season-collapse-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(10rem, 0.9fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-collapse-button {
+  width: 2.25rem;
+  min-width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  justify-content: center;
+}
+
+.psl-upcoming-collapse-cell {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.psl-upcoming-collapse-cell span {
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-upcoming-collapse-cell strong {
+  color: var(--psl-text-strong);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.psl-upcoming-season-header,
+.psl-upcoming-season-title-row,
+.psl-upcoming-section-heading,
+.psl-upcoming-candidate-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-upcoming-season-header .title,
+.psl-upcoming-season-title-row .title,
+.psl-upcoming-section-heading .title {
+  margin-bottom: 0;
+}
+
+.psl-upcoming-season-name-label {
+  margin: 0 0 0.2rem;
+  color: var(--psl-text-muted);
+  font-size: 0.83rem;
+  font-weight: 800;
+}
+
+.psl-upcoming-season-participants {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.35rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.psl-upcoming-season-summary,
+.psl-upcoming-edit-section,
+.psl-upcoming-invite-section {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--psl-border-soft);
+}
+
+.psl-upcoming-season-summary {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.psl-upcoming-required-grid,
+.psl-upcoming-display-grid,
+.psl-upcoming-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+}
+
+.psl-upcoming-required-grid,
+.psl-upcoming-display-grid {
+  margin: 0;
+}
+
+.psl-upcoming-required-grid div,
+.psl-upcoming-display-grid div {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-required-grid dt,
+.psl-upcoming-required-grid dd,
+.psl-upcoming-display-grid dt,
+.psl-upcoming-display-grid dd {
+  margin: 0;
+}
+
+.psl-upcoming-required-grid dt,
+.psl-upcoming-display-grid dt {
+  color: var(--psl-text-muted);
+  font-size: 0.83rem;
+  font-weight: 800;
+}
+
+.psl-upcoming-required-grid dd,
+.psl-upcoming-display-grid dd {
+  margin-top: 0.25rem;
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.psl-upcoming-season-edit-button {
+  flex: 0 0 auto;
+}
+
+.psl-upcoming-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.psl-upcoming-checkbox-field {
+  grid-template-rows: auto minmax(2.5rem, auto);
+}
+
+.psl-upcoming-member-search {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.psl-upcoming-search-button {
+  min-height: 2.5rem;
+}
+
+.psl-upcoming-candidate-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.psl-upcoming-candidate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-candidate-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-weight: 800;
+}
+
+.psl-upcoming-candidate-select input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #b8862f;
+  flex: 0 0 auto;
+}
+
+.psl-upcoming-candidate-select span {
+  overflow-wrap: anywhere;
+}
+
+.psl-upcoming-invite-status {
+  color: var(--psl-text-muted);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.psl-upcoming-invite-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .psl-commissioner-metrics,
@@ -6435,8 +6685,12 @@ html.psl-document-vault {
 
   .psl-commissioner-header,
   .psl-commissioner-focus,
+  .psl-upcoming-season-header,
+  .psl-upcoming-season-title-row,
+  .psl-upcoming-section-heading,
   .psl-commissioner-setting-group dl div,
-  .psl-commissioner-person {
+  .psl-commissioner-person,
+  .psl-upcoming-candidate-row {
     display: grid;
   }
 
@@ -6473,8 +6727,39 @@ html.psl-document-vault {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .psl-commissioner-sidebar-title {
+    grid-column: 1 / -1;
+  }
+
   .psl-commissioner-sidebar-item {
     min-height: 2.75rem;
+  }
+
+  .psl-upcoming-member-search,
+  .psl-upcoming-season-collapse-row,
+  .psl-upcoming-required-grid,
+  .psl-upcoming-display-grid,
+  .psl-upcoming-edit-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-upcoming-season-participants,
+  .psl-upcoming-collapse-button,
+  .psl-upcoming-search-button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .psl-upcoming-invite-action-group {
+    justify-content: flex-start;
+  }
+
+  .psl-upcoming-edit-actions {
+    justify-content: flex-start;
+  }
+
+  .psl-upcoming-candidate-row {
+    grid-template-columns: 1fr;
   }
 
   .psl-schedule-action-row,

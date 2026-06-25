@@ -286,13 +286,15 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 
 - `POST /api/v1/seasons` - creates a draft season for a verified user with `season_settings.write` and makes the creator a commissioner.
 - `GET /api/v1/seasons/drafts` - returns the current commissioner's unpublished drafts.
+- `GET /api/v1/seasons/commissioner/upcoming` - returns the current commissioner's published scheduled seasons for the Upcoming Seasons page.
 - `GET /api/v1/seasons/{season_id}` - returns participant/Admin season detail.
 - `PUT /api/v1/seasons/{season_id}/settings` - updates season settings for commissioners/Admins.
 - `DELETE /api/v1/seasons/{season_id}/draft` - deletes an unpublished draft for its commissioner or an Admin.
-- `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no published lifecycle conflict exists.
+- `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no draft/scheduled/active/completed lifecycle conflict exists.
 - `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
+- `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/email/display name while returning username-only invite candidate rows and current invite status.
 - `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins.
 - `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
@@ -302,7 +304,7 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 
 Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin. Season create, draft deletion, publish, and archive routes also require the appropriate RBAC permission (`season_settings.write` or `season_lifecycle.write`) before service-level ownership/Admin checks run.
 
-Draft seasons can be saved with incomplete setup fields. Publishing requires a selected Magic set, start date, regular season end date, week start day, and playoff settings. Published lifecycle seasons are blocked from overlapping another published lifecycle season from season start through playoff end plus the one-week archive grace window. V2-004 enforces PSL rules in `America/New_York`; future member timezone preferences are display-only and not implemented yet. Selected set and date mutability are restricted after publish or after the relevant dates pass. Playoff end date is derived from playoff start date and power-of-two playoff slots when needed. Effective lifecycle state is date-driven and can report scheduled, active, pre-playoffs, playoffs, archive-ready, archive-overdue, or archived behavior without adding a background scheduler.
+Draft seasons can be saved with incomplete setup fields. Start dates cannot be before the current `America/New_York` business date, and completed lifecycle windows cannot overlap existing draft, scheduled, active, or completed seasons from season start through playoff end plus the one-week archive grace window. Publishing requires a selected Magic set, start date, regular season end date, week start day, and playoff settings. V2-004 enforces PSL rules in `America/New_York`; future member timezone preferences are display-only and not implemented yet. Selected set and date mutability are restricted after publish or after the relevant dates pass. Playoff end date is derived from playoff start date and power-of-two playoff slots when needed. Effective lifecycle state is date-driven and can report scheduled, active, pre-playoffs, playoffs, archive-ready, archive-overdue, or archived behavior without adding a background scheduler.
 
 Participants and pending invitations are returned with capability/action metadata. Participation is invite-only through commissioner-sent invites. Participant removal is limited to the pre-start window in V2-004; post-start removal remains future scheduling work.
 

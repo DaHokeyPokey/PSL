@@ -89,8 +89,9 @@ Implemented under `backend/app/modules/seasons/`:
 
 - Season create/draft-list/detail/settings/draft-delete/publish/archive routes
 - Commissioner focus route
+- Commissioner upcoming-season list route
 - Participant list and participant removal routes
-- Commissioner-sent invite routes plus invite accept/decline routes
+- Commissioner invite-candidate search, commissioner-sent invite routes, and invite accept/decline routes
 - Notification list/read/archive routes
 - Selected-set browse route
 
@@ -158,6 +159,8 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 ### Elevated routes
 
 - `/commissioner`
+- `/commissioner/create-season`
+- `/commissioner/upcoming-seasons`
 - `/commissioner/seasons/:seasonId`
 - `/commissioner/seasons/:seasonId/:section`
 - `/admin`
@@ -175,6 +178,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
 - `/vault` now loads the current user's saved profile vault, persists explicit vault saves, loads real profile decks, and persists explicit profile-deck saves against the backend deck APIs.
+- `/commissioner/upcoming-seasons` now lists published scheduled seasons, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, and lets Commissioners search invite candidates by private profile fields while displaying usernames only.
 - `/seasons/:seasonId/season-vault-deck-builder` now loads the season-scoped vault/deck workspace, supports explicit season-deck save/copy/delete/reorder flows, and exposes one-way season-to-profile export.
 
 ## Security and Permission Model

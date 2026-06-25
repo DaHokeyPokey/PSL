@@ -38,7 +38,10 @@ from app.modules.seasons.services import (
     NotificationPage,
     SeasonDetailResult,
     SeasonDraftPage,
+    SeasonInviteCandidatePage,
+    SeasonInviteCandidateResult,
     SeasonInviteMutationResult,
+    SeasonListPage,
     SeasonParticipantResult,
     SeasonParticipantsPage,
     SeasonParticipationCapabilities,
@@ -279,8 +282,59 @@ class SeasonDraftListResponse(BaseModel):
         )
 
 
+class SeasonListResponse(BaseModel):
+    items: list[SeasonDetailResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: SeasonListPage) -> Self:
+        return cls(
+            items=[SeasonDetailResponse.from_result(result) for result in page.results],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
+
+
 class SeasonInviteCreateRequest(BaseModel):
     invitee_user_id: uuid.UUID
+
+
+class SeasonInviteCandidateResponse(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    invite_status: str
+    can_invite: bool
+
+    @classmethod
+    def from_result(cls, result: SeasonInviteCandidateResult) -> Self:
+        return cls(
+            user_id=result.user.id,
+            username=result.user.username,
+            invite_status=result.invite_status,
+            can_invite=result.can_invite,
+        )
+
+
+class SeasonInviteCandidateSearchResponse(BaseModel):
+    items: list[SeasonInviteCandidateResponse]
+    pagination: SearchPagination
+
+    @classmethod
+    def from_page(cls, page: SeasonInviteCandidatePage) -> Self:
+        return cls(
+            items=[
+                SeasonInviteCandidateResponse.from_result(result)
+                for result in page.results
+            ],
+            pagination=SearchPagination(
+                limit=page.limit,
+                offset=page.offset,
+                has_more=page.has_more,
+            ),
+        )
 
 
 class SeasonInviteTokenRequest(BaseModel):
@@ -954,9 +1008,12 @@ __all__ = [
     "SeasonCreateRequest",
     "SeasonDraftListResponse",
     "SeasonEnvelope",
+    "SeasonInviteCandidateSearchResponse",
+    "SeasonInviteCandidateResponse",
     "SeasonInviteCreateRequest",
     "SeasonInviteEnvelope",
     "SeasonInviteTokenRequest",
+    "SeasonListResponse",
     "SeasonParticipationCapabilitiesResponse",
     "SeasonParticipantsResponse",
     "SeasonSettingsRequest",

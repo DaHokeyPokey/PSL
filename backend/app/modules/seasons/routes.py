@@ -55,9 +55,11 @@ from app.modules.seasons.schemas import (
     SeasonCreateRequest,
     SeasonDraftListResponse,
     SeasonEnvelope,
+    SeasonInviteCandidateSearchResponse,
     SeasonInviteCreateRequest,
     SeasonInviteEnvelope,
     SeasonInviteTokenRequest,
+    SeasonListResponse,
     SeasonParticipantsResponse,
     SeasonUpdateRequest,
     StandingsResponse,
@@ -165,6 +167,26 @@ async def get_commissioner_season_focus(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return CommissionerSeasonFocusResponse.from_result(result)
+
+
+@router.get("/commissioner/upcoming", response_model=SeasonListResponse)
+async def list_commissioner_upcoming_seasons(
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_overview.read")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonListResponse:
+    try:
+        page = await season_services.list_commissioner_upcoming_seasons(
+            db,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_user_id=context.user.id,
+            limit=limit,
+            offset=offset,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonListResponse.from_page(page)
 
 
 @router.get("/drafts", response_model=SeasonDraftListResponse)
@@ -552,6 +574,30 @@ async def list_season_participants(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return SeasonParticipantsResponse.from_page(page)
+
+
+@router.get("/{season_id}/invites/search", response_model=SeasonInviteCandidateSearchResponse)
+async def search_season_invite_candidates(
+    season_id: uuid.UUID,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_invites.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteCandidateSearchResponse:
+    try:
+        page = await season_services.search_season_invite_candidates(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            query=_normalize_optional_query(q),
+            limit=limit,
+            offset=offset,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteCandidateSearchResponse.from_page(page)
 
 
 @router.get("/{season_id}/schedule", response_model=ScheduleEnvelope)

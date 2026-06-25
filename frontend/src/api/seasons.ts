@@ -17,6 +17,7 @@ export type SeasonScheduleView = "draft" | "published";
 export type SeasonScheduleKind = "playoff" | "regular_season";
 export type PlayoffBracketStatus = "draft" | "finalized" | "published";
 export type CommissionerSeasonFocusKind = "current" | "upcoming" | "latest_completed" | "none";
+export type SeasonInviteCandidateStatus = "accepted" | "declined" | "inviteable" | "pending";
 export type NotificationType =
   | "invite_capacity_failed"
   | "invite_declined"
@@ -101,6 +102,27 @@ export interface CommissionerSeasonFocusResponse {
 export interface CommissionerDraftSeasonsResponse {
   items: SeasonDetail[];
   pagination: SearchPagination;
+}
+
+export interface CommissionerUpcomingSeasonsResponse {
+  items: SeasonDetail[];
+  pagination: SearchPagination;
+}
+
+export interface SeasonInviteCandidate {
+  userId: string;
+  username: string;
+  inviteStatus: SeasonInviteCandidateStatus;
+  canInvite: boolean;
+}
+
+export interface SeasonInviteCandidateSearchResponse {
+  items: SeasonInviteCandidate[];
+  pagination: SearchPagination;
+}
+
+export interface SeasonInviteCandidateSearchRequest extends PagedRequest {
+  query?: string;
 }
 
 export interface SeasonParticipant {
@@ -360,6 +382,22 @@ export async function listCommissionerDraftSeasons({
   });
   const response = await apiFetch<unknown>(`/seasons/drafts?${params.toString()}`);
   const body = requireRecord(response, "Invalid commissioner draft seasons response.");
+  return {
+    items: readArray(body, "items").map(normalizeSeasonDetail),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
+export async function listCommissionerUpcomingSeasons({
+  limit = 25,
+  offset = 0
+}: PagedRequest = {}): Promise<CommissionerUpcomingSeasonsResponse> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset)
+  });
+  const response = await apiFetch<unknown>(`/seasons/commissioner/upcoming?${params.toString()}`);
+  const body = requireRecord(response, "Invalid commissioner upcoming seasons response.");
   return {
     items: readArray(body, "items").map(normalizeSeasonDetail),
     pagination: normalizePagination(body.pagination)
@@ -670,6 +708,27 @@ export async function loadSeasonParticipants(
   };
 }
 
+export async function searchSeasonInviteCandidates(
+  seasonId: string,
+  { query = "", limit = 25, offset = 0 }: SeasonInviteCandidateSearchRequest = {}
+): Promise<SeasonInviteCandidateSearchResponse> {
+  const params = new URLSearchParams();
+  const normalizedQuery = query.trim();
+  if (normalizedQuery) {
+    params.set("q", normalizedQuery);
+  }
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/invites/search?${params.toString()}`
+  );
+  const body = requireRecord(response, "Invalid season invite candidate response.");
+  return {
+    items: readArray(body, "items").map(normalizeInviteCandidate),
+    pagination: normalizePagination(body.pagination)
+  };
+}
+
 export async function removeSeasonParticipant(
   seasonId: string,
   participantUserId: string
@@ -860,6 +919,20 @@ function normalizeSeasonParticipant(value: unknown): SeasonParticipant {
     joinedAt: readNullableString(participant, "joined_at"),
     removedAt: readNullableString(participant, "removed_at"),
     availableActions: readOptionalStringArray(participant, "available_actions")
+  };
+}
+
+function normalizeInviteCandidate(value: unknown): SeasonInviteCandidate {
+  const candidate = requireRecord(value, "Invalid season invite candidate response.");
+  return {
+    userId: readString(candidate, "user_id", "Invalid season invite candidate response."),
+    username: readString(candidate, "username", "Invalid season invite candidate response."),
+    inviteStatus: readString(
+      candidate,
+      "invite_status",
+      "Invalid season invite candidate response."
+    ) as SeasonInviteCandidateStatus,
+    canInvite: readBoolean(candidate, "can_invite")
   };
 }
 

@@ -12,6 +12,7 @@ import {
   generatePlayoffBracket,
   listNotifications,
   loadCommissionerSeasonFocus,
+  listCommissionerUpcomingSeasons,
   loadMatchResult,
   loadPlayoffBracket,
   loadSeasonSchedule,
@@ -32,6 +33,7 @@ import {
   resetMatchResult,
   resolveMatchResult,
   sendSeasonInvite,
+  searchSeasonInviteCandidates,
   setScheduleAgreedTime,
   shuffleDraftSchedule,
   submitMatchResult,
@@ -332,6 +334,74 @@ describe("season API", () => {
     expect(result.focus).toBe("upcoming");
     expect(result.season?.name).toBe("Friday Sealed");
     expect(result.season?.currentUserRole).toBe("commissioner");
+  });
+
+  it("loads Commissioner upcoming seasons and username-only invite candidates", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            (seasonEnvelope({
+              active_participant_count: 1,
+              lifecycle_phase: "scheduled",
+              name: "Upcoming Season",
+              status: "scheduled"
+            }) as { season: unknown }).season
+          ],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            {
+              user_id: "user-2",
+              username: "embermage",
+              invite_status: "inviteable",
+              can_invite: true
+            },
+            {
+              user_id: "user-3",
+              username: "declinedmage",
+              invite_status: "declined",
+              can_invite: true
+            }
+          ],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const upcoming = await listCommissionerUpcomingSeasons();
+    const candidates = await searchSeasonInviteCandidates("season-1", { query: "ember" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/commissioner/upcoming?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/invites/search?q=ember&limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(upcoming.items[0].name).toBe("Upcoming Season");
+    expect(upcoming.items[0].status).toBe("scheduled");
+    expect(candidates.items).toEqual([
+      {
+        userId: "user-2",
+        username: "embermage",
+        inviteStatus: "inviteable",
+        canInvite: true
+      },
+      {
+        userId: "user-3",
+        username: "declinedmage",
+        inviteStatus: "declined",
+        canInvite: true
+      }
+    ]);
   });
 
   it("creates and lists Commissioner season drafts through scoped endpoints", async () => {

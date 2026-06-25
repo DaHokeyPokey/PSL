@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
@@ -30,7 +30,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
-from app.modules.users.models import User
+from app.modules.users.models import User, UserStatus
 
 INVITE_TOKEN_TTL = timedelta(days=7)
 INVITE_TOKEN_HASH_PURPOSE = "season-invite-token"
@@ -41,7 +41,14 @@ PUBLISHED_LIFECYCLE_STATUSES = (
     SeasonStatus.ACTIVE,
     SeasonStatus.COMPLETED,
 )
+RESERVED_LIFECYCLE_STATUSES = (
+    SeasonStatus.DRAFT,
+    SeasonStatus.SCHEDULED,
+    SeasonStatus.ACTIVE,
+    SeasonStatus.COMPLETED,
+)
 CommissionerSeasonFocusKind = Literal["current", "upcoming", "latest_completed", "none"]
+SeasonInviteCandidateStatus = Literal["accepted", "declined", "inviteable", "pending"]
 
 
 class SeasonDbSession(Protocol):
@@ -104,6 +111,14 @@ class SeasonDraftPage:
 
 
 @dataclass(frozen=True)
+class SeasonListPage:
+    results: list[SeasonDetailResult]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+@dataclass(frozen=True)
 class SeasonParticipantResult:
     participant: SeasonParticipant
     user: User
@@ -135,6 +150,22 @@ class SeasonInviteMutationResult:
     raw_invite_token: str = field(default="", repr=False)
     email_preview: SeasonInviteEmailPreview | None = field(default=None, repr=False)
     available_actions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SeasonInviteCandidateResult:
+    user: User
+    invite_status: SeasonInviteCandidateStatus
+    can_invite: bool
+    invite: SeasonInvite | None = None
+
+
+@dataclass(frozen=True)
+class SeasonInviteCandidatePage:
+    results: list[SeasonInviteCandidateResult]
+    limit: int
+    offset: int
+    has_more: bool
 
 
 @dataclass(frozen=True)
@@ -191,7 +222,7 @@ class SeasonConflictError(SeasonServiceError):
         super().__init__(
             status_code=409,
             code="season_lifecycle_conflict",
-            message="Season conflicts with the current published lifecycle season.",
+            message="Season dates overlap an existing draft or season.",
         )
 
 
@@ -954,6 +985,14 @@ def _validate_settings(
         )
 
 
+def _validate_start_date_not_past(season_start_date: date | None) -> None:
+    if season_start_date is not None and season_start_date < _business_today():
+        raise SeasonValidationError(
+            code="season_start_date_in_past",
+            message="Season start date cannot be before today.",
+        )
+
+
 def _validate_settings_mutability(
     season: Season,
     *,
@@ -1094,7 +1133,31 @@ async def create_season(
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
+        _validate_start_date_not_past(season_start_date)
         await _validate_unique_season_name(db, name=name)
+        conflict_probe = Season(
+            id=uuid.uuid4(),
+            name=name,
+            status=SeasonStatus.DRAFT,
+            created_by_user_id=actor_user_id,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=secondary_selected_set_id,
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            business_timezone=business_timezone,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            include_commissioner_as_member=include_commissioner_as_member,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=secondary_season_pack_count,
+            max_copies_per_card=max_copies_per_card,
+        )
+        await _validate_lifecycle_window_available(db, season=conflict_probe)
         selected_set = (
             await _load_allowed_set(db, set_id=selected_set_id)
             if selected_set_id is not None
@@ -1256,6 +1319,56 @@ async def get_commissioner_season_focus(
             selected_set=selected_set,
             actor_user_id=actor_user_id,
         ),
+    )
+
+
+async def list_commissioner_upcoming_seasons(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool = False,
+    limit: int,
+    offset: int,
+) -> SeasonListPage:
+    season_query = select(Season).where(Season.status.in_(PUBLISHED_LIFECYCLE_STATUSES))
+    if not actor_is_admin:
+        season_query = season_query.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    result = await db.execute(season_query)
+    seasons = [
+        season
+        for season in cast(list[Season], result.scalars().all())
+        if _lifecycle_state(season).status is SeasonStatus.SCHEDULED
+    ]
+    seasons.sort(key=lambda season: (season.season_start_date or date.max, season.name))
+    page_seasons = seasons[offset : offset + limit]
+    details: list[SeasonDetailResult] = []
+    for season in page_seasons:
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+        if season.selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        details.append(
+            await _build_detail_result(
+                db,
+                season=season,
+                selected_set=selected_set,
+                actor_user_id=actor_user_id,
+            )
+        )
+    return SeasonListPage(
+        results=details,
+        limit=limit,
+        offset=offset,
+        has_more=len(seasons) > offset + limit,
     )
 
 
@@ -1430,6 +1543,8 @@ async def update_season_settings(
         season = await _load_season(db, season_id=season_id)
         if season is None:
             raise SeasonNotFoundError()
+        if season.status is SeasonStatus.DRAFT or season_start_date != season.season_start_date:
+            _validate_start_date_not_past(season_start_date)
         actor_participant = await _require_commissioner_or_admin(
             db,
             season_id=season.id,
@@ -1483,6 +1598,31 @@ async def update_season_settings(
                 name=name,
                 exclude_season_id=season.id,
             )
+        conflict_probe = Season(
+            id=season.id,
+            name=name if name is not None else season.name,
+            status=season.status,
+            created_by_user_id=season.created_by_user_id,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=secondary_selected_set_id,
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            business_timezone=business_timezone,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            include_commissioner_as_member=include_commissioner_as_member,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=(
+                secondary_season_pack_count if secondary_selected_set is not None else 0
+            ),
+            max_copies_per_card=max_copies_per_card,
+        )
+        await _validate_lifecycle_window_available(db, season=conflict_probe)
 
         changed_fields = [
             field_name
@@ -1576,7 +1716,7 @@ async def update_season_settings(
         raise
 
 
-async def _load_published_lifecycle_conflict(
+async def _load_season_lifecycle_conflict(
     db: SeasonDbSession,
     *,
     season_id: uuid.UUID,
@@ -1585,7 +1725,7 @@ async def _load_published_lifecycle_conflict(
     result = await db.execute(
         select(Season).where(
             Season.id != season_id,
-            Season.status.in_(PUBLISHED_LIFECYCLE_STATUSES),
+            Season.status.in_(RESERVED_LIFECYCLE_STATUSES),
         )
     )
     candidates = cast(list[Season], result.scalars().all())
@@ -1594,6 +1734,23 @@ async def _load_published_lifecycle_conflict(
         if candidate_window is not None and _windows_overlap(lifecycle_window, candidate_window):
             return candidate
     return None
+
+
+async def _validate_lifecycle_window_available(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+) -> None:
+    lifecycle_window = _season_lifecycle_window(season)
+    if lifecycle_window is None:
+        return
+    conflict = await _load_season_lifecycle_conflict(
+        db,
+        season_id=season.id,
+        lifecycle_window=lifecycle_window,
+    )
+    if conflict is not None:
+        raise SeasonConflictError()
 
 
 async def publish_season(
@@ -1660,6 +1817,7 @@ async def publish_season(
             max_copies_per_card=season.max_copies_per_card,
             business_timezone=season.business_timezone,
         )
+        _validate_start_date_not_past(season.season_start_date)
 
         lifecycle_window = _season_lifecycle_window(season)
         if lifecycle_window is None:
@@ -1667,7 +1825,7 @@ async def publish_season(
                 code="season_publish_blocked",
                 message="Season lifecycle dates are incomplete.",
             )
-        conflict = await _load_published_lifecycle_conflict(
+        conflict = await _load_season_lifecycle_conflict(
             db,
             season_id=season.id,
             lifecycle_window=lifecycle_window,
@@ -1849,6 +2007,116 @@ async def list_season_participants(
         limit=limit,
         offset=offset,
         has_more=len(rows) > limit,
+    )
+
+
+async def search_season_invite_candidates(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    query: str | None,
+    limit: int,
+    offset: int,
+) -> SeasonInviteCandidatePage:
+    timestamp = utc_now()
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SeasonNotFoundError()
+    actor_participant = await _require_commissioner_or_admin(
+        db,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        actor_is_admin=actor_is_admin,
+    )
+    capabilities = await _participation_capabilities(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_participant=actor_participant,
+        actor_is_admin=actor_is_admin,
+        now=timestamp,
+    )
+    if not capabilities.can_invite_users:
+        raise SeasonForbiddenError()
+
+    fetch_limit = limit + 1
+    normalized_query = (query or "").strip().casefold()
+    statement = select(User).where(User.status == UserStatus.ACTIVE)
+    if normalized_query:
+        search_pattern = f"%{normalized_query}%"
+        statement = statement.where(
+            or_(
+                func.lower(User.username).like(search_pattern),
+                func.lower(User.email).like(search_pattern),
+                func.lower(User.display_name).like(search_pattern),
+            )
+        )
+    statement = statement.order_by(User.username.asc()).limit(fetch_limit).offset(offset)
+    user_result = await db.execute(statement)
+    users = cast(list[User], user_result.scalars().all())
+    page_users = users[:limit]
+    user_ids = [user.id for user in page_users]
+
+    active_participant_user_ids: set[uuid.UUID] = set()
+    latest_invites_by_user_id: dict[uuid.UUID, SeasonInvite] = {}
+    if user_ids:
+        participant_result = await db.execute(
+            select(SeasonParticipant).where(
+                SeasonParticipant.season_id == season.id,
+                SeasonParticipant.user_id.in_(user_ids),
+                SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+            )
+        )
+        active_participant_user_ids = {
+            participant.user_id
+            for participant in cast(list[SeasonParticipant], participant_result.scalars().all())
+        }
+
+        invite_result = await db.execute(
+            select(SeasonInvite)
+            .where(
+                SeasonInvite.season_id == season.id,
+                SeasonInvite.invitee_user_id.in_(user_ids),
+            )
+            .order_by(SeasonInvite.sent_at.desc())
+        )
+        for invite_row in cast(list[SeasonInvite], invite_result.scalars().all()):
+            latest_invites_by_user_id.setdefault(invite_row.invitee_user_id, invite_row)
+
+    results: list[SeasonInviteCandidateResult] = []
+    for user in page_users:
+        candidate_invite = latest_invites_by_user_id.get(user.id)
+        if user.id in active_participant_user_ids:
+            invite_status: SeasonInviteCandidateStatus = "accepted"
+            can_invite = False
+        elif candidate_invite is not None and candidate_invite.status is SeasonInviteStatus.PENDING:
+            invite_status = "pending"
+            can_invite = False
+        elif (
+            candidate_invite is not None
+            and candidate_invite.status is SeasonInviteStatus.DECLINED
+        ):
+            invite_status = "declined"
+            can_invite = True
+        else:
+            invite_status = "inviteable"
+            can_invite = True
+        results.append(
+            SeasonInviteCandidateResult(
+                user=user,
+                invite=candidate_invite,
+                invite_status=invite_status,
+                can_invite=can_invite,
+            )
+        )
+
+    return SeasonInviteCandidatePage(
+        results=results,
+        limit=limit,
+        offset=offset,
+        has_more=len(users) > limit,
     )
 
 
@@ -2246,11 +2514,14 @@ __all__ = [
     "SeasonDetailResult",
     "SeasonDraftPage",
     "SeasonForbiddenError",
+    "SeasonInviteCandidatePage",
+    "SeasonInviteCandidateResult",
     "SeasonInviteCapacityError",
     "SeasonInviteMutationResult",
     "SeasonInviteNotFoundError",
     "SeasonInviteValidationError",
     "SeasonLifecycleState",
+    "SeasonListPage",
     "SeasonNotFoundError",
     "SeasonParticipantResult",
     "SeasonParticipantRemovalWindowError",
@@ -2270,11 +2541,13 @@ __all__ = [
     "get_commissioner_season_focus",
     "get_season_detail",
     "list_commissioner_draft_seasons",
+    "list_commissioner_upcoming_seasons",
     "list_notifications",
     "list_season_participants",
     "mark_notification_read",
     "remove_season_participant",
     "season_invite_token_hash",
+    "search_season_invite_candidates",
     "send_season_invite",
     "publish_season",
     "update_season_settings",

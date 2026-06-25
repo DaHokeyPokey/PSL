@@ -1,6 +1,7 @@
 import { ChevronDown, RefreshCw, Save, Send, Trash2 } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
@@ -86,6 +87,7 @@ const WEEK_DAY_OPTIONS: WeekDay[] = [
 
 export function CreateSeasonForm() {
   const session = useAuthSession();
+  const navigate = useNavigate();
   const [form, setForm] = useState<CreateSeasonFormState>(DEFAULT_FORM);
   const [drafts, setDrafts] = useState<SeasonDetail[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
@@ -365,7 +367,7 @@ export function CreateSeasonForm() {
       await publishSeason(savedSeason.id);
       setDrafts((current) => current.filter((draft) => draft.id !== savedSeason.id));
       resetFormState();
-      setSuccess("Season published.");
+      navigate("/commissioner/upcoming-seasons");
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not publish this season."));
     } finally {

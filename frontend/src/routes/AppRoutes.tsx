@@ -67,6 +67,7 @@ export function AppRoutes() {
           <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
             <Route path="commissioner" element={<CommissionerPortalPage />} />
             <Route path="commissioner/create-season" element={<CommissionerPortalPage />} />
+            <Route path="commissioner/upcoming-seasons" element={<CommissionerPortalPage />} />
             <Route path="commissioner/seasons/:seasonId" element={<CommissionerPortalPage />} />
             <Route
               path="commissioner/seasons/:seasonId/:section"
