@@ -28,13 +28,14 @@ Current status:
 - Story 004 task 004 closeout reran focused Story 004 backend selected-set/card-pool regression validation.
 - Story 004A task 002 updates the Scryfall sync path to stream the `default_cards` bulk payload and upsert cards in bounded batches for local data prep.
 - Story 004A task 003 excludes Scryfall `promo` and `draft_innovation` set types from future syncs, verifies zero remaining local records for those set types, and stores a local-only playtest password key in ignored `backend/.env`.
-- Story 004A task 005 replaced the previous backend API model with season models, services, routes, invites, join requests, notifications, selected-set browse, and season-scoped card pools.
+- Story 004A task 005 replaced the previous backend API model with season models, services, routes, invites, notifications, selected-set browse, and season-scoped card pools. V2-008 subtask 023 later removed the active join-request workflow.
 - Story 004A task 008 added season history, weekly snapshot, and final snapshot models, migration, and internal snapshot capture services.
 - Story 004A task 009 excludes Scryfall `duel_deck` records, verifies non-auth API route exposure, and reconciles season-first documentation/routing.
 - Story V2-001 adds DB-backed RBAC with `roles`, `module_permissions`, `role_permissions`, and `user_roles`; shared backend permission helpers/dependencies; Admin role/permission APIs; and local Admin bootstrap catalog sync.
 - Story V2-002 adds a local-only seed users command for one test Admin, one test Commissioner, and ten test Members with DB-backed RBAC role assignment.
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
+- Story V2-008 subtask 035 adds upcoming-season cancellation for published scheduled seasons, with a lifecycle route that detaches audit season references and deletes season-owned invites, participants, schedule/result/playoff, vault, deck, notification, and history rows before deleting the season.
 - Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
 - Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
 - Story V2-007 tasks 002-004 add `profile_decks`, `profile_deck_cards`, `season_decks`, and `season_deck_cards`; current-user `/api/v1/profile/me/decks...` routes; season-scoped `/api/v1/seasons/{season_id}/decks...` routes; exact-printing warning reads; season-owned validation; and one-way season-to-profile export through Alembic revisions `20260604_0015`, `20260605_0016`, and `20260605_0017`.
@@ -42,7 +43,7 @@ Current status:
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.lazytrails/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260605_0017`.
+- The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -86,7 +87,7 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_
 
 Run commands from the `backend/` directory.
 
-The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current Story 004A/V2-004 backend season commands cover season schema, season create/search/settings APIs, publish/archive lifecycle, participants, invites, join requests, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
+The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current backend season commands cover season schema, season create/settings APIs, draft listing/deletion, publish/archive/cancel lifecycle, invite-only participants, commissioner-sent invites, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
 
 ## Auth Service Foundation
 
@@ -276,44 +277,45 @@ Story 004A task 005 moved the active competitive model to season scope and added
 - `Season` for season settings, selected Scryfall set, season/playoff dates, capacity, deck settings, week-start configuration, business timezone, regular-season finalization fields, and archive state.
 - `SeasonParticipant` for season-scoped member and commissioner roles.
 - `SeasonInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per season/invitee.
-- `SeasonJoinRequest` for user-requested season participation and commissioner approval/decline decisions.
 - `Notification` for per-user in-app notifications with safe JSON metadata and optional season, actor, and resource references.
 
-Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain. Revision `20260531_0009` makes season setup fields nullable for drafts and adds lifecycle, join-policy, publish/archive, and finalization metadata used by V2-004.
+Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain. Revision `20260531_0009` makes season setup fields nullable for drafts and adds lifecycle, publish/archive, and finalization metadata used by V2-004. Revision `20260624_0018` adds per-season pack settings. Revision `20260625_0019` removes active season descriptions, visibility, join policy, and join-request tables/enums so current seasons are invite-only. Revision `20260625_0020` adds secondary deck set and pack settings. Revision `20260625_0021` adds the commissioner-member counting flag.
 
-## Season APIs, Invites, Join Requests, and Notifications
+## Season APIs, Invites, and Notifications
 
 Story 004A task 005 added active season routes under the configured API prefix, currently `/api/v1`:
 
 - `POST /api/v1/seasons` - creates a draft season for a verified user with `season_settings.write` and makes the creator a commissioner.
-- `GET /api/v1/seasons/search` - returns limited season search fields to verified users.
+- `GET /api/v1/seasons/drafts` - returns the current commissioner's unpublished drafts.
+- `GET /api/v1/seasons/commissioner/upcoming` - returns the current commissioner's published scheduled seasons for the Upcoming Seasons page.
 - `GET /api/v1/seasons/{season_id}` - returns participant/Admin season detail.
 - `PUT /api/v1/seasons/{season_id}/settings` - updates season settings for commissioners/Admins.
-- `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no published lifecycle conflict exists.
+- `DELETE /api/v1/seasons/{season_id}/draft` - deletes an unpublished draft for its commissioner or an Admin.
+- `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no draft/scheduled/active/completed lifecycle conflict exists.
 - `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it.
+- `POST /api/v1/seasons/{season_id}/cancel` - cancels and deletes a published scheduled season for its commissioner or an Admin.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
+- `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/display name while returning username-only invite candidate rows and current invite status.
 - `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins.
+- `POST /api/v1/seasons/{season_id}/invites/{invite_id}/cancel` - cancels a pending season invite for commissioners/Admins.
 - `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
-- `POST /api/v1/seasons/{season_id}/join-requests` - creates a join request for a verified user.
-- `POST /api/v1/seasons/{season_id}/join-requests/{join_request_id}/approve` - approves a join request and directly creates/reactivates the season participant.
-- `POST /api/v1/seasons/{season_id}/join-requests/{join_request_id}/decline` - declines a pending join request.
 - `GET /api/v1/seasons/notifications` - returns the current user's notifications.
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 
-Season search intentionally omits participant-only details such as descriptions, deck settings, selected set IDs, participant lists, card pools, decks, schedules, match results, audit data, and invite tokens. Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin. Season create, publish, and archive routes also require the appropriate RBAC permission (`season_settings.write` or `season_lifecycle.write`) before service-level ownership/Admin checks run.
+Full season detail and participant lists are restricted to active season participants and Admins. Settings and invite/participant-management writes require a season commissioner or global Admin. Season create, draft deletion, publish, archive, and cancel routes also require the appropriate RBAC permission (`season_settings.write` or `season_lifecycle.write`) before service-level ownership/Admin checks run.
 
-Draft seasons can be saved with incomplete setup fields. Publishing requires a selected Magic set, start date, regular season end date, week start day, invite/join policy, and playoff settings. Published lifecycle seasons are blocked from overlapping another published lifecycle season from season start through playoff end plus the one-week archive grace window. V2-004 enforces PSL rules in `America/New_York`; future member timezone preferences are display-only and not implemented yet. Selected set and date mutability are restricted after publish or after the relevant dates pass. Playoff end date is derived from playoff start date and power-of-two playoff slots when needed. Effective lifecycle state is date-driven and can report scheduled, active, pre-playoffs, playoffs, archive-ready, archive-overdue, or archived behavior without adding a background scheduler.
+Draft seasons can be saved with incomplete setup fields. Start dates cannot be before the current `America/New_York` business date, playoff start must be after regular season end, and completed lifecycle windows cannot overlap existing draft, scheduled, active, or completed seasons from season start through playoff end plus the one-week archive grace window. Publishing requires a selected Magic set, start date, regular season end date, week start day, and playoff settings. V2-004 enforces PSL rules in `America/New_York`; future member timezone preferences are display-only and not implemented yet. Selected set and date mutability are restricted after publish or after the relevant dates pass. Playoff end date is derived from playoff start date and power-of-two playoff slots when needed. Effective lifecycle state is date-driven and can report scheduled, active, pre-playoffs, playoffs, archive-ready, archive-overdue, or archived behavior without adding a background scheduler. Scheduled upcoming seasons can be canceled before they start; cancellation is final, releases members and pending invites by deleting the season-owned rows, detaches audit log season references, and deletes the season.
 
-Participants and pending invitations/join requests are returned with capability/action metadata so frontend controls do not hardcode one permanent participation flow. Join requests are allowed only when the season policy permits them and the first season week has not closed in Eastern time. Participant removal is limited to the pre-start window in V2-004; post-start removal remains future scheduling work.
+Participants and pending invitations are returned with capability/action metadata. Participation is invite-only through commissioner-sent invites, and pending invites can be canceled before the invitee accepts or declines. Participant removal is limited to the pre-start window in V2-004; post-start removal remains future scheduling work.
 
 Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
 Low-entropy audit/session correlation values such as IP addresses and user agents are now stored as `hmac-sha256:` values using a process-local key. This hardens stored values against simple offline enumeration without adding a new secret/config requirement in this task. Cross-process or cross-restart correlation remains a future production decision if needed.
 
-Invite send, join-request approval, and invite acceptance paths lock the season row before capacity-sensitive counts. New invites and approvals are blocked when active participants plus pending invites and pending join requests reach the participant limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
+Invite send and invite acceptance paths lock the season row before capacity-sensitive counts. New invites are blocked when active participants plus pending invites reach the participant limit, and acceptance fails with commissioner notification if capacity fills before the invitee accepts.
 
 ## Season Vault and Card Pool API
 
@@ -349,7 +351,7 @@ Refined beta backend scope:
 - Logout revokes the current session; password reset or password change revokes all sessions.
 - Password policy is 12-128 characters with Argon2id hashes, generic login errors, basic throttling/rate limiting where practical, and common-password/context/pattern checks.
 - Admin support for marking email verified and resending verification emails.
-- Admin season creation, season search, participant-only season pages, commissioner settings, commissioner-sent invites, and user join requests.
+- Admin season creation, participant-only season pages, commissioner settings, commissioner-sent invites, and invite-only participation.
 - Draft publish/archive lifecycle behavior with one-current-season conflict checks, Eastern-time week boundaries, and first-week join cutoffs.
 - In-app notifications for invites, invite outcomes, disputes, and reminders.
 - First-class Scryfall set/card storage with Admin manual sync and once-daily scheduled sync, one-sync-at-a-time coordination, transient retry/backoff up to 3 attempts, safe status/errors, partial-failure preservation of existing data, and successful-sync cache namespace invalidation if caching exists.

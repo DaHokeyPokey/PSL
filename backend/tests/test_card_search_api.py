@@ -31,7 +31,6 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
@@ -175,9 +174,7 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": "A private description for participants.",
         "status": SeasonStatus.DRAFT,
-        "visibility": SeasonVisibility.PRIVATE,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
         "season_start_date": date(2026, 6, 1),
@@ -480,15 +477,40 @@ def test_card_search_service_treats_colorless_as_empty_color_array() -> None:
         search_cards(
             db,
             query=None,
+            filters=card_services.CardSearchFilters(colors=("C",)),
+            limit=25,
+            offset=0,
+        )
+    )
+
+    color_clause = list(cast(Any, db.statements[0]).whereclause.get_children())[2]
+    assert str(color_clause.left) == "card_printings.colors"
+    assert getattr(color_clause.right, "value", None) == []
+
+
+def test_card_search_service_unions_colorless_with_colored_filters() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            db,
+            query=None,
             filters=card_services.CardSearchFilters(colors=("C", "G")),
             limit=25,
             offset=0,
         )
     )
 
-    statement_text = str(cast(Any, db.statements[0]).whereclause)
-    assert "card_printings.colors = " in statement_text
-    assert "card_printings.colors @>" in statement_text
+    color_group = list(cast(Any, db.statements[0]).whereclause.get_children())[2]
+    color_or = list(color_group.get_children())[0]
+    color_clauses = list(color_or.clauses)
+
+    assert len(color_clauses) == 2
+    assert str(color_clauses[0].left) == "card_printings.colors"
+    assert getattr(color_clauses[0].right, "value", None) == []
+    assert str(color_clauses[1].left) == "card_printings.colors"
+    assert getattr(color_clauses[1].right, "value", None) == ["G"]
+    assert getattr(color_clauses[1].operator, "opstring", None) == "@>"
 
 
 def test_card_search_allows_blank_query_for_a_to_z_browse(monkeypatch: pytest.MonkeyPatch) -> None:

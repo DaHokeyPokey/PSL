@@ -32,7 +32,7 @@ Current Alembic revisions in the repo:
 - `20260525_0004_card_pool_schema.py`
   - historical pre-season-first card-pool schema retained for migration-chain continuity
 - `20260528_0005_season_foundation.py`
-  - establishes active season-first tables including `seasons`, `season_participants`, `season_invites`, `season_join_requests`, `notifications`, and `season_card_pool_entries`
+  - establishes the original season-first tables including `seasons`, `season_participants`, `season_invites`, `season_join_requests`, `notifications`, and `season_card_pool_entries`; `season_join_requests` is removed from the active schema by `20260625_0019`
 - `20260528_0006_snapshot_history_foundation.py`
   - creates `season_history_events`, `season_weekly_snapshots`, and `season_final_snapshots`
 - `20260530_0007_rbac_roles_permissions.py`
@@ -40,7 +40,7 @@ Current Alembic revisions in the repo:
 - `20260530_0008_season_only_schema_cleanup.py`
   - removes stale league-shaped runtime names from the active season-first schema
 - `20260531_0009_season_lifecycle_foundation.py`
-  - adds season lifecycle fields such as `join_policy`, `published_at`, `published_by_user_id`, and `archived_by_user_id`, and updates season status handling
+  - adds season lifecycle fields such as `join_policy`, `published_at`, `published_by_user_id`, and `archived_by_user_id`, and updates season status handling; `join_policy` is removed from the active schema by `20260625_0019`
 - `20260531_0010_schedule_schema.py`
   - creates `season_schedules`, `season_schedule_participants`, `season_schedule_rounds`, and `season_matches`
 - `20260531_0011_results_disputes_standings.py`
@@ -57,6 +57,15 @@ Current Alembic revisions in the repo:
   - creates `profile_deck_cards` for exact profile-deck card-printing persistence
 - `20260605_0017_season_decks.py`
   - creates `season_decks` and `season_deck_cards` for season-scoped deck persistence and ordering
+- `20260624_0018_season_pack_settings.py`
+  - adds `initial_pack_count` and `season_pack_count` to `seasons`
+- `20260625_0019_invite_only_seasons.py`
+  - removes active season descriptions, visibility, join policy, join requests, and join-request notification enum values so seasons are invite-only through commissioner-sent invites
+  - intentionally drops `season_join_requests` and removes join-request notification values from the active schema
+- `20260625_0020_season_secondary_set_pack_settings.py`
+  - adds optional secondary deck set selection and secondary season pack count settings to `seasons`
+- `20260625_0021_season_commissioner_member_flag.py`
+  - adds `include_commissioner_as_member` to `seasons` so Create Season drafts can choose whether active commissioners count toward member totals and participant-limit capacity
 
 ## Implemented Tables and Entities
 
@@ -91,7 +100,6 @@ These tables store the local searchable card catalog and sync-run metadata.
 - `seasons`
 - `season_participants`
 - `season_invites`
-- `season_join_requests`
 - `notifications`
 - `season_card_pool_entries`
 - `season_history_events`
@@ -137,7 +145,6 @@ Verified live relationships include:
 - `card_printings.set_id -> scryfall_sets.id`
 - `season_participants.season_id -> seasons.id`
 - `season_invites.season_id -> seasons.id`
-- `season_join_requests.season_id -> seasons.id`
 - `season_card_pool_entries` link a season, a user, and a card printing
 - `season_schedules.season_id -> seasons.id`
 - `season_schedule_participants.schedule_id -> season_schedules.id`
@@ -166,7 +173,6 @@ Verified live relationships include:
 The implemented schema includes important database-level checks and enums, including:
 
 - `user_status`
-- `season_join_policy`
 - `season_schedule_status`
 - `season_schedule_kind`
 - `season_match_status`

@@ -13,7 +13,6 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonStatus,
-    SeasonVisibility,
     SeasonWeeklySnapshot,
     WeekDay,
 )
@@ -140,9 +139,7 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": "A private description for participants.",
         "status": SeasonStatus.ACTIVE,
-        "visibility": SeasonVisibility.PUBLIC,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
         "season_start_date": date(2026, 3, 7),
@@ -279,7 +276,6 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
         "id": str(season.id),
         "name": "Season One",
         "status": "active",
-        "visibility": "public",
         "selected_set_id": str(set_record.id),
         "season_start_date": "2026-03-07",
         "season_end_date": "2026-08-31",

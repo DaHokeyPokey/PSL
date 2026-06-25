@@ -4,9 +4,16 @@ import asyncio
 import uuid
 from collections.abc import Generator
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Boolean, Date, DateTime, Integer, create_engine, event, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
+from sqlalchemy.engine import Engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session
 
 from app.db.session import get_db_session
 from app.main import app
@@ -16,20 +23,29 @@ from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSet
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import ProfileDeck, SeasonDeck
+from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
+    Notification,
     Season,
+    SeasonFinalSnapshot,
+    SeasonHistoryEvent,
     SeasonInvite,
     SeasonInviteStatus,
-    SeasonJoinPolicy,
-    SeasonJoinRequest,
-    SeasonJoinRequestStatus,
+    SeasonMatch,
+    SeasonMatchResult,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
     SeasonStatus,
-    SeasonVisibility,
+    SeasonWeeklySnapshot,
     WeekDay,
 )
 from app.modules.seasons.services import (
@@ -37,7 +53,6 @@ from app.modules.seasons.services import (
     CreatedSeasonResult,
     SeasonDetailResult,
     SeasonInviteMutationResult,
-    SeasonJoinRequestMutationResult,
     SeasonLifecycleState,
     SeasonParticipantResult,
     SeasonParticipantsPage,
@@ -45,6 +60,27 @@ from app.modules.seasons.services import (
     create_season,
 )
 from app.modules.users.models import User, UserStatus
+from app.modules.vault.models import SeasonCardPoolEntry
+
+
+@compiles(PostgreSQLUUID, "sqlite")
+def _compile_postgresql_uuid_for_sqlite(
+    type_: Any,
+    compiler: Any,
+    **kwargs: Any,
+) -> str:
+    del type_, compiler, kwargs
+    return "CHAR(32)"
+
+
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_for_sqlite(
+    type_: JSONB,
+    compiler: Any,
+    **kwargs: Any,
+) -> str:
+    del type_, compiler, kwargs
+    return "TEXT"
 
 
 class FakeDb:
@@ -76,6 +112,7 @@ class FakeExecuteResult:
 class FakeSeasonSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
         self.execute_results = execute_results
+        self.executed_statements: list[object] = []
         self.added: list[object] = []
         self.flush_count = 0
         self.commit_count = 0
@@ -85,8 +122,10 @@ class FakeSeasonSession:
         self.added.append(value)
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
-        return FakeExecuteResult(self.execute_results.pop(0))
+        self.executed_statements.append(statement)
+        if self.execute_results:
+            return FakeExecuteResult(self.execute_results.pop(0))
+        return FakeExecuteResult([])
 
     async def flush(self) -> None:
         self.flush_count += 1
@@ -96,6 +135,146 @@ class FakeSeasonSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class SQLiteSeasonSession:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+        self.added: list[object] = []
+        self.flush_count = 0
+        self.commit_count = 0
+        self.rollback_count = 0
+
+    def add(self, value: object) -> None:
+        self.added.append(value)
+
+    async def execute(self, statement: Any) -> Any:
+        return self.session.execute(statement)
+
+    async def flush(self) -> None:
+        self.flush_count += 1
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+        self.session.commit()
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
+        self.session.rollback()
+
+
+SQLITE_CANCEL_MODELS: tuple[Any, ...] = (
+    Season,
+    SeasonParticipant,
+    SeasonInvite,
+    Notification,
+    SeasonSchedule,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
+    SeasonMatch,
+    SeasonResultSubmission,
+    SeasonMatchResult,
+    SeasonPlayoffBracket,
+    SeasonPlayoffSeed,
+    SeasonPlayoffMatch,
+    SeasonDeck,
+    SeasonDeckCard,
+    SeasonCardPoolEntry,
+    SeasonFinalSnapshot,
+    SeasonWeeklySnapshot,
+    SeasonHistoryEvent,
+    AuditLog,
+)
+
+
+def _sqlite_column_type(column_type: object) -> str:
+    if isinstance(column_type, Integer):
+        return "INTEGER"
+    if isinstance(column_type, Boolean):
+        return "BOOLEAN"
+    if isinstance(column_type, DateTime):
+        return "DATETIME"
+    if isinstance(column_type, Date):
+        return "DATE"
+    if isinstance(column_type, PostgreSQLUUID):
+        return "CHAR(32)"
+    return "TEXT"
+
+
+def _quoted_identifier(identifier: str) -> str:
+    return f'"{identifier}"'
+
+
+def _create_cancel_cleanup_sqlite_tables(session: Session) -> None:
+    table_names = {model.__table__.name for model in SQLITE_CANCEL_MODELS}
+    for model in SQLITE_CANCEL_MODELS:
+        table = model.__table__
+        column_definitions = []
+        for column in table.columns:
+            column_definition = (
+                f"{_quoted_identifier(column.name)} {_sqlite_column_type(column.type)}"
+            )
+            if column.primary_key:
+                column_definition = f"{column_definition} PRIMARY KEY"
+            column_definitions.append(column_definition)
+
+        foreign_key_definitions = []
+        for column in table.columns:
+            for foreign_key in column.foreign_keys:
+                remote_column = foreign_key.column
+                remote_table = remote_column.table.name
+                if remote_table in table_names:
+                    foreign_key_definitions.append(
+                        "FOREIGN KEY "
+                        f"({_quoted_identifier(column.name)}) "
+                        f"REFERENCES {_quoted_identifier(remote_table)} "
+                        f"({_quoted_identifier(remote_column.name)})"
+                    )
+
+        definitions = ", ".join([*column_definitions, *foreign_key_definitions])
+        session.execute(text(f"CREATE TABLE {_quoted_identifier(table.name)} ({definitions})"))
+
+
+def _cancel_cleanup_engine() -> Engine:
+    engine = create_engine("sqlite:///:memory:")
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_connection: Any, connection_record: Any) -> None:
+        del connection_record
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+def _uuid_sql(value: uuid.UUID) -> str:
+    return value.hex
+
+
+def _insert_sqlite_row(session: Session, table_name: str, **values: object) -> None:
+    columns = ", ".join(_quoted_identifier(column) for column in values)
+    placeholders = ", ".join(f":{column}" for column in values)
+    session.execute(
+        text(
+            f"INSERT INTO {_quoted_identifier(table_name)} ({columns}) "
+            f"VALUES ({placeholders})"
+        ),
+        values,
+    )
+
+
+def _sqlite_ids(session: Session, table_name: str) -> set[str]:
+    return {
+        str(row_id)
+        for row_id in session.execute(
+            text(f"SELECT id FROM {_quoted_identifier(table_name)}")
+        ).scalars()
+    }
+
+
+def _sqlite_scalar(session: Session, query: str, **params: object) -> object:
+    return session.execute(text(query), params).scalar_one()
 
 
 @pytest.fixture(autouse=True)
@@ -160,21 +339,23 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": "A private description for participants.",
         "status": SeasonStatus.DRAFT,
-        "visibility": SeasonVisibility.PUBLIC,
         "created_by_user_id": creator_id,
         "selected_set_id": set_id,
+        "secondary_selected_set_id": None,
         "season_start_date": date(2026, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
         "business_timezone": "America/New_York",
-        "join_policy": SeasonJoinPolicy.REQUEST_TO_JOIN,
         "season_end_date": date(2026, 8, 31),
         "playoff_start_date": date(2026, 9, 7),
         "playoff_end_date": date(2026, 9, 14),
         "playoff_slots": 4,
         "participant_limit": 8,
+        "include_commissioner_as_member": True,
         "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
+        "secondary_season_pack_count": 0,
         "max_copies_per_card": None,
     }
     values.update(overrides)
@@ -240,7 +421,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     fake_db = FakeDb()
     admin = _user(username="admin")
     set_record = _set_record()
-    season = _season(set_record.id, admin.id)
+    season = _season(set_record.id, admin.id, include_commissioner_as_member=False)
     calls: list[dict[str, object]] = []
 
     async def fake_create_season(*args: object, **kwargs: object) -> CreatedSeasonResult:
@@ -249,13 +430,11 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             detail=SeasonDetailResult(
                 season=season,
                 selected_set=set_record,
-                active_participant_count=1,
+                active_participant_count=0,
                 pending_invite_count=0,
-                pending_join_request_count=0,
                 current_user_role=SeasonParticipantRole.COMMISSIONER,
                 user_is_participant=True,
                 user_has_pending_invite=False,
-                user_has_pending_join_request=False,
                 lifecycle=SeasonLifecycleState(
                     status=SeasonStatus.DRAFT,
                     phase="draft",
@@ -280,17 +459,17 @@ def test_season_create_returns_participant_detail_and_safe_fields(
         "/api/v1/seasons",
         json={
             "name": " Season One ",
-            "description": " A private description for participants. ",
             "selected_set_id": str(set_record.id),
             "season_start_date": "2026-06-01",
             "season_end_date": "2026-08-31",
-            "join_policy": "request_to_join",
             "playoff_start_date": "2026-09-07",
             "playoff_end_date": "2026-09-14",
             "playoff_slots": 4,
             "participant_limit": 8,
             "deck_minimum_size": 40,
-            "visibility": "public",
+            "initial_pack_count": 6,
+            "season_pack_count": 15,
+            "include_commissioner_as_member": False,
         },
     )
 
@@ -298,41 +477,45 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     assert calls[0]["args"] == (fake_db,)
     assert calls[0]["actor_user_id"] == admin.id
     assert calls[0]["name"] == "Season One"
-    assert calls[0]["visibility"] is SeasonVisibility.PUBLIC
     assert calls[0]["week_start_day"] is WeekDay.SATURDAY
     assert calls[0]["business_timezone"] == "America/New_York"
-    assert calls[0]["join_policy"] is SeasonJoinPolicy.REQUEST_TO_JOIN
+    assert calls[0]["initial_pack_count"] == 6
+    assert calls[0]["season_pack_count"] == 15
+    assert calls[0]["secondary_selected_set_id"] is None
+    assert calls[0]["secondary_season_pack_count"] == 0
+    assert calls[0]["include_commissioner_as_member"] is False
     assert response.json() == {
         "season": {
             "id": str(season.id),
             "name": "Season One",
-            "description": "A private description for participants.",
             "status": "draft",
-            "visibility": "public",
             "selected_set": {
                 "id": str(set_record.id),
                 "code": "tst",
                 "name": "Test Set",
             },
             "selected_set_id": str(set_record.id),
+            "secondary_selected_set": None,
+            "secondary_selected_set_id": None,
             "season_start_date": "2026-06-01",
             "week_start_day": "saturday",
             "business_timezone": "America/New_York",
-            "join_policy": "request_to_join",
             "season_end_date": "2026-08-31",
             "playoff_start_date": "2026-09-07",
             "playoff_end_date": "2026-09-14",
             "playoff_slots": 4,
             "participant_limit": 8,
             "deck_minimum_size": 40,
+            "initial_pack_count": 6,
+            "season_pack_count": 15,
+            "secondary_season_pack_count": 0,
+            "include_commissioner_as_member": False,
             "max_copies_per_card": None,
-            "active_participant_count": 1,
+            "active_participant_count": 0,
             "pending_invite_count": 0,
-            "pending_join_request_count": 0,
             "current_user_role": "commissioner",
             "user_is_participant": True,
             "user_has_pending_invite": False,
-            "user_has_pending_join_request": False,
             "lifecycle_phase": "draft",
             "can_publish": True,
             "publish_blockers": [],
@@ -342,6 +525,372 @@ def test_season_create_returns_participant_detail_and_safe_fields(
     }
     assert "token" not in response.text
     assert "password" not in response.text
+
+
+def test_season_create_contract_omits_removed_public_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    admin = _user(username="admin")
+    set_record = _set_record()
+    season = _season(set_record.id, admin.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_create_season(*args: object, **kwargs: object) -> CreatedSeasonResult:
+        calls.append({"args": args, **kwargs})
+        return CreatedSeasonResult(
+            detail=SeasonDetailResult(
+                season=season,
+                selected_set=set_record,
+                active_participant_count=0,
+                pending_invite_count=0,
+                current_user_role=SeasonParticipantRole.COMMISSIONER,
+                user_is_participant=True,
+                user_has_pending_invite=False,
+                lifecycle=SeasonLifecycleState(
+                    status=SeasonStatus.DRAFT,
+                    phase="draft",
+                    can_publish=True,
+                    publish_blockers=(),
+                    can_archive=False,
+                    auto_archive_due_at=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(season_services, "create_season", fake_create_season)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("season_settings.write",),
+        user=admin,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/seasons",
+        json={
+            "name": " Season One ",
+            "selected_set_id": str(set_record.id),
+            "season_start_date": "2026-06-01",
+            "season_end_date": "2026-08-31",
+            "playoff_start_date": "2026-09-07",
+            "playoff_end_date": "2026-09-14",
+            "playoff_slots": 4,
+            "participant_limit": 8,
+            "deck_minimum_size": 40,
+            "initial_pack_count": 6,
+            "season_pack_count": 15,
+        },
+    )
+
+    assert response.status_code == 201
+    assert "description" not in calls[0]
+    assert "visibility" not in calls[0]
+    assert "join_policy" not in calls[0]
+    assert "description" not in response.json()["season"]
+    assert "visibility" not in response.json()["season"]
+    assert "join_policy" not in response.json()["season"]
+
+
+def test_season_create_contract_includes_secondary_set_pack_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    admin = _user(username="admin")
+    primary_set = _set_record(code="pri", name="Primary Set")
+    secondary_set = _set_record(code="sec", name="Secondary Set")
+    season = _season(
+        primary_set.id,
+        admin.id,
+        secondary_selected_set_id=secondary_set.id,
+        secondary_season_pack_count=4,
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_create_season(*args: object, **kwargs: object) -> CreatedSeasonResult:
+        calls.append({"args": args, **kwargs})
+        return CreatedSeasonResult(
+            detail=SeasonDetailResult(
+                season=season,
+                selected_set=primary_set,
+                secondary_selected_set=secondary_set,
+                active_participant_count=0,
+                pending_invite_count=0,
+                current_user_role=SeasonParticipantRole.COMMISSIONER,
+                user_is_participant=True,
+                user_has_pending_invite=False,
+                lifecycle=SeasonLifecycleState(
+                    status=SeasonStatus.DRAFT,
+                    phase="draft",
+                    can_publish=True,
+                    publish_blockers=(),
+                    can_archive=False,
+                    auto_archive_due_at=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(season_services, "create_season", fake_create_season)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("season_settings.write",),
+        user=admin,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/seasons",
+        json={
+            "name": " Season One ",
+            "selected_set_id": str(primary_set.id),
+            "secondary_selected_set_id": str(secondary_set.id),
+            "season_start_date": "2026-06-01",
+            "season_end_date": "2026-08-31",
+            "playoff_start_date": "2026-09-07",
+            "playoff_end_date": "2026-09-14",
+            "playoff_slots": 4,
+            "participant_limit": 8,
+            "deck_minimum_size": 40,
+            "initial_pack_count": 6,
+            "season_pack_count": 15,
+            "secondary_season_pack_count": 4,
+        },
+    )
+
+    assert response.status_code == 201
+    assert calls[0]["selected_set_id"] == primary_set.id
+    assert calls[0]["secondary_selected_set_id"] == secondary_set.id
+    assert calls[0]["secondary_season_pack_count"] == 4
+    assert response.json()["season"]["selected_set_id"] == str(primary_set.id)
+    assert response.json()["season"]["secondary_selected_set_id"] == str(secondary_set.id)
+    assert response.json()["season"]["secondary_selected_set"] == {
+        "id": str(secondary_set.id),
+        "code": "sec",
+        "name": "Secondary Set",
+    }
+    assert response.json()["season"]["secondary_season_pack_count"] == 4
+
+
+def test_commissioner_draft_list_returns_scoped_drafts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.DRAFT)
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.DRAFT,
+            phase="draft",
+            can_publish=False,
+            publish_blockers=("regular_season_end_date_required",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_commissioner_draft_seasons(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonDraftPage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonDraftPage(
+            results=[detail],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "list_commissioner_draft_seasons",
+        fake_list_commissioner_draft_seasons,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/drafts")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["id"] == str(season.id)
+    assert response.json()["items"][0]["status"] == "draft"
+    assert response.json()["items"][0]["initial_pack_count"] == 6
+    assert response.json()["items"][0]["season_pack_count"] == 15
+
+
+def test_commissioner_upcoming_list_returns_scoped_scheduled_future_seasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 7, 4),
+        season_end_date=date(2026, 8, 29),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_commissioner_upcoming_seasons(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonListPage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonListPage(
+            results=[detail],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "list_commissioner_upcoming_seasons",
+        fake_list_commissioner_upcoming_seasons,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner/upcoming?limit=25&offset=0")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["id"] == str(season.id)
+    assert response.json()["items"][0]["status"] == "scheduled"
+    assert response.json()["items"][0]["active_participant_count"] == 1
+
+
+def test_commissioner_can_delete_own_draft_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_delete_draft_season(*args: object, **kwargs: object) -> None:
+        calls.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(
+        season_services,
+        "delete_draft_season",
+        fake_delete_draft_season,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.delete(f"/api/v1/seasons/{season_id}/draft")
+
+    assert response.status_code == 204
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "request_id": None,
+            "season_id": season_id,
+        }
+    ]
+
+
+def test_commissioner_can_cancel_own_upcoming_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_cancel_upcoming_season(*args: object, **kwargs: object) -> None:
+        calls.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(
+        season_services,
+        "cancel_upcoming_season",
+        fake_cancel_upcoming_season,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season_id}/cancel")
+
+    assert response.status_code == 204
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "request_id": None,
+            "season_id": season_id,
+        }
+    ]
 
 
 def test_commissioner_focus_returns_season_for_current_commissioner(
@@ -361,11 +910,9 @@ def test_commissioner_focus_returns_season_for_current_commissioner(
         selected_set=set_record,
         active_participant_count=2,
         pending_invite_count=1,
-        pending_join_request_count=1,
         current_user_role=SeasonParticipantRole.COMMISSIONER,
         user_is_participant=True,
         user_has_pending_invite=False,
-        user_has_pending_join_request=False,
         lifecycle=SeasonLifecycleState(
             status=SeasonStatus.SCHEDULED,
             phase="scheduled",
@@ -427,11 +974,9 @@ def test_commissioner_focus_passes_admin_flag_for_admin_users(
         selected_set=set_record,
         active_participant_count=2,
         pending_invite_count=1,
-        pending_join_request_count=1,
         current_user_role=None,
         user_is_participant=False,
         user_has_pending_invite=False,
-        user_has_pending_join_request=False,
         lifecycle=SeasonLifecycleState(
             status=SeasonStatus.SCHEDULED,
             phase="scheduled",
@@ -594,7 +1139,6 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
     fake_db = FakeDb()
     commissioner = _user(username="commish")
     member = _user(username="member", display_name="Member")
-    requester = _user(username="requester", display_name="Requester")
     set_record = _set_record()
     season = _season(set_record.id, commissioner.id)
     participant = SeasonParticipant(
@@ -603,7 +1147,7 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
         user_id=member.id,
         role=SeasonParticipantRole.MEMBER,
         status=SeasonParticipantStatus.ACTIVE,
-        joined_via="join_request_approval",
+        joined_via="invite_acceptance",
         joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
     )
     invite = SeasonInvite(
@@ -615,13 +1159,6 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
         status=SeasonInviteStatus.PENDING,
         expires_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
         sent_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
-    )
-    join_request = SeasonJoinRequest(
-        id=uuid.uuid4(),
-        season_id=season.id,
-        requester_user_id=requester.id,
-        status=SeasonJoinRequestStatus.PENDING,
-        request_note="I would like to join.",
     )
     calls: list[dict[str, object]] = []
 
@@ -643,23 +1180,9 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                     actor=commissioner,
                 )
             ],
-            pending_join_requests=[
-                SeasonJoinRequestMutationResult(
-                    join_request=join_request,
-                    season=season,
-                    requester=requester,
-                    actor=None,
-                    available_actions=("approve", "deny"),
-                )
-            ],
             capabilities=SeasonParticipationCapabilities(
                 can_invite_users=True,
-                can_request_join=False,
-                can_approve_join_requests=True,
-                can_deny_join_requests=True,
                 can_remove_participants=True,
-                join_request_cutoff_date=date(2026, 6, 12),
-                join_request_cutoff_passed=False,
             ),
             limit=50,
             offset=0,
@@ -687,7 +1210,7 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                 },
                 "role": "member",
                 "status": "active",
-                "joined_via": "join_request_approval",
+                "joined_via": "invite_acceptance",
                 "joined_at": "2026-05-25T12:00:00Z",
                 "removed_at": None,
                 "available_actions": ["remove"],
@@ -717,61 +1240,838 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                 "available_actions": [],
             }
         ],
-        "pending_join_requests": [
-            {
-                "id": str(join_request.id),
-                "season_id": str(season.id),
-                "requester": {
-                    "id": str(requester.id),
-                    "username": "requester",
-                    "display_name": "Requester",
-                },
-                "status": "pending",
-                "request_note": "I would like to join.",
-                "decided_by_user_id": None,
-                "decided_at": None,
-                "decision_note": None,
-                "available_actions": ["approve", "deny"],
-            }
-        ],
         "capabilities": {
             "can_invite_users": True,
-            "can_request_join": False,
-            "can_approve_join_requests": True,
-            "can_deny_join_requests": True,
             "can_remove_participants": True,
-            "join_request_cutoff_date": "2026-06-12",
-            "join_request_cutoff_passed": False,
         },
         "pagination": {"limit": 50, "offset": 0, "has_more": False},
     }
     assert "token" not in response.text
 
 
+def test_commissioner_invite_search_returns_username_only_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", email="ember@example.test", display_name="Ember Mage")
+    declined_member = _user(
+        username="declinedmage",
+        email="declined@example.test",
+        display_name="Declined Mage",
+    )
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.SCHEDULED)
+    declined_invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=declined_member.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:declined",
+        status=SeasonInviteStatus.DECLINED,
+        expires_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        declined_at=datetime(2026, 5, 26, 12, 0, tzinfo=UTC),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_season_invite_candidates(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonInviteCandidatePage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonInviteCandidatePage(
+            results=[
+                season_services.SeasonInviteCandidateResult(
+                    user=member,
+                    invite_status="inviteable",
+                    can_invite=True,
+                ),
+                season_services.SeasonInviteCandidateResult(
+                    user=declined_member,
+                    invite=declined_invite,
+                    invite_status="declined",
+                    can_invite=True,
+                ),
+            ],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "search_season_invite_candidates",
+        fake_search_season_invite_candidates,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_invites.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season.id}/invites/search?q=ember&limit=25&offset=0")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+            "query": "ember",
+            "season_id": season.id,
+        }
+    ]
+    assert response.json() == {
+        "items": [
+            {
+                "user_id": str(member.id),
+                "username": "embermage",
+                "invite_id": None,
+                "invite_status": "inviteable",
+                "can_invite": True,
+            },
+            {
+                "user_id": str(declined_member.id),
+                "username": "declinedmage",
+                "invite_id": str(declined_invite.id),
+                "invite_status": "declined",
+                "can_invite": True,
+            },
+        ],
+        "pagination": {"limit": 25, "offset": 0, "has_more": False},
+    }
+    assert "ember@example.test" not in response.text
+    assert "Ember Mage" not in response.text
+
+
+def test_invite_candidate_search_does_not_match_email_substrings() -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        actor.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant], []])
+
+    asyncio.run(
+        season_services.search_season_invite_candidates(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_is_admin=False,
+            query="example.test",
+            limit=25,
+            offset=0,
+        )
+    )
+
+    user_search_predicate = str(db.executed_statements[2]).split("WHERE ", maxsplit=1)[1]
+    assert "users.email" not in user_search_predicate
+    assert "users.username" in user_search_predicate
+    assert "users.display_name" in user_search_predicate
+
+
+def test_commissioner_cancel_invite_marks_pending_invite_canceled() -> None:
+    actor = _user(username="commish")
+    invitee = _user(username="member")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        actor.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=actor.id,
+        token_hash="sha256:invite",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner_participant],
+            [invite],
+            [invitee],
+            [actor],
+        ]
+    )
+    timestamp = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
+
+    result = asyncio.run(
+        season_services.cancel_season_invite(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_is_admin=False,
+            invite_id=invite.id,
+            request_id="request-123",
+            now=timestamp,
+        )
+    )
+
+    audit_events = [item for item in db.added if isinstance(item, AuditLog)]
+    assert result.invite is invite
+    assert result.invitee is invitee
+    assert result.actor is actor
+    assert invite.status is SeasonInviteStatus.CANCELED
+    assert invite.canceled_at == timestamp
+    assert invite.canceled_by_user_id == actor.id
+    assert audit_events[0].action == "invite.cancel"
+    assert db.commit_count == 1
+
+
+def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releases_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timestamp = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
+    monkeypatch.setattr(season_services, "utc_now", lambda: timestamp)
+
+    actor_id = uuid.uuid4()
+    target_season_id = uuid.uuid4()
+    other_season_id = uuid.uuid4()
+    target_participant_id = uuid.uuid4()
+    other_participant_id = uuid.uuid4()
+    target_schedule_id = uuid.uuid4()
+    other_schedule_id = uuid.uuid4()
+    target_round_id = uuid.uuid4()
+    other_round_id = uuid.uuid4()
+    target_match_id = uuid.uuid4()
+    other_match_id = uuid.uuid4()
+    target_bracket_id = uuid.uuid4()
+    other_bracket_id = uuid.uuid4()
+    target_deck_id = uuid.uuid4()
+    other_deck_id = uuid.uuid4()
+    target_audit_id = uuid.uuid4()
+    other_audit_id = uuid.uuid4()
+
+    deleted_rows = {
+        "seasons": target_season_id,
+        "season_participants": target_participant_id,
+        "season_invites": uuid.uuid4(),
+        "notifications": uuid.uuid4(),
+        "season_schedules": target_schedule_id,
+        "season_schedule_participants": uuid.uuid4(),
+        "season_schedule_rounds": target_round_id,
+        "season_matches": target_match_id,
+        "season_result_submissions": uuid.uuid4(),
+        "season_match_results": uuid.uuid4(),
+        "season_playoff_brackets": target_bracket_id,
+        "season_playoff_seeds": uuid.uuid4(),
+        "season_playoff_matches": uuid.uuid4(),
+        "season_decks": target_deck_id,
+        "season_deck_cards": uuid.uuid4(),
+        "season_card_pool_entries": uuid.uuid4(),
+        "season_final_snapshots": uuid.uuid4(),
+        "season_weekly_snapshots": uuid.uuid4(),
+        "season_history_events": uuid.uuid4(),
+    }
+    remaining_rows = {
+        "seasons": other_season_id,
+        "season_participants": other_participant_id,
+        "season_invites": uuid.uuid4(),
+        "notifications": uuid.uuid4(),
+        "season_schedules": other_schedule_id,
+        "season_schedule_participants": uuid.uuid4(),
+        "season_schedule_rounds": other_round_id,
+        "season_matches": other_match_id,
+        "season_result_submissions": uuid.uuid4(),
+        "season_match_results": uuid.uuid4(),
+        "season_playoff_brackets": other_bracket_id,
+        "season_playoff_seeds": uuid.uuid4(),
+        "season_playoff_matches": uuid.uuid4(),
+        "season_decks": other_deck_id,
+        "season_deck_cards": uuid.uuid4(),
+        "season_card_pool_entries": uuid.uuid4(),
+        "season_final_snapshots": uuid.uuid4(),
+        "season_weekly_snapshots": uuid.uuid4(),
+        "season_history_events": uuid.uuid4(),
+    }
+
+    engine = _cancel_cleanup_engine()
+    with Session(engine) as sqlite_session:
+        _create_cancel_cleanup_sqlite_tables(sqlite_session)
+        for season_id, name in (
+            (target_season_id, "Target Season"),
+            (other_season_id, "Other Season"),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "seasons",
+                id=_uuid_sql(season_id),
+                name=name,
+                slug=name.lower().replace(" ", "-"),
+                status=SeasonStatus.SCHEDULED.value,
+                created_by_user_id=_uuid_sql(actor_id),
+                season_start_date="2099-06-01",
+                week_start_day=WeekDay.SATURDAY.value,
+                business_timezone="America/New_York",
+                season_end_date="2099-08-31",
+                playoff_start_date="2099-09-07",
+                playoff_end_date="2099-09-14",
+                playoff_slots=4,
+                participant_limit=8,
+                include_commissioner_as_member=True,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+            )
+
+        for participant_id, season_id in (
+            (target_participant_id, target_season_id),
+            (other_participant_id, other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_participants",
+                id=_uuid_sql(participant_id),
+                season_id=_uuid_sql(season_id),
+                user_id=_uuid_sql(actor_id),
+                role=SeasonParticipantRole.COMMISSIONER.value,
+                status=SeasonParticipantStatus.ACTIVE.value,
+                joined_via="commissioner_action",
+            )
+
+        for row_id, season_id in (
+            (deleted_rows["season_invites"], target_season_id),
+            (remaining_rows["season_invites"], other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_invites",
+                id=_uuid_sql(row_id),
+                season_id=_uuid_sql(season_id),
+            )
+        for row_id, season_id in (
+            (deleted_rows["notifications"], target_season_id),
+            (remaining_rows["notifications"], other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "notifications",
+                id=_uuid_sql(row_id),
+                season_id=_uuid_sql(season_id),
+            )
+        for schedule_id, season_id in (
+            (target_schedule_id, target_season_id),
+            (other_schedule_id, other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_schedules",
+                id=_uuid_sql(schedule_id),
+                season_id=_uuid_sql(season_id),
+            )
+        for row_id, schedule_id, participant_id in (
+            (
+                deleted_rows["season_schedule_participants"],
+                target_schedule_id,
+                target_participant_id,
+            ),
+            (
+                remaining_rows["season_schedule_participants"],
+                other_schedule_id,
+                other_participant_id,
+            ),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_schedule_participants",
+                id=_uuid_sql(row_id),
+                schedule_id=_uuid_sql(schedule_id),
+                season_participant_id=_uuid_sql(participant_id),
+            )
+        for round_id, schedule_id in (
+            (target_round_id, target_schedule_id),
+            (other_round_id, other_schedule_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_schedule_rounds",
+                id=_uuid_sql(round_id),
+                schedule_id=_uuid_sql(schedule_id),
+            )
+        for match_id, season_id, schedule_id, round_id in (
+            (target_match_id, target_season_id, target_schedule_id, target_round_id),
+            (other_match_id, other_season_id, other_schedule_id, other_round_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_matches",
+                id=_uuid_sql(match_id),
+                season_id=_uuid_sql(season_id),
+                schedule_id=_uuid_sql(schedule_id),
+                round_id=_uuid_sql(round_id),
+            )
+        for table_name in ("season_result_submissions", "season_match_results"):
+            for row_id, season_id, schedule_id, match_id in (
+                (
+                    deleted_rows[table_name],
+                    target_season_id,
+                    target_schedule_id,
+                    target_match_id,
+                ),
+                (
+                    remaining_rows[table_name],
+                    other_season_id,
+                    other_schedule_id,
+                    other_match_id,
+                ),
+            ):
+                _insert_sqlite_row(
+                    sqlite_session,
+                    table_name,
+                    id=_uuid_sql(row_id),
+                    season_id=_uuid_sql(season_id),
+                    schedule_id=_uuid_sql(schedule_id),
+                    match_id=_uuid_sql(match_id),
+                )
+        for bracket_id, season_id, schedule_id in (
+            (target_bracket_id, target_season_id, target_schedule_id),
+            (other_bracket_id, other_season_id, other_schedule_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_playoff_brackets",
+                id=_uuid_sql(bracket_id),
+                season_id=_uuid_sql(season_id),
+                schedule_id=_uuid_sql(schedule_id),
+            )
+        for table_name in ("season_playoff_seeds", "season_playoff_matches"):
+            for row_id, bracket_id in (
+                (deleted_rows[table_name], target_bracket_id),
+                (remaining_rows[table_name], other_bracket_id),
+            ):
+                _insert_sqlite_row(
+                    sqlite_session,
+                    table_name,
+                    id=_uuid_sql(row_id),
+                    bracket_id=_uuid_sql(bracket_id),
+                )
+        for deck_id, season_id in (
+            (target_deck_id, target_season_id),
+            (other_deck_id, other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_decks",
+                id=_uuid_sql(deck_id),
+                season_id=_uuid_sql(season_id),
+            )
+        for row_id, deck_id in (
+            (deleted_rows["season_deck_cards"], target_deck_id),
+            (remaining_rows["season_deck_cards"], other_deck_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_deck_cards",
+                id=_uuid_sql(row_id),
+                season_deck_id=_uuid_sql(deck_id),
+            )
+        for table_name in (
+            "season_card_pool_entries",
+            "season_final_snapshots",
+            "season_weekly_snapshots",
+            "season_history_events",
+        ):
+            for row_id, season_id in (
+                (deleted_rows[table_name], target_season_id),
+                (remaining_rows[table_name], other_season_id),
+            ):
+                _insert_sqlite_row(
+                    sqlite_session,
+                    table_name,
+                    id=_uuid_sql(row_id),
+                    season_id=_uuid_sql(season_id),
+                )
+        for audit_id, season_id in (
+            (target_audit_id, target_season_id),
+            (other_audit_id, other_season_id),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "audit_logs",
+                id=_uuid_sql(audit_id),
+                season_id=_uuid_sql(season_id),
+            )
+        sqlite_session.commit()
+
+        db = SQLiteSeasonSession(sqlite_session)
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=target_season_id,
+                actor_user_id=actor_id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+        audit_events = [item for item in db.added if isinstance(item, AuditLog)]
+        assert audit_events[0].action == "season.cancel"
+        assert audit_events[0].season_id is None
+        assert audit_events[0].metadata_json == {
+            "season_name": "Target Season",
+            "previous_status": "scheduled",
+            "previous_phase": "scheduled",
+        }
+        for table_name, row_id in deleted_rows.items():
+            assert _uuid_sql(row_id) not in _sqlite_ids(sqlite_session, table_name), table_name
+        for table_name, row_id in remaining_rows.items():
+            assert _uuid_sql(row_id) in _sqlite_ids(sqlite_session, table_name), table_name
+        assert (
+            _sqlite_scalar(
+                sqlite_session,
+                'SELECT season_id FROM "audit_logs" WHERE id = :id',
+                id=_uuid_sql(target_audit_id),
+            )
+            is None
+        )
+        assert _sqlite_scalar(
+            sqlite_session,
+            'SELECT season_id FROM "audit_logs" WHERE id = :id',
+            id=_uuid_sql(other_audit_id),
+        ) == _uuid_sql(other_season_id)
+        assert db.commit_count == 1
+        assert db.rollback_count == 0
+
+
+def test_commissioner_cancel_upcoming_season_rejects_started_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        actor.id,
+        status=SeasonStatus.ACTIVE,
+        season_start_date=date(2026, 6, 1),
+        season_end_date=date(2026, 8, 31),
+        playoff_start_date=date(2026, 9, 7),
+        playoff_end_date=date(2026, 9, 14),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+    assert error.value.code == "season_cancel_not_allowed"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    [SeasonStatus.DRAFT, SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED],
+)
+def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
+    status: SeasonStatus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        actor.id,
+        status=status,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+    assert error.value.code == "season_cancel_not_allowed"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_commissioner_cancel_upcoming_season_rejects_non_commissioner_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="member")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        uuid.uuid4(),
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    member_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [member_participant]])
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonForbiddenError):
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_commissioner_cancel_upcoming_season_rejects_permission_user_without_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="othercommish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        uuid.uuid4(),
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    db = FakeSeasonSession(execute_results=[[season], []])
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonNotFoundError):
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_admin_can_cancel_upcoming_season_without_season_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = _user(username="admin")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        uuid.uuid4(),
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    db = FakeSeasonSession(execute_results=[[season], []])
+    monkeypatch.setattr(
+        season_services,
+        "utc_now",
+        lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    asyncio.run(
+        season_services.cancel_upcoming_season(
+            db,
+            season_id=season.id,
+            actor_user_id=admin.id,
+            actor_is_admin=True,
+            request_id="request-123",
+        )
+    )
+
+    audit_events = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_events[0].action == "season.cancel"
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+
+
+def test_commissioner_cancel_invite_route_returns_canceled_invite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    invitee = _user(username="member")
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.SCHEDULED)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:invite",
+        status=SeasonInviteStatus.CANCELED,
+        expires_at=datetime(2026, 7, 1, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+        canceled_at=datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+        canceled_by_user_id=commissioner.id,
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_cancel_season_invite(
+        *args: object,
+        **kwargs: object,
+    ) -> SeasonInviteMutationResult:
+        calls.append({"args": args, **kwargs})
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=commissioner,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "cancel_season_invite",
+        fake_cancel_season_invite,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_invites.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season.id}/invites/{invite.id}/cancel")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "invite_id": invite.id,
+            "request_id": None,
+            "season_id": season.id,
+        }
+    ]
+    assert response.json()["invite"]["status"] == "canceled"
+    assert response.json()["invite"]["canceled_at"] == "2026-06-25T13:00:00Z"
+    assert "token" not in response.text
+
+
 def test_create_season_adds_creator_commissioner_participant_and_audit_event() -> None:
     actor = _user()
     set_record = _set_record()
-    db = FakeSeasonSession(execute_results=[[set_record]])
+    db = FakeSeasonSession(execute_results=[[], [set_record]])
 
     result = asyncio.run(
         create_season(
             db,
             actor_user_id=actor.id,
             name="Season One",
-            description=None,
             selected_set_id=set_record.id,
-            season_start_date=date(2026, 6, 1),
-            season_end_date=date(2026, 8, 31),
+            secondary_selected_set_id=None,
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
             playoff_slots=4,
             participant_limit=8,
             deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
             max_copies_per_card=None,
-            visibility=SeasonVisibility.PUBLIC,
             week_start_day=WeekDay.SATURDAY,
             business_timezone="America/New_York",
-            join_policy=SeasonJoinPolicy.REQUEST_TO_JOIN,
             request_id="request-123",
         )
     )
@@ -782,6 +2082,8 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
     assert result.detail.season is created_seasons[0]
     assert result.detail.selected_set is set_record
     assert result.detail.current_user_role is SeasonParticipantRole.COMMISSIONER
+    assert created_seasons[0].initial_pack_count == 6
+    assert created_seasons[0].season_pack_count == 15
     assert participants[0].season_id == created_seasons[0].id
     assert participants[0].user_id == actor.id
     assert participants[0].role is SeasonParticipantRole.COMMISSIONER
@@ -793,6 +2095,215 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
     assert audit_logs[0].request_id == "request-123"
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_create_season_can_exclude_commissioner_from_member_count() -> None:
+    actor = _user()
+    set_record = _set_record()
+    db = FakeSeasonSession(execute_results=[[], [set_record]])
+
+    result = asyncio.run(
+        create_season(
+            db,
+            actor_user_id=actor.id,
+            name="Season One",
+            selected_set_id=set_record.id,
+            secondary_selected_set_id=None,
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
+            playoff_start_date=None,
+            playoff_end_date=None,
+            playoff_slots=4,
+            participant_limit=8,
+            deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
+            max_copies_per_card=None,
+            week_start_day=WeekDay.SATURDAY,
+            business_timezone="America/New_York",
+            include_commissioner_as_member=False,
+            request_id="request-123",
+        )
+    )
+
+    created_seasons = [item for item in db.added if isinstance(item, Season)]
+    participants = [item for item in db.added if isinstance(item, SeasonParticipant)]
+    assert created_seasons[0].include_commissioner_as_member is False
+    assert len(participants) == 1
+    assert participants[0].season_id == created_seasons[0].id
+    assert participants[0].role is SeasonParticipantRole.COMMISSIONER
+    assert result.detail.current_user_role is SeasonParticipantRole.COMMISSIONER
+    assert result.detail.user_is_participant is True
+    assert result.detail.active_participant_count == 0
+
+
+def test_send_invite_excludes_commissioner_from_member_capacity_when_flag_disabled() -> None:
+    actor = _user(username="commish")
+    invitee = _user(username="member")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        actor.id,
+        participant_limit=1,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    season.include_commissioner_as_member = False
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner_participant],
+            [invitee],
+            [actor],
+            [],
+            [],
+            [commissioner_participant],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        season_services.send_season_invite(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_is_admin=False,
+            invitee_user_id=invitee.id,
+            invite_base_url="https://app.example.test/season-invites",
+            request_id="request-123",
+            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    invites = [item for item in db.added if isinstance(item, SeasonInvite)]
+    assert result.invitee is invitee
+    assert result.actor is actor
+    assert invites[0].season_id == season.id
+    assert db.commit_count == 1
+
+
+def test_create_season_rejects_initial_pack_count_above_season_pack_count() -> None:
+    actor = _user()
+    db = FakeSeasonSession(execute_results=[])
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor.id,
+                name="Season One",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=None,
+                season_end_date=None,
+                playoff_start_date=None,
+                playoff_end_date=None,
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=16,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert error.value.code == "invalid_pack_counts"
+    assert db.rollback_count == 1
+
+
+def test_create_season_rejects_start_date_before_business_today(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user()
+    db = FakeSeasonSession(execute_results=[[]])
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor.id,
+                name="Season One",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=date(2026, 6, 24),
+                season_end_date=date(2026, 8, 31),
+                playoff_start_date=date(2026, 9, 7),
+                playoff_end_date=date(2026, 9, 14),
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert error.value.code == "season_start_date_in_past"
+    assert db.rollback_count == 1
+
+
+def test_create_season_rejects_overlapping_draft_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user()
+    set_record = _set_record()
+    existing_draft = _season(
+        set_record.id,
+        actor.id,
+        name="Existing Draft",
+        status=SeasonStatus.DRAFT,
+        season_start_date=date(2026, 7, 1),
+        season_end_date=date(2026, 8, 1),
+        playoff_start_date=date(2026, 8, 8),
+        playoff_end_date=date(2026, 8, 15),
+    )
+    db = FakeSeasonSession(execute_results=[[], [existing_draft]])
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+
+    with pytest.raises(season_services.SeasonConflictError) as error:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor.id,
+                name="New Draft",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=date(2026, 7, 15),
+                season_end_date=date(2026, 9, 1),
+                playoff_start_date=date(2026, 9, 8),
+                playoff_end_date=date(2026, 9, 15),
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert error.value.code == "season_lifecycle_conflict"
+    assert db.rollback_count == 1
 
 
 def test_create_season_deck_route_uses_current_user_context(

@@ -10,12 +10,10 @@ from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons.models import (
     Season,
-    SeasonJoinPolicy,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonStatus,
-    SeasonVisibility,
     WeekDay,
 )
 from app.modules.seasons.services import (
@@ -95,21 +93,23 @@ def _season(actor_user_id: uuid.UUID, set_id: uuid.UUID | None, **overrides: obj
     values: dict[str, object] = {
         "id": uuid.uuid4(),
         "name": "Season One",
-        "description": None,
         "status": SeasonStatus.DRAFT,
-        "visibility": SeasonVisibility.PRIVATE,
         "created_by_user_id": actor_user_id,
         "selected_set_id": set_id,
+        "secondary_selected_set_id": None,
         "season_start_date": date(2099, 6, 1),
         "week_start_day": WeekDay.SATURDAY,
         "business_timezone": "America/New_York",
-        "join_policy": SeasonJoinPolicy.REQUEST_TO_JOIN,
         "season_end_date": date(2099, 8, 31),
         "playoff_start_date": date(2099, 9, 7),
         "playoff_end_date": None,
         "playoff_slots": 4,
         "participant_limit": 8,
+        "include_commissioner_as_member": True,
         "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
+        "secondary_season_pack_count": 0,
         "max_copies_per_card": None,
     }
     values.update(overrides)
@@ -129,15 +129,15 @@ def _participant(season_id: uuid.UUID, actor_user_id: uuid.UUID) -> SeasonPartic
 
 def test_create_season_allows_incomplete_draft_settings() -> None:
     actor_user_id = uuid.uuid4()
-    db = FakeSeasonSession()
+    db = FakeSeasonSession(execute_results=[[]])
 
     result = asyncio.run(
         create_season(
             db,
             actor_user_id=actor_user_id,
             name="Draft Season",
-            description=None,
             selected_set_id=None,
+            secondary_selected_set_id=None,
             season_start_date=None,
             season_end_date=None,
             playoff_start_date=None,
@@ -145,11 +145,12 @@ def test_create_season_allows_incomplete_draft_settings() -> None:
             playoff_slots=4,
             participant_limit=8,
             deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
             max_copies_per_card=None,
-            visibility=SeasonVisibility.PRIVATE,
             week_start_day=WeekDay.SATURDAY,
             business_timezone="America/New_York",
-            join_policy=SeasonJoinPolicy.REQUEST_TO_JOIN,
         )
     )
 
@@ -163,19 +164,101 @@ def test_create_season_allows_incomplete_draft_settings() -> None:
         "season_start_date_required",
         "regular_season_end_date_required",
         "playoff_start_date_required",
+        "playoff_end_date_required",
     )
     assert db.commit_count == 1
     assert db.rollback_count == 0
 
 
-def test_publish_derives_playoff_end_and_sets_scheduled_status() -> None:
+def test_create_season_rejects_duplicate_name_across_all_seasons() -> None:
+    actor_user_id = uuid.uuid4()
+    existing = _season(uuid.uuid4(), None, name=" Friday Sealed ")
+    db = FakeSeasonSession(execute_results=[[existing]])
+
+    with pytest.raises(SeasonValidationError) as exc_info:
+        asyncio.run(
+            create_season(
+                db,
+                actor_user_id=actor_user_id,
+                name="friday sealed",
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                season_start_date=None,
+                season_end_date=None,
+                playoff_start_date=None,
+                playoff_end_date=None,
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone="America/New_York",
+            )
+        )
+
+    assert exc_info.value.code == "season_name_not_unique"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_update_season_settings_rejects_duplicate_name_across_all_seasons() -> None:
+    actor_user_id = uuid.uuid4()
+    season = _season(actor_user_id, None, name="Draft Alpha")
+    participant = _participant(season.id, actor_user_id)
+    duplicate = _season(uuid.uuid4(), None, name="Friday Sealed", status=SeasonStatus.SCHEDULED)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [participant],
+            [participant],
+            [],
+            [duplicate],
+        ]
+    )
+
+    with pytest.raises(SeasonValidationError) as exc_info:
+        asyncio.run(
+            update_season_settings(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                name=" friday sealed ",
+                season_start_date=season.season_start_date,
+                week_start_day=season.week_start_day,
+                business_timezone=season.business_timezone,
+                season_end_date=season.season_end_date,
+                playoff_start_date=season.playoff_start_date,
+                playoff_end_date=season.playoff_end_date,
+                playoff_slots=season.playoff_slots,
+                participant_limit=season.participant_limit,
+                deck_minimum_size=season.deck_minimum_size,
+                initial_pack_count=season.initial_pack_count,
+                season_pack_count=season.season_pack_count,
+                secondary_season_pack_count=season.secondary_season_pack_count,
+                max_copies_per_card=season.max_copies_per_card,
+            )
+        )
+
+    assert exc_info.value.code == "season_name_not_unique"
+    assert season.name == "Draft Alpha"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_publish_sets_scheduled_status_with_complete_dates() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()
     season = _season(
         actor_user_id,
         set_record.id,
         playoff_start_date=date(2099, 9, 1),
-        playoff_end_date=None,
+        playoff_end_date=date(2099, 9, 9),
     )
     participant = _participant(season.id, actor_user_id)
     db = FakeSeasonSession(
@@ -213,10 +296,71 @@ def test_publish_derives_playoff_end_and_sets_scheduled_status() -> None:
     assert db.rollback_count == 0
 
 
+def test_publish_requires_playoff_end_date() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(actor_user_id, set_record.id, playoff_end_date=None)
+    participant = _participant(season.id, actor_user_id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [participant],
+        ]
+    )
+
+    with pytest.raises(SeasonValidationError) as exc_info:
+        asyncio.run(
+            publish_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+            )
+        )
+
+    assert exc_info.value.code == "season_publish_blocked"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_publish_rejects_playoff_overlap_with_regular_season() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(
+        actor_user_id,
+        set_record.id,
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 8, 31),
+        playoff_end_date=date(2099, 9, 7),
+    )
+    participant = _participant(season.id, actor_user_id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [participant],
+            [set_record],
+        ]
+    )
+
+    with pytest.raises(SeasonValidationError) as exc_info:
+        asyncio.run(
+            publish_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+            )
+        )
+
+    assert exc_info.value.code == "invalid_lifecycle_dates"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
 def test_publish_blocks_overlapping_published_lifecycle_season() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()
-    season = _season(actor_user_id, set_record.id)
+    season = _season(actor_user_id, set_record.id, playoff_end_date=date(2099, 9, 15))
     participant = _participant(season.id, actor_user_id)
     conflict = _season(
         uuid.uuid4(),
@@ -298,18 +442,21 @@ async def publish_locked_update(
         actor_user_id=actor_user_id,
         actor_is_admin=False,
         selected_set_id=replacement_set_id,
+        secondary_selected_set_id=season.secondary_selected_set_id,
+        name=None,
         season_start_date=season.season_start_date,
         week_start_day=season.week_start_day,
         business_timezone=season.business_timezone,
-        join_policy=season.join_policy,
         season_end_date=season.season_end_date,
         playoff_start_date=season.playoff_start_date,
         playoff_end_date=season.playoff_end_date,
         playoff_slots=season.playoff_slots,
         participant_limit=season.participant_limit,
         deck_minimum_size=season.deck_minimum_size,
+        initial_pack_count=season.initial_pack_count,
+        season_pack_count=season.season_pack_count,
+        secondary_season_pack_count=season.secondary_season_pack_count,
         max_copies_per_card=season.max_copies_per_card,
-        visibility=season.visibility,
     )
 
 

@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
+const appStyles = readFileSync("src/styles/app.css", "utf-8");
+const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(body), {
@@ -29,343 +32,109 @@ function verifiedUserResponse(permissions: string[] = [], roles: string[] = ["me
   });
 }
 
-function seasonEnvelope(status = "draft"): unknown {
+function seasonDetail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    season: {
-      id: "season-1",
-      name: "Friday Sealed",
-      description: "Weekly sealed season",
-      status,
-      visibility: "private",
-      selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
-      selected_set_id: "set-1",
-      season_start_date: "2026-06-06",
-      week_start_day: "saturday",
-      business_timezone: "America/New_York",
-      join_policy: "request_to_join",
-      season_end_date: "2026-08-29",
-      playoff_start_date: "2026-09-05",
-      playoff_end_date: "2026-09-12",
-      playoff_slots: 4,
-      participant_limit: 8,
-      deck_minimum_size: 40,
-      max_copies_per_card: null,
-      active_participant_count: 2,
-      pending_invite_count: 1,
-      pending_join_request_count: 1,
-      current_user_role: "commissioner",
-      user_is_participant: true,
-      user_has_pending_invite: false,
-      user_has_pending_join_request: false,
-      lifecycle_phase: status === "archived" ? "archived" : "draft",
-      can_publish: status === "draft",
-      publish_blockers: [],
-      can_archive: false,
-      auto_archive_due_at: null
-    }
+    id: "season-1",
+    name: "Friday Sealed",
+    status: "draft",
+    selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+    selected_set_id: "set-1",
+    secondary_selected_set: null,
+    secondary_selected_set_id: null,
+    season_start_date: "2026-06-06",
+    week_start_day: "saturday",
+    business_timezone: "America/New_York",
+    season_end_date: "2026-08-29",
+    playoff_start_date: "2026-09-05",
+    playoff_end_date: "2026-09-12",
+    playoff_slots: 4,
+    participant_limit: 8,
+    deck_minimum_size: 40,
+    initial_pack_count: 6,
+    season_pack_count: 15,
+    secondary_season_pack_count: 0,
+    include_commissioner_as_member: true,
+    max_copies_per_card: null,
+    active_participant_count: 1,
+    pending_invite_count: 0,
+    current_user_role: "commissioner",
+    user_is_participant: true,
+    user_has_pending_invite: false,
+    lifecycle_phase: "draft",
+    can_publish: true,
+    publish_blockers: [],
+    can_archive: false,
+    auto_archive_due_at: null,
+    ...overrides
   };
 }
 
-function participantsResponse(): unknown {
-  return {
+function seasonEnvelope(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({ season: seasonDetail(overrides) });
+}
+
+function draftListResponse(items: Record<string, unknown>[] = []): Response {
+  return jsonResponse({
+    items,
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function upcomingListResponse(items: Record<string, unknown>[] = [
+  seasonDetail({
+    active_participant_count: 1,
+    lifecycle_phase: "scheduled",
+    name: "Upcoming Season",
+    status: "scheduled"
+  })
+]): Response {
+  return jsonResponse({
+    items,
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function inviteSearchResponse(): Response {
+  return jsonResponse({
     items: [
       {
-        id: "participant-1",
-        user: { id: "user-1", username: "commish", display_name: "Commissioner" },
-        role: "commissioner",
-        status: "active",
-        joined_via: "commissioner_action",
-        joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null,
-        available_actions: []
+        user_id: "user-2",
+        username: "embermage",
+        invite_id: null,
+        invite_status: "inviteable",
+        can_invite: true
       },
       {
-        id: "participant-2",
-        user: { id: "user-2", username: "member", display_name: "Member" },
-        role: "member",
-        status: "active",
-        joined_via: "join_request_approval",
-        joined_at: "2026-05-25T12:00:00Z",
-        removed_at: null,
-        available_actions: ["remove"]
-      }
-    ],
-    pending_invites: [
+        user_id: "user-3",
+        username: "sentmage",
+        invite_id: "invite-sent",
+        invite_status: "pending",
+        can_invite: false
+      },
       {
-        id: "invite-1",
-        season_id: "season-1",
-        invitee: { id: "user-3", username: "invited", display_name: "Invited" },
-        invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
-        status: "pending",
-        expires_at: "2026-06-02T12:00:00Z",
-        sent_at: "2026-05-25T12:00:00Z",
-        resent_at: null,
-        accepted_at: null,
-        declined_at: null,
-        canceled_at: null,
-        available_actions: []
-      }
-    ],
-    pending_join_requests: [
+        user_id: "user-4",
+        username: "acceptedmage",
+        invite_id: "invite-accepted",
+        invite_status: "accepted",
+        can_invite: false
+      },
       {
-        id: "join-request-1",
-        season_id: "season-1",
-        requester: { id: "user-4", username: "requester", display_name: "Requester" },
-        status: "pending",
-        request_note: "I would like to join.",
-        decided_by_user_id: null,
-        decided_at: null,
-        decision_note: null,
-        available_actions: ["approve", "deny"]
+        user_id: "user-5",
+        username: "declinedmage",
+        invite_id: "invite-declined",
+        invite_status: "declined",
+        can_invite: true
+      },
+      {
+        user_id: "user-6",
+        username: "failmage",
+        invite_id: null,
+        invite_status: "inviteable",
+        can_invite: true
       }
     ],
-    capabilities: {
-      can_invite_users: true,
-      can_request_join: false,
-      can_approve_join_requests: true,
-      can_deny_join_requests: true,
-      can_remove_participants: true,
-      join_request_cutoff_date: "2026-06-12",
-      join_request_cutoff_passed: false
-    },
-    pagination: { limit: 50, offset: 0, has_more: false }
-  };
-}
-
-function playoffParticipantsResponse(): unknown {
-  const names = ["Commissioner", "Member", "Drafter", "Brewer", "Pilot", "Ringer"];
-  return {
-    items: names.map((name, index) => ({
-      id: `participant-${index + 1}`,
-      user: {
-        id: `user-${index + 1}`,
-        username: name.toLowerCase(),
-        display_name: name
-      },
-      role: index === 0 ? "commissioner" : "member",
-      status: "active",
-      joined_via: index === 0 ? "commissioner_action" : "join_request_approval",
-      joined_at: "2026-05-25T12:00:00Z",
-      removed_at: null,
-      available_actions: []
-    })),
-    pending_invites: [],
-    pending_join_requests: [],
-    capabilities: {
-      can_invite_users: true,
-      can_request_join: false,
-      can_approve_join_requests: true,
-      can_deny_joinRequests: true,
-      can_deny_join_requests: true,
-      can_remove_participants: true,
-      join_request_cutoff_date: "2026-06-12",
-      join_request_cutoff_passed: false
-    },
-    pagination: { limit: 50, offset: 0, has_more: false }
-  };
-}
-
-function scheduleEnvelope(status = "draft"): unknown {
-  return {
-    schedule: {
-      id: "schedule-1",
-      season_id: "season-1",
-      status,
-      version: 1,
-      published_at: status === "published" ? "2026-06-01T12:00:00Z" : null,
-      rounds: [
-        {
-          id: "round-1",
-          round_number: 1,
-          label: "Week 1",
-          round_start_date: "2026-06-06"
-        }
-      ],
-      matches: [
-        {
-          id: "match-1",
-          round_number: 1,
-          round_label: "Week 1",
-          round_start_date: "2026-06-06",
-          status: "scheduled",
-          is_bye: false,
-          player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
-          player_two: { id: "user-2", username: "member", display_name: "Member" },
-          bye_player: null,
-          agreed_match_time_at: null,
-          agreed_match_time_set_by_user_id: null
-        }
-      ],
-      validation: {
-        is_valid: true,
-        blockers: [],
-        expected_rounds: 1,
-        expected_pairings: 1
-      },
-      warnings: []
-    }
-  };
-}
-
-function playoffNotFoundResponse(): Response {
-  return jsonResponse({ code: "playoff_not_found" }, { status: 404 });
-}
-
-function playoffBracketEnvelope(
-  status: "draft" | "finalized" | "published" = "published"
-): unknown {
-  const finalized = status === "finalized";
-  const resolved = status !== "draft";
-  return {
-    playoff_bracket: {
-      id: "bracket-1",
-      season_id: "season-1",
-      status,
-      size: 6,
-      schedule: {
-        id: "playoff-schedule-1",
-        season_id: "season-1",
-        kind: "playoff",
-        status: status === "draft" ? "draft" : "published",
-        version: 1,
-        published_at: status === "draft" ? null : "2026-09-05T12:00:00Z"
-      },
-      generated_at: "2026-09-01T12:00:00Z",
-      generated_by_user_id: "user-1",
-      published_at: status === "draft" ? null : "2026-09-05T12:00:00Z",
-      published_by_user_id: status === "draft" ? null : "user-1",
-      finalized_at: finalized ? "2026-09-20T12:00:00Z" : null,
-      finalized_by_user_id: finalized ? "user-1" : null,
-      reopened_at: null,
-      reopened_by_user_id: null,
-      champion_user_id: finalized ? "user-1" : null,
-      seeds: [
-        ["user-1", 1, finalized ? 1 : null, finalized ? "Champion" : null],
-        ["user-2", 2, finalized ? 2 : null, finalized ? "Runner-up" : null],
-        ["user-3", 3, finalized ? 3 : null, finalized ? "3rd place" : null],
-        ["user-4", 4, finalized ? 4 : null, finalized ? "4th place" : null],
-        ["user-5", 5, finalized ? 5 : null, finalized ? "5th place" : null],
-        ["user-6", 6, finalized ? 6 : null, finalized ? "6th place" : null]
-      ].map(([userId, seedNumber, finalPlace, finalLabel]) => ({
-        id: `seed-${seedNumber}`,
-        seed_number: seedNumber,
-        user_id: userId,
-        season_participant_id: `participant-${seedNumber}`,
-        final_place: finalPlace,
-        final_label: finalLabel
-      })),
-      matches: [
-        {
-          id: "playoff-match-1",
-          round_number: 1,
-          match_number: 1,
-          label: "Quarterfinal 1",
-          bracket_stage: "championship",
-          match_id: "match-1",
-          player_one_seed_number: 3,
-          player_one_user_id: "user-3",
-          player_two_seed_number: 6,
-          player_two_user_id: "user-6",
-          winner_user_id: resolved ? "user-3" : null,
-          loser_user_id: resolved ? "user-6" : null,
-          winner_place: null,
-          loser_place: null
-        },
-        {
-          id: "playoff-match-5",
-          round_number: 3,
-          match_number: 5,
-          label: "Championship",
-          bracket_stage: "championship",
-          match_id: "match-5",
-          player_one_seed_number: 1,
-          player_one_user_id: "user-1",
-          player_two_seed_number: 2,
-          player_two_user_id: "user-2",
-          winner_user_id: resolved ? "user-1" : null,
-          loser_user_id: resolved ? "user-2" : null,
-          winner_place: 1,
-          loser_place: 2
-        },
-        {
-          id: "playoff-match-6",
-          round_number: 3,
-          match_number: 6,
-          label: "3rd Place",
-          bracket_stage: "placement",
-          match_id: "match-6",
-          player_one_seed_number: 3,
-          player_one_user_id: "user-3",
-          player_two_seed_number: 4,
-          player_two_user_id: "user-4",
-          winner_user_id: resolved ? "user-3" : null,
-          loser_user_id: resolved ? "user-4" : null,
-          winner_place: 3,
-          loser_place: 4
-        }
-      ],
-      warnings: ["six_player_first_round_byes"]
-    }
-  };
-}
-
-function resultNotFoundResponse(): Response {
-  return jsonResponse({ code: "result_not_found" }, { status: 404 });
-}
-
-function resultSubmissionEnvelope(
-  id: string,
-  userId: string,
-  winnerUserId: string,
-  playerOneGameWins: number,
-  playerTwoGameWins: number,
-  note: string
-): unknown {
-  return {
-    id,
-    user_id: userId,
-    winner_user_id: winnerUserId,
-    player_one_game_wins: playerOneGameWins,
-    player_two_game_wins: playerTwoGameWins,
-    note,
-    submitted_at: "2026-06-07T20:30:00Z"
-  };
-}
-
-function disputedResultEnvelope(): unknown {
-  return {
-    result: {
-      id: "result-1",
-      match_id: "match-1",
-      status: "disputed",
-      winner_user_id: null,
-      player_one_game_wins: null,
-      player_two_game_wins: null,
-      attempt_number: 1,
-      submissions: [
-        resultSubmissionEnvelope("submission-1", "user-1", "user-1", 2, 1, "I won 2-1."),
-        resultSubmissionEnvelope("submission-2", "user-2", "user-2", 1, 2, "Member reported a win.")
-      ]
-    }
-  };
-}
-
-function confirmedResultEnvelope(): unknown {
-  return {
-    result: {
-      id: "result-1",
-      match_id: "match-1",
-      status: "confirmed",
-      winner_user_id: "user-1",
-      player_one_game_wins: 2,
-      player_two_game_wins: 1,
-      attempt_number: 1,
-      submissions: [
-        resultSubmissionEnvelope("submission-1", "user-1", "user-1", 2, 1, "I won 2-1."),
-        resultSubmissionEnvelope("submission-2", "user-2", "user-2", 1, 2, "Member reported a win.")
-      ]
-    }
-  };
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
 }
 
 function renderAt(path: string) {
@@ -383,7 +152,7 @@ afterEach(() => {
 });
 
 describe("Commissioner portal routes", () => {
-  it("blocks users without Commissioner permissions before loading season data", async () => {
+  it("blocks users without Commissioner permissions before loading portal content", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -393,283 +162,810 @@ describe("Commissioner portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the Commissioner overview landing without season browsing", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
-      .mockResolvedValueOnce(jsonResponse({ focus: "none", season: null }));
+  it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "No current season" })).toBeTruthy();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    const portalSections = screen.getByLabelText("Commissioner portal sections");
+    const sidebarActions = within(portalSections).getAllByRole("button");
+
+    expect(sidebarActions.map((action) => action.textContent?.trim())).toEqual([
+      "Dashboard",
+      "Create a Season",
+      "Upcoming Seasons",
+      "Current Season",
+      "Completed Seasons"
+    ]);
     expect(
-      screen.getByText(
-        "No active, upcoming, or archived Commissioner season is available for this workspace."
-      )
-    ).toBeTruthy();
-    const sidePanel = screen.getByLabelText("Commissioner portal sections");
-    expect(within(sidePanel).getByRole("link", { name: "Overview" })).toBeTruthy();
-    expect(
-      (within(sidePanel).getByRole("button", { name: "Season Settings" }) as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
-    expect(
-      (within(sidePanel).getByRole("button", { name: "Participants" }) as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
-    expect(screen.queryByLabelText("Search seasons")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Browse seasons" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+      within(portalSections).getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    for (const actionName of ["Create a Season", "Upcoming Seasons", "Current Season", "Completed Seasons"]) {
+      expect(within(portalSections).getByRole("button", { name: actionName }).getAttribute("aria-pressed")).toBe(
+        "false"
+      );
+    }
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(screen.queryByText("Season setup pending")).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Commissioner sections" })).toBeNull();
+    expect(screen.queryByText("Loading Commissioner portal...")).toBeNull();
+    expect(screen.queryByText("No current season")).toBeNull();
+    expect(screen.queryByText("Friday Sealed")).toBeNull();
   });
 
-  it("loads the Commissioner focus season from the base landing", async () => {
+  it("opens Create a Season as its own Commissioner page", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    await screen.findByLabelText("Commissioner portal sections");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create a Season" }));
+
+    const createSeasonHeading = await screen.findByRole("heading", { name: "Create a Season" });
+    expect(createSeasonHeading).toBeTruthy();
+
+    const portalSections = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(portalSections).getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")
+    ).toBe("false");
+    expect(
+      within(portalSections).getByRole("button", { name: "Create a Season" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("routes directly to the Create a Season Commissioner page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    expect(await screen.findByRole("heading", { name: "Create a Season" })).toBeTruthy();
+
+    const portalSections = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(portalSections).getByRole("button", { name: "Create a Season" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("renders Upcoming Seasons required fields and confirms edited optional settings", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(
-        jsonResponse({
-          focus: "upcoming",
-          season: (seasonEnvelope("scheduled") as { season: unknown }).season
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/commissioner");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
-    expect(screen.getByText("2/8 active")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "No current season" })).toBeNull();
-    const sidePanel = screen.getByLabelText("Commissioner portal sections");
-    expect(
-      within(sidePanel).getByRole("link", { name: "Season Settings" }).getAttribute("href")
-    ).toBe("/commissioner/seasons/season-1/settings");
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-    });
-  });
-
-  it("loads the Commissioner focus season for Admin without a commissioner participant role", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"], ["admin"]))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          focus: "upcoming",
-          season: {
-            ...(seasonEnvelope("scheduled") as { season: Record<string, unknown> }).season,
-            current_user_role: null,
-            user_is_participant: false
-          }
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/commissioner");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
-    const sidePanel = screen.getByLabelText("Commissioner portal sections");
-    expect(
-      within(sidePanel).getByRole("link", { name: "Season Settings" }).getAttribute("href")
-    ).toBe("/commissioner/seasons/season-1/settings");
-    expect(within(sidePanel).getByRole("link", { name: "Playoffs" })).toBeTruthy();
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-    });
-  });
-
-  it("restores the last season-specific Commissioner workspace from the base landing", async () => {
-    window.localStorage.setItem(
-      "psl-last-commissioner-portal-path",
-      "/commissioner/seasons/season-1/schedule"
-    );
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(resultNotFoundResponse());
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/commissioner");
-
-    expect(await screen.findByRole("heading", { name: "Schedule management" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Open match Commissioner vs Member" })).toBeTruthy();
-    expect(screen.queryByLabelText("Search seasons")).toBeNull();
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(5);
-    });
-  });
-
-  it("renders the portal overview, sections, and schedule management surface", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(resultNotFoundResponse());
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/commissioner/seasons/season-1");
-
-    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
-    expect(within(mainNavigation).getByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
-    expect(screen.getByText("2/8 active")).toBeTruthy();
-    expect(screen.getByText("No blocking season alerts.")).toBeTruthy();
-    expect(screen.getByText("Participation cutoff: 2026-06-12")).toBeTruthy();
-
-    const sidePanel = screen.getByLabelText("Commissioner portal sections");
-    expect(within(sidePanel).getByRole("link", { name: "Overview" })).toBeTruthy();
-    expect(within(sidePanel).getByRole("link", { name: "Season Settings" })).toBeTruthy();
-    expect(within(sidePanel).getByRole("link", { name: "Participants" })).toBeTruthy();
-    expect(within(sidePanel).getByRole("link", { name: "Schedule" })).toBeTruthy();
-    expect(within(sidePanel).getByRole("link", { name: "Disputes" })).toBeTruthy();
-    expect(within(sidePanel).getByRole("link", { name: "Archives" })).toBeTruthy();
-
-    await user.click(within(sidePanel).getByRole("link", { name: "Season Settings" }));
-    expect(await screen.findByRole("heading", { name: "Season Settings" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Lifecycle and archive" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Dates and weeks" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Invite and join policy" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Playoff settings" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Edit settings" }).getAttribute("href")).toBe(
-      "/seasons/season-1"
-    );
-
-    await user.click(within(sidePanel).getByRole("link", { name: "Participants" }));
-    expect(await screen.findByRole("heading", { name: "Participants" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Active participants" })).toBeTruthy();
-    expect(screen.getByText("Member")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Pending invitations" })).toBeTruthy();
-    expect(screen.getByText("Invited")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Pending join requests" })).toBeTruthy();
-    expect(screen.getByText("Requester")).toBeTruthy();
-
-    await user.click(within(sidePanel).getByRole("link", { name: "Schedule" }));
-    expect(await screen.findByRole("heading", { name: "Schedule management" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Generate draft" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Shuffle draft" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Publish schedule" })).toBeTruthy();
-    expect(screen.getByText("Publish ready")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open match Commissioner vs Member" })).toBeTruthy();
-
-    await user.click(within(sidePanel).getByRole("link", { name: "Disputes" }));
-    expect(await screen.findByRole("heading", { name: "Disputes" })).toBeTruthy();
-    expect(await screen.findByText("No open disputes.")).toBeTruthy();
-
-    await user.click(within(sidePanel).getByRole("link", { name: "Archives" }));
-    expect(await screen.findByText("No archived seasons are available in this portal view.")).toBeTruthy();
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(7);
-    });
-  });
-
-  it("lets Commissioners resolve disputed match submissions", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "results.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(disputedResultEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(confirmedResultEnvelope()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/commissioner/seasons/season-1/disputes");
-
-    expect(await screen.findByRole("heading", { name: "Disputes" })).toBeTruthy();
-    expect(await screen.findByText("Result dispute open")).toBeTruthy();
-    expect(screen.getByText("I won 2-1.")).toBeTruthy();
-    expect(screen.getByText("Member reported a win.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Resolve with Commissioner submission" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/matches/match-1/result/resolve",
-        expect.objectContaining({
-          body: JSON.stringify({ submission_id: "submission-1" }),
-          method: "POST"
+        seasonEnvelope({
+          active_participant_count: 1,
+          lifecycle_phase: "scheduled",
+          name: "Upcoming Season",
+          participant_limit: 10,
+          status: "scheduled"
         })
       );
-    });
-    expect((await screen.findAllByText("Commissioner wins 2-1")).length).toBeGreaterThan(0);
-  });
-
-  it("lets Commissioners manage playoff brackets and finalization", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        verifiedUserResponse(["season_settings.write", "playoffs.write", "season_lifecycle.write"])
-      )
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("completed")))
-      .mockResolvedValueOnce(jsonResponse(playoffParticipantsResponse()))
-      .mockResolvedValueOnce(playoffNotFoundResponse())
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft"), { status: 201 }))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
 
-    renderAt("/commissioner/seasons/season-1/playoffs");
+    renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
-    expect(await screen.findByText("No playoff bracket yet.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Generate playoff bracket" }));
+    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    const portalSections = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(portalSections).getByRole("button", { name: "Upcoming Seasons" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    expect((await screen.findAllByText("Upcoming Season")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Expand upcoming season" }).getAttribute("aria-expanded")).toBe(
+      "false"
+    );
+    expect(screen.getByText("Regular season start")).toBeTruthy();
+    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
+    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+    expect(screen.getByText("1/8")).toBeTruthy();
 
-    expect(await screen.findByText("Draft playoff bracket generated.")).toBeTruthy();
-    expect(screen.getByText("Seeds 1 and 2 have first-round byes.")).toBeTruthy();
-    expect(screen.getByText("Championship")).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
-    await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
-    await user.click(screen.getByRole("button", { name: "Save seed order" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    expect(screen.getByRole("button", { name: "Collapse upcoming season" }).getAttribute("aria-expanded")).toBe(
+      "true"
+    );
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Season Info")).toBeTruthy();
+    expect(screen.queryByText("Required fields")).toBeNull();
+    expect(screen.queryByText("Season name")).toBeNull();
+    expect(screen.queryByText("Edit section")).toBeNull();
+    expect(screen.queryByText("Search section")).toBeNull();
+    expect(screen.getByText("Regular season dates")).toBeTruthy();
+    expect(screen.getByText("Jun 6, 2026 - Aug 29, 2026")).toBeTruthy();
+    expect(screen.getByText("Week starts on")).toBeTruthy();
+    expect(screen.getByText("Playoff dates")).toBeTruthy();
+    expect(screen.getByText("Sep 5, 2026 - Sep 12, 2026")).toBeTruthy();
+    expect(screen.queryByText("Season start date")).toBeNull();
+    expect(screen.queryByText("Regular season end date")).toBeNull();
+    expect(screen.queryByText("Playoff start date")).toBeNull();
+    expect(screen.queryByText("Playoff end date")).toBeNull();
+    expect(screen.getByText("Participant limit")).toBeTruthy();
+    expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand members" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Search members")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand members" }));
+    expect(screen.getByRole("button", { name: "Collapse members" }).getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText("embermage")).toBeTruthy();
+
+    const collapseButton = screen.getByRole("button", { name: "Collapse upcoming season" });
+    expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(collapseButton);
+    expect(screen.getByRole("button", { name: "Expand upcoming season" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+    expect(screen.getByText("Upcoming Season")).toBeTruthy();
+    expect(screen.getByText("Regular season start")).toBeTruthy();
+    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
+    expect(screen.getByText("1/8")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    expect(await screen.findByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
+
+    const editButton = screen.getByRole("button", { name: "Edit upcoming season settings" });
+    expect(editButton.querySelector(".ms-tap")).toBeTruthy();
+    fireEvent.click(editButton);
+    expect(screen.getByRole("button", { name: "Close upcoming season settings editor" }).querySelector(".ms-untap")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+
+    const participantLimit = screen.getByLabelText("Participant limit") as HTMLSelectElement;
+    fireEvent.change(participantLimit, { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+
+    const cancelDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel save" }));
+    expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("9");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+    const discardDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(discardDialog).getByRole("button", { name: "Discard changes" }));
+    expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+    const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
-        "/api/v1/seasons/season-1/playoffs/draft/seeds",
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/settings",
         expect.objectContaining({
-          body: JSON.stringify({
-            seed_user_ids: ["user-2", "user-1", "user-3", "user-4", "user-5", "user-6"]
-          }),
+          body: expect.stringContaining("\"participant_limit\":10"),
           method: "PUT"
         })
       );
     });
-    await user.click(screen.getByRole("button", { name: "Publish bracket" }));
-    expect(await screen.findByText("Playoff bracket published.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Finalize season" }));
+    expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
+  });
 
-    expect(await screen.findByText("Season finalized.")).toBeTruthy();
-    expect(screen.getByText("Champion: Commissioner")).toBeTruthy();
-    expect(screen.getByText("Archive eligibility can now be reviewed from season lifecycle controls.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Reopen season before archive" }));
+  it("shows all upcoming seasons as collapsed rows ordered by regular season start date", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse([
+        seasonDetail({
+          id: "season-early",
+          active_participant_count: 1,
+          lifecycle_phase: "scheduled",
+          name: "July League",
+          season_start_date: "2026-07-04",
+          status: "scheduled"
+        }),
+        seasonDetail({
+          id: "season-late",
+          active_participant_count: 2,
+          lifecycle_phase: "scheduled",
+          name: "August League",
+          participant_limit: 10,
+          season_start_date: "2026-08-01",
+          status: "scheduled"
+        })
+      ]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    expect(await screen.findByText("Season reopened before archive.")).toBeTruthy();
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("July League")).toBeTruthy();
+    expect(screen.getByText("August League")).toBeTruthy();
+    expect(screen.getByText("Jul 4, 2026")).toBeTruthy();
+    expect(screen.getByText("Aug 1, 2026")).toBeTruthy();
+    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getByText("2/10")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(2);
+    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+
+    const julyRowName = screen.getByText("July League");
+    const augustRowName = screen.getByText("August League");
+    expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("cancels an upcoming season from the open edit section after two confirmations", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        verifiedUserResponse(["season_settings.write", "season_invites.write", "season_lifecycle.write"])
+      )
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findByText("Commissioner Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/playoffs/reopen",
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+
+    const cancelSeason = screen.getByRole("button", { name: "Cancel season" });
+    expect(cancelSeason.className).toContain("psl-vault-action-button");
+    fireEvent.click(cancelSeason);
+
+    const firstDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season" });
+    expect(within(firstDialog).getByText(/cancel and delete/i)).toBeTruthy();
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
+
+    const finalDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season Permanently" });
+    expect(within(finalDialog).getByText(/action is final/i)).toBeTruthy();
+    fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        4,
+        "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
     });
+    expect(await screen.findByText("Upcoming season canceled.")).toBeTruthy();
+    expect(screen.getByText("No upcoming seasons.")).toBeTruthy();
+    expect(screen.queryByText("Upcoming Season")).toBeNull();
+  });
+
+  it("searches invite candidates by username while showing usernames and supports partial invite sends", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(jsonResponse({
+        invite: {
+          id: "invite-sent",
+          season_id: "season-1",
+          invitee: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "canceled",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: "2026-06-25T13:00:00Z",
+          available_actions: []
+        }
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        invite: {
+          id: "invite-1",
+          season_id: "season-1",
+          invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "pending",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: null,
+          available_actions: []
+        }
+      }, { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse({
+        invite: {
+          id: "invite-2",
+          season_id: "season-1",
+          invitee: { id: "user-5", username: "declinedmage", display_name: "Declined Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "pending",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: null,
+          available_actions: []
+        }
+      }, { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_capacity_full", message: "Season is full." } }, { status: 409 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findByText("Commissioner Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ember@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    expect(screen.getByText("sentmage")).toBeTruthy();
+    expect(screen.getByText("acceptedmage")).toBeTruthy();
+    expect(screen.getByText("declinedmage")).toBeTruthy();
+    expect(screen.queryByText("ember@example.test")).toBeNull();
+    expect(screen.queryByText("Ember Mage")).toBeNull();
+    expect(normalizedAppStyles).toContain(".psl-upcoming-member-search .psl-create-season-field");
+    expect(normalizedAppStyles).toContain("margin-bottom: 0;");
+    const sendSelectedInvites = screen.getByRole("button", { name: "Send selected invites" });
+    expect(sendSelectedInvites.className).toContain("psl-vault-action-button");
+    expect(screen.getByRole("button", { name: "Invite embermage" }).className).toContain(
+      "psl-vault-action-button"
+    );
+    const pendingInvite = screen.getByRole("button", { name: "Cancel invite sentmage" });
+    expect(pendingInvite.textContent).toContain("Invite sent");
+    expect(pendingInvite.className).toContain("psl-vault-action-button");
+    expect(screen.getByText("Invite accepted")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invite again declinedmage" }).className).toContain(
+      "psl-vault-action-button"
+    );
+
+    fireEvent.click(pendingInvite);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/invites/invite-sent/cancel",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Invite canceled for sentmage.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invite sentmage" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/invites",
+        expect.objectContaining({
+          body: JSON.stringify({ invitee_user_id: "user-2" }),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select declinedmage"));
+    fireEvent.click(screen.getByLabelText("Select failmage"));
+    fireEvent.click(screen.getByRole("button", { name: "Send selected invites" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        7,
+        "/api/v1/seasons/season-1/invites",
+        expect.objectContaining({
+          body: JSON.stringify({ invitee_user_id: "user-5" }),
+          method: "POST"
+        })
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        8,
+        "/api/v1/seasons/season-1/invites",
+        expect.objectContaining({
+          body: JSON.stringify({ invitee_user_id: "user-6" }),
+          method: "POST"
+        })
+      );
+    });
+    expect(screen.getByText("1 invite sent. 1 failed.")).toBeTruthy();
+  });
+
+  it("saves a new season draft from the Create a Season form", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse())
+      .mockResolvedValueOnce(seasonEnvelope({ selected_set: null, selected_set_id: null }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const seasonName = (await screen.findByLabelText("Season name")) as HTMLInputElement;
+    const includeCommissioner = screen.getByLabelText("Include Commissioner as Member") as HTMLInputElement;
+    expect(includeCommissioner.checked).toBe(true);
+    fireEvent.click(includeCommissioner);
+    fireEvent.change(seasonName, { target: { value: "Friday Sealed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "/api/v1/seasons",
+        expect.objectContaining({
+          body: expect.stringContaining("\"initial_pack_count\":6"),
+          method: "POST"
+        })
+      );
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons",
+      expect.objectContaining({
+        body: expect.stringContaining("\"include_commissioner_as_member\":false"),
+        method: "POST"
+      })
+    );
+    expect(screen.getByText("Draft saved.")).toBeTruthy();
+  });
+
+  it("reloads and updates a saved season draft from the Create a Season form", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(seasonEnvelope({ name: "Saturday Sealed", season_pack_count: 14 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
+    const initialPackCount = screen.getByLabelText("Initial pack count") as HTMLInputElement;
+    const seasonPackCount = screen.getByLabelText("Season packs") as HTMLInputElement;
+
+    expect(seasonName.value).toBe("Friday Sealed");
+    expect(initialPackCount.value).toBe("6");
+    expect(seasonPackCount.value).toBe("15");
+
+    fireEvent.change(seasonName, { target: { value: "Saturday Sealed" } });
+    fireEvent.change(seasonPackCount, { target: { value: "14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({
+          body: expect.stringContaining("\"season_pack_count\":14"),
+          method: "PUT"
+        })
+      );
+    });
+    expect(screen.getByText("Draft saved.")).toBeTruthy();
+  });
+
+  it("marks publish-required fields and saves before publishing complete season drafts", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(seasonEnvelope({ name: "Friday Sealed" }))
+      .mockResolvedValueOnce(seasonEnvelope({
+        lifecycle_phase: "scheduled",
+        status: "scheduled"
+      }))
+      .mockResolvedValueOnce(upcomingListResponse([
+        seasonDetail({
+          lifecycle_phase: "scheduled",
+          name: "Friday Sealed",
+          status: "scheduled"
+        })
+      ]))
+      .mockResolvedValueOnce(inviteSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const { container } = renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    const saveAndPublish = screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement;
+    expect(saveAndPublish.disabled).toBe(true);
+    expect(container.querySelectorAll(".psl-create-season-required-marker").length).toBe(7);
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(saveAndPublish.disabled).toBe(false);
+
+    fireEvent.click(saveAndPublish);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ method: "PUT" })
+      );
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByLabelText("Saved drafts")).toBeNull();
+    expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+  });
+
+  it("blocks publishing when playoffs overlap the regular season", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    fireEvent.change(screen.getByLabelText("Playoff start date"), {
+      target: { value: "2026-08-29" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
+
+    expect(
+      screen.getByText("Playoff start date must be after regular season end date.")
+    ).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears unsaved Create a Season form edits after site confirmation without deleting drafts", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
+    fireEvent.change(seasonName, { target: { value: "Changed Draft Name" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+    const firstDialog = screen.getByRole("dialog", { name: "Clear draft form" });
+    expect(within(firstDialog).getByText("Discard unsaved changes to this draft form?")).toBeTruthy();
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Changed Draft Name");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+    const confirmedDialog = screen.getByRole("dialog", { name: "Clear draft form" });
+    fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Clear draft" }));
+
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByText("Editing draft: Friday Sealed")).toBeNull();
+    expect(screen.getByLabelText("Saved drafts")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads and deletes saved drafts from a dropdown with site confirmation", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+
+    const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
+    expect(seasonName.value).toBe("Friday Sealed");
+    expect(screen.queryByLabelText("Visibility")).toBeNull();
+    expect(screen.queryByLabelText("Description")).toBeNull();
+    expect(screen.queryByLabelText("Join policy")).toBeNull();
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Friday Sealed" });
+    expect(within(dialog).getByText("Are you sure you want to delete this season draft?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete Friday Sealed" })).toBeNull();
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const confirmedDialog = screen.getByRole("dialog", { name: "Delete Friday Sealed" });
+    fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "/api/v1/seasons/season-1/draft",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    expect(screen.getByText("Draft deleted.")).toBeTruthy();
+    expect(screen.getByLabelText("Saved drafts")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+  });
+
+  it("cleans the Create a Season form controls and clears after saving drafts", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(seasonEnvelope({ name: "Saturday Sealed" }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+
+    expect(savedDrafts.value).toBe("");
+    expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Friday Sealed");
+    expect(screen.queryByLabelText("Business timezone")).toBeNull();
+
+    const participantLimit = screen.getByLabelText("Participant limit") as HTMLSelectElement;
+    expect(participantLimit.tagName).toBe("SELECT");
+    expect(Array.from(participantLimit.options).map((option) => option.value)).toEqual([
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12"
+    ]);
+    expect(Array.from((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).options).map(
+      (option) => option.value
+    )).toEqual(["40", "60", "100"]);
+    expect(Array.from((screen.getByLabelText("Max copies per card") as HTMLSelectElement).options).map(
+      (option) => option.value
+    )).toEqual(["", "1", "2", "3", "4"]);
+    expect(Array.from((screen.getByLabelText("Initial pack count") as HTMLSelectElement).options).map(
+      (option) => option.value
+    )).toEqual(["6", "7", "8", "9", "10"]);
+    expect(Array.from((screen.getByLabelText("Season packs") as HTMLSelectElement).options).map(
+      (option) => option.value
+    )).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
+
+    expect(screen.getByLabelText("Primary deck set")).toBeTruthy();
+    expect(screen.getByLabelText("Secondary deck set")).toBeTruthy();
+    expect((screen.getByLabelText("Secondary season packs") as HTMLSelectElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ method: "PUT" })
+      );
+    });
+    expect(screen.getByText("Draft saved.")).toBeTruthy();
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByText("Editing draft: Saturday Sealed")).toBeNull();
+  });
+
+  it("uses site-style Create a Season draft actions, set dropdowns, and shared row-grid alignment", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    expect(screen.getByRole("button", { name: "Load" }).className).toContain(
+      "psl-create-season-draft-action-button"
+    );
+    expect(screen.getByRole("button", { name: "Load" }).className).toContain(
+      "psl-vault-action-button"
+    );
+    expect(screen.getByRole("button", { name: "Delete" }).className).toContain(
+      "psl-create-season-draft-action-button"
+    );
+    expect(screen.getByRole("button", { name: "Delete" }).className).toContain(
+      "psl-vault-action-button"
+    );
+
+    const primarySetPicker = screen.getByLabelText("Primary deck set");
+    const secondarySetPicker = screen.getByLabelText("Secondary deck set");
+    expect(primarySetPicker.tagName).toBe("BUTTON");
+    expect(secondarySetPicker.tagName).toBe("BUTTON");
+    expect(primarySetPicker.textContent).toContain("Select set");
+    expect(secondarySetPicker.textContent).toContain("Select set");
+    expect(screen.queryByRole("button", { name: /search sets/i })).toBeNull();
+
+    const seasonName = screen.getByLabelText("Season name");
+    const participantLimit = screen.getByLabelText("Participant limit");
+    const includeCommissioner = screen.getByLabelText("Include Commissioner as Member");
+    const seasonStartDate = screen.getByLabelText("Season start date");
+    const weekStartsOn = screen.getByLabelText("Week starts on");
+    const deckMinimumSize = screen.getByLabelText("Deck minimum size");
+    const seasonPacks = screen.getByLabelText("Season packs");
+    const secondarySeasonPacks = screen.getByLabelText("Secondary season packs");
+    const playoffStartDate = screen.getByLabelText("Playoff start date");
+    const playoffSlots = screen.getByLabelText("Playoff slots");
+
+    expect(seasonName.closest(".psl-create-season-row-grid")).not.toBeNull();
+    expect(seasonName.closest(".psl-create-season-span-6")).not.toBeNull();
+    expect(participantLimit.closest(".psl-create-season-span-3")).not.toBeNull();
+    expect(includeCommissioner.closest(".psl-create-season-span-3")).not.toBeNull();
+    expect(primarySetPicker.closest(".psl-create-season-row-grid")).not.toBeNull();
+    expect(primarySetPicker.closest(".psl-create-season-set-grid")).not.toBeNull();
+    expect(primarySetPicker.closest(".psl-create-season-span-6")).not.toBeNull();
+    expect(secondarySetPicker.closest(".psl-create-season-span-6")).not.toBeNull();
+    expect(seasonStartDate.closest(".psl-create-season-span-4")).not.toBeNull();
+    expect(weekStartsOn.closest(".psl-create-season-three-column-grid")).not.toBeNull();
+    expect(weekStartsOn.closest(".psl-create-season-span-4")).not.toBeNull();
+    expect(deckMinimumSize.closest(".psl-create-season-span-3")).not.toBeNull();
+    expect(seasonPacks.closest(".psl-create-season-span-3")).not.toBeNull();
+    expect(secondarySeasonPacks.closest(".psl-create-season-span-3")).not.toBeNull();
+    expect(playoffStartDate.closest(".psl-create-season-span-4")).not.toBeNull();
+    expect(playoffSlots.closest(".psl-create-season-three-column-grid")).not.toBeNull();
+    expect(playoffSlots.closest(".psl-create-season-span-4")).not.toBeNull();
+    expect(normalizedAppStyles).toContain(".psl-create-season-row-grid {\n  display: grid;\n  grid-template-columns: repeat(12, minmax(0, 1fr));");
+    expect(normalizedAppStyles).toContain(".psl-create-season-span-3 {");
+    expect(normalizedAppStyles).toContain(".psl-create-season-span-4 {");
+    expect(normalizedAppStyles).toContain(".psl-create-season-span-6 {");
+    expect(normalizedAppStyles).toContain(".psl-create-season-toggle-control {");
+    expect(normalizedAppStyles).toContain(".button.psl-create-season-draft-action-button {");
   });
 });

@@ -1,0 +1,883 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+
+import { ApiClientError } from "../../api/client";
+import {
+  loadPlayoffBracket,
+  loadSeason,
+  loadSeasonParticipants,
+  loadSeasonSchedule,
+  loadSeasonStandings
+} from "../../api/seasons";
+import type {
+  PlayoffBracket,
+  PlayoffMatch,
+  PlayoffSeed,
+  ScheduleMatch,
+  SchedulePlayer,
+  SeasonDetail,
+  SeasonParticipant,
+  SeasonSchedule,
+  SeasonUserSummary,
+  StandingRow
+} from "../../api/seasons";
+import { loadCardPool } from "../../api/vault";
+import type { CardPoolEntry } from "../../api/vault";
+import { safeSeasonError } from "./seasonErrors";
+
+interface SeasonPageData {
+  bracket: PlayoffBracket | null;
+  participants: SeasonParticipant[];
+  schedule: SeasonSchedule | null;
+  season: SeasonDetail;
+  standings: StandingRow[];
+}
+
+interface MatchWeekView {
+  id: string;
+  label: string;
+  matches: ScheduleMatch[];
+  roundNumber: number;
+  roundStartDate: string | null;
+}
+
+interface PoolBreakdownRow {
+  common: number;
+  mythic: number;
+  name: string;
+  rare: number;
+  total: number;
+  uncommon: number;
+  userId: string;
+}
+
+export function SeasonPage() {
+  const navigate = useNavigate();
+  const { seasonId } = useParams();
+  const [data, setData] = useState<SeasonPageData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const [selectedMatchWeekId, setSelectedMatchWeekId] = useState("");
+  const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
+  const [poolError, setPoolError] = useState<string | null>(null);
+  const [isPoolLoading, setIsPoolLoading] = useState(false);
+
+  useEffect(() => {
+    if (!seasonId) {
+      setData(null);
+      setError("We could not determine which season to load.");
+      setIsLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    setError(null);
+    setData(null);
+
+    void Promise.all([
+      loadSeason(seasonId),
+      loadSeasonStandings(seasonId),
+      loadOptionalSchedule(seasonId),
+      loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
+      loadOptionalPlayoffBracket(seasonId)
+    ])
+      .then(([season, standings, schedule, participantsResponse, bracket]) => {
+        if (isMounted) {
+          setData({
+            bracket,
+            participants: participantsResponse.items,
+            schedule,
+            season,
+            standings
+          });
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this season."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId]);
+
+  const matchWeeks = useMemo(() => buildMatchWeeks(data?.schedule ?? null), [data?.schedule]);
+  const selectedMatchWeek =
+    matchWeeks.find((week) => week.id === selectedMatchWeekId) ?? matchWeeks[0] ?? null;
+  const selectedMatchPlayers = useMemo(
+    () => playersForWeek(selectedMatchWeek),
+    [selectedMatchWeek]
+  );
+
+  useEffect(() => {
+    if (matchWeeks.length === 0) {
+      setSelectedMatchWeekId("");
+      return;
+    }
+    if (!matchWeeks.some((week) => week.id === selectedMatchWeekId)) {
+      setSelectedMatchWeekId(matchWeeks[0].id);
+    }
+  }, [matchWeeks, selectedMatchWeekId]);
+
+  useEffect(() => {
+    if (!seasonId || selectedMatchPlayers.length === 0) {
+      setPoolRows([]);
+      setPoolError(null);
+      setIsPoolLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+    setIsPoolLoading(true);
+    setPoolError(null);
+
+    void Promise.all(
+      selectedMatchPlayers.map(async (player) => {
+        const entries = await loadCompleteCardPool(seasonId, player.id);
+        return {
+          ...poolBreakdownFromEntries(entries),
+          name: displayUserSummary(player),
+          userId: player.id
+        };
+      })
+    )
+      .then((rows) => {
+        if (isMounted) {
+          setPoolRows(rows);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setPoolRows([]);
+          setPoolError(safeSeasonError(caught, "We could not load pool breakdown."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsPoolLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId, selectedMatchPlayers]);
+
+  if (isLoading) {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-info is-light" role="status">
+          Loading season playoff data...
+        </div>
+      </section>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-warning is-light">
+          {error ?? "We could not load this season."}
+        </div>
+      </section>
+    );
+  }
+
+  const leader = data.standings[0] ?? null;
+  const leaderName = leader ? displayUserSummary(leader.member) : "No standings yet";
+  const leaderTitle = leader ? data.season.name : "Standings will appear after results resolve.";
+  const leaderRecord = leader ? leader.matchRecord : "0-0";
+
+  return (
+    <section className="section psl-page-section">
+      <div className="psl-season-playoff-page">
+        <aside className="box psl-playoff-leader-sidebar">
+          <div
+            aria-label={`${leaderName} profile picture`}
+            className="psl-playoff-leader-avatar"
+            role="img"
+          >
+            <img alt="" src={buildProfileAvatar(leaderName)} />
+          </div>
+          <div className="psl-playoff-leader-copy">
+            <h3 className="title is-4">{leaderName}</h3>
+            <p className="psl-playoff-leader-title">{leaderTitle}</p>
+            <p className="psl-playoff-leader-record">W-L: {leaderRecord}</p>
+          </div>
+          <div className="psl-playoff-actions">
+            <button
+              className="button psl-profile-sidebar-item psl-playoff-action-button"
+              onClick={() => {
+                if (seasonId) {
+                  navigate(`/seasons/${seasonId}/season-vault-deck-builder`);
+                }
+              }}
+              type="button"
+            >
+              Season Vault / Decks
+            </button>
+            <button
+              className="button psl-profile-sidebar-item psl-playoff-action-button"
+              onClick={() => setIsRulesOpen(true)}
+              type="button"
+            >
+              Season rules
+            </button>
+            <button className="button psl-profile-sidebar-item psl-playoff-action-button" type="button">
+              Ask the Commissioner
+            </button>
+          </div>
+        </aside>
+
+        <section className="box psl-tool-panel psl-playoff-standings-panel">
+          <div className="psl-section-header">
+            <div>
+              <h1 className="title is-4">Current standings</h1>
+            </div>
+          </div>
+          <div className="psl-playoff-standings-table-wrap">
+            <StandingsTable ariaLabel="Current standings" entries={data.standings} />
+          </div>
+        </section>
+
+        <div className="psl-playoff-side-column">
+          <section
+            aria-labelledby="season-matchups-heading"
+            className="box psl-tool-panel psl-playoff-matchups-panel"
+          >
+            <div className="psl-section-header">
+              <div>
+                <h2 className="psl-playoff-week-heading" id="season-matchups-heading">
+                  Match week
+                </h2>
+              </div>
+              {matchWeeks.length > 0 ? (
+                <label
+                  className="psl-inline-select-label psl-playoff-week-select"
+                  htmlFor="playoff-match-week"
+                >
+                  <span className="is-sr-only">Match week</span>
+                  <div className="select">
+                    <select
+                      id="playoff-match-week"
+                      onChange={(event) => setSelectedMatchWeekId(event.target.value)}
+                      value={selectedMatchWeek?.id ?? ""}
+                    >
+                      {matchWeeks.map((week) => (
+                        <option key={week.id} value={week.id}>
+                          {week.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </label>
+              ) : null}
+            </div>
+            {selectedMatchWeek ? (
+              <div className="psl-playoff-matchup-grid">
+                {selectedMatchWeek.matches.length > 0 ? (
+                  selectedMatchWeek.matches.map((match, index) => (
+                    <ScheduleMatchupCard
+                      key={match.id}
+                      match={match}
+                      matchNumber={index + 1}
+                      standings={data.standings}
+                    />
+                  ))
+                ) : (
+                  <div className="notification is-light">No matches are scheduled for this week.</div>
+                )}
+              </div>
+            ) : (
+              <div className="notification is-light">No published schedule yet.</div>
+            )}
+          </section>
+        </div>
+
+        <div className="psl-playoff-main-column">
+          <section
+            aria-labelledby="season-pool-breakdown-heading"
+            className="box psl-tool-panel psl-playoff-pool-breakdown-panel"
+          >
+            <div className="psl-section-header">
+              <div>
+                <h2 className="title is-4" id="season-pool-breakdown-heading">
+                  Pool breakdown
+                </h2>
+              </div>
+            </div>
+            {isPoolLoading ? (
+              <div className="notification is-info is-light" role="status">
+                Loading pool breakdown...
+              </div>
+            ) : null}
+            {poolError ? <div className="notification is-warning is-light">{poolError}</div> : null}
+            {!isPoolLoading && !poolError && selectedMatchPlayers.length === 0 ? (
+              <div className="notification is-light">Select a match week to compare season pools.</div>
+            ) : null}
+            {!poolError ? <PoolBreakdownTable rows={poolRows} /> : null}
+          </section>
+
+          <section
+            aria-labelledby="season-playoff-bracket-heading"
+            className="box psl-tool-panel psl-playoff-bracket-panel"
+          >
+            <div className="psl-section-header">
+              <div>
+                <h2 className="title is-4" id="season-playoff-bracket-heading">
+                  Playoff bracket
+                </h2>
+              </div>
+            </div>
+            <PlayoffBracketSummary
+              bracket={data.bracket}
+              participants={data.participants}
+              standings={data.standings}
+            />
+          </section>
+        </div>
+      </div>
+
+      {isRulesOpen ? (
+        <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
+      ) : null}
+    </section>
+  );
+}
+
+function ScheduleMatchupCard({
+  match,
+  matchNumber,
+  standings
+}: {
+  match: ScheduleMatch;
+  matchNumber: number;
+  standings: StandingRow[];
+}) {
+  const label = matchupLabel(match, matchNumber);
+
+  return (
+    <article aria-label={label} className="psl-playoff-matchup-card">
+      <p className="psl-playoff-matchup-label">Match {matchNumber}</p>
+      <div className="psl-playoff-matchup-player-grid">
+        {match.isBye && match.byePlayer ? (
+          <MatchupPlayerCard player={match.byePlayer} standings={standings} />
+        ) : (
+          <>
+            <MatchupPlayerCard player={match.playerOne} standings={standings} />
+            <p className="psl-playoff-matchup-versus">VS</p>
+            <MatchupPlayerCard player={match.playerTwo} standings={standings} />
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function MatchupPlayerCard({
+  player,
+  standings
+}: {
+  player: SchedulePlayer | null;
+  standings: StandingRow[];
+}) {
+  if (!player) {
+    return (
+      <div className="psl-playoff-matchup-player">
+        <div className="psl-playoff-matchup-avatar" role="img" aria-label="TBD profile picture">
+          <img alt="" src={buildProfileAvatar("TBD")} />
+        </div>
+        <div className="psl-playoff-matchup-player-copy">
+          <p className="psl-playoff-matchup-player-name">
+            TBD <span className="psl-playoff-matchup-player-record">(0-0)</span>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const standing = standings.find((row) => row.member.id === player.id) ?? null;
+  const username = displayUserSummary(player);
+  const recordLabel = standing?.matchRecord ?? "0-0";
+
+  return (
+    <div className="psl-playoff-matchup-player">
+      <div
+        aria-label={`${username} profile picture`}
+        className="psl-playoff-matchup-avatar"
+        role="img"
+      >
+        {standing ? <span className="psl-playoff-matchup-standing-badge">#{standing.rank}</span> : null}
+        <img alt="" src={buildProfileAvatar(username)} />
+      </div>
+      <div className="psl-playoff-matchup-player-copy">
+        <p className="psl-playoff-matchup-player-name">
+          {username} <span className="psl-playoff-matchup-player-record">({recordLabel})</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StandingsTable({
+  ariaLabel,
+  entries
+}: {
+  ariaLabel: string;
+  entries: StandingRow[];
+}) {
+  return (
+    <div className="table-container">
+      <table
+        aria-label={ariaLabel}
+        className="table is-fullwidth is-striped psl-standings-table psl-playoff-standings-table"
+      >
+        <thead>
+          <tr>
+            <th scope="col">Rank</th>
+            <th scope="col">Member</th>
+            <th scope="col">Match record</th>
+            <th scope="col">Game wins</th>
+            <th scope="col">Total points</th>
+            <th scope="col">Power ranking</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.length > 0 ? (
+            entries.map((entry) => (
+              <tr key={entry.member.id}>
+                <td>{entry.rank}</td>
+                <td>{displayUserSummary(entry.member)}</td>
+                <td>{entry.matchRecord}</td>
+                <td>{entry.gameWins}</td>
+                <td>{entry.totalPoints}</td>
+                <td>{entry.powerRanking}</td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={6}>No standings yet.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PoolBreakdownTable({ rows }: { rows: PoolBreakdownRow[] }) {
+  return (
+    <div className="table-container">
+      <table
+        aria-label="Pool rarity breakdown"
+        className="table is-fullwidth is-striped psl-standings-table psl-playoff-pool-breakdown-table"
+      >
+        <thead>
+          <tr>
+            <th scope="col">Player</th>
+            <th scope="col">Common</th>
+            <th scope="col">Uncommon</th>
+            <th scope="col">Rare</th>
+            <th scope="col">Mythic</th>
+            <th scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length > 0 ? (
+            rows.map((row) => (
+              <tr key={row.userId}>
+                <th scope="row">{row.name}</th>
+                <td>{row.common}</td>
+                <td>{row.uncommon}</td>
+                <td>{row.rare}</td>
+                <td>{row.mythic}</td>
+                <td>{row.total}</td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={6}>No pool data loaded for this match week.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PlayoffBracketSummary({
+  bracket,
+  participants,
+  standings
+}: {
+  bracket: PlayoffBracket | null;
+  participants: SeasonParticipant[];
+  standings: StandingRow[];
+}) {
+  if (!bracket) {
+    return (
+      <div className="psl-playoff-bracket-placeholder">
+        <p>No published playoff bracket yet.</p>
+        <p>The bracket will appear here after the commissioner publishes it.</p>
+      </div>
+    );
+  }
+
+  const groupedMatches = groupPlayoffMatchesByRound(bracket.matches);
+
+  return (
+    <>
+      <div className="psl-playoff-bracket-placeholder">
+        <p>{formatLifecyclePhase(bracket.status)} bracket</p>
+        <p>{bracket.size}-player playoff bracket.</p>
+      </div>
+
+      {bracket.seeds.length > 0 ? (
+        <div className="psl-playoff-seed-list" aria-label="Playoff seeds">
+          {sortedSeeds(bracket).map((seed) => (
+            <span className="tag is-light" key={seed.id}>
+              Seed {seed.seedNumber}: {participantName(seed.userId, participants, standings)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {groupedMatches.length > 0 ? (
+        <div className="psl-playoff-round-list">
+          {groupedMatches.map(([roundNumber, matches]) => (
+            <article className="psl-playoff-round" key={roundNumber}>
+              <h3 className="title is-6">Round {roundNumber}</h3>
+              <div className="psl-playoff-match-list">
+                {matches.map((match) => (
+                  <PlayoffMatchCard
+                    key={match.id}
+                    match={match}
+                    participants={participants}
+                    standings={standings}
+                  />
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="notification is-light">No playoff matches are published yet.</div>
+      )}
+    </>
+  );
+}
+
+function PlayoffMatchCard({
+  match,
+  participants,
+  standings
+}: {
+  match: PlayoffMatch;
+  participants: SeasonParticipant[];
+  standings: StandingRow[];
+}) {
+  const playerOne = match.playerOneUserId
+    ? participantName(match.playerOneUserId, participants, standings)
+    : placeholderForSeed(match.playerOneSeedNumber);
+  const playerTwo = match.playerTwoUserId
+    ? participantName(match.playerTwoUserId, participants, standings)
+    : placeholderForSeed(match.playerTwoSeedNumber);
+  const winnerName = match.winnerUserId
+    ? participantName(match.winnerUserId, participants, standings)
+    : null;
+
+  return (
+    <article className="psl-playoff-match">
+      <h4>{match.label}</h4>
+      <p className="psl-playoff-match-players">
+        {playerOne} vs {playerTwo}
+      </p>
+      <p>
+        {formatLifecyclePhase(match.bracketStage)}
+        {winnerName ? ` - Winner: ${winnerName}` : " - Result pending"}
+      </p>
+    </article>
+  );
+}
+
+function SeasonRulesModal({
+  onClose,
+  season
+}: {
+  onClose: () => void;
+  season: SeasonDetail;
+}) {
+  const rules = [
+    `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
+    `Deck minimum: ${season.deckMinimumSize} cards`,
+    `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
+    `Playoff slots: ${season.playoffSlots}`,
+    `Playoff window: ${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
+      season.playoffEndDate
+    )}`
+  ];
+
+  return (
+    <div className="modal is-active">
+      <button
+        aria-label="Close season rules"
+        className="modal-background psl-modal-background-button"
+        onClick={onClose}
+        type="button"
+      />
+      <div aria-modal="true" className="modal-card psl-playoff-rules-modal" role="dialog">
+        <header className="modal-card-head psl-card-modal-head">
+          <div className="psl-card-modal-title-row">
+            <h2 className="modal-card-title">Season rules</h2>
+          </div>
+          <button
+            aria-label="Close season rules"
+            className="delete psl-card-modal-close"
+            onClick={onClose}
+            type="button"
+          />
+        </header>
+        <section className="modal-card-body psl-playoff-rules-content">
+          <div className="content">
+            <p>Configured season settings:</p>
+            <ul>
+              {rules.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+async function loadOptionalSchedule(seasonId: string): Promise<SeasonSchedule | null> {
+  try {
+    return await loadSeasonSchedule(seasonId, "published");
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
+      return null;
+    }
+    throw caught;
+  }
+}
+
+async function loadOptionalPlayoffBracket(seasonId: string): Promise<PlayoffBracket | null> {
+  try {
+    return await loadPlayoffBracket(seasonId);
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "playoff_not_found") {
+      return null;
+    }
+    throw caught;
+  }
+}
+
+async function loadCompleteCardPool(
+  seasonId: string,
+  ownerUserId: string
+): Promise<CardPoolEntry[]> {
+  const entries: CardPoolEntry[] = [];
+  let offset = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    const pool = await loadCardPool({ limit: 100, offset, ownerUserId, seasonId });
+    entries.push(...pool.items);
+    hasMore = pool.pagination.hasMore;
+    offset += pool.pagination.limit || 100;
+  }
+
+  return entries;
+}
+
+function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {
+  if (!schedule) {
+    return [];
+  }
+
+  const rounds = new Map<number, MatchWeekView>();
+  for (const round of schedule.rounds) {
+    rounds.set(round.roundNumber, {
+      id: `round-${round.roundNumber}`,
+      label: round.label || `Week ${round.roundNumber}`,
+      matches: [],
+      roundNumber: round.roundNumber,
+      roundStartDate: round.roundStartDate
+    });
+  }
+
+  for (const match of schedule.matches) {
+    const existing =
+      rounds.get(match.roundNumber) ??
+      ({
+        id: `round-${match.roundNumber}`,
+        label: match.roundLabel || `Week ${match.roundNumber}`,
+        matches: [],
+        roundNumber: match.roundNumber,
+        roundStartDate: match.roundStartDate
+      } satisfies MatchWeekView);
+    rounds.set(match.roundNumber, {
+      ...existing,
+      matches: [...existing.matches, match]
+    });
+  }
+
+  return [...rounds.values()].sort((first, second) => first.roundNumber - second.roundNumber);
+}
+
+function playersForWeek(week: MatchWeekView | null): SchedulePlayer[] {
+  if (!week) {
+    return [];
+  }
+
+  const players = new Map<string, SchedulePlayer>();
+  for (const match of week.matches) {
+    for (const player of [match.playerOne, match.playerTwo, match.byePlayer]) {
+      if (player) {
+        players.set(player.id, player);
+      }
+    }
+  }
+  return [...players.values()];
+}
+
+function matchupLabel(match: ScheduleMatch, matchNumber: number): string {
+  if (match.isBye && match.byePlayer) {
+    return `Match ${matchNumber}: ${displayUserSummary(match.byePlayer)} has a bye`;
+  }
+
+  return `Match ${matchNumber}: ${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(
+    match.playerTwo
+  )}`;
+}
+
+function poolBreakdownFromEntries(entries: CardPoolEntry[]): Omit<PoolBreakdownRow, "name" | "userId"> {
+  const breakdown = {
+    common: 0,
+    mythic: 0,
+    rare: 0,
+    total: 0,
+    uncommon: 0
+  };
+
+  for (const entry of entries) {
+    const quantity = Math.max(0, entry.quantity);
+    const rarity = entry.card.rarity?.toLowerCase() ?? "";
+    breakdown.total += quantity;
+    if (rarity === "common") {
+      breakdown.common += quantity;
+    } else if (rarity === "uncommon") {
+      breakdown.uncommon += quantity;
+    } else if (rarity === "rare") {
+      breakdown.rare += quantity;
+    } else if (rarity === "mythic" || rarity === "mythic rare") {
+      breakdown.mythic += quantity;
+    }
+  }
+
+  return breakdown;
+}
+
+function groupPlayoffMatchesByRound(matches: PlayoffMatch[]): Array<[number, PlayoffMatch[]]> {
+  const grouped = new Map<number, PlayoffMatch[]>();
+  for (const match of matches) {
+    grouped.set(match.roundNumber, [...(grouped.get(match.roundNumber) ?? []), match]);
+  }
+  return [...grouped.entries()]
+    .sort(([firstRound], [secondRound]) => firstRound - secondRound)
+    .map(
+      ([roundNumber, roundMatches]) =>
+        [
+          roundNumber,
+          [...roundMatches].sort((first, second) => first.matchNumber - second.matchNumber)
+        ] as [number, PlayoffMatch[]]
+    );
+}
+
+function sortedSeeds(bracket: PlayoffBracket): PlayoffSeed[] {
+  return [...bracket.seeds].sort((first, second) => first.seedNumber - second.seedNumber);
+}
+
+function participantName(
+  userId: string,
+  participants: SeasonParticipant[],
+  standings: StandingRow[]
+): string {
+  const standing = standings.find((row) => row.member.id === userId);
+  if (standing) {
+    return displayUserSummary(standing.member);
+  }
+
+  const participant = participants.find((item) => item.user.id === userId);
+  return participant ? displayUserSummary(participant.user) : "TBD";
+}
+
+function placeholderForSeed(seedNumber: number | null): string {
+  return seedNumber ? `Seed ${seedNumber}` : "TBD";
+}
+
+function displaySchedulePlayer(player: SchedulePlayer | null): string {
+  return player ? displayUserSummary(player) : "TBD";
+}
+
+function displayUserSummary(user: SeasonUserSummary | SchedulePlayer): string {
+  return user.displayName ?? user.username;
+}
+
+function formatDateValue(value: string | null): string {
+  return value ?? "Not set";
+}
+
+function formatLifecyclePhase(value: string): string {
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function buildProfileAvatar(label: string): string {
+  const initials = initialsFor(label);
+  return `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f5d59a"/>
+          <stop offset="1" stop-color="#8fb8c9"/>
+        </linearGradient>
+      </defs>
+      <rect width="160" height="160" rx="80" fill="url(#bg)"/>
+      <text
+        x="80"
+        y="96"
+        text-anchor="middle"
+        font-family="Cinzel, Trajan Pro, Georgia, serif"
+        font-size="58"
+        font-weight="700"
+        fill="#1f1407"
+      >
+        ${initials}
+      </text>
+    </svg>`
+  )}`;
+}
+
+function initialsFor(label: string): string {
+  const words = label.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    return "?";
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}

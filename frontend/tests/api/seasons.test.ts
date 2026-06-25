@@ -3,19 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acceptSeasonInvite,
   adjustDraftPlayoffSeeds,
-  approveSeasonJoinRequest,
   archiveNotification,
+  cancelSeasonInvite,
+  cancelUpcomingSeason,
   declineSeasonInvite,
-  denySeasonJoinRequest,
+  createSeason,
+  deleteSeasonDraft,
   finalizePlayoffBracket,
   generateDraftSchedule,
   generatePlayoffBracket,
   listNotifications,
   loadCommissionerSeasonFocus,
+  listCommissionerUpcomingSeasons,
   loadMatchResult,
   loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeason,
+  listCommissionerDraftSeasons,
   loadSeasonParticipants,
   loadSeasonStandings,
   markNotificationRead,
@@ -30,12 +34,12 @@ import {
   reopenPlayoffBracket,
   resetMatchResult,
   resolveMatchResult,
-  requestSeasonParticipation,
-  searchSeasons,
   sendSeasonInvite,
+  searchSeasonInviteCandidates,
   setScheduleAgreedTime,
   shuffleDraftSchedule,
   submitMatchResult,
+  updateSeasonDraft,
   updateSeasonSettings,
   validateDraftSchedule
 } from "../../src/api/seasons";
@@ -49,39 +53,41 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function seasonEnvelope(): unknown {
+function seasonEnvelope(overrides: Record<string, unknown> = {}): unknown {
   return {
     season: {
       id: "season-1",
       name: "Friday Sealed",
-      description: "Weekly sealed season",
       status: "draft",
-      visibility: "private",
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
       selected_set_id: "set-1",
+      secondary_selected_set: { id: "set-2", code: "dft", name: "Draft Booster Set" },
+      secondary_selected_set_id: "set-2",
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
-      join_policy: "request_to_join",
       season_end_date: "2026-08-29",
       playoff_start_date: "2026-09-05",
       playoff_end_date: "2026-09-12",
       playoff_slots: 4,
       participant_limit: 8,
       deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
+      secondary_season_pack_count: 4,
+      include_commissioner_as_member: true,
       max_copies_per_card: null,
       active_participant_count: 1,
       pending_invite_count: 0,
-      pending_join_request_count: 1,
       current_user_role: "commissioner",
       user_is_participant: true,
       user_has_pending_invite: false,
-      user_has_pending_join_request: false,
       lifecycle_phase: "draft",
       can_publish: true,
       publish_blockers: [],
       can_archive: false,
-      auto_archive_due_at: null
+      auto_archive_due_at: null,
+      ...overrides
     }
   };
 }
@@ -94,7 +100,7 @@ function participantResponse(): unknown {
         user: { id: "user-2", username: "member", display_name: "Member" },
         role: "member",
         status: "active",
-        joined_via: "join_request_approval",
+        joined_via: "invite_acceptance",
         joined_at: "2026-05-25T12:00:00Z",
         removed_at: null,
         available_actions: ["remove"]
@@ -116,27 +122,9 @@ function participantResponse(): unknown {
         available_actions: []
       }
     ],
-    pending_join_requests: [
-      {
-        id: "join-request-1",
-        season_id: "season-1",
-        requester: { id: "user-4", username: "requester", display_name: "Requester" },
-        status: "pending",
-        request_note: "I would like to join.",
-        decided_by_user_id: null,
-        decided_at: null,
-        decision_note: null,
-        available_actions: ["approve", "deny"]
-      }
-    ],
     capabilities: {
       can_invite_users: true,
-      can_request_join: false,
-      can_approve_join_requests: true,
-      can_deny_join_requests: true,
-      can_remove_participants: true,
-      join_request_cutoff_date: "2026-06-12",
-      join_request_cutoff_passed: false
+      can_remove_participants: true
     },
     pagination: { limit: 50, offset: 0, has_more: false }
   };
@@ -324,80 +312,12 @@ function inviteEnvelope(status = "pending"): unknown {
   };
 }
 
-function joinRequestEnvelope(status = "pending"): unknown {
-  return {
-    join_request: {
-      id: "join-request-1",
-      season_id: "season-1",
-      requester: { id: "user-2", username: "requester", display_name: "Requester" },
-      status,
-      request_note: "I would like to join.",
-      decided_by_user_id: null,
-      decided_at: null,
-      decision_note: null,
-      available_actions: status === "pending" ? ["approve", "deny"] : []
-    }
-  };
-}
-
 afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
 });
 
 describe("season API", () => {
-  it("searches seasons and requests participation through season endpoints", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse({
-          items: [
-            {
-              id: "season-1",
-              name: "Friday Sealed",
-              selected_set: { code: "fdn", name: "Foundations" },
-              season_start_date: "2026-06-06",
-              status: "draft",
-              active_participant_count: 3,
-              participant_limit: 8,
-              commissioner: { username: "commish", display_name: "Commissioner" },
-              user_is_participant: false,
-              user_has_pending_invite: false,
-              user_has_pending_join_request: false,
-              available_actions: ["request_join"]
-            }
-          ],
-          pagination: { limit: 10, offset: 0, has_more: false }
-        })
-      )
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const result = await searchSeasons({ limit: 10, offset: 0, query: "Friday Sealed" });
-    const joinRequest = await requestSeasonParticipation("season-1", "I would like to join.");
-
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      "/api/v1/seasons/search?q=Friday+Sealed&limit=10&offset=0",
-      expect.objectContaining({ credentials: "include" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      "/api/v1/seasons/season-1/join-requests",
-      expect.objectContaining({
-        body: JSON.stringify({ request_note: "I would like to join." }),
-        method: "POST"
-      })
-    );
-    expect(result.items[0]).toMatchObject({
-      availableActions: ["request_join"],
-      name: "Friday Sealed",
-      participantLimit: 8,
-      userHasPendingJoinRequest: false
-    });
-    expect(joinRequest.status).toBe("pending");
-  });
-
   it("loads the Commissioner season focus through the scoped endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       jsonResponse({
@@ -418,6 +338,300 @@ describe("season API", () => {
     expect(result.season?.currentUserRole).toBe("commissioner");
   });
 
+  it("loads Commissioner upcoming seasons and username-only invite candidates", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            (seasonEnvelope({
+              active_participant_count: 1,
+              lifecycle_phase: "scheduled",
+              name: "Upcoming Season",
+              status: "scheduled"
+            }) as { season: unknown }).season
+          ],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            {
+              user_id: "user-2",
+              username: "embermage",
+              invite_id: null,
+              invite_status: "inviteable",
+              can_invite: true
+            },
+            {
+              user_id: "user-3",
+              username: "declinedmage",
+              invite_id: "invite-3",
+              invite_status: "declined",
+              can_invite: true
+            }
+          ],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const upcoming = await listCommissionerUpcomingSeasons();
+    const candidates = await searchSeasonInviteCandidates("season-1", { query: "ember" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/commissioner/upcoming?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/invites/search?q=ember&limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(upcoming.items[0].name).toBe("Upcoming Season");
+    expect(upcoming.items[0].status).toBe("scheduled");
+    expect(candidates.items).toEqual([
+      {
+        userId: "user-2",
+        username: "embermage",
+        inviteId: null,
+        inviteStatus: "inviteable",
+        canInvite: true
+      },
+      {
+        userId: "user-3",
+        username: "declinedmage",
+        inviteId: "invite-3",
+        inviteStatus: "declined",
+        canInvite: true
+      }
+    ]);
+  });
+
+  it("cancels a pending season invite through the scoped invite endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        invite: {
+          id: "invite-1",
+          season_id: "season-1",
+          invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "canceled",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: "2026-06-25T13:00:00Z",
+          available_actions: []
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const invite = await cancelSeasonInvite("season-1", "invite-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/invites/invite-1/cancel",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(invite.status).toBe("canceled");
+    expect(invite.canceledAt).toBe("2026-06-25T13:00:00Z");
+  });
+
+  it("creates and lists Commissioner season drafts through scoped endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          seasonEnvelope({
+            secondary_selected_set: null,
+            secondary_selected_set_id: null,
+            secondary_season_pack_count: 0
+          })
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [(seasonEnvelope() as { season: unknown }).season],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const created = await createSeason({
+      name: " Friday Sealed ",
+      selectedSetId: "set-1",
+      secondarySelectedSetId: "set-2",
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      secondarySeasonPackCount: 4,
+      includeCommissionerAsMember: false,
+      maxCopiesPerCard: null
+    });
+    const updated = await updateSeasonDraft("season-1", {
+      name: " Friday Sealed Reloaded ",
+      selectedSetId: "set-1",
+      secondarySelectedSetId: null,
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      secondarySeasonPackCount: 0,
+      includeCommissionerAsMember: true,
+      maxCopiesPerCard: null
+    });
+    const drafts = await listCommissionerDraftSeasons();
+
+    expect(created.initialPackCount).toBe(6);
+    expect(updated.seasonPackCount).toBe(15);
+    expect(created.seasonPackCount).toBe(15);
+    expect(created.secondarySelectedSetId).toBe("set-2");
+    expect(created.secondarySeasonPackCount).toBe(4);
+    expect(updated.secondarySelectedSetId).toBeNull();
+    expect(updated.secondarySeasonPackCount).toBe(0);
+    expect(drafts.items[0].name).toBe("Friday Sealed");
+    expect(drafts.items[0].initialPackCount).toBe(6);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons",
+      expect.objectContaining({
+        body: JSON.stringify({
+          name: "Friday Sealed",
+          selected_set_id: "set-1",
+          secondary_selected_set_id: "set-2",
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          secondary_season_pack_count: 4,
+          include_commissioner_as_member: false,
+          max_copies_per_card: null
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({
+        body: JSON.stringify({
+          name: "Friday Sealed Reloaded",
+          selected_set_id: "set-1",
+          secondary_selected_set_id: null,
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          secondary_season_pack_count: 0,
+          include_commissioner_as_member: true,
+          max_copies_per_card: null
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/drafts?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("creates and deletes invite-only drafts without removed public workflow fields", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope(), { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await createSeason({
+      name: " Friday Sealed ",
+      selectedSetId: "set-1",
+      seasonStartDate: "2026-06-06",
+      weekStartDay: "saturday",
+      businessTimezone: "America/New_York",
+      seasonEndDate: "2026-08-29",
+      playoffStartDate: "2026-09-05",
+      playoffEndDate: "2026-09-12",
+      playoffSlots: 4,
+      participantLimit: 8,
+      deckMinimumSize: 40,
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      includeCommissionerAsMember: false,
+      maxCopiesPerCard: null
+    });
+    await deleteSeasonDraft("season-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons",
+      expect.objectContaining({
+        body: JSON.stringify({
+          name: "Friday Sealed",
+          selected_set_id: "set-1",
+          secondary_selected_set_id: null,
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          secondary_season_pack_count: 0,
+          include_commissioner_as_member: false,
+          max_copies_per_card: null
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/draft",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
   it("loads and mutates commissioner season resources through scoped endpoints", async () => {
     const fetchMock = vi
       .fn()
@@ -425,8 +639,6 @@ describe("season API", () => {
       .mockResolvedValueOnce(jsonResponse(participantResponse()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("approved")))
-      .mockResolvedValueOnce(jsonResponse(joinRequestEnvelope("declined")))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -437,25 +649,23 @@ describe("season API", () => {
       seasonStartDate: "2026-06-06",
       weekStartDay: "saturday",
       businessTimezone: "America/New_York",
-      joinPolicy: "request_to_join",
       seasonEndDate: "2026-08-29",
       playoffStartDate: "2026-09-05",
       playoffEndDate: "2026-09-12",
       playoffSlots: 4,
       participantLimit: 8,
       deckMinimumSize: 40,
-      maxCopiesPerCard: null,
-      visibility: "private"
+      initialPackCount: 6,
+      seasonPackCount: 15,
+      includeCommissionerAsMember: true,
+      maxCopiesPerCard: null
     });
     await sendSeasonInvite("season-1", "user-2");
-    await approveSeasonJoinRequest("season-1", "join-request-1", "Approved.");
-    await denySeasonJoinRequest("season-1", "join-request-1", "Declined.");
     await removeSeasonParticipant("season-1", "user-2");
 
-    expect(participants.items[0].joinedVia).toBe("join_request_approval");
+    expect(participants.items[0].joinedVia).toBe("invite_acceptance");
     expect(participants.items[0].availableActions).toContain("remove");
     expect(participants.pendingInvites[0].invitee.displayName).toBe("Invited");
-    expect(participants.pendingJoinRequests[0].availableActions).toEqual(["approve", "deny"]);
     expect(participants.capabilities.canInviteUsers).toBe(true);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
@@ -468,6 +678,31 @@ describe("season API", () => {
       expect.objectContaining({ credentials: "include" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({
+        body: JSON.stringify({
+          selected_set_id: "set-1",
+          secondary_selected_set_id: null,
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          secondary_season_pack_count: 0,
+          include_commissioner_as_member: true,
+          max_copies_per_card: null
+        }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
       4,
       "/api/v1/seasons/season-1/invites",
       expect.objectContaining({
@@ -477,22 +712,6 @@ describe("season API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,
-      "/api/v1/seasons/season-1/join-requests/join-request-1/approve",
-      expect.objectContaining({
-        body: JSON.stringify({ decision_note: "Approved." }),
-        method: "POST"
-      })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
-      "/api/v1/seasons/season-1/join-requests/join-request-1/decline",
-      expect.objectContaining({
-        body: JSON.stringify({ decision_note: "Declined." }),
-        method: "POST"
-      })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      7,
       "/api/v1/seasons/season-1/participants/user-2",
       expect.objectContaining({ method: "DELETE" })
     );
@@ -517,6 +736,21 @@ describe("season API", () => {
       2,
       "/api/v1/seasons/season-1/archive",
       expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("cancels an upcoming season through the scoped lifecycle endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await cancelUpcomingSeason("season-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/cancel",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
     );
   });
 
@@ -818,12 +1052,12 @@ describe("season API", () => {
       id: "notification-1",
       season_id: "season-1",
       actor_user_id: "user-1",
-      type: "season_join_request",
+      type: "season_invite",
       status: "unread",
-      title: "Season join request: Friday Sealed",
-      body: "A user requested to join this season.",
-      resource_type: "season_join_request",
-      resource_id: "join-request-1",
+      title: "Season invite: Friday Sealed",
+      body: "You were invited to Friday Sealed.",
+      resource_type: "season_invite",
+      resource_id: "invite-1",
       metadata: { season_name: "Friday Sealed" },
       read_at: null,
       archived_at: null,
@@ -862,7 +1096,7 @@ describe("season API", () => {
       "/api/v1/seasons/notifications/notification-1/archive",
       expect.objectContaining({ method: "POST" })
     );
-    expect(result.items[0].title).toBe("Season join request: Friday Sealed");
+    expect(result.items[0].title).toBe("Season invite: Friday Sealed");
     expect(result.items[0].metadata).toEqual({ seasonName: "Friday Sealed" });
   });
 });

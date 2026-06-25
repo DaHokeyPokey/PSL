@@ -10,11 +10,11 @@ import { VerificationRequiredPage } from "../features/auth/VerificationRequiredP
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
-import { SeasonPlayoffsPage } from "../features/playoffs/SeasonPlayoffsPage";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
 import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
+import { SeasonPage } from "../features/seasons/SeasonPage";
 import { VaultDeckBuilderPage } from "../features/vault/VaultDeckBuilderPage";
 import {
   RedirectAuthenticated,
@@ -47,7 +47,7 @@ export function AppRoutes() {
           <Route path="home" element={<HomePage />} />
           <Route path="history" element={<HistoryPlaceholderPage />} />
           <Route path="profile" element={<ProfilePage />} />
-          <Route path="seasons/:seasonId" element={<SeasonPlayoffsPage />} />
+          <Route path="seasons/:seasonId" element={<SeasonPage />} />
           <Route
             path="seasons/:seasonId/playoff"
             element={<Navigate replace to=".." relative="path" />}
@@ -56,13 +56,18 @@ export function AppRoutes() {
             path="seasons/:seasonId/season-vault-deck-builder"
             element={<SeasonVaultDeckBuilderPage />}
           />
-          <Route path="seasons/:seasonId/details" element={<SeasonDetailPage />} />
+          <Route
+            path="seasons/:seasonId/details"
+            element={<SeasonDetailPage />}
+          />
           <Route path="vault" element={<VaultDeckBuilderPage />} />
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
           <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
             <Route path="commissioner" element={<CommissionerPortalPage />} />
+            <Route path="commissioner/create-season" element={<CommissionerPortalPage />} />
+            <Route path="commissioner/upcoming-seasons" element={<CommissionerPortalPage />} />
             <Route path="commissioner/seasons/:seasonId" element={<CommissionerPortalPage />} />
             <Route
               path="commissioner/seasons/:seasonId/:section"

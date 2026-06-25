@@ -2921,10 +2921,10 @@ function VaultSearchCardTile({
   selectionMode: boolean;
   stackCount?: number;
 }) {
+  const [isActionOverlayVisible, setIsActionOverlayVisible] = useState(false);
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
   const canFlip = vaultCardFaceImageUri(card, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
-  const showSelectedQuantity = typeof selectedQuantity === "number" && selectedQuantity > 0;
   const tileClassName = [
     "psl-vault-search-card-tile",
     canFlip ? "psl-vault-search-card-tile-flippable" : null,
@@ -2946,6 +2946,8 @@ function VaultSearchCardTile({
       draggable={isDraggable || undefined}
       onDragEnd={onDragEnd}
       onDragStart={onDragStart}
+      onMouseEnter={() => setIsActionOverlayVisible(true)}
+      onMouseLeave={() => setIsActionOverlayVisible(false)}
       onMouseDown={onMouseDown}
       onMouseUp={onMouseUp}
     >
@@ -2972,64 +2974,15 @@ function VaultSearchCardTile({
         >
           <VaultCardImage card={card} className="psl-vault-search-card-image" faceIndex={shownFaceIndex} />
         </button>
-        {isSelected && onDelete ? (
-          <button
-            aria-label={`Delete ${card.name}`}
-            className="psl-profile-edit-button psl-vault-card-delete-button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onDelete();
-            }}
-            onMouseDown={(event) => event.stopPropagation()}
-            onMouseUp={(event) => event.stopPropagation()}
-            type="button"
-          >
-            <VaultDeleteIcon />
-          </button>
-        ) : null}
-        {showSelectedQuantity ? (
-          <div className="psl-vault-card-quantity-controls">
-            <button
-              aria-label={`Remove one ${card.name}`}
-              className="psl-profile-edit-button psl-vault-card-quantity-button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onDecreaseQuantity?.();
-              }}
-              onMouseDown={(event) => event.stopPropagation()}
-              onMouseUp={(event) => event.stopPropagation()}
-              type="button"
-            >
-              <Minus aria-hidden="true" size={14} />
-            </button>
-            <span
-              aria-label={`${selectedQuantity} selected ${card.name} card${selectedQuantity === 1 ? "" : "s"}`}
-              className="psl-deck-card-stack-count"
-            >
-              x{selectedQuantity}
-            </span>
-            <button
-              aria-label={`Add one ${card.name}`}
-              className="psl-profile-edit-button psl-vault-card-quantity-button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onIncreaseQuantity?.();
-              }}
-              onMouseDown={(event) => event.stopPropagation()}
-              onMouseUp={(event) => event.stopPropagation()}
-              type="button"
-            >
-              <Plus aria-hidden="true" size={14} />
-            </button>
-          </div>
-        ) : stackCount && stackCount > 1 ? (
-          <span
-            aria-label={`${stackCount} cards in ${card.name} stack`}
-            className="psl-deck-card-stack-count"
-          >
-            x{stackCount}
-          </span>
-        ) : null}
+        <VaultSelectedCardOverlay
+          cardName={card.name}
+          isVisible={isActionOverlayVisible}
+          onDecreaseQuantity={onDecreaseQuantity}
+          onDelete={isSelected ? onDelete : undefined}
+          onIncreaseQuantity={onIncreaseQuantity}
+          selectedQuantity={selectedQuantity}
+          stackCount={stackCount}
+        />
         {canFlip ? (
           <button
             aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
@@ -3043,6 +2996,108 @@ function VaultSearchCardTile({
         ) : null}
       </div>
     </article>
+  );
+}
+
+function VaultSelectedCardOverlay({
+  cardName,
+  isVisible,
+  onDecreaseQuantity,
+  onDelete,
+  onIncreaseQuantity,
+  selectedQuantity,
+  stackCount
+}: {
+  cardName: string;
+  isVisible: boolean;
+  onDecreaseQuantity?: () => void;
+  onDelete?: () => void;
+  onIncreaseQuantity?: () => void;
+  selectedQuantity?: number;
+  stackCount?: number;
+}) {
+  const showSelectedQuantity = typeof selectedQuantity === "number" && selectedQuantity > 0;
+  const showStackCount = !showSelectedQuantity && typeof stackCount === "number" && stackCount > 1;
+  const stopOverlayDragStart = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const stopOverlayMouseEvent = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return (
+    <>
+      {isVisible && onDelete ? (
+        <button
+          aria-label={`Delete ${cardName}`}
+          className="psl-profile-edit-button psl-vault-card-delete-button"
+          draggable={false}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete();
+          }}
+          onDragStart={stopOverlayDragStart}
+          onMouseDown={stopOverlayMouseEvent}
+          onMouseUp={stopOverlayMouseEvent}
+          type="button"
+        >
+          <VaultDeleteIcon />
+        </button>
+      ) : null}
+      {showSelectedQuantity ? (
+        <div className="psl-vault-card-quantity-controls">
+          {isVisible ? (
+            <button
+              aria-label={`Remove one ${cardName}`}
+              className="psl-profile-edit-button psl-vault-card-quantity-button"
+              draggable={false}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDecreaseQuantity?.();
+              }}
+              onDragStart={stopOverlayDragStart}
+              onMouseDown={stopOverlayMouseEvent}
+              onMouseUp={stopOverlayMouseEvent}
+              type="button"
+            >
+              <Minus aria-hidden="true" size={14} />
+            </button>
+          ) : null}
+          <span
+            aria-label={`${selectedQuantity} selected ${cardName} card${selectedQuantity === 1 ? "" : "s"}`}
+            className="psl-deck-card-stack-count"
+          >
+            x{selectedQuantity}
+          </span>
+          {isVisible ? (
+            <button
+              aria-label={`Add one ${cardName}`}
+              className="psl-profile-edit-button psl-vault-card-quantity-button"
+              draggable={false}
+              onClick={(event) => {
+                event.stopPropagation();
+                onIncreaseQuantity?.();
+              }}
+              onDragStart={stopOverlayDragStart}
+              onMouseDown={stopOverlayMouseEvent}
+              onMouseUp={stopOverlayMouseEvent}
+              type="button"
+            >
+              <Plus aria-hidden="true" size={14} />
+            </button>
+          ) : null}
+        </div>
+      ) : showStackCount ? (
+        <span
+          aria-label={`${stackCount} cards in ${cardName} stack`}
+          className="psl-deck-card-stack-count"
+        >
+          x{stackCount}
+        </span>
+      ) : null}
+    </>
   );
 }
 

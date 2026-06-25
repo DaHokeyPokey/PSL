@@ -10,10 +10,6 @@ import {
 } from "../../auth/permissions";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 
-const LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY = "psl-last-commissioner-portal-path";
-const COMMISSIONER_PORTAL_PATH_PATTERN =
-  /^\/commissioner\/seasons\/[^/]+(?:\/(?:archives|disputes|participants|playoffs|schedule|settings))?$/;
-
 interface HomeCard {
   description: string;
   manaIcon: MagicSymbolClass;
@@ -70,7 +66,6 @@ export function HomePage() {
     COMMISSIONER_PORTAL_PERMISSIONS
   );
   const canUseAdminPortal = hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-  const commissionerPath = readStoredCommissionerPortalPath() ?? "/commissioner";
   const cards: HomeCard[] = [
     {
       description: "View your player identity, stats, and league standing.",
@@ -107,7 +102,7 @@ export function HomePage() {
       description: "Commander-level tools for rules, seasons, players, and rulings.",
       manaIcon: "ms-c",
       manaClass: "mana-commander",
-      path: commissionerPath,
+      path: "/commissioner",
       title: "Commissioner"
     });
   }
@@ -185,15 +180,6 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
       {content}
     </Link>
   );
-}
-
-function readStoredCommissionerPortalPath(): string | null {
-  try {
-    const storedPath = window.localStorage.getItem(LAST_COMMISSIONER_PORTAL_PATH_STORAGE_KEY);
-    return storedPath && COMMISSIONER_PORTAL_PATH_PATTERN.test(storedPath) ? storedPath : null;
-  } catch {
-    return null;
-  }
 }
 
 function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
