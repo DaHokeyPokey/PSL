@@ -62,6 +62,7 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   playoffEndDate: "",
   playoffSlots: "4"
 };
+const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
 
 const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
 const DECK_MINIMUM_SIZE_OPTIONS = ["40", "60", "100"];
@@ -112,7 +113,10 @@ export function CreateSeasonForm() {
   const canPublishSeason =
     session.status === "authenticated" &&
     hasPermission(session.user.permissions, "season_lifecycle.write");
-  const isFormReadyToPublish = validatePublishForm(form) === null;
+  const publishValidationError = validatePublishForm(form);
+  const isFormReadyToPublish = publishValidationError === null;
+  const publishReadinessError =
+    publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null;
   const isBusy = isSaving || isPublishing || isDeletingDraft;
 
   useEffect(() => {
@@ -442,6 +446,9 @@ export function CreateSeasonForm() {
           </div>
         </div>
         {error ? <div className="notification is-danger is-light">{error}</div> : null}
+        {!error && publishReadinessError ? (
+          <div className="notification is-danger is-light">{publishReadinessError}</div>
+        ) : null}
         {activeDraftName ? (
           <p className="psl-create-season-editing-indicator">Editing draft: {activeDraftName}</p>
         ) : null}
@@ -986,6 +993,9 @@ function validatePublishForm(form: CreateSeasonFormState): string | null {
   }
   if (!form.playoffEndDate) {
     return "Playoff end date is required before publishing.";
+  }
+  if (form.playoffStartDate <= form.seasonEndDate) {
+    return PLAYOFF_DATE_ORDER_ERROR;
   }
   return null;
 }

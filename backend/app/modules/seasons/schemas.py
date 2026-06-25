@@ -108,6 +108,12 @@ class SeasonSettingsRequest(BaseModel):
             and self.playoff_end_date < self.playoff_start_date
         ):
             raise ValueError("Playoff end date must be on or after playoff start date.")
+        if (
+            self.season_end_date is not None
+            and self.playoff_start_date is not None
+            and self.playoff_start_date <= self.season_end_date
+        ):
+            raise ValueError("Playoff start date must be after regular season end date.")
         if self.initial_pack_count > self.season_pack_count:
             raise ValueError("Initial pack count cannot exceed season pack count.")
         if self.secondary_selected_set_id is None and self.secondary_season_pack_count != 0:

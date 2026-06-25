@@ -1,3 +1,8 @@
+from datetime import date
+
+import pytest
+from pydantic import ValidationError
+
 from app.db.base import Base
 from app.modules.seasons.models import (
     NotificationStatus,
@@ -13,6 +18,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
+from app.modules.seasons.schemas import SeasonSettingsRequest
 
 
 def _constraint_names(table_name: str) -> set[str]:
@@ -170,6 +176,16 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
         "seasons_secondary_selected_set_id_idx",
         "seasons_season_start_date_idx",
     }.issubset(index_names)
+
+
+def test_season_settings_request_rejects_playoff_overlap_with_regular_season() -> None:
+    with pytest.raises(ValidationError, match="Playoff start date must be after"):
+        SeasonSettingsRequest(
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
+            playoff_start_date=date(2099, 8, 31),
+            playoff_end_date=date(2099, 9, 7),
+        )
 
 
 def test_participants_capture_season_scoped_roles_statuses_and_join_source() -> None:

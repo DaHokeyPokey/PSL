@@ -952,6 +952,15 @@ def _validate_settings(
             code="invalid_playoff_dates",
             message="Playoff end date must be on or after playoff start date.",
         )
+    if (
+        season_end_date is not None
+        and playoff_start_date is not None
+        and playoff_start_date <= season_end_date
+    ):
+        raise SeasonValidationError(
+            code="invalid_lifecycle_dates",
+            message="Playoff start date must be after regular season end date.",
+        )
     if playoff_slots not in {2, 4, 6, 8}:
         raise SeasonValidationError(
             code="invalid_playoff_slots",
@@ -2170,7 +2179,6 @@ async def search_season_invite_candidates(
         statement = statement.where(
             or_(
                 func.lower(User.username).like(search_pattern),
-                func.lower(User.email).like(search_pattern),
                 func.lower(User.display_name).like(search_pattern),
             )
         )

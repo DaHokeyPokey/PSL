@@ -61,6 +61,7 @@ Current Alembic revisions in the repo:
   - adds `initial_pack_count` and `season_pack_count` to `seasons`
 - `20260625_0019_invite_only_seasons.py`
   - removes active season descriptions, visibility, join policy, join requests, and join-request notification enum values so seasons are invite-only through commissioner-sent invites
+  - intentionally drops `season_join_requests` and removes join-request notification values from the active schema
 - `20260625_0020_season_secondary_set_pack_settings.py`
   - adds optional secondary deck set selection and secondary season pack count settings to `seasons`
 - `20260625_0021_season_commissioner_member_flag.py`

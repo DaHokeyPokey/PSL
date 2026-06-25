@@ -43,7 +43,7 @@ Current status:
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - The DBML planning artifact exists at `.lazytrails/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
-- The local development database has been migrated through `20260625_0019` when the latest local migration validation is run.
+- The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
 ## Layout
@@ -279,7 +279,7 @@ Story 004A task 005 moved the active competitive model to season scope and added
 - `SeasonInvite` for commissioner-sent existing-user invites with hash-only invite token storage, expiration, lifecycle timestamps, and a pending-invite uniqueness index per season/invitee.
 - `Notification` for per-user in-app notifications with safe JSON metadata and optional season, actor, and resource references.
 
-Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain. Revision `20260531_0009` makes season setup fields nullable for drafts and adds lifecycle, publish/archive, and finalization metadata used by V2-004. Revision `20260624_0018` adds per-season pack settings. Revision `20260625_0019` removes active season descriptions, visibility, join policy, and join-request tables/enums so current seasons are invite-only.
+Alembic revision `20260528_0005` renames the earlier league tables and constraints into the active season tables and updates foreign-key scope from `league_id` to `season_id`. Revision `20260528_0006` adds season history, weekly snapshot, and final snapshot tables. Revision `20260530_0008` removes stale league-shaped runtime constraint names and the obsolete notification enum label left by the historical migration chain. Revision `20260531_0009` makes season setup fields nullable for drafts and adds lifecycle, publish/archive, and finalization metadata used by V2-004. Revision `20260624_0018` adds per-season pack settings. Revision `20260625_0019` removes active season descriptions, visibility, join policy, and join-request tables/enums so current seasons are invite-only. Revision `20260625_0020` adds secondary deck set and pack settings. Revision `20260625_0021` adds the commissioner-member counting flag.
 
 ## Season APIs, Invites, and Notifications
 
@@ -296,7 +296,7 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 - `POST /api/v1/seasons/{season_id}/cancel` - cancels and deletes a published scheduled season for its commissioner or an Admin.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
-- `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/email/display name while returning username-only invite candidate rows and current invite status.
+- `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/display name while returning username-only invite candidate rows and current invite status.
 - `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins.
 - `POST /api/v1/seasons/{season_id}/invites/{invite_id}/cancel` - cancels a pending season invite for commissioners/Admins.
 - `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.

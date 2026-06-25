@@ -323,6 +323,40 @@ def test_publish_requires_playoff_end_date() -> None:
     assert db.rollback_count == 1
 
 
+def test_publish_rejects_playoff_overlap_with_regular_season() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(
+        actor_user_id,
+        set_record.id,
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 8, 31),
+        playoff_end_date=date(2099, 9, 7),
+    )
+    participant = _participant(season.id, actor_user_id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [participant],
+            [set_record],
+        ]
+    )
+
+    with pytest.raises(SeasonValidationError) as exc_info:
+        asyncio.run(
+            publish_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+            )
+        )
+
+    assert exc_info.value.code == "invalid_lifecycle_dates"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
 def test_publish_blocks_overlapping_published_lifecycle_season() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()

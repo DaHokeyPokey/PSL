@@ -451,7 +451,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Upcoming Season")).toBeNull();
   });
 
-  it("searches invite candidates by private fields while showing usernames and supports partial invite sends", async () => {
+  it("searches invite candidates by username while showing usernames and supports partial invite sends", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
@@ -720,6 +720,33 @@ describe("Commissioner portal routes", () => {
     expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("Saved drafts")).toBeNull();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+  });
+
+  it("blocks publishing when playoffs overlap the regular season", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.value).toBe("");
+    });
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    fireEvent.change(screen.getByLabelText("Playoff start date"), {
+      target: { value: "2026-08-29" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
+
+    expect(
+      screen.getByText("Playoff start date must be after regular season end date.")
+    ).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("clears unsaved Create a Season form edits after site confirmation without deleting drafts", async () => {

@@ -178,7 +178,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
 - `/vault` now loads the current user's saved profile vault, persists explicit vault saves, loads real profile decks, and persists explicit profile-deck saves against the backend deck APIs.
-- `/commissioner/upcoming-seasons` now lists published scheduled seasons, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, and lets Commissioners search invite candidates by private profile fields while displaying usernames only, send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
+- `/commissioner/upcoming-seasons` now lists published scheduled seasons, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, and lets Commissioners search invite candidates by username/display name while displaying usernames only, send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
 - `/seasons/:seasonId/season-vault-deck-builder` now loads the season-scoped vault/deck workspace, supports explicit season-deck save/copy/delete/reorder flows, and exposes one-way season-to-profile export.
 
 ## Security and Permission Model
