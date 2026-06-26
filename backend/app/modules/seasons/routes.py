@@ -35,6 +35,7 @@ from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
+    CommissionerDashboardResponse,
     CommissionerSeasonFocusResponse,
     MatchResultEnvelope,
     NotificationEnvelope,
@@ -181,6 +182,22 @@ async def get_commissioner_season_focus(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return CommissionerSeasonFocusResponse.from_result(result)
+
+
+@router.get("/commissioner/dashboard", response_model=CommissionerDashboardResponse)
+async def get_commissioner_dashboard(
+    context: AuthenticatedSessionContext = Depends(require_permission("season_overview.read")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> CommissionerDashboardResponse:
+    try:
+        result = await season_services.get_commissioner_dashboard(
+            db,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_user_id=context.user.id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return CommissionerDashboardResponse.from_result(result)
 
 
 @router.get("/commissioner/upcoming", response_model=SeasonListResponse)

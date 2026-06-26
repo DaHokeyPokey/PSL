@@ -13,8 +13,8 @@ import {
   declineSeasonInviteById,
   listNotifications,
   markNotificationRead,
-  type SeasonNotification,
   type SeasonInviteStatus,
+  type SeasonNotification
 } from "../../api/seasons";
 import {
   loadProfile,
@@ -33,6 +33,7 @@ const PROFILE_SIDEBAR_PLACEHOLDERS = ["Site Settings", "Request a Feature", "Rep
 const UPCOMING_PACK_LIMIT_PLACEHOLDER = "15";
 type ProfileView = "dashboard" | "notifications";
 type InviteAction = "accept" | "decline";
+type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
 
 export function ProfilePage() {
   const session = useAuthSession();
@@ -54,9 +55,10 @@ export function ProfilePage() {
   const [activeView, setActiveView] = useState<ProfileView>("dashboard");
   const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
   const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
+  const [selectedInviteActionStatus, setSelectedInviteActionStatus] =
+    useState<ResolvedInviteActionStatus | null>(null);
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
-  const [notificationSuccess, setNotificationSuccess] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
 
   useEffect(() => {
@@ -127,7 +129,6 @@ export function ProfilePage() {
 
   async function openNotifications() {
     setActiveView("notifications");
-    setNotificationSuccess(null);
     setNotificationError(null);
     setIsLoadingNotifications(true);
     try {
@@ -144,13 +145,12 @@ export function ProfilePage() {
   function showDashboard() {
     setActiveView("dashboard");
     setNotificationError(null);
-    setNotificationSuccess(null);
   }
 
   async function selectNotification(notification: SeasonNotification) {
     setSelectedNotification(notification);
+    setSelectedInviteActionStatus(null);
     setNotificationError(null);
-    setNotificationSuccess(null);
 
     if (notification.status !== "unread") {
       return;
@@ -178,13 +178,12 @@ export function ProfilePage() {
 
     setIsSubmittingInviteAction(true);
     setNotificationError(null);
-    setNotificationSuccess(null);
     try {
       const invite =
         action === "accept"
           ? await acceptSeasonInviteById(inviteId)
           : await declineSeasonInviteById(inviteId);
-      setNotificationSuccess(inviteActionMessage(invite.status));
+      setSelectedInviteActionStatus(resolveInviteActionStatus(invite.status));
     } catch (caught) {
       setNotificationError(
         safeProfileError(
@@ -464,7 +463,7 @@ export function ProfilePage() {
               onInviteAction={(action) => void handleInviteAction(action)}
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
-              success={notificationSuccess}
+              selectedInviteActionStatus={selectedInviteActionStatus}
             />
           ) : (
             <>
@@ -589,7 +588,7 @@ function ProfileNotificationsPanel({
   onInviteAction,
   onSelectNotification,
   selectedNotification,
-  success
+  selectedInviteActionStatus
 }: {
   error: string | null;
   isLoading: boolean;
@@ -599,7 +598,7 @@ function ProfileNotificationsPanel({
   onInviteAction: (action: InviteAction) => void;
   onSelectNotification: (notification: SeasonNotification) => void;
   selectedNotification: SeasonNotification | null;
-  success: string | null;
+  selectedInviteActionStatus: ResolvedInviteActionStatus | null;
 }) {
   return (
     <section
@@ -615,7 +614,6 @@ function ProfileNotificationsPanel({
         </button>
       </div>
       {error ? <p className="psl-profile-notifications-error" role="alert">{error}</p> : null}
-      {success ? <p className="psl-profile-notifications-success" role="status">{success}</p> : null}
       <div className="psl-profile-notifications-layout">
         <div className="psl-profile-notification-list" aria-label="Unread messages">
           {isLoading ? (
@@ -651,24 +649,30 @@ function ProfileNotificationsPanel({
                 <p>You have been invited to accept or decline this season invite.</p>
               </div>
               {isSeasonInviteNotification(selectedNotification) ? (
-                <div className="psl-profile-notification-actions">
-                  <button
-                    className="button psl-vault-action-button"
-                    disabled={isSubmittingInviteAction}
-                    onClick={() => onInviteAction("accept")}
-                    type="button"
-                  >
-                    Accept invite
-                  </button>
-                  <button
-                    className="button psl-vault-action-button psl-vault-danger-button"
-                    disabled={isSubmittingInviteAction}
-                    onClick={() => onInviteAction("decline")}
-                    type="button"
-                  >
-                    Decline invite
-                  </button>
-                </div>
+                selectedInviteActionStatus ? (
+                  <p className="psl-profile-notifications-success" role="status">
+                    {inviteActionMessage(selectedInviteActionStatus)}
+                  </p>
+                ) : (
+                  <div className="psl-profile-notification-actions">
+                    <button
+                      className="button psl-vault-action-button"
+                      disabled={isSubmittingInviteAction}
+                      onClick={() => onInviteAction("accept")}
+                      type="button"
+                    >
+                      Accept invite
+                    </button>
+                    <button
+                      className="button psl-vault-action-button psl-vault-danger-button"
+                      disabled={isSubmittingInviteAction}
+                      onClick={() => onInviteAction("decline")}
+                      type="button"
+                    >
+                      Decline invite
+                    </button>
+                  </div>
+                )
               ) : null}
             </>
           ) : (
@@ -924,6 +928,13 @@ function inviteActionMessage(status: SeasonInviteStatus): string {
     return "Invite declined.";
   }
   return "Invite updated.";
+}
+
+function resolveInviteActionStatus(status: SeasonInviteStatus): ResolvedInviteActionStatus | null {
+  if (status === "accepted" || status === "declined") {
+    return status;
+  }
+  return null;
 }
 
 function formatDate(value: string | null): string {

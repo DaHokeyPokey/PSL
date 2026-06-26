@@ -11,6 +11,7 @@ import {
   declineSeasonInviteById,
   createSeason,
   deleteSeasonDraft,
+  editPublishedMatch,
   finalizePlayoffBracket,
   generateDraftSchedule,
   generatePlayoffBracket,
@@ -812,6 +813,23 @@ describe("season API", () => {
             agreed_match_time_set_by_user_id: "user-1"
           }
         })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            id: "match-1",
+            round_number: 2,
+            round_label: "Week 2",
+            round_start_date: "2026-06-13",
+            status: "scheduled",
+            is_bye: false,
+            player_one: { id: "user-2", username: "member", display_name: "Member" },
+            player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            bye_player: null,
+            agreed_match_time_at: null,
+            agreed_match_time_set_by_user_id: null
+          }
+        })
       );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -836,6 +854,11 @@ describe("season API", () => {
       "match-1",
       "2026-06-07T20:00:00Z"
     );
+    const editedMatch = await editPublishedMatch("season-1", "match-1", {
+      playerOneUserId: "user-2",
+      playerTwoUserId: "user-1",
+      roundNumber: 2
+    });
 
     expect(published.matches[0]).toMatchObject({
       playerOne: { displayName: "Commissioner" },
@@ -844,6 +867,12 @@ describe("season API", () => {
     });
     expect(validation.isValid).toBe(true);
     expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
+    expect(editedMatch).toMatchObject({
+      playerOne: { username: "member" },
+      playerTwo: { username: "commish" },
+      roundLabel: "Week 2",
+      roundNumber: 2
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "/api/v1/seasons/season-1/schedule?view=published",
@@ -898,6 +927,18 @@ describe("season API", () => {
       "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
       expect.objectContaining({
         body: JSON.stringify({ agreed_match_time_at: "2026-06-07T20:00:00Z" }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      8,
+      "/api/v1/seasons/season-1/schedule/matches/match-1",
+      expect.objectContaining({
+        body: JSON.stringify({
+          player_one_user_id: "user-2",
+          player_two_user_id: "user-1",
+          round_number: 2
+        }),
         method: "PUT"
       })
     );

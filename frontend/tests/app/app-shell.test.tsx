@@ -452,6 +452,63 @@ describe("AppShell", () => {
       );
     });
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("shows declined invite state after declining from the profile notification detail", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+
+      if (url === "/api/v1/seasons/invites/invite-1/decline" && method === "POST") {
+        return jsonResponse(inviteEnvelope("declined"));
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed - Invite/i }));
+
+    await user.click(screen.getByRole("button", { name: "Decline invite" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/invites/invite-1/decline",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Invite declined.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });
 
   it("uses the league-stat card presentation for the upcoming season info panel", async () => {
