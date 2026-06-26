@@ -7,12 +7,12 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 - Auth, cookie-session, and email-verification foundations are implemented.
 - Scryfall-backed set/card sync, shared card-search APIs, and authenticated card search inside vault and season flows are implemented.
 - Season lifecycle, invite-only participants, commissioner-sent invites, notifications, and selected-set browsing are implemented.
-- Commissioner/Admin portal shells are implemented.
+- Commissioner Create Season and Upcoming Seasons workflows are implemented, with Admin portal shells in place.
 - Schedule, result submission, standings, and playoff backend/frontend foundations are implemented.
 - Profile, saved-vault, and deck foundations are implemented, including `/api/v1/profile/me`, `/api/v1/profile/me/vault`, current-user profile deck APIs, season deck APIs, title selection, avatar upload/remove, season-vault sync rules, explicit `/vault` load/save behavior, and the season-scoped deck workspace route.
 - The authenticated shell now uses `/home` as the landing page, includes an honest `/history` placeholder route, and keeps `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation in the avatar-menu flow.
 - Database migrations currently run through `20260625_0021`.
-- Backend user search, Admin health/audit data feeds, profile dashboard deck-count summary reconciliation, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
+- Safe Admin user-list/search, Admin health/audit data feeds, full invite-list endpoints, profile dashboard deck-count summary reconciliation, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
 
 ## Project Layout
 
@@ -49,5 +49,6 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app i
 - The final password reset workflow is not implemented yet; `/reset-password` is still a placeholder route.
 - Profile-vault persistence, profile-deck persistence, and season-deck persistence are implemented, but the `/api/v1/profile/me` deck-count summary still does not reflect persisted deck rows.
 - `/history`, profile sidebar actions, and deeper `League Insights` and archive workflows remain placeholder-only surfaces.
+- Commissioner Dashboard, Current Season, and Completed Seasons content remain placeholder sidebar surfaces.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer backend read endpoints are added.
 - Production topology, background scheduler wiring, external worker coordination, and deployment config remain future work.

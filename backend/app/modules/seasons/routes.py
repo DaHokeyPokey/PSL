@@ -293,6 +293,46 @@ async def decline_season_invite(
     return SeasonInviteEnvelope.from_result(result)
 
 
+@router.post("/invites/{invite_id}/accept", response_model=SeasonInviteEnvelope)
+async def accept_current_user_season_invite(
+    invite_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.accept_current_user_season_invite(
+            db,
+            actor_user_id=context.user.id,
+            invite_id=invite_id,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteEnvelope.from_result(result)
+
+
+@router.post("/invites/{invite_id}/decline", response_model=SeasonInviteEnvelope)
+async def decline_current_user_season_invite(
+    invite_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.decline_current_user_season_invite(
+            db,
+            actor_user_id=context.user.id,
+            invite_id=invite_id,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteEnvelope.from_result(result)
+
+
 @router.get("/notifications", response_model=NotificationsResponse)
 async def list_notifications(
     status_filter: Annotated[str, Query(alias="status", max_length=20)] = "unread",

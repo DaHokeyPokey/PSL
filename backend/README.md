@@ -36,6 +36,7 @@ Current status:
 - Story V2-003 removes active league-focused backend code, compatibility aliases, and stale runtime schema names. Historical migrations remain intact, but the active backend contract is season-first.
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
 - Story V2-008 subtask 035 adds upcoming-season cancellation for published scheduled seasons, with a lifecycle route that detaches audit season references and deletes season-owned invites, participants, schedule/result/playoff, vault, deck, notification, and history rows before deleting the season.
+- Story V2-008 subtask 036 adds current-user invite accept/decline routes by invite id so authenticated in-app notifications can handle season invites without exposing raw invite tokens.
 - Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
 - Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
 - Story V2-007 tasks 002-004 add `profile_decks`, `profile_deck_cards`, `season_decks`, and `season_deck_cards`; current-user `/api/v1/profile/me/decks...` routes; season-scoped `/api/v1/seasons/{season_id}/decks...` routes; exact-printing warning reads; season-owned validation; and one-way season-to-profile export through Alembic revisions `20260604_0015`, `20260605_0016`, and `20260605_0017`.
@@ -301,6 +302,8 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 - `POST /api/v1/seasons/{season_id}/invites/{invite_id}/cancel` - cancels a pending season invite for commissioners/Admins.
 - `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
+- `POST /api/v1/seasons/invites/{invite_id}/accept` - accepts a pending invite for the authenticated invitee without a token body.
+- `POST /api/v1/seasons/invites/{invite_id}/decline` - declines a pending invite for the authenticated invitee without a token body.
 - `GET /api/v1/seasons/notifications` - returns the current user's notifications.
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
@@ -311,7 +314,7 @@ Draft seasons can be saved with incomplete setup fields. Start dates cannot be b
 
 Participants and pending invitations are returned with capability/action metadata. Participation is invite-only through commissioner-sent invites, and pending invites can be canceled before the invitee accepts or declines. Participant removal is limited to the pre-start window in V2-004; post-start removal remains future scheduling work.
 
-Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
+Account action and invite tokens are generated as high-entropy raw tokens and stored only as `sha256:` hashes. Raw account verification tokens are not returned in auth API responses, and raw invite tokens are not returned in API responses, notification metadata, or audit metadata. Email-link invite accept/decline still uses the token body route, while in-app notification accept/decline uses the notification's invite resource id plus the authenticated invitee. Local account-action and season-invite email preview logging redacts the `token=` query value before writing standard logs. The default local preview sender is allowed only in `local`, `development`, and `test` environments; production-like environments must configure a real sender before email delivery can proceed.
 
 Low-entropy audit/session correlation values such as IP addresses and user agents are now stored as `hmac-sha256:` values using a process-local key. This hardens stored values against simple offline enumeration without adding a new secret/config requirement in this task. Cross-process or cross-restart correlation remains a future production decision if needed.
 

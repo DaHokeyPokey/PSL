@@ -9,6 +9,14 @@ import {
 
 import { ApiClientError } from "../../api/client";
 import {
+  acceptSeasonInviteById,
+  declineSeasonInviteById,
+  listNotifications,
+  markNotificationRead,
+  type SeasonNotification,
+  type SeasonInviteStatus,
+} from "../../api/seasons";
+import {
   loadProfile,
   removeProfileAvatar,
   type ProfileCurrentSeason,
@@ -23,6 +31,8 @@ const PROFILE_TITLE_PLACEHOLDER = "Title";
 const PROFILE_SIDEBAR_PLACEHOLDERS = ["Site Settings", "Request a Feature", "Report a Bug"] as const;
 // Deferred until season settings exposes a real pack-limit contract.
 const UPCOMING_PACK_LIMIT_PLACEHOLDER = "15";
+type ProfileView = "dashboard" | "notifications";
+type InviteAction = "accept" | "decline";
 
 export function ProfilePage() {
   const session = useAuthSession();
@@ -41,6 +51,13 @@ export function ProfilePage() {
   const [profilePictureFileName, setProfilePictureFileName] = useState("");
   const [isUploadingProfilePicture, setIsUploadingProfilePicture] = useState(false);
   const [isRemovingProfilePicture, setIsRemovingProfilePicture] = useState(false);
+  const [activeView, setActiveView] = useState<ProfileView>("dashboard");
+  const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
+  const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
+  const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [notificationSuccess, setNotificationSuccess] = useState<string | null>(null);
+  const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -106,6 +123,78 @@ export function ProfilePage() {
     setDraftTitleId(profile.selectedTitle?.id ?? "");
     setIsEditingProfileSummary(true);
     setError(null);
+  }
+
+  async function openNotifications() {
+    setActiveView("notifications");
+    setNotificationSuccess(null);
+    setNotificationError(null);
+    setIsLoadingNotifications(true);
+    try {
+      const response = await listNotifications({ status: "unread" });
+      setNotifications(response.items);
+      setSelectedNotification((current) => current);
+    } catch (caught) {
+      setNotificationError(safeProfileError(caught, "We could not load your notifications."));
+    } finally {
+      setIsLoadingNotifications(false);
+    }
+  }
+
+  function showDashboard() {
+    setActiveView("dashboard");
+    setNotificationError(null);
+    setNotificationSuccess(null);
+  }
+
+  async function selectNotification(notification: SeasonNotification) {
+    setSelectedNotification(notification);
+    setNotificationError(null);
+    setNotificationSuccess(null);
+
+    if (notification.status !== "unread") {
+      return;
+    }
+
+    try {
+      const readNotification = await markNotificationRead(notification.id);
+      setNotifications((current) => current.filter((item) => item.id !== notification.id));
+      setSelectedNotification({
+        ...notification,
+        readAt: readNotification.readAt,
+        status: readNotification.status
+      });
+    } catch (caught) {
+      setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+    }
+  }
+
+  async function handleInviteAction(action: InviteAction) {
+    const inviteId = selectedNotification?.resourceId;
+    if (!inviteId) {
+      setNotificationError("This invite notification is missing its invite reference.");
+      return;
+    }
+
+    setIsSubmittingInviteAction(true);
+    setNotificationError(null);
+    setNotificationSuccess(null);
+    try {
+      const invite =
+        action === "accept"
+          ? await acceptSeasonInviteById(inviteId)
+          : await declineSeasonInviteById(inviteId);
+      setNotificationSuccess(inviteActionMessage(invite.status));
+    } catch (caught) {
+      setNotificationError(
+        safeProfileError(
+          caught,
+          action === "accept" ? "We could not accept this invite." : "We could not decline this invite."
+        )
+      );
+    } finally {
+      setIsSubmittingInviteAction(false);
+    }
   }
 
   function handleProfileSummaryEditClick() {
@@ -342,6 +431,18 @@ export function ProfilePage() {
                 {profileTitle}
               </p>
               <nav aria-label="Profile actions" className="psl-profile-sidebar">
+                <button
+                  aria-pressed={activeView === "notifications"}
+                  className={
+                    activeView === "notifications"
+                      ? "psl-profile-sidebar-item is-active"
+                      : "psl-profile-sidebar-item"
+                  }
+                  onClick={() => void openNotifications()}
+                  type="button"
+                >
+                  Notifications
+                </button>
                 {PROFILE_SIDEBAR_PLACEHOLDERS.map((label) => (
                   <button className="psl-profile-sidebar-item" disabled key={label} type="button">
                     {label}
@@ -353,15 +454,31 @@ export function ProfilePage() {
         </aside>
         <div className="psl-profile-dashboard-stack">
           {error ? <p role="alert">{error}</p> : null}
-          <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
-            <DashboardSeasonPanel summary={profile.currentSeason} />
-          </section>
-          <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
-            <DashboardLeagueStatsPanel
-              leagueStats={profile.leagueStats}
-              playoffStats={profile.playoffStats}
+          {activeView === "notifications" ? (
+            <ProfileNotificationsPanel
+              error={notificationError}
+              isLoading={isLoadingNotifications}
+              isSubmittingInviteAction={isSubmittingInviteAction}
+              notifications={notifications}
+              onBack={showDashboard}
+              onInviteAction={(action) => void handleInviteAction(action)}
+              onSelectNotification={(notification) => void selectNotification(notification)}
+              selectedNotification={selectedNotification}
+              success={notificationSuccess}
             />
-          </section>
+          ) : (
+            <>
+              <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
+                <DashboardSeasonPanel summary={profile.currentSeason} />
+              </section>
+              <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
+                <DashboardLeagueStatsPanel
+                  leagueStats={profile.leagueStats}
+                  playoffStats={profile.playoffStats}
+                />
+              </section>
+            </>
+          )}
         </div>
       </div>
       {isProfilePictureDialogOpen ? (
@@ -461,6 +578,106 @@ function ProfilePictureContent({
   }
 
   return <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />;
+}
+
+function ProfileNotificationsPanel({
+  error,
+  isLoading,
+  isSubmittingInviteAction,
+  notifications,
+  onBack,
+  onInviteAction,
+  onSelectNotification,
+  selectedNotification,
+  success
+}: {
+  error: string | null;
+  isLoading: boolean;
+  isSubmittingInviteAction: boolean;
+  notifications: SeasonNotification[];
+  onBack: () => void;
+  onInviteAction: (action: InviteAction) => void;
+  onSelectNotification: (notification: SeasonNotification) => void;
+  selectedNotification: SeasonNotification | null;
+  success: string | null;
+}) {
+  return (
+    <section
+      aria-labelledby="profile-notifications-heading"
+      className="psl-profile-section-page psl-profile-notifications"
+    >
+      <div className="psl-profile-notifications-header">
+        <div className="psl-profile-notifications-title">
+          <h2 id="profile-notifications-heading">Notifications</h2>
+        </div>
+        <button className="button psl-vault-action-button" onClick={onBack} type="button">
+          Dashboard
+        </button>
+      </div>
+      {error ? <p className="psl-profile-notifications-error" role="alert">{error}</p> : null}
+      {success ? <p className="psl-profile-notifications-success" role="status">{success}</p> : null}
+      <div className="psl-profile-notifications-layout">
+        <div className="psl-profile-notification-list" aria-label="Unread messages">
+          {isLoading ? (
+            <p className="psl-profile-notifications-status" role="status">
+              Loading notifications.
+            </p>
+          ) : notifications.length > 0 ? (
+            notifications.map((notification) => (
+              <button
+                className="psl-profile-notification-item"
+                key={notification.id}
+                onClick={() => onSelectNotification(notification)}
+                type="button"
+              >
+                <span className="psl-profile-notification-copy">
+                  <h3>{notificationSubject(notification)}</h3>
+                  <p>{`From ${notificationSender(notification)}`}</p>
+                </span>
+              </button>
+            ))
+          ) : (
+            <p className="psl-profile-notifications-empty">No unread messages.</p>
+          )}
+        </div>
+        <article className="psl-profile-notification-detail" aria-live="polite">
+          {selectedNotification ? (
+            <>
+              <div className="psl-profile-notification-copy">
+                <p className="psl-profile-notification-from">
+                  {`From ${notificationSender(selectedNotification)}`}
+                </p>
+                <h3>{notificationSubject(selectedNotification)}</h3>
+                <p>You have been invited to accept or decline this season invite.</p>
+              </div>
+              {isSeasonInviteNotification(selectedNotification) ? (
+                <div className="psl-profile-notification-actions">
+                  <button
+                    className="button psl-vault-action-button"
+                    disabled={isSubmittingInviteAction}
+                    onClick={() => onInviteAction("accept")}
+                    type="button"
+                  >
+                    Accept invite
+                  </button>
+                  <button
+                    className="button psl-vault-action-button psl-vault-danger-button"
+                    disabled={isSubmittingInviteAction}
+                    onClick={() => onInviteAction("decline")}
+                    type="button"
+                  >
+                    Decline invite
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="psl-profile-notifications-empty">Select a message.</p>
+          )}
+        </article>
+      </div>
+    </section>
+  );
 }
 
 function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
@@ -652,6 +869,61 @@ function winRateRingStyle(winRate: string): CSSProperties {
 
 function playerName(player: { displayName: string | null; username: string }): string {
   return player.displayName ?? player.username;
+}
+
+function isSeasonInviteNotification(notification: SeasonNotification): boolean {
+  return (
+    notification.type === "season_invite" &&
+    notification.resourceType === "season_invite" &&
+    notification.resourceId !== null
+  );
+}
+
+function notificationSubject(notification: SeasonNotification): string {
+  if (notification.type === "season_invite") {
+    return `${notificationSeasonName(notification)} - Invite`;
+  }
+  return notification.title;
+}
+
+function notificationSeasonName(notification: SeasonNotification): string {
+  const metadataSeasonName = notificationMetadataString(notification, "seasonName");
+  if (metadataSeasonName) {
+    return metadataSeasonName;
+  }
+
+  const titlePrefix = "Season invite: ";
+  if (notification.title.startsWith(titlePrefix)) {
+    return notification.title.slice(titlePrefix.length);
+  }
+
+  return "Season";
+}
+
+function notificationSender(notification: SeasonNotification): string {
+  return (
+    notificationMetadataString(notification, "invitedByDisplayName") ??
+    notificationMetadataString(notification, "invitedByUsername") ??
+    "Unknown sender"
+  );
+}
+
+function notificationMetadataString(
+  notification: SeasonNotification,
+  key: string
+): string | null {
+  const value = notification.metadata[key];
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function inviteActionMessage(status: SeasonInviteStatus): string {
+  if (status === "accepted") {
+    return "Invite accepted.";
+  }
+  if (status === "declined") {
+    return "Invite declined.";
+  }
+  return "Invite updated.";
 }
 
 function formatDate(value: string | null): string {

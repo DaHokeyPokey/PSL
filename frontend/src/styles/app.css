@@ -4322,6 +4322,25 @@ html.psl-document-vault {
   font-weight: 800;
 }
 
+.psl-home-card-notification-badge {
+  position: absolute;
+  top: -0.75rem;
+  right: 1.75rem;
+  display: inline-grid;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  padding: 0 0.38rem;
+  border: 1px solid rgba(255, 248, 230, 0.9);
+  border-radius: 999px;
+  background: #d43b3b;
+  color: #fff8e6;
+  font-size: 0.75rem;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 16px rgba(212, 59, 59, 0.5);
+}
+
 .psl-home-card-copy {
   max-width: 170px;
   margin-top: 0.35rem;
@@ -4671,7 +4690,8 @@ html.psl-document-vault {
 
 .psl-profile-sidebar-item:hover,
 .psl-profile-sidebar-item:focus-visible,
-.psl-profile-sidebar-item[aria-pressed="true"] {
+.psl-profile-sidebar-item[aria-pressed="true"],
+.psl-profile-sidebar-item.is-active {
   border-color: var(--accent-gold);
   background: rgba(57, 43, 37, 0.96);
   box-shadow: 0 0 20px rgba(214, 168, 73, 0.22);
@@ -4696,6 +4716,43 @@ html.psl-document-vault {
   border-color: rgba(184, 134, 47, 0.72);
   border-radius: 22px;
   background: var(--card-bg);
+}
+
+.psl-profile-notifications-layout {
+  display: grid;
+  grid-template-columns: minmax(15rem, 0.8fr) minmax(0, 1.2fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-profile-notification-detail {
+  display: grid;
+  min-height: 12rem;
+  align-content: start;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.psl-profile-notification-item {
+  width: 100%;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+
+.psl-profile-notification-copy h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.02rem;
+  line-height: 1.2;
+}
+
+.psl-profile-notification-from {
+  color: var(--accent-gold);
+  font-weight: 800;
 }
 
 .psl-profile-section-header {

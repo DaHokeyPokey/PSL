@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   acceptSeasonInvite,
+  acceptSeasonInviteById,
   adjustDraftPlayoffSeeds,
   archiveNotification,
   cancelSeasonInvite,
   cancelUpcomingSeason,
   declineSeasonInvite,
+  declineSeasonInviteById,
   createSeason,
   deleteSeasonDraft,
   finalizePlayoffBracket,
@@ -1045,6 +1047,35 @@ describe("season API", () => {
         method: "POST"
       })
     );
+  });
+
+  it("accepts and declines current-user invite notifications without token bodies", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")))
+      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("declined")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await acceptSeasonInviteById("invite-1");
+    await declineSeasonInviteById("invite-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/invites/invite-1/accept",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/invites/invite-1/decline",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain("raw-token");
   });
 
   it("loads and updates current-user notifications without exposing metadata fields", async () => {

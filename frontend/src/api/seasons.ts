@@ -778,11 +778,27 @@ export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
   return normalizeInviteEnvelope(response);
 }
 
+export async function acceptSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(
+    `/seasons/invites/${encodeURIComponent(inviteId)}/accept`,
+    { method: "POST" }
+  );
+  return normalizeInviteEnvelope(response);
+}
+
 export async function declineSeasonInvite(token: string): Promise<SeasonInvite> {
   const response = await apiFetch<unknown>("/seasons/invites/decline", {
     body: { token: token.trim() },
     method: "POST"
   });
+  return normalizeInviteEnvelope(response);
+}
+
+export async function declineSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(
+    `/seasons/invites/${encodeURIComponent(inviteId)}/decline`,
+    { method: "POST" }
+  );
   return normalizeInviteEnvelope(response);
 }
 

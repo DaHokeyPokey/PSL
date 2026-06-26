@@ -1454,6 +1454,173 @@ def test_commissioner_cancel_invite_marks_pending_invite_canceled() -> None:
     assert db.commit_count == 1
 
 
+def test_current_user_accepts_invite_by_id_without_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.SCHEDULED)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:invite",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_accept_current_user_season_invite(
+        *args: object,
+        **kwargs: object,
+    ) -> SeasonInviteMutationResult:
+        calls.append({"args": args, **kwargs})
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=commissioner,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "accept_current_user_season_invite",
+        fake_accept_current_user_season_invite,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=invitee)
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/invites/{invite.id}/accept",
+        headers={"x-request-id": "request-123"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_user_id": invitee.id,
+            "invite_id": invite.id,
+            "request_id": "request-123",
+        }
+    ]
+    assert response.json()["invite"]["id"] == str(invite.id)
+    assert "token" not in response.text
+
+
+def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    accepted_invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:accepted",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    accept_db = FakeSeasonSession(
+        execute_results=[
+            [accepted_invite],
+            [season],
+            [],
+            [invitee],
+            [commissioner],
+            [],
+        ]
+    )
+    accepted_at = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
+
+    accepted_result = asyncio.run(
+        season_services.accept_current_user_season_invite(
+            accept_db,
+            actor_user_id=invitee.id,
+            invite_id=accepted_invite.id,
+            request_id="request-accept",
+            now=accepted_at,
+        )
+    )
+
+    created_participants = [
+        item for item in accept_db.added if isinstance(item, SeasonParticipant)
+    ]
+    accept_audit_events = [item for item in accept_db.added if isinstance(item, AuditLog)]
+    assert accepted_result.invite is accepted_invite
+    assert accepted_invite.status is SeasonInviteStatus.ACCEPTED
+    assert accepted_invite.accepted_at == accepted_at
+    assert created_participants[0].user_id == invitee.id
+    assert created_participants[0].role is SeasonParticipantRole.MEMBER
+    assert accept_audit_events[0].action == "invite.accept"
+    assert accept_db.commit_count == 1
+
+    declined_invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:declined",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    decline_db = FakeSeasonSession(
+        execute_results=[
+            [declined_invite],
+            [season],
+            [invitee],
+            [commissioner],
+            [commissioner_participant],
+        ]
+    )
+    declined_at = datetime(2026, 6, 25, 14, 0, tzinfo=UTC)
+
+    declined_result = asyncio.run(
+        season_services.decline_current_user_season_invite(
+            decline_db,
+            actor_user_id=invitee.id,
+            invite_id=declined_invite.id,
+            request_id="request-decline",
+            now=declined_at,
+        )
+    )
+
+    notifications = [item for item in decline_db.added if isinstance(item, Notification)]
+    decline_audit_events = [item for item in decline_db.added if isinstance(item, AuditLog)]
+    assert declined_result.invite is declined_invite
+    assert declined_invite.status is SeasonInviteStatus.DECLINED
+    assert declined_invite.declined_at == declined_at
+    assert notifications[0].user_id == commissioner.id
+    assert notifications[0].metadata_json == {"invite_id": str(declined_invite.id)}
+    assert decline_audit_events[0].action == "invite.decline"
+    assert decline_db.commit_count == 1
+
+
 def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releases_members(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2187,9 +2354,15 @@ def test_send_invite_excludes_commissioner_from_member_capacity_when_flag_disabl
     )
 
     invites = [item for item in db.added if isinstance(item, SeasonInvite)]
+    notifications = [item for item in db.added if isinstance(item, Notification)]
     assert result.invitee is invitee
     assert result.actor is actor
     assert invites[0].season_id == season.id
+    assert notifications[0].metadata_json == {
+        "invited_by_display_name": "Player",
+        "invited_by_username": "commish",
+        "season_name": "Season One",
+    }
     assert db.commit_count == 1
 
 

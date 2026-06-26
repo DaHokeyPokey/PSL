@@ -2378,7 +2378,11 @@ async def send_season_invite(
             body=f"You were invited to {season.name}.",
             resource_type="season_invite",
             resource_id=invite.id,
-            metadata={"season_name": season.name},
+            metadata={
+                "invited_by_display_name": actor.display_name,
+                "invited_by_username": actor.username,
+                "season_name": season.name,
+            },
         )
         await write_audit_event(
             db,
@@ -2566,6 +2570,97 @@ async def accept_season_invite(
         raise
 
 
+async def accept_current_user_season_invite(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    timestamp = now or utc_now()
+    try:
+        invite = await _load_invite(db, invite_id=invite_id)
+        if (
+            invite is None
+            or invite.invitee_user_id != actor_user_id
+            or invite.status is not SeasonInviteStatus.PENDING
+        ):
+            raise InvalidSeasonInviteTokenError()
+        season = await _load_season_for_update(db, season_id=invite.season_id)
+        if season is None:
+            raise InvalidSeasonInviteTokenError()
+        if not _season_participation_window_open(season, now=timestamp):
+            raise SeasonParticipationWindowError()
+        active_participants = await _load_active_participants(db, season_id=season.id)
+        if _count_active_members(season, active_participants) >= season.participant_limit:
+            await write_audit_event(
+                db,
+                action="invite.accept",
+                outcome=AuditOutcome.DENIED,
+                actor_user_id=actor_user_id,
+                resource_type="season_invite",
+                resource_id=invite.id,
+                season_id=season.id,
+                request_id=request_id,
+                metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
+            )
+            await db.commit()
+            raise SeasonInviteCapacityError()
+
+        invitee = await _load_user(db, user_id=actor_user_id)
+        inviter = await _load_user(db, user_id=invite.invited_by_user_id)
+        if invitee is None or inviter is None:
+            raise InvalidSeasonInviteTokenError()
+        participant = await _load_participant(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+        )
+        if participant is None:
+            participant = SeasonParticipant(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                user_id=actor_user_id,
+                role=SeasonParticipantRole.MEMBER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="invite_acceptance",
+            )
+            db.add(participant)
+        else:
+            participant.status = SeasonParticipantStatus.ACTIVE
+            participant.role = SeasonParticipantRole.MEMBER
+            participant.joined_via = "invite_acceptance"
+            participant.removed_at = None
+            participant.removed_by_user_id = None
+        invite.status = SeasonInviteStatus.ACCEPTED
+        invite.accepted_at = timestamp
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="invite.accept",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await db.commit()
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=inviter,
+        )
+    except SeasonInviteCapacityError:
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def decline_season_invite(
     db: SeasonDbSession,
     *,
@@ -2582,6 +2677,65 @@ async def decline_season_invite(
             now=timestamp,
         )
         if invite is None or invite.invitee_user_id != actor_user_id:
+            raise InvalidSeasonInviteTokenError()
+        season = await _load_season(db, season_id=invite.season_id)
+        invitee = await _load_user(db, user_id=actor_user_id)
+        inviter = await _load_user(db, user_id=invite.invited_by_user_id)
+        if season is None or invitee is None or inviter is None:
+            raise InvalidSeasonInviteTokenError()
+        invite.status = SeasonInviteStatus.DECLINED
+        invite.declined_at = timestamp
+        await db.flush()
+        await _notify_active_commissioners(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.INVITE_DECLINED,
+            title=f"Invite declined: {season.name}",
+            body="An invitee declined a season invite.",
+            resource_type="season_invite",
+            resource_id=invite.id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await write_audit_event(
+            db,
+            action="invite.decline",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await db.commit()
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=inviter,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def decline_current_user_season_invite(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    timestamp = now or utc_now()
+    try:
+        invite = await _load_invite(db, invite_id=invite_id)
+        if (
+            invite is None
+            or invite.invitee_user_id != actor_user_id
+            or invite.status is not SeasonInviteStatus.PENDING
+        ):
             raise InvalidSeasonInviteTokenError()
         season = await _load_season(db, season_id=invite.season_id)
         invitee = await _load_user(db, user_id=actor_user_id)
@@ -2721,6 +2875,7 @@ __all__ = [
     "SeasonServiceError",
     "SeasonValidationError",
     "SelectedSetNotFoundError",
+    "accept_current_user_season_invite",
     "accept_season_invite",
     "archive_season",
     "archive_notification",
@@ -2729,6 +2884,7 @@ __all__ = [
     "create_season",
     "delete_draft_season",
     "derive_playoff_end_date",
+    "decline_current_user_season_invite",
     "decline_season_invite",
     "get_commissioner_season_focus",
     "get_season_detail",

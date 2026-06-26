@@ -2,7 +2,7 @@
 
 ## Overview
 
-Progressive Sealed League (PSL) is a season-first web application for running Magic: The Gathering sealed-league seasons. The current repo includes implemented auth, card-data sync/search, season management, participant workflows, card-pool flows, profile foundation, saved-vault plus profile/season deck persistence, Commissioner/Admin portal shells, and schedule/result/playoff foundations.
+Progressive Sealed League (PSL) is a season-first web application for running Magic: The Gathering sealed-league seasons. The current repo includes implemented auth, card-data sync/search, season management, participant workflows, card-pool flows, profile foundation with invite notifications, saved-vault plus profile/season deck persistence, Commissioner Create Season and Upcoming Seasons workflows, Admin portal shells, and schedule/result/playoff foundations.
 
 This document describes verified repo reality only. It does not treat in-progress workflow tasks as complete.
 
@@ -91,7 +91,7 @@ Implemented under `backend/app/modules/seasons/`:
 - Commissioner focus route
 - Commissioner upcoming-season list route
 - Participant list and participant removal routes
-- Commissioner invite-candidate search, commissioner-sent invite/cancel routes, and invite accept/decline routes
+- Commissioner invite-candidate search, commissioner-sent invite/cancel routes, and invite accept/decline routes by email-link token or authenticated invite id
 - Notification list/read/archive routes
 - Selected-set browse route
 
@@ -168,18 +168,20 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 
 ### Route behavior notes
 
-- `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces.
+- `/home` now renders the authenticated landing page with card entry points for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin surfaces. The Profile card shows a red unread-notification badge when the current user has unread messages.
 - `/reset-password` is an honest placeholder route until a later approved auth slice adds backend reset APIs and the final frontend flow.
 - `/history` is an honest authenticated placeholder route for future archive/history work.
 - The authenticated shell routes the PSL brand back to `/home` and uses the avatar menu for `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation.
 - There is no standalone `/cards` route anymore; live card search is surfaced through `/vault` and season selected-set browsing.
-- `/profile` currently exposes editable avatar/title/username controls, current-season summary cards, league/playoff stat panels, and placeholder `League Insights` / sidebar actions.
+- `/profile` currently exposes editable avatar/title/username controls, current-season summary cards, league/playoff stat panels, a Notifications sidebar action for unread season invite messages, and placeholder `League Insights` / non-notification sidebar actions.
 - `/seasons/:seasonId` currently renders the main season/playoff surface.
 - `/seasons/:seasonId/playoff` redirects back to the main season route.
 - `/seasons` redirects to `/home`.
 - `/vault` now loads the current user's saved profile vault, persists explicit vault saves, loads real profile decks, and persists explicit profile-deck saves against the backend deck APIs.
+- `/commissioner` renders the Commissioner sidebar with a blank Dashboard plus Create Season, Upcoming Seasons, Current Season, and Completed Seasons actions. Current Season and Completed Seasons remain placeholder sidebar actions.
 - `/commissioner/create-season` blocks publish readiness when playoff start is not after regular season end.
-- `/commissioner/upcoming-seasons` now lists published scheduled seasons, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, and lets Commissioners search invite candidates by username/display name while displaying usernames only, send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
+- `/commissioner/upcoming-seasons` now lists all returned published scheduled seasons as start-date-ordered collapsed rows, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, provides a collapsible Members section, and lets Commissioners search invite candidates by username/display name while displaying usernames only, send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
+- `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` still mount the Commissioner portal shell but currently fall back to Dashboard until Current Season and Completed Seasons content is rebuilt.
 - `/seasons/:seasonId/season-vault-deck-builder` now loads the season-scoped vault/deck workspace, supports explicit season-deck save/copy/delete/reorder flows, and exposes one-way season-to-profile export.
 
 ## Security and Permission Model
@@ -194,6 +196,7 @@ Verified repo behavior:
 - RBAC APIs and Scryfall sync APIs are Admin-gated.
 - Schedule, results, standings, and playoff routes use explicit permission checks such as `schedule.*`, `results.*`, `standings.*`, and `playoffs.*`.
 - Verification and invite token values are not meant to be logged raw.
+- In-app invite notifications use notification resource ids and current-user authorization; they do not expose raw invite tokens.
 - Local email preview and request-handling code includes hardening for token redaction, same-origin API usage, bounded request IDs, and local-process throttling.
 
 ## Configuration
@@ -245,7 +248,8 @@ Verified missing or incomplete areas:
 
 - Password reset API routes and the final frontend reset workflow are not implemented; `/reset-password` is placeholder-only.
 - Admin Users, Health, and Audit remain limited or placeholder surfaces until safer read endpoints are added.
-- Backend user search and some Admin/Commissioner read surfaces are still incomplete.
+- Full invite-list endpoints and invite-list management UI outside `/commissioner/upcoming-seasons` remain future work.
+- Commissioner Dashboard, Current Season, and Completed Seasons remain placeholder sidebar surfaces; `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` currently fall back to Dashboard.
 - Production scheduler startup wiring, multi-process sync coordination, deployment config, and hosted runtime topology are still future work.
-- `/history`, profile sidebar actions, and the `League Insights` dashboard section remain placeholder-only surfaces.
+- `/history`, non-notification profile sidebar actions, and the `League Insights` dashboard section remain placeholder-only surfaces.
 - Profile and season deck persistence are implemented, but deck rename, submitted/active deck state, playoff deck locks, and `/profile/me` deck-count summary reconciliation remain future work.

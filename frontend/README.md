@@ -31,9 +31,10 @@ Current status:
 - Story V2-007 task 005 wired `/vault` to the real profile-deck APIs, added `/seasons/:seasonId/season-vault-deck-builder`, and connected season detail/playoff entry points to real season-deck save/copy/delete/reorder/export flows.
 - Story V2-008 subtask 006 removed the deprecated standalone `/cards` route/page while preserving the shared cards API contract for vault and season-selected-set search.
 - Story V2-008 subtask 023 removed active season visibility, description, join policy, season search, and join-request workflows so seasons are invite-only through commissioner-sent invites.
-- Story V2-008 subtask 029 added `/commissioner/upcoming-seasons` for published future-start seasons, username-only member invite search, optional setting edits with confirmation, and partial-success multi-invite sends. Subtask 032 added pending-invite cancellation and the follow-up layout/button polish for that page. Subtask 035 added open-editor season cancellation with two confirmation windows.
-- The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, and keeps home/profile/vault/history navigation in the avatar-menu flow.
-- The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, sidebar placeholders, and a placeholder `League Insights` section.
+- Story V2-008 subtask 029 added `/commissioner/upcoming-seasons` for published future-start seasons, username-only member invite search, optional setting edits with confirmation, and partial-success multi-invite sends. Subtask 032 added pending-invite cancellation and follow-up layout/button polish. Subtasks 033-034 made upcoming rows and the Members section collapsed by default and render all returned upcoming seasons in start-date order. Subtask 035 added open-editor season cancellation with two confirmation windows.
+- Story V2-008 subtask 036 added a profile Notifications sidebar action for unread season invite messages, in-app invite accept/decline by invite id, and a Home Profile-card unread badge.
+- The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, shows unread notification counts on the Profile card, and keeps home/profile/vault/history navigation in the avatar-menu flow.
+- The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, a Notifications view for unread invite messages, sidebar placeholders, and a placeholder `League Insights` section.
 - Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
@@ -79,14 +80,14 @@ Implemented frontend routes currently include:
 - `/signup` - existing self-registration form from Story 001; not linked from the landing page while the account creation workflow is being redesigned.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
-- `/home` - protected landing page with cards for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin entry points.
+- `/home` - protected landing page with cards for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin entry points; the Profile card shows a red unread-notification badge when the current user has unread messages.
 - `/history` - protected placeholder route for future season-history/archive work.
-- `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, sidebar placeholders, and a placeholder `League Insights` section.
+- `/profile` - protected current-user profile/dashboard page with editable avatar/title/username controls, current-season summary, league/playoff stats, a sidebar Notifications action for unread invite messages, sidebar placeholders, and a placeholder `League Insights` section.
 - `/vault` - protected Vault / Deck Builder surface that loads the current-user saved profile vault, loads real profile decks, and requires explicit Save for both vault and deck changes.
-- `/commissioner` - protected Commissioner portal landing.
+- `/commissioner` - protected Commissioner portal landing with a blank Dashboard plus sidebar actions for Create Season, Upcoming Seasons, Current Season, and Completed Seasons.
 - `/commissioner/create-season` - protected Create Season form for draft save/reload/delete and save-and-publish.
-- `/commissioner/upcoming-seasons` - protected Upcoming Seasons page for published scheduled seasons, read-only required fields, optional setting edits, username-only member invite search/send/cancel controls, and two-step upcoming-season cancellation from edit mode.
-- `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` - protected Commissioner portal shell with Overview, Season Settings, Participants, Schedule, Disputes, and Archives sections.
+- `/commissioner/upcoming-seasons` - protected Upcoming Seasons page for all returned published scheduled seasons in start-date order, collapsed summary rows, read-only required fields, optional setting edits, a collapsible Members section, username-only member invite search/send/cancel controls, and two-step upcoming-season cancellation from edit mode.
+- `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` - protected Commissioner portal shell routes that currently fall back to the Dashboard until Current Season and Completed Seasons content is rebuilt.
 - `/admin` and `/admin/:section` - protected Admin portal shell with Users, Roles & Permissions, Scryfall Sync, Health, Audit, and a Commissioner portal link when permitted.
 - `/admin/scryfall-sync` - legacy-compatible protected Admin sync status/control page behavior now reused inside the Admin portal Scryfall Sync section.
 - `/seasons` - protected compatibility redirect to `/home`.
@@ -147,19 +148,20 @@ Story V2-007 task 005 wired the live deck frontend:
 Story 004A task 006 moved the active competitive frontend to season-first routes backed by the PSL backend only:
 
 - The legacy `/seasons` browser route redirects to `/home`; season discovery/search does not currently live on a standalone frontend route.
-- Season detail at `/seasons/:seasonId` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, and publish/archive controls only when permitted by the current user role/capability data.
-- Season detail shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, an honest Schedule placeholder, and a live `Open Season Vault / Deck Builder` CTA for season deck work.
+- The main season page at `/seasons/:seasonId` loads real season detail, standings, published schedule, participants, playoff bracket, and selected match-week card-pool data.
+- Season detail at `/seasons/:seasonId/details` calls participant/Admin season detail and participant endpoints, then shows settings, participant removal, invite, and publish/archive controls only when permitted by the current user role/capability data.
+- Season detail at `/seasons/:seasonId/details` shows a member current-season overview with regular-season dates, playoff timing, deck rules, `America/New_York` rules timezone, an honest Schedule placeholder, and a live `Open Season Vault / Deck Builder` CTA for season deck work.
 - Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
 - Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
-- The Commissioner portal at `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, and `/commissioner/seasons/:seasonId/:section` is permission-gated by season-management permissions and appears in primary navigation for permitted users. `/commissioner/create-season` blocks publish readiness when playoff start is not after regular season end. `/commissioner/upcoming-seasons` loads published scheduled seasons, shows accepted members as `active/limit`, keeps publish-required fields read-only, lets Commissioners edit optional settings with a confirmation modal, and searches invite candidates by username/display name while rendering username only. Commissioners can send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
+- The Commissioner portal at `/commissioner`, `/commissioner/create-season`, and `/commissioner/upcoming-seasons` is permission-gated by season-management permissions and appears in primary navigation for permitted users. `/commissioner/create-season` blocks publish readiness when playoff start is not after regular season end. `/commissioner/upcoming-seasons` loads all returned published scheduled seasons as start-date-ordered collapsed rows, shows accepted members as `active/limit`, keeps publish-required fields read-only, lets Commissioners edit optional settings with a confirmation modal, keeps the Members section collapsed until opened, and searches invite candidates by username/display name while rendering username only. Commissioners can send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows. `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` still mount the portal shell but currently fall back to Dashboard.
 - The Admin portal at `/admin` and `/admin/:section` is permission-gated by Admin permissions and provides Users, Roles & Permissions, Scryfall Sync, Health, and Audit sections. Roles & Permissions reads the existing RBAC catalog APIs. Users, Health, and Audit remain honest placeholders because safe backend list/status/audit feed endpoints are not implemented in this slice.
 - Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
-- Notification API helpers for `GET /api/v1/seasons/notifications` plus read/archive mutations still exist in `src/api/seasons.ts`, but the current authenticated shell does not yet expose a notification center or unread badge UI.
+- Profile notifications use `GET /api/v1/seasons/notifications`, mark selected unread messages read, and accept or decline invite notifications through invite-id endpoints without exposing raw invite tokens.
 
 Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
 
-Known limitation: full invite-list endpoints are not implemented yet. Season detail invite UI outside `/commissioner/upcoming-seasons` may still ask for the invitee user ID where needed. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
+Known limitation: full invite-list endpoints are not implemented yet. Season detail invite UI outside `/commissioner/upcoming-seasons` may still ask for the invitee user ID where needed. Commissioner Dashboard, Current Season, and Completed Seasons content remain placeholder surfaces. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
 
 ## Frontend areas
 
@@ -190,7 +192,7 @@ Known limitation: full invite-list endpoints are not implemented yet. Season det
 Refined beta frontend scope:
 
 - Auth screens for self-registration, email verification, login, password reset, password change, and current-user loading.
-- Profile dashboard with season invite notifications, upcoming match context, result reminders, card-pool summaries, and deck shortcuts.
+- Profile dashboard with upcoming match context, result reminders, card-pool summaries, and deck shortcuts.
 - Profile-owned season discovery/search and season history surfaces.
 - Participant-only season pages with selected set, schedule, leaderboard, history, visible disputes, member-visible card pools, and member-visible decks.
 - Commissioner controls for settings, selected set, `season_start_date`, `week_start_day`, `season_end_date`, playoff settings, participant invites, schedule generation/edit/publish, result overrides, and dispute resolution.
@@ -214,11 +216,10 @@ Planned frontend validation focus:
 Not implemented yet:
 
 - Password reset API support and the final password reset/password change UI flow.
-- `/history`, profile sidebar actions, and the `League Insights` dashboard section beyond their current placeholder states.
+- `/history`, non-notification profile sidebar actions, and the `League Insights` dashboard section beyond their current placeholder states.
 - Broader profile/account settings beyond username, title, and avatar edits.
-- Frontend notification center and unread badge UI over the existing notification APIs.
 - Deck rename, submitted/active deck state, playoff-specific deck locks, and `/profile` deck-count summary reconciliation for persisted decks.
 - Safe Admin health feed and safe Admin audit feed UI backed by safe backend read endpoints.
-- Backend-backed user search and full invite-list management UI.
+- Safe Admin user-list/search UI and full invite-list management UI.
 - Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.
