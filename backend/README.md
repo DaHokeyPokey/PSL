@@ -37,6 +37,7 @@ Current status:
 - Story V2-004 adds draft/publish/archive lifecycle behavior, Eastern-time season rules, required publish settings, one-current-season conflict checks, capability-driven participant actions, first-week join cutoffs, and permission-backed season lifecycle routes.
 - Story V2-008 subtask 035 adds upcoming-season cancellation for published scheduled seasons, with a lifecycle route that detaches audit season references and deletes season-owned invites, participants, schedule/result/playoff, vault, deck, notification, and history rows before deleting the season.
 - Story V2-008 subtask 036 adds current-user invite accept/decline routes by invite id so authenticated in-app notifications can handle season invites without exposing raw invite tokens.
+- Story V2-008 subtask 037 adds backend-backed Create Season default dates so the form can start from the next available reserved-window-safe season start date.
 - Profile backend foundation adds dedicated `/profile/me` read/update routes, title assignment tables, current-user avatar upload/retrieval, finalized regular-season/playoff stat aggregation, and local profile schema migration `20260603_0013`.
 - Story V2-006 tasks 002-004 add `profile_vault_entries` persistence, current-user `GET`/`PUT /api/v1/profile/me/vault`, explicit `profile_vault.read` / `profile_vault.write` plus `season_vault.read` / `season_vault.write` enforcement, owner-targeted Commissioner/Admin season-vault edits, season-to-profile sync audit metadata, and Alembic revision `20260604_0014`.
 - Story V2-007 tasks 002-004 add `profile_decks`, `profile_deck_cards`, `season_decks`, and `season_deck_cards`; current-user `/api/v1/profile/me/decks...` routes; season-scoped `/api/v1/seasons/{season_id}/decks...` routes; exact-printing warning reads; season-owned validation; and one-way season-to-profile export through Alembic revisions `20260604_0015`, `20260605_0016`, and `20260605_0017`.
@@ -287,6 +288,7 @@ Alembic revision `20260528_0005` renames the earlier league tables and constrain
 Story 004A task 005 added active season routes under the configured API prefix, currently `/api/v1`:
 
 - `POST /api/v1/seasons` - creates a draft season for a verified user with `season_settings.write` and makes the creator a commissioner.
+- `GET /api/v1/seasons/defaults/create` - returns the next available default season start date for Create Season using reserved lifecycle windows.
 - `GET /api/v1/seasons/drafts` - returns the current commissioner's unpublished drafts.
 - `GET /api/v1/seasons/commissioner/upcoming` - returns the current commissioner's published scheduled seasons for the Upcoming Seasons page.
 - `GET /api/v1/seasons/{season_id}` - returns participant/Admin season detail.

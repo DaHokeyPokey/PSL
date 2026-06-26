@@ -99,6 +99,11 @@ export interface CommissionerSeasonFocusResponse {
   season: SeasonDetail | null;
 }
 
+export interface CreateSeasonDefaults {
+  seasonStartDate: string;
+  weekStartDay: WeekDay;
+}
+
 export interface CommissionerDraftSeasonsResponse {
   items: SeasonDetail[];
   pagination: SearchPagination;
@@ -370,6 +375,15 @@ export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonF
       "Invalid commissioner season focus response."
     ) as CommissionerSeasonFocusKind,
     season: body.season === null ? null : normalizeSeasonDetail(body.season)
+  };
+}
+
+export async function loadCreateSeasonDefaults(): Promise<CreateSeasonDefaults> {
+  const response = await apiFetch<unknown>("/seasons/defaults/create");
+  const body = requireRecord(response, "Invalid Create Season defaults response.");
+  return {
+    seasonStartDate: readString(body, "season_start_date", "Invalid Create Season defaults response."),
+    weekStartDay: readString(body, "week_start_day", "Invalid Create Season defaults response.") as WeekDay
   };
 }
 

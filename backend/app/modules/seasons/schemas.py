@@ -36,6 +36,7 @@ from app.modules.seasons.schedules import (
 from app.modules.seasons.services import (
     CommissionerSeasonFocusResult,
     NotificationPage,
+    SeasonCreateDefaultsResult,
     SeasonDetailResult,
     SeasonDraftPage,
     SeasonInviteCandidatePage,
@@ -254,6 +255,20 @@ class SeasonEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         return cls(season=SeasonDetailResponse.from_result(result))
+
+
+class SeasonCreateDefaultsResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    season_start_date: date
+    week_start_day: WeekDay
+
+    @classmethod
+    def from_result(cls, result: SeasonCreateDefaultsResult) -> Self:
+        return cls(
+            season_start_date=result.season_start_date,
+            week_start_day=result.week_start_day,
+        )
 
 
 class CommissionerSeasonFocusResponse(BaseModel):

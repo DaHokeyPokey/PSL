@@ -52,6 +52,7 @@ from app.modules.seasons.schemas import (
     ScheduleMatchEnvelope,
     SchedulePublishedMatchEditRequest,
     ScheduleValidationEnvelope,
+    SeasonCreateDefaultsResponse,
     SeasonCreateRequest,
     SeasonDraftListResponse,
     SeasonEnvelope,
@@ -151,6 +152,19 @@ async def create_season(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return SeasonEnvelope.from_result(result.detail)
+
+
+@router.get("/defaults/create", response_model=SeasonCreateDefaultsResponse)
+async def get_create_season_defaults(
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonCreateDefaultsResponse:
+    del context
+    try:
+        result = await season_services.get_create_season_defaults(db)
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonCreateDefaultsResponse.from_result(result)
 
 
 @router.get("/commissioner-focus", response_model=CommissionerSeasonFocusResponse)

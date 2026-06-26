@@ -111,6 +111,12 @@ class CreatedSeasonResult:
 
 
 @dataclass(frozen=True)
+class SeasonCreateDefaultsResult:
+    season_start_date: date
+    week_start_day: WeekDay
+
+
+@dataclass(frozen=True)
 class CommissionerSeasonFocusResult:
     focus: CommissionerSeasonFocusKind
     detail: SeasonDetailResult | None
@@ -379,6 +385,11 @@ def _season_lifecycle_window(season: Season) -> tuple[date, date] | None:
     if playoff_end_date is None:
         return None
     return season.season_start_date, playoff_end_date + ARCHIVE_GRACE_PERIOD
+
+
+def _date_on_or_after_week_day(candidate: date, week_day: WeekDay) -> date:
+    days_until_week_day = (_week_day_index(week_day) - candidate.weekday()) % 7
+    return candidate + timedelta(days=days_until_week_day)
 
 
 def _windows_overlap(first: tuple[date, date], second: tuple[date, date]) -> bool:
@@ -1392,6 +1403,35 @@ async def list_commissioner_upcoming_seasons(
         limit=limit,
         offset=offset,
         has_more=len(seasons) > offset + limit,
+    )
+
+
+async def get_create_season_defaults(
+    db: SeasonDbSession,
+    *,
+    week_start_day: WeekDay = WeekDay.SATURDAY,
+) -> SeasonCreateDefaultsResult:
+    candidate_start = _date_on_or_after_week_day(_business_today(), week_start_day)
+    result = await db.execute(select(Season).where(Season.status.in_(RESERVED_LIFECYCLE_STATUSES)))
+    windows = sorted(
+        (
+            window
+            for season in cast(list[Season], result.scalars().all())
+            if (window := _season_lifecycle_window(season)) is not None
+        ),
+        key=lambda window: (window[0], window[1]),
+    )
+    for window_start, window_end in windows:
+        if candidate_start < window_start:
+            break
+        if candidate_start <= window_end:
+            candidate_start = _date_on_or_after_week_day(
+                window_end + timedelta(days=1),
+                week_start_day,
+            )
+    return SeasonCreateDefaultsResult(
+        season_start_date=candidate_start,
+        week_start_day=week_start_day,
     )
 
 
@@ -2854,6 +2894,7 @@ __all__ = [
     "SeasonCapacityError",
     "SeasonConflictError",
     "CommissionerSeasonFocusResult",
+    "SeasonCreateDefaultsResult",
     "SeasonDbSession",
     "SeasonDetailResult",
     "SeasonDraftPage",
@@ -2887,6 +2928,7 @@ __all__ = [
     "decline_current_user_season_invite",
     "decline_season_invite",
     "get_commissioner_season_focus",
+    "get_create_season_defaults",
     "get_season_detail",
     "list_commissioner_draft_seasons",
     "list_commissioner_upcoming_seasons",

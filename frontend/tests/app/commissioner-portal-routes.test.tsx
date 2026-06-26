@@ -94,6 +94,14 @@ function upcomingListResponse(items: Record<string, unknown>[] = [
   });
 }
 
+function createSeasonDefaultsResponse(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    season_start_date: "2026-09-26",
+    week_start_day: "saturday",
+    ...overrides
+  });
+}
+
 function inviteSearchResponse(): Response {
   return jsonResponse({
     items: [
@@ -205,6 +213,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -217,8 +226,7 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Create a Season" }));
 
-    const createSeasonHeading = await screen.findByRole("heading", { name: "Create a Season" });
-    expect(createSeasonHeading).toBeTruthy();
+    expect(await screen.findByLabelText("Saved drafts")).toBeTruthy();
 
     const portalSections = screen.getByLabelText("Commissioner portal sections");
     expect(
@@ -229,7 +237,7 @@ describe("Commissioner portal routes", () => {
     ).toBe("true");
     expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -237,19 +245,20 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/create-season");
 
-    expect(await screen.findByRole("heading", { name: "Create a Season" })).toBeTruthy();
+    expect(await screen.findByLabelText("Saved drafts")).toBeTruthy();
 
     const portalSections = screen.getByLabelText("Commissioner portal sections");
     expect(
       within(portalSections).getByRole("button", { name: "Create a Season" }).getAttribute("aria-pressed")
     ).toBe("true");
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -592,6 +601,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse())
       .mockResolvedValueOnce(seasonEnvelope({ selected_set: null, selected_set_id: null }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -607,7 +617,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
+        4,
         "/api/v1/seasons",
         expect.objectContaining({
           body: expect.stringContaining("\"initial_pack_count\":6"),
@@ -616,7 +626,7 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
+      4,
       "/api/v1/seasons",
       expect.objectContaining({
         body: expect.stringContaining("\"include_commissioner_as_member\":false"),
@@ -630,6 +640,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
       .mockResolvedValueOnce(seasonEnvelope({ name: "Saturday Sealed", season_pack_count: 14 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -656,7 +667,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
+        4,
         "/api/v1/seasons/season-1/settings",
         expect.objectContaining({
           body: expect.stringContaining("\"season_pack_count\":14"),
@@ -671,6 +682,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
       .mockResolvedValueOnce(seasonEnvelope({ name: "Friday Sealed" }))
       .mockResolvedValueOnce(seasonEnvelope({
@@ -706,13 +718,13 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
+        4,
         "/api/v1/seasons/season-1/settings",
         expect.objectContaining({ method: "PUT" })
       );
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
-      4,
+      5,
       "/api/v1/seasons/season-1/publish",
       expect.objectContaining({ method: "POST" })
     );
@@ -726,6 +738,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -746,13 +759,14 @@ describe("Commissioner portal routes", () => {
     expect(
       screen.getByText("Playoff start date must be after regular season end date.")
     ).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("clears unsaved Create a Season form edits after site confirmation without deleting drafts", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -779,15 +793,17 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Clear draft" }));
 
     expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-09-26");
     expect(screen.queryByText("Editing draft: Friday Sealed")).toBeNull();
     expect(screen.getByLabelText("Saved drafts")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("loads and deletes saved drafts from a dropdown with site confirmation", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -821,7 +837,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
+        4,
         "/api/v1/seasons/season-1/draft",
         expect.objectContaining({ method: "DELETE" })
       );
@@ -835,6 +851,7 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
       .mockResolvedValueOnce(seasonEnvelope({ name: "Saturday Sealed" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -888,20 +905,22 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
+        4,
         "/api/v1/seasons/season-1/settings",
         expect.objectContaining({ method: "PUT" })
       );
     });
     expect(screen.getByText("Draft saved.")).toBeTruthy();
     expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-09-26");
     expect(screen.queryByText("Editing draft: Saturday Sealed")).toBeNull();
   });
 
-  it("uses site-style Create a Season draft actions, set dropdowns, and shared row-grid alignment", async () => {
+  it("uses site-style Create a Season action buttons, left-aligned draft controls, set dropdowns, and shared row-grid alignment", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
       .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -912,6 +931,32 @@ describe("Commissioner portal routes", () => {
       expect(savedDrafts.value).toBe("");
     });
 
+    const createSeasonForm = savedDrafts.closest(".psl-create-season-form");
+    expect(createSeasonForm).not.toBeNull();
+    expect(within(createSeasonForm as HTMLElement).queryByText("Season setup")).toBeNull();
+    expect(
+      within(createSeasonForm as HTMLElement).queryByRole("heading", { name: "Create a Season" })
+    ).toBeNull();
+    expect(savedDrafts.closest(".psl-create-season-heading")).not.toBeNull();
+    expect(savedDrafts.closest(".psl-create-season-draft-controls")).not.toBeNull();
+    const createSeasonHeadingStyles =
+      normalizedAppStyles.match(/\.psl-create-season-heading \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ?? "";
+    const draftControlStyles =
+      normalizedAppStyles.match(/\.psl-create-season-draft-controls \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ??
+      "";
+    expect(createSeasonHeadingStyles).toContain("display: flex;");
+    expect(createSeasonHeadingStyles).toContain("justify-content: flex-start;");
+    expect(draftControlStyles).toContain("justify-content: start;");
+
+    expect(screen.getByRole("button", { name: "Save draft" }).className).toContain(
+      "psl-vault-action-button"
+    );
+    expect(screen.getByRole("button", { name: "Save and publish" }).className).toContain(
+      "psl-vault-action-button"
+    );
+    expect(screen.getByRole("button", { name: "Clear draft" }).className).toContain(
+      "psl-vault-action-button"
+    );
     expect(screen.getByRole("button", { name: "Load" }).className).toContain(
       "psl-create-season-draft-action-button"
     );
@@ -967,5 +1012,32 @@ describe("Commissioner portal routes", () => {
     expect(normalizedAppStyles).toContain(".psl-create-season-span-6 {");
     expect(normalizedAppStyles).toContain(".psl-create-season-toggle-control {");
     expect(normalizedAppStyles).toContain(".button.psl-create-season-draft-action-button {");
+  });
+
+  it("defaults Create a Season dates from backend availability and regular season end", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const seasonStartDate = (await screen.findByLabelText("Season start date")) as HTMLInputElement;
+    const regularSeasonEndDate = screen.getByLabelText("Regular season end date") as HTMLInputElement;
+    const playoffStartDate = screen.getByLabelText("Playoff start date") as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(seasonStartDate.value).toBe("2026-09-26");
+    });
+    expect(playoffStartDate.value).toBe("");
+
+    fireEvent.change(regularSeasonEndDate, { target: { value: "2026-12-05" } });
+    expect(playoffStartDate.value).toBe("2026-12-06");
+
+    fireEvent.change(playoffStartDate, { target: { value: "2026-12-12" } });
+    fireEvent.change(regularSeasonEndDate, { target: { value: "2026-12-19" } });
+    expect(playoffStartDate.value).toBe("2026-12-12");
   });
 });

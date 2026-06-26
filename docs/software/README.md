@@ -87,7 +87,7 @@ These routes back the real profile-deck side of `/vault`. Deck saves are explici
 
 Implemented under `backend/app/modules/seasons/`:
 
-- Season create/draft-list/detail/settings/draft-delete/publish/archive/cancel routes
+- Season create/defaults/draft-list/detail/settings/draft-delete/publish/archive/cancel routes
 - Commissioner focus route
 - Commissioner upcoming-season list route
 - Participant list and participant removal routes
@@ -179,7 +179,7 @@ The route tree is defined in `frontend/src/routes/AppRoutes.tsx`.
 - `/seasons` redirects to `/home`.
 - `/vault` now loads the current user's saved profile vault, persists explicit vault saves, loads real profile decks, and persists explicit profile-deck saves against the backend deck APIs.
 - `/commissioner` renders the Commissioner sidebar with a blank Dashboard plus Create Season, Upcoming Seasons, Current Season, and Completed Seasons actions. Current Season and Completed Seasons remain placeholder sidebar actions.
-- `/commissioner/create-season` blocks publish readiness when playoff start is not after regular season end.
+- `/commissioner/create-season` loads backend-backed default season start dates, defaults playoff start to the day after regular season end until manually overridden, and blocks publish readiness when playoff start is not after regular season end.
 - `/commissioner/upcoming-seasons` now lists all returned published scheduled seasons as start-date-ordered collapsed rows, shows read-only required fields and accepted-member counts, supports optional setting edits with confirmation, provides a collapsible Members section, and lets Commissioners search invite candidates by username/display name while displaying usernames only, send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows.
 - `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` still mount the Commissioner portal shell but currently fall back to Dashboard until Current Season and Completed Seasons content is rebuilt.
 - `/seasons/:seasonId/season-vault-deck-builder` now loads the season-scoped vault/deck workspace, supports explicit season-deck save/copy/delete/reorder flows, and exposes one-way season-to-profile export.

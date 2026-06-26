@@ -404,6 +404,55 @@ def test_legacy_league_routes_are_not_exposed() -> None:
     assert response.json()["error"]["code"] == "not_found"
 
 
+def test_create_season_defaults_return_next_week_start_when_no_reserved_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 26))
+    fake_db = FakeSeasonSession([[]])
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/defaults/create")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "season_start_date": "2026-06-27",
+        "week_start_day": "saturday",
+    }
+
+
+def test_create_season_defaults_skip_reserved_lifecycle_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 26))
+    commissioner = _user(username="commissioner")
+    set_record = _set_record()
+    reserved_season = _season(
+        set_record.id,
+        commissioner.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 27),
+        season_end_date=date(2026, 8, 29),
+        playoff_start_date=date(2026, 9, 5),
+        playoff_end_date=date(2026, 9, 12),
+    )
+    fake_db = FakeSeasonSession([[reserved_season]])
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/defaults/create")
+
+    assert response.status_code == 200
+    assert response.json()["season_start_date"] == "2026-09-26"
+
+
 def test_season_create_requires_settings_write_permission() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context()

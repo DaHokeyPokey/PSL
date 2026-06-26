@@ -15,6 +15,7 @@ import {
   generateDraftSchedule,
   generatePlayoffBracket,
   listNotifications,
+  loadCreateSeasonDefaults,
   loadCommissionerSeasonFocus,
   listCommissionerUpcomingSeasons,
   loadMatchResult,
@@ -571,6 +572,27 @@ describe("season API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
       "/api/v1/seasons/drafts?limit=25&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("loads backend-backed Create Season defaults", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        season_start_date: "2026-09-26",
+        week_start_day: "saturday"
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const defaults = await loadCreateSeasonDefaults();
+
+    expect(defaults).toEqual({
+      seasonStartDate: "2026-09-26",
+      weekStartDay: "saturday"
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/defaults/create",
       expect.objectContaining({ credentials: "include" })
     );
   });
