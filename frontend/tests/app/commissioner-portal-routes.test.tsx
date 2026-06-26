@@ -572,6 +572,8 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
+      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(
         seasonEnvelope({
           active_participant_count: 1,
@@ -719,17 +721,11 @@ describe("Commissioner portal routes", () => {
 
     await screen.findByText("Commissioner Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-    });
     const members = screen.getByLabelText("Member invite search");
     const schedule = screen.getByLabelText("Upcoming season schedule");
     expect(members.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
-
-    fireEvent.click(screen.getByRole("button", { name: "Expand schedule" }));
-
     expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
     expect(within(schedule).queryByText("embermage vs sentmage")).toBeNull();
     await waitFor(() => {
@@ -829,6 +825,7 @@ describe("Commissioner portal routes", () => {
       )
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -837,7 +834,7 @@ describe("Commissioner portal routes", () => {
     await screen.findByText("Commissioner Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
 
@@ -855,7 +852,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        4,
+        5,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -871,6 +868,7 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(jsonResponse({
         invite: {
@@ -956,7 +954,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(pendingInvite);
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/invites/invite-sent/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -967,7 +965,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-2" }),
@@ -983,7 +981,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        8,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-5" }),
@@ -991,7 +989,7 @@ describe("Commissioner portal routes", () => {
         })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
-        8,
+        9,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-6" }),

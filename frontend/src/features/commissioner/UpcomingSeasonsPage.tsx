@@ -1,6 +1,5 @@
 import {
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   RotateCcw,
   Save,
@@ -10,11 +9,10 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
 import {
-  ScheduleMatch,
   SeasonDetail,
   SeasonInviteCandidate,
   SeasonSchedule,
@@ -32,6 +30,7 @@ import {
 } from "../../api/seasons";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
+import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 interface UpcomingSeasonEditState {
@@ -66,7 +65,7 @@ export function UpcomingSeasonsPage() {
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
-  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
+  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(false);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
@@ -172,6 +171,41 @@ export function UpcomingSeasonsPage() {
   ).length;
   const scheduleWeeks = useMemo(() => buildScheduleWeeks(schedule), [schedule]);
 
+  const ensureScheduleLoaded = useCallback(
+    async (seasonId: string) => {
+      if (isScheduleLoading || hasLoadedSchedule) {
+        return;
+      }
+      setIsScheduleLoading(true);
+      setError(null);
+      setNotice(null);
+      try {
+        const existingSchedule = await loadOptionalDraftSchedule(seasonId);
+        if (existingSchedule !== null) {
+          setSchedule(existingSchedule);
+        } else {
+          const generatedSchedule = await generateDraftSchedule(seasonId, false);
+          setSchedule(generatedSchedule);
+          setNotice("Schedule generated.");
+        }
+        setSchedulePageIndex(0);
+        setHasLoadedSchedule(true);
+      } catch (caught) {
+        setError(safeSeasonError(caught, "Schedule could not be loaded."));
+      } finally {
+        setIsScheduleLoading(false);
+      }
+    },
+    [hasLoadedSchedule, isScheduleLoading]
+  );
+
+  useEffect(() => {
+    if (!selectedSeason || expandedSeasonId !== selectedSeason.id || isScheduleCollapsed) {
+      return;
+    }
+    void ensureScheduleLoaded(selectedSeason.id);
+  }, [ensureScheduleLoaded, expandedSeasonId, isScheduleCollapsed, selectedSeason]);
+
   function resetSeasonScopedState(nextSeason: SeasonDetail | null) {
     setIsMembersCollapsed(true);
     resetScheduleState();
@@ -189,7 +223,7 @@ export function UpcomingSeasonsPage() {
   }
 
   function resetScheduleState() {
-    setIsScheduleCollapsed(true);
+    setIsScheduleCollapsed(false);
     setSchedule(null);
     setHasLoadedSchedule(false);
     setIsScheduleLoading(false);
@@ -264,7 +298,6 @@ export function UpcomingSeasonsPage() {
     }
     if (isScheduleCollapsed) {
       setIsScheduleCollapsed(false);
-      void ensureScheduleLoaded();
       return;
     }
     setIsScheduleCollapsed(true);
@@ -308,31 +341,6 @@ export function UpcomingSeasonsPage() {
       setError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
     } finally {
       setIsSavingSettings(false);
-    }
-  }
-
-  async function ensureScheduleLoaded() {
-    if (!selectedSeason || isScheduleLoading || hasLoadedSchedule) {
-      return;
-    }
-    setIsScheduleLoading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const existingSchedule = await loadOptionalDraftSchedule(selectedSeason.id);
-      if (existingSchedule !== null) {
-        setSchedule(existingSchedule);
-      } else {
-        const generatedSchedule = await generateDraftSchedule(selectedSeason.id, false);
-        setSchedule(generatedSchedule);
-        setNotice("Schedule generated.");
-      }
-      setSchedulePageIndex(0);
-      setHasLoadedSchedule(true);
-    } catch (caught) {
-      setError(safeSeasonError(caught, "Schedule could not be loaded."));
-    } finally {
-      setIsScheduleLoading(false);
     }
   }
 
@@ -1041,80 +1049,6 @@ function InviteCandidateAction({
   );
 }
 
-interface ScheduleWeek {
-  label: string;
-  matches: ScheduleMatch[];
-  roundNumber: number;
-}
-
-function ScheduleWeekTable({
-  disabled,
-  onPageChange,
-  pageIndex,
-  weeks
-}: {
-  disabled: boolean;
-  onPageChange: (pageIndex: number) => void;
-  pageIndex: number;
-  weeks: ScheduleWeek[];
-}) {
-  if (weeks.length === 0) {
-    return <p>No schedule rounds.</p>;
-  }
-
-  const safePageIndex = Math.min(Math.max(pageIndex, 0), weeks.length - 1);
-  const week = weeks[safePageIndex];
-
-  return (
-    <div className="psl-upcoming-schedule-table-wrap">
-      <div className="psl-upcoming-schedule-pagination" aria-label="Schedule week pagination">
-        <button
-          className="button psl-vault-action-button"
-          disabled={disabled || safePageIndex === 0}
-          onClick={() => onPageChange(safePageIndex - 1)}
-          type="button"
-        >
-          <ChevronLeft aria-hidden="true" size={16} />
-          <span>Previous week</span>
-        </button>
-        <span>{`Week ${safePageIndex + 1} of ${weeks.length}`}</span>
-        <button
-          className="button psl-vault-action-button"
-          disabled={disabled || safePageIndex === weeks.length - 1}
-          onClick={() => onPageChange(safePageIndex + 1)}
-          type="button"
-        >
-          <span>Next week</span>
-          <ChevronRight aria-hidden="true" size={16} />
-        </button>
-      </div>
-      <table className="table is-fullwidth psl-upcoming-schedule-table">
-        <thead>
-          <tr>
-            <th>Week</th>
-            <th>Match</th>
-          </tr>
-        </thead>
-        <tbody>
-          {week.matches.length > 0 ? (
-            week.matches.map((match) => (
-              <tr key={match.id}>
-                <td>{week.label}</td>
-                <td>{formatScheduleMatch(match)}</td>
-              </tr>
-            ))
-          ) : (
-            <tr>
-              <td>{week.label}</td>
-              <td>No matches this week.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 async function loadOptionalDraftSchedule(seasonId: string): Promise<SeasonSchedule | null> {
   try {
     return await loadSeasonSchedule(seasonId, "draft");
@@ -1124,51 +1058,6 @@ async function loadOptionalDraftSchedule(seasonId: string): Promise<SeasonSchedu
     }
     throw caught;
   }
-}
-
-function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWeek[] {
-  if (schedule === null) {
-    return [];
-  }
-
-  const matchesByRound = new Map<number, ScheduleMatch[]>();
-  for (const match of schedule.matches) {
-    const matches = matchesByRound.get(match.roundNumber) ?? [];
-    matches.push(match);
-    matchesByRound.set(match.roundNumber, matches);
-  }
-
-  const weeks = schedule.rounds.map((round) => ({
-    label: round.label,
-    matches: matchesByRound.get(round.roundNumber) ?? [],
-    roundNumber: round.roundNumber
-  }));
-  const knownRoundNumbers = new Set(weeks.map((week) => week.roundNumber));
-  for (const [roundNumber, matches] of matchesByRound.entries()) {
-    if (!knownRoundNumbers.has(roundNumber)) {
-      weeks.push({
-        label: matches[0]?.roundLabel ?? `Week ${roundNumber}`,
-        matches,
-        roundNumber
-      });
-    }
-  }
-
-  return weeks.sort((first, second) => first.roundNumber - second.roundNumber);
-}
-
-function formatScheduleMatch(match: ScheduleMatch): string {
-  if (match.isBye) {
-    return `${schedulePlayerName(match.byePlayer)} bye`;
-  }
-  if (match.playerOne && match.playerTwo) {
-    return `${schedulePlayerName(match.playerOne)} vs ${schedulePlayerName(match.playerTwo)}`;
-  }
-  return "Unassigned match";
-}
-
-function schedulePlayerName(player: ScheduleMatch["playerOne"]): string {
-  return player?.username ?? "Unassigned";
 }
 
 function SaveChangesDialog({

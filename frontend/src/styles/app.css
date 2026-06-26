@@ -3430,6 +3430,58 @@ h3,
   grid-row: 2;
 }
 
+.psl-season-upcoming-main {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.psl-section-kicker {
+  margin: 0 0 0.2rem;
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-season-upcoming-info-panel,
+.psl-season-member-schedule {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.psl-season-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.psl-season-info-item {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-season-info-item dt {
+  color: var(--psl-text-muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-season-info-item dd {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
 .psl-playoff-leader-sidebar {
   display: grid;
   gap: 0.75rem;

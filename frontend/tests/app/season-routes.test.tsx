@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -81,6 +81,13 @@ function menuProfileResponse(seasonId = "season-1"): Response {
   });
 }
 
+function notificationsResponse(): Response {
+  return jsonResponse({
+    items: [],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
 function seasonEnvelope(
   role: "commissioner" | "member" | null = "commissioner",
   status = "draft"
@@ -92,6 +99,8 @@ function seasonEnvelope(
       status,
       selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
       selected_set_id: "set-1",
+      secondary_selected_set: null,
+      secondary_selected_set_id: null,
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
@@ -103,6 +112,8 @@ function seasonEnvelope(
       deck_minimum_size: 40,
       initial_pack_count: 6,
       season_pack_count: 15,
+      secondary_season_pack_count: 0,
+      include_commissioner_as_member: true,
       max_copies_per_card: null,
       active_participant_count: 2,
       pending_invite_count: 1,
@@ -168,14 +179,44 @@ function participantsResponse(canManage = true): unknown {
   };
 }
 
+function upcomingSeasonEnvelope(): unknown {
+  const envelope = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+  return {
+    season: {
+      ...envelope.season,
+      secondary_selected_set: { id: "set-2", code: "dft", name: "Draft Favorites" },
+      secondary_selected_set_id: "set-2",
+      season_pack_count: 12,
+      secondary_season_pack_count: 4,
+      include_commissioner_as_member: false,
+      active_participant_count: 2,
+      pending_invite_count: 1,
+      lifecycle_phase: "scheduled",
+      can_publish: false
+    }
+  };
+}
+
 function scheduleEnvelope(): unknown {
+  return buildScheduleEnvelope("published");
+}
+
+function draftScheduleEnvelope(playerOneName = "Planeswalker", playerTwoName = "Member"): unknown {
+  return buildScheduleEnvelope("draft", playerOneName, playerTwoName);
+}
+
+function buildScheduleEnvelope(
+  status: "draft" | "published",
+  playerOneName = "Planeswalker",
+  playerTwoName = "Member"
+): unknown {
   return {
     schedule: {
       id: "schedule-1",
       season_id: "season-1",
-      status: "published",
+      status,
       version: 1,
-      published_at: "2026-06-01T12:00:00Z",
+      published_at: status === "published" ? "2026-06-01T12:00:00Z" : null,
       rounds: [
         {
           id: "round-1",
@@ -192,8 +233,16 @@ function scheduleEnvelope(): unknown {
           round_start_date: "2026-06-06",
           status: "scheduled",
           is_bye: false,
-          player_one: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
-          player_two: { id: "user-2", username: "member", display_name: "Member" },
+          player_one: {
+            id: "user-1",
+            username: playerOneName.toLowerCase().replace(/\s+/g, "-"),
+            display_name: playerOneName
+          },
+          player_two: {
+            id: "user-2",
+            username: playerTwoName.toLowerCase().replace(/\s+/g, "-"),
+            display_name: playerTwoName
+          },
           bye_player: null,
           agreed_match_time_at: "2026-06-07T20:00:00Z",
           agreed_match_time_set_by_user_id: "user-2"
@@ -472,8 +521,15 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   return null;
 }
 
+function expectSeasonInfoValue(container: HTMLElement, label: string, value: string): void {
+  const item = within(container).getByText(label).closest(".psl-season-info-item");
+  expect(item).not.toBeNull();
+  expect(within(item as HTMLElement).getByText(value)).toBeTruthy();
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -483,7 +539,8 @@ describe("season routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(menuProfileResponse());
+      .mockResolvedValueOnce(menuProfileResponse())
+      .mockResolvedValueOnce(notificationsResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons", (path) => paths.push(path));
@@ -493,7 +550,7 @@ describe("season routes", () => {
     });
     expect(screen.queryByLabelText("Search seasons")).toBeNull();
     expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("redirects the legacy season playoff route to the season page", async () => {
@@ -582,6 +639,90 @@ describe("season routes", () => {
     expect(within(mainNavigation).getByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
+    });
+  });
+
+  it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect((await screen.findAllByRole("heading", { name: "Friday Sealed" })).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Season Vault / Decks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Season rules" })).toBeTruthy();
+
+    const info = screen.getByRole("region", { name: "Upcoming season information" });
+    expectSeasonInfoValue(info, "Status", "Scheduled");
+    expectSeasonInfoValue(info, "Selected set", "Foundations");
+    expectSeasonInfoValue(info, "Secondary set", "Draft Favorites");
+    expectSeasonInfoValue(info, "Regular season", "2026-06-06 to 2026-08-29");
+    expectSeasonInfoValue(info, "Playoff window", "2026-09-05 to 2026-09-12");
+    expectSeasonInfoValue(info, "Week start", "Saturday");
+    expectSeasonInfoValue(info, "Participants", "2 of 8");
+    expectSeasonInfoValue(info, "Playoff slots", "4");
+    expectSeasonInfoValue(info, "Deck minimum", "40 cards");
+    expectSeasonInfoValue(info, "Initial packs", "6");
+    expectSeasonInfoValue(info, "Season packs", "12");
+    expectSeasonInfoValue(info, "Secondary season packs", "4");
+    expectSeasonInfoValue(info, "Max copies", "No maximum");
+    expect(within(info).queryByText("Lifecycle")).toBeNull();
+    expect(within(info).queryByText("Timezone")).toBeNull();
+    expect(within(info).queryByText("Pending invites")).toBeNull();
+    expect(within(info).queryByText("Commissioner counted")).toBeNull();
+
+    const schedule = screen.getByRole("region", { name: "Upcoming season schedule" });
+    expect(within(schedule).getByRole("table", { name: "Upcoming season schedule" })).toBeTruthy();
+    expect(within(schedule).getByText("Week 1")).toBeTruthy();
+    expect(within(schedule).getByText("planeswalker vs member")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Shuffle schedule" })).toBeNull();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/schedule?view=published",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/standings",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  it("refreshes the accepted member upcoming schedule while the season page stays open", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByText("planeswalker vs member")).toBeTruthy();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
     });
   });
 
