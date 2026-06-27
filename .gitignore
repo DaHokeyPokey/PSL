@@ -97,3 +97,12 @@ AGENTS.md
 .lazytrails/schema/
 .lazytrails/sessions/
 # END local workflow package
+
+# Spec Kit TDD Execution - local-only artifacts
+# Add this block only after explicit approval.
+specs/*/handoff.md
+specs/*/sessions/
+specs/*/local/
+.specify/*
+.agents/*
+# End Spec Kit TDD Execution local-only artifacts
