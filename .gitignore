@@ -100,9 +100,7 @@ AGENTS.md
 
 # Spec Kit TDD Execution - local-only artifacts
 # Add this block only after explicit approval.
-specs/*/handoff.md
-specs/*/sessions/
-specs/*/local/
+specs/*
 .specify/*
 .agents/*
 codexchats.txt
