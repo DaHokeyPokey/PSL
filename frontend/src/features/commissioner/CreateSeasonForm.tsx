@@ -1,6 +1,6 @@
 import { ChevronDown, RefreshCw, Save, Send, Trash2 } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -10,12 +10,15 @@ import {
   SeasonCreatePayload,
   SeasonDetail,
   WeekDay,
+  type CreateSeasonDefaults,
   createSeason,
   deleteSeasonDraft,
   listCommissionerDraftSeasons,
+  loadCreateSeasonDefaults,
   publishSeason,
   updateSeasonDraft
 } from "../../api/seasons";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -63,6 +66,7 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   playoffSlots: "4"
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
+const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
 const DECK_MINIMUM_SIZE_OPTIONS = ["40", "60", "100"];
@@ -90,9 +94,12 @@ export function CreateSeasonForm() {
   const session = useAuthSession();
   const navigate = useNavigate();
   const [form, setForm] = useState<CreateSeasonFormState>(DEFAULT_FORM);
+  const activeDraftIdRef = useRef<string | null>(null);
   const [drafts, setDrafts] = useState<SeasonDetail[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [activeDraftName, setActiveDraftName] = useState<string | null>(null);
+  const [createDefaults, setCreateDefaults] = useState<CreateSeasonDefaults | null>(null);
+  const [hasEditedPlayoffStartDate, setHasEditedPlayoffStartDate] = useState(false);
   const [selectedDraftId, setSelectedDraftId] = useState("");
   const [pendingDeleteDraft, setPendingDeleteDraft] = useState<SeasonDetail | null>(null);
   const [isClearDraftConfirmationOpen, setIsClearDraftConfirmationOpen] = useState(false);
@@ -118,6 +125,30 @@ export function CreateSeasonForm() {
   const publishReadinessError =
     publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null;
   const isBusy = isSaving || isPublishing || isDeletingDraft;
+
+  useEffect(() => {
+    let isMounted = true;
+    void loadCreateSeasonDefaults()
+      .then((defaults) => {
+        if (!isMounted) {
+          return;
+        }
+        setCreateDefaults(defaults);
+        setForm((current) => {
+          if (activeDraftIdRef.current !== null || current.seasonStartDate) {
+            return current;
+          }
+          return formWithCreateDefaults(defaults, current);
+        });
+      })
+      .catch((caught) => {
+        void caught;
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -213,11 +244,29 @@ export function CreateSeasonForm() {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
+  function handleSeasonEndDateChange(value: string) {
+    setForm((current) => ({
+      ...current,
+      seasonEndDate: value,
+      playoffStartDate:
+        hasEditedPlayoffStartDate || !value
+          ? current.playoffStartDate
+          : nextDateInputValue(value) ?? current.playoffStartDate
+    }));
+  }
+
+  function handlePlayoffStartDateChange(value: string) {
+    setHasEditedPlayoffStartDate(true);
+    updateField("playoffStartDate", value);
+  }
+
   function resetFormState() {
+    activeDraftIdRef.current = null;
     setActiveDraftId(null);
     setActiveDraftName(null);
     setSelectedDraftId("");
-    setForm(DEFAULT_FORM);
+    setHasEditedPlayoffStartDate(false);
+    setForm(formWithCreateDefaults(createDefaults));
     setPrimarySetSearchQuery("");
     setPrimarySetSearchResults(null);
     setSecondarySetSearchQuery("");
@@ -233,9 +282,11 @@ export function CreateSeasonForm() {
   }
 
   function handleReloadDraft(draft: SeasonDetail) {
+    activeDraftIdRef.current = draft.id;
     setActiveDraftId(draft.id);
     setActiveDraftName(draft.name);
     setSelectedDraftId("");
+    setHasEditedPlayoffStartDate(false);
     setForm(formFromSeason(draft));
     setPrimarySetSearchQuery(setLabel(draft));
     setPrimarySetSearchResults(null);
@@ -395,10 +446,6 @@ export function CreateSeasonForm() {
       ) : null}
       <form className="psl-commissioner-panel psl-create-season-form" onSubmit={handleSaveDraft}>
         <div className="psl-create-season-heading">
-          <div>
-            <p className="heading">Season setup</p>
-            <h2 className="title is-4">Create a Season</h2>
-          </div>
           <div className="psl-create-season-draft-controls">
             <label className="field">
               <span className="label">Saved drafts</span>
@@ -540,7 +587,7 @@ export function CreateSeasonForm() {
             <DateField
               className="psl-create-season-span-4"
               label="Regular season end date"
-              onChange={(value) => updateField("seasonEndDate", value)}
+              onChange={handleSeasonEndDateChange}
               required
               value={form.seasonEndDate}
             />
@@ -603,7 +650,7 @@ export function CreateSeasonForm() {
             <DateField
               className="psl-create-season-span-4"
               label="Playoff start date"
-              onChange={(value) => updateField("playoffStartDate", value)}
+              onChange={handlePlayoffStartDateChange}
               required
               value={form.playoffStartDate}
             />
@@ -625,12 +672,12 @@ export function CreateSeasonForm() {
         </fieldset>
 
         <div className="buttons psl-form-actions">
-          <button className="button is-primary" disabled={isBusy} type="submit">
+          <button className="button psl-vault-action-button" disabled={isBusy} type="submit">
             <Save aria-hidden="true" size={16} />
             <span>{isSaving ? "Saving" : "Save draft"}</span>
           </button>
           <button
-            className="button is-primary is-outlined"
+            className="button psl-vault-action-button"
             disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
             onClick={() => void handleSaveAndPublish()}
             type="button"
@@ -865,26 +912,9 @@ function CreateSeasonConfirmationDialog({
   }
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <div className="psl-vault-modal-header">
-          <h2 id={headingId}>{title}</h2>
-          <button
-            aria-label={closeAriaLabel}
-            className="psl-vault-modal-close"
-            onClick={onCancel}
-            type="button"
-          >
-            X
-          </button>
-        </div>
-        <div className="psl-vault-confirmation-copy">{children}</div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           <button className="button psl-vault-action-button" onClick={onCancel} type="button">
             Cancel
           </button>
@@ -892,10 +922,51 @@ function CreateSeasonConfirmationDialog({
             {confirmIcon ?? <Trash2 aria-hidden="true" size={15} />}
             <span>{confirmLabel}</span>
           </button>
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      closeAriaLabel={closeAriaLabel}
+      headingId={headingId}
+      isOpen={isOpen}
+      onClose={onCancel}
+      title={title}
+    >
+      {children}
+    </ConfirmationDialog>
   );
+}
+
+function formWithCreateDefaults(
+  defaults: CreateSeasonDefaults | null,
+  base: CreateSeasonFormState = DEFAULT_FORM
+): CreateSeasonFormState {
+  if (defaults === null) {
+    return { ...base };
+  }
+  return {
+    ...base,
+    seasonStartDate: defaults.seasonStartDate,
+    weekStartDay: defaults.weekStartDay
+  };
+}
+
+function nextDateInputValue(value: string): string | null {
+  const match = DATE_INPUT_PATTERN.exec(value);
+  if (match === null) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const inputDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    inputDate.getUTCFullYear() !== year ||
+    inputDate.getUTCMonth() !== month - 1 ||
+    inputDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day + 1));
+  return date.toISOString().slice(0, 10);
 }
 
 function formFromSeason(season: SeasonDetail): CreateSeasonFormState {

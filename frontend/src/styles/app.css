@@ -2284,6 +2284,192 @@ h3,
   margin-bottom: 0.35rem;
 }
 
+.psl-commissioner-dashboard {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-commissioner-dashboard-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-commissioner-dashboard-header .heading,
+.psl-commissioner-dashboard-header .title {
+  margin: 0;
+}
+
+.psl-commissioner-dashboard-header .title {
+  color: var(--psl-text-strong);
+}
+
+.psl-commissioner-dashboard-summary {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-commissioner-dashboard-status {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.psl-commissioner-dashboard-status div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface-soft);
+}
+
+.psl-commissioner-dashboard-status dt,
+.psl-commissioner-dashboard-status dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.psl-commissioner-dashboard-status dt {
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.psl-commissioner-dashboard-status dd {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.psl-commissioner-dashboard-open-button {
+  justify-self: start;
+}
+
+.psl-commissioner-dashboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.button.psl-commissioner-dashboard-cancel-button,
+.button.psl-commissioner-dashboard-edit-match-button {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.psl-commissioner-dashboard-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+
+.psl-commissioner-member-card {
+  min-height: 10rem;
+}
+
+.psl-commissioner-member-card .psl-home-card-copy {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.psl-commissioner-dashboard-schedule {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-commissioner-dashboard-schedule-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psl-commissioner-dashboard-schedule-header .heading,
+.psl-commissioner-dashboard-schedule-header .title {
+  margin: 0;
+}
+
+.psl-commissioner-empty-copy {
+  margin: 0;
+  color: var(--psl-text-muted);
+}
+
+.psl-commissioner-dashboard-inline-status {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--psl-green);
+  border-radius: 6px;
+  background: var(--psl-green-soft);
+  color: var(--psl-text);
+  font-weight: 700;
+}
+
+.psl-commissioner-dashboard-match-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.psl-commissioner-dashboard-match-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: start;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface-soft);
+}
+
+.psl-commissioner-dashboard-match-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.psl-commissioner-dashboard-match-main strong,
+.psl-commissioner-dashboard-match-main span {
+  overflow-wrap: anywhere;
+}
+
+.psl-commissioner-dashboard-match-edit {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.psl-commissioner-dashboard-match-edit label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.psl-commissioner-dashboard-match-edit select {
+  min-width: 0;
+  width: 100%;
+}
+
+.psl-commissioner-dashboard-match-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 0.6rem;
+  justify-content: flex-end;
+}
+
 .psl-create-season-workspace {
   display: grid;
   gap: 1rem;
@@ -2293,13 +2479,9 @@ h3,
 .psl-create-season-heading {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 0.75rem;
   margin-bottom: 1rem;
-}
-
-.psl-create-season-heading .title {
-  margin-bottom: 0;
 }
 
 .psl-season-set-results {
@@ -2436,6 +2618,7 @@ h3,
   grid-template-columns: minmax(11rem, 18rem) auto;
   gap: 0.5rem;
   align-items: end;
+  justify-content: start;
 }
 
 .psl-create-season-draft-controls .field,
@@ -2606,7 +2789,8 @@ h3,
 
 .psl-upcoming-season-summary,
 .psl-upcoming-edit-section,
-.psl-upcoming-invite-section {
+.psl-upcoming-invite-section,
+.psl-upcoming-schedule-section {
   display: grid;
   gap: 0.85rem;
   min-width: 0;
@@ -2698,6 +2882,54 @@ h3,
   display: grid;
   gap: 0.75rem;
   min-width: 0;
+}
+
+.psl-upcoming-schedule-details {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-upcoming-schedule-table-wrap {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-upcoming-schedule-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-upcoming-schedule-pagination > span {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  text-align: center;
+}
+
+.psl-upcoming-schedule-table {
+  margin-bottom: 0;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-schedule-table th,
+.psl-upcoming-schedule-table td {
+  border-color: var(--psl-border-soft);
+  color: var(--psl-text);
+  vertical-align: middle;
+}
+
+.psl-upcoming-schedule-table th {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
 }
 
 .psl-upcoming-checkbox-field {
@@ -3196,6 +3428,58 @@ h3,
 .psl-playoff-main-column {
   grid-column: 2;
   grid-row: 2;
+}
+
+.psl-season-upcoming-main {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.psl-section-kicker {
+  margin: 0 0 0.2rem;
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-season-upcoming-info-panel,
+.psl-season-member-schedule {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.psl-season-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.psl-season-info-item {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-season-info-item dt {
+  color: var(--psl-text-muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-season-info-item dd {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .psl-playoff-leader-sidebar {
@@ -4322,6 +4606,25 @@ html.psl-document-vault {
   font-weight: 800;
 }
 
+.psl-home-card-notification-badge {
+  position: absolute;
+  top: -0.75rem;
+  right: 1.75rem;
+  display: inline-grid;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  padding: 0 0.38rem;
+  border: 1px solid rgba(255, 248, 230, 0.9);
+  border-radius: 999px;
+  background: #d43b3b;
+  color: #fff8e6;
+  font-size: 0.75rem;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 16px rgba(212, 59, 59, 0.5);
+}
+
 .psl-home-card-copy {
   max-width: 170px;
   margin-top: 0.35rem;
@@ -4671,7 +4974,8 @@ html.psl-document-vault {
 
 .psl-profile-sidebar-item:hover,
 .psl-profile-sidebar-item:focus-visible,
-.psl-profile-sidebar-item[aria-pressed="true"] {
+.psl-profile-sidebar-item[aria-pressed="true"],
+.psl-profile-sidebar-item.is-active {
   border-color: var(--accent-gold);
   background: rgba(57, 43, 37, 0.96);
   box-shadow: 0 0 20px rgba(214, 168, 73, 0.22);
@@ -4696,6 +5000,43 @@ html.psl-document-vault {
   border-color: rgba(184, 134, 47, 0.72);
   border-radius: 22px;
   background: var(--card-bg);
+}
+
+.psl-profile-notifications-layout {
+  display: grid;
+  grid-template-columns: minmax(15rem, 0.8fr) minmax(0, 1.2fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-profile-notification-detail {
+  display: grid;
+  min-height: 12rem;
+  align-content: start;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.psl-profile-notification-item {
+  width: 100%;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+
+.psl-profile-notification-copy h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.02rem;
+  line-height: 1.2;
+}
+
+.psl-profile-notification-from {
+  color: var(--accent-gold);
+  font-weight: 800;
 }
 
 .psl-profile-section-header {
@@ -6369,6 +6710,14 @@ html.psl-document-vault {
 }
 
 @media screen and (max-width: 1050px) {
+  .psl-commissioner-dashboard-status {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-commissioner-dashboard-match-edit {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .psl-home-card-row {
     flex-wrap: wrap;
     max-width: 720px;
@@ -6453,6 +6802,32 @@ html.psl-document-vault {
 }
 
 @media screen and (max-width: 768px) {
+  .psl-commissioner-dashboard-status {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-commissioner-dashboard-match-row,
+  .psl-commissioner-dashboard-match-edit {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-commissioner-dashboard-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .psl-commissioner-dashboard-actions,
+  .psl-commissioner-dashboard-match-actions {
+    justify-content: stretch;
+  }
+
+  .psl-commissioner-dashboard-actions .button,
+  .psl-commissioner-dashboard-match-actions .button,
+  .button.psl-commissioner-dashboard-edit-match-button {
+    justify-content: center;
+    width: 100%;
+  }
+
   .psl-home-card {
     width: 100%;
     max-width: 320px;
@@ -6525,6 +6900,7 @@ html.psl-document-vault {
 
   .psl-create-season-heading {
     display: grid;
+    justify-content: stretch;
   }
 
   .psl-vault-source-workspace,
@@ -6819,6 +7195,16 @@ html.psl-document-vault {
 
   .psl-upcoming-candidate-row {
     grid-template-columns: 1fr;
+  }
+
+  .psl-upcoming-schedule-pagination {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .psl-upcoming-schedule-pagination .button {
+    width: 100%;
+    justify-content: center;
   }
 
   .psl-schedule-action-row,

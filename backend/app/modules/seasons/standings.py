@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from functools import cmp_to_key
+from typing import cast
+
+from app.modules.seasons.models import (
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonParticipant,
+    SeasonParticipantStatus,
+)
+from app.modules.users.models import User
+
+
+@dataclass(frozen=True, kw_only=True)
+class StandingRow:
+    rank: int
+    user: User
+    match_wins: int
+    match_losses: int
+    game_wins: int
+    total_points: int
+    power_ranking: str = "-"
+
+    @property
+    def match_record(self) -> str:
+        return f"{self.match_wins}-{self.match_losses}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _StandingAccumulator:
+    user: User
+    match_wins: int = 0
+    match_losses: int = 0
+    game_wins: int = 0
+
+    @property
+    def total_points(self) -> int:
+        return (self.match_wins * 3) + self.game_wins
+
+
+def build_regular_season_standings(
+    *,
+    participants: tuple[tuple[SeasonParticipant, User], ...],
+    matches: tuple[SeasonMatch, ...],
+    results: tuple[SeasonMatchResult, ...],
+) -> tuple[StandingRow, ...]:
+    accumulators = {
+        participant.user_id: _StandingAccumulator(user=user)
+        for participant, user in participants
+        if participant.status is SeasonParticipantStatus.ACTIVE
+    }
+    matches_by_id = {match.id: match for match in matches}
+    head_to_head_winners: dict[tuple[uuid.UUID, uuid.UUID], uuid.UUID] = {}
+
+    for result in results:
+        if result.status is SeasonMatchResultStatus.CANCELLED:
+            continue
+        if result.status not in {
+            SeasonMatchResultStatus.CONFIRMED,
+            SeasonMatchResultStatus.FORFEIT,
+        }:
+            continue
+        match = matches_by_id.get(result.match_id)
+        if match is None or match.player_one_user_id is None or match.player_two_user_id is None:
+            continue
+        if (
+            result.winner_user_id is None
+            or result.player_one_game_wins is None
+            or result.player_two_game_wins is None
+        ):
+            continue
+        player_one = accumulators.get(match.player_one_user_id)
+        player_two = accumulators.get(match.player_two_user_id)
+        if player_one is None or player_two is None:
+            continue
+        accumulators[match.player_one_user_id] = _StandingAccumulator(
+            user=player_one.user,
+            match_wins=player_one.match_wins
+            + (1 if result.winner_user_id == match.player_one_user_id else 0),
+            match_losses=player_one.match_losses
+            + (1 if result.winner_user_id == match.player_two_user_id else 0),
+            game_wins=player_one.game_wins + result.player_one_game_wins,
+        )
+        accumulators[match.player_two_user_id] = _StandingAccumulator(
+            user=player_two.user,
+            match_wins=player_two.match_wins
+            + (1 if result.winner_user_id == match.player_two_user_id else 0),
+            match_losses=player_two.match_losses
+            + (1 if result.winner_user_id == match.player_one_user_id else 0),
+            game_wins=player_two.game_wins + result.player_two_game_wins,
+        )
+        pair_key = tuple(sorted((match.player_one_user_id, match.player_two_user_id), key=str))
+        head_to_head_winners[cast(tuple[uuid.UUID, uuid.UUID], pair_key)] = result.winner_user_id
+
+    def compare(left: _StandingAccumulator, right: _StandingAccumulator) -> int:
+        base_left = (left.total_points, left.match_wins, left.game_wins)
+        base_right = (right.total_points, right.match_wins, right.game_wins)
+        if base_left != base_right:
+            return -1 if base_left > base_right else 1
+        pair_key = tuple(sorted((left.user.id, right.user.id), key=str))
+        winner = head_to_head_winners.get(cast(tuple[uuid.UUID, uuid.UUID], pair_key))
+        if winner == left.user.id:
+            return -1
+        if winner == right.user.id:
+            return 1
+        if left.user.username < right.user.username:
+            return -1
+        if left.user.username > right.user.username:
+            return 1
+        return 0
+
+    sorted_accumulators = sorted(accumulators.values(), key=cmp_to_key(compare))
+    return tuple(
+        StandingRow(
+            rank=index + 1,
+            user=accumulator.user,
+            match_wins=accumulator.match_wins,
+            match_losses=accumulator.match_losses,
+            game_wins=accumulator.game_wins,
+            total_points=accumulator.total_points,
+        )
+        for index, accumulator in enumerate(sorted_accumulators)
+    )
+
+
+__all__ = ["StandingRow", "build_regular_season_standings"]

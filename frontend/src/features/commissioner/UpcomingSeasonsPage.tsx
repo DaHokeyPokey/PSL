@@ -1,20 +1,37 @@
-import { ChevronDown, ChevronRight, RotateCcw, Save, Search, Send, Trash2, Users } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  Shuffle,
+  Trash2,
+  Users
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ApiClientError } from "../../api/client";
 import {
   SeasonDetail,
   SeasonInviteCandidate,
+  SeasonSchedule,
   SeasonSettingsPayload,
   WeekDay,
   cancelSeasonInvite,
   cancelUpcomingSeason,
+  generateDraftSchedule,
   listCommissionerUpcomingSeasons,
+  loadSeasonSchedule,
   searchSeasonInviteCandidates,
   sendSeasonInvite,
+  shuffleDraftSchedule,
   updateSeasonSettings
 } from "../../api/seasons";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
+import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 interface UpcomingSeasonEditState {
@@ -49,6 +66,13 @@ export function UpcomingSeasonsPage() {
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
+  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(false);
+  const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
+  const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
+  const [isScheduleLoading, setIsScheduleLoading] = useState(false);
+  const [isScheduleMutating, setIsScheduleMutating] = useState(false);
+  const [schedulePageIndex, setSchedulePageIndex] = useState(0);
+  const [isScheduleSaveDialogOpen, setIsScheduleSaveDialogOpen] = useState(false);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editForm, setEditForm] = useState<UpcomingSeasonEditState>(emptyEditForm());
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
@@ -146,9 +170,46 @@ export function UpcomingSeasonsPage() {
   const selectedInviteCount = candidates.filter(
     (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
   ).length;
+  const scheduleWeeks = useMemo(() => buildScheduleWeeks(schedule), [schedule]);
+
+  const ensureScheduleLoaded = useCallback(
+    async (seasonId: string) => {
+      if (isScheduleLoading || hasLoadedSchedule) {
+        return;
+      }
+      setIsScheduleLoading(true);
+      setError(null);
+      setNotice(null);
+      try {
+        const existingSchedule = await loadOptionalDraftSchedule(seasonId);
+        if (existingSchedule !== null) {
+          setSchedule(existingSchedule);
+        } else {
+          const generatedSchedule = await generateDraftSchedule(seasonId, false);
+          setSchedule(generatedSchedule);
+          setNotice("Schedule generated.");
+        }
+        setSchedulePageIndex(0);
+        setHasLoadedSchedule(true);
+      } catch (caught) {
+        setError(safeSeasonError(caught, "Schedule could not be loaded."));
+      } finally {
+        setIsScheduleLoading(false);
+      }
+    },
+    [hasLoadedSchedule, isScheduleLoading]
+  );
+
+  useEffect(() => {
+    if (!selectedSeason || expandedSeasonId !== selectedSeason.id || isScheduleCollapsed) {
+      return;
+    }
+    void ensureScheduleLoaded(selectedSeason.id);
+  }, [ensureScheduleLoaded, expandedSeasonId, isScheduleCollapsed, selectedSeason]);
 
   function resetSeasonScopedState(nextSeason: SeasonDetail | null) {
     setIsMembersCollapsed(true);
+    resetScheduleState();
     setIsEditorOpen(false);
     setIsSaveDialogOpen(false);
     setEditForm(nextSeason === null ? emptyEditForm() : editFormFromSeason(nextSeason));
@@ -160,6 +221,16 @@ export function UpcomingSeasonsPage() {
     setHasLoadedCandidates(false);
     setNotice(null);
     setError(null);
+  }
+
+  function resetScheduleState() {
+    setIsScheduleCollapsed(false);
+    setSchedule(null);
+    setHasLoadedSchedule(false);
+    setIsScheduleLoading(false);
+    setIsScheduleMutating(false);
+    setSchedulePageIndex(0);
+    setIsScheduleSaveDialogOpen(false);
   }
 
   function toggleEditor() {
@@ -196,6 +267,7 @@ export function UpcomingSeasonsPage() {
     if (isExpanded) {
       setExpandedSeasonId("");
       setIsMembersCollapsed(true);
+      setIsScheduleCollapsed(true);
       return;
     }
     if (isEditorOpen && hasEditedSettings) {
@@ -205,6 +277,7 @@ export function UpcomingSeasonsPage() {
     setExpandedSeasonId(season.id);
     if (selectedSeasonId === season.id) {
       setIsMembersCollapsed(true);
+      resetScheduleState();
       setIsEditorOpen(false);
       setIsSaveDialogOpen(false);
       setEditForm(editFormFromSeason(season));
@@ -218,6 +291,17 @@ export function UpcomingSeasonsPage() {
 
   function toggleMembersCollapsed() {
     setIsMembersCollapsed((current) => !current);
+  }
+
+  function toggleScheduleCollapsed() {
+    if (!selectedSeason) {
+      return;
+    }
+    if (isScheduleCollapsed) {
+      setIsScheduleCollapsed(false);
+      return;
+    }
+    setIsScheduleCollapsed(true);
   }
 
   function updateEditField<K extends keyof UpcomingSeasonEditState>(
@@ -261,6 +345,40 @@ export function UpcomingSeasonsPage() {
     }
   }
 
+  function requestShuffleSchedule() {
+    if (!selectedSeason || isScheduleLoading || isScheduleMutating) {
+      return;
+    }
+    setIsScheduleSaveDialogOpen(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function discardScheduleShuffle() {
+    setIsScheduleSaveDialogOpen(false);
+  }
+
+  async function confirmShuffleSchedule() {
+    if (!selectedSeason) {
+      return;
+    }
+    setIsScheduleMutating(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const shuffledSchedule = await shuffleDraftSchedule(selectedSeason.id, true);
+      setSchedule(shuffledSchedule);
+      setSchedulePageIndex(0);
+      setHasLoadedSchedule(true);
+      setIsScheduleSaveDialogOpen(false);
+      setNotice("Schedule shuffled.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "Schedule could not be shuffled."));
+    } finally {
+      setIsScheduleMutating(false);
+    }
+  }
+
   function requestCancelSeason() {
     if (!selectedSeason) {
       return;
@@ -284,6 +402,7 @@ export function UpcomingSeasonsPage() {
       setSelectedSeasonId("");
       setExpandedSeasonId("");
       setIsMembersCollapsed(true);
+      resetScheduleState();
       setIsEditorOpen(false);
       setIsSaveDialogOpen(false);
       setCancelSeasonDialogStep(null);
@@ -775,6 +894,58 @@ export function UpcomingSeasonsPage() {
                     </div>
                   ) : null}
                 </section>
+
+                <section className="psl-upcoming-schedule-section" aria-label="Upcoming season schedule">
+                  <div className="psl-upcoming-section-heading">
+                    <div className="psl-upcoming-collapsible-heading">
+                      <button
+                        aria-controls={`upcoming-schedule-details-${selectedSeason.id}`}
+                        aria-expanded={!isScheduleCollapsed}
+                        aria-label={isScheduleCollapsed ? "Expand schedule" : "Collapse schedule"}
+                        className="button psl-vault-action-button psl-upcoming-collapse-button"
+                        onClick={toggleScheduleCollapsed}
+                        type="button"
+                      >
+                        {isScheduleCollapsed ? (
+                          <ChevronRight aria-hidden="true" size={16} />
+                        ) : (
+                          <ChevronDown aria-hidden="true" size={16} />
+                        )}
+                      </button>
+                      <h4 className="title is-6">Schedule</h4>
+                    </div>
+                    {!isScheduleCollapsed ? (
+                      <button
+                        className="button psl-vault-action-button"
+                        disabled={isScheduleLoading || isScheduleMutating || schedule === null}
+                        onClick={requestShuffleSchedule}
+                        type="button"
+                      >
+                        <Shuffle aria-hidden="true" size={16} />
+                        <span>Shuffle schedule</span>
+                      </button>
+                    ) : null}
+                  </div>
+                  {!isScheduleCollapsed ? (
+                    <div
+                      className="psl-upcoming-schedule-details"
+                      id={`upcoming-schedule-details-${selectedSeason.id}`}
+                    >
+                      {isScheduleLoading ? <p role="status">Loading schedule.</p> : null}
+                      {!isScheduleLoading && schedule ? (
+                        <ScheduleWeekTable
+                          disabled={isScheduleMutating}
+                          onPageChange={setSchedulePageIndex}
+                          pageIndex={schedulePageIndex}
+                          weeks={scheduleWeeks}
+                        />
+                      ) : null}
+                      {!isScheduleLoading && hasLoadedSchedule && !schedule ? (
+                        <p>No schedule available.</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </section>
               </div>
             ) : null}
                 </div>
@@ -790,6 +961,16 @@ export function UpcomingSeasonsPage() {
         onCancel={() => setIsSaveDialogOpen(false)}
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
+      />
+      <SaveChangesDialog
+        discardMessage="Discard keeps the current draft schedule unchanged."
+        heading="Save Upcoming Schedule changes"
+        isOpen={isScheduleSaveDialogOpen}
+        isSaving={isScheduleMutating}
+        message="Replace this draft round robin with a shuffled version?"
+        onCancel={() => setIsScheduleSaveDialogOpen(false)}
+        onConfirm={() => void confirmShuffleSchedule()}
+        onDiscard={discardScheduleShuffle}
       />
       <CancelSeasonDialog
         isCanceling={isCancelingSeason}
@@ -869,15 +1050,32 @@ function InviteCandidateAction({
   );
 }
 
+async function loadOptionalDraftSchedule(seasonId: string): Promise<SeasonSchedule | null> {
+  try {
+    return await loadSeasonSchedule(seasonId, "draft");
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
+      return null;
+    }
+    throw caught;
+  }
+}
+
 function SaveChangesDialog({
+  discardMessage = "Discard resets the edit section to the current published settings.",
+  heading = "Save Upcoming Season changes",
   isOpen,
   isSaving,
+  message = "Save edited optional settings for this upcoming season?",
   onCancel,
   onConfirm,
   onDiscard
 }: {
+  discardMessage?: string;
+  heading?: string;
   isOpen: boolean;
   isSaving: boolean;
+  message?: string;
   onCancel: () => void;
   onConfirm: () => void;
   onDiscard: () => void;
@@ -887,21 +1085,9 @@ function SaveChangesDialog({
   }
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby="save-upcoming-season-dialog-heading"
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <header className="psl-vault-modal-header">
-          <h2 id="save-upcoming-season-dialog-heading">Save Upcoming Season changes</h2>
-        </header>
-        <div className="psl-vault-confirmation-copy">
-          <p>Save edited optional settings for this upcoming season?</p>
-          <p>Discard resets the edit section to the current published settings.</p>
-        </div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           <button className="button" disabled={isSaving} onClick={onCancel} type="button">
             Cancel save
           </button>
@@ -913,9 +1099,15 @@ function SaveChangesDialog({
             <Save aria-hidden="true" size={16} />
             <span>{isSaving ? "Saving" : "Confirm changes"}</span>
           </button>
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      headingId="save-upcoming-season-dialog-heading"
+      isOpen={isOpen}
+      title={heading}
+    >
+      <p>{message}</p>
+      <p>{discardMessage}</p>
+    </ConfirmationDialog>
   );
 }
 
@@ -947,38 +1139,9 @@ function CancelSeasonDialog({
     : "cancel-upcoming-season-dialog-heading";
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <header className="psl-vault-modal-header">
-          <h2 id={headingId}>
-            {isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
-          </h2>
-        </header>
-        <div className="psl-vault-confirmation-copy">
-          {isFinalStep ? (
-            <>
-              <p>
-                Canceling will delete {displayName}, release all members, and remove outstanding
-                invites.
-              </p>
-              <p>This action is final.</p>
-            </>
-          ) : (
-            <>
-              <p>
-                This will cancel and delete {displayName}. All members and pending invites will be
-                released from this season.
-              </p>
-              <p>Continue only if this upcoming season should be permanently removed.</p>
-            </>
-          )}
-        </div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           {isFinalStep ? (
             <button className="button" disabled={isCanceling} onClick={onBack} type="button">
               Back
@@ -997,9 +1160,30 @@ function CancelSeasonDialog({
               Continue
             </button>
           )}
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      headingId={headingId}
+      isOpen={step !== null}
+      title={isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
+    >
+      {isFinalStep ? (
+        <>
+          <p>
+            Canceling will delete {displayName}, release all members, and remove outstanding
+            invites.
+          </p>
+          <p>This action is final.</p>
+        </>
+      ) : (
+        <>
+          <p>
+            This will cancel and delete {displayName}. All members and pending invites will be
+            released from this season.
+          </p>
+          <p>Continue only if this upcoming season should be permanently removed.</p>
+        </>
+      )}
+    </ConfirmationDialog>
   );
 }
 

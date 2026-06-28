@@ -14,6 +14,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonSchedule,
+    SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
@@ -24,6 +25,7 @@ from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
     create_or_replace_draft_schedule,
     generate_round_robin_draft,
+    get_schedule,
     published_match_edit_blockers,
     set_agreed_match_time,
     validate_round_robin_schedule,
@@ -53,6 +55,23 @@ class FakeScheduleSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class ForeignKeyCheckingScheduleSession(FakeScheduleSession):
+    def __init__(self) -> None:
+        super().__init__()
+        self.flushed_round_ids: set[uuid.UUID] = set()
+
+    def add(self, value: object) -> None:
+        if isinstance(value, SeasonMatch) and value.round_id not in self.flushed_round_ids:
+            raise AssertionError("SeasonMatch added before referenced round was flushed.")
+        super().add(value)
+
+    async def flush(self) -> None:
+        self.flushed_round_ids.update(
+            item.id for item in self.added if isinstance(item, SeasonScheduleRound)
+        )
+        await super().flush()
 
 
 class FakeScalarResult:
@@ -285,6 +304,113 @@ def test_create_or_replace_draft_schedule_marks_existing_draft_and_persists_rows
     assert audit_logs[0].request_id == "request-123"
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_create_or_replace_draft_schedule_flushes_rounds_before_matches() -> None:
+    actor_user_id = uuid.uuid4()
+    players = tuple(uuid.uuid4() for _ in range(4))
+    season = _season(actor_user_id)
+    participants = tuple(
+        _participant(season.id, user_id, index) for index, user_id in enumerate(players)
+    )
+    generated = generate_round_robin_draft(participant_user_ids=players)
+    db = ForeignKeyCheckingScheduleSession()
+
+    result = asyncio.run(
+        create_or_replace_draft_schedule(
+            db,
+            season=season,
+            participants=participants,
+            matches=generated.matches,
+            byes=generated.byes,
+            actor_user_id=actor_user_id,
+            existing_draft=None,
+            request_id="request-456",
+        )
+    )
+
+    round_ids = {round_record.id for round_record in result.rounds}
+    assert len(result.rounds) == 3
+    assert len(result.matches) == 6
+    assert all(match.round_id in round_ids for match in result.matches)
+    assert db.flush_count >= 2
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+
+
+def test_get_draft_schedule_allows_active_member_for_scheduled_season() -> None:
+    commissioner = _user(username="commish", display_name="Commissioner")
+    member = _user(username="member", display_name="Member")
+    season = _season(commissioner.id, status=SeasonStatus.SCHEDULED)
+    commissioner_participant = _participant(season.id, commissioner.id, 0)
+    member_participant = _participant(season.id, member.id, 1)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        status=SeasonScheduleStatus.DRAFT,
+        version=2,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=commissioner_participant.id,
+        player_two_participant_id=member_participant.id,
+        player_one_user_id=commissioner.id,
+        player_two_user_id=member.id,
+    )
+    participant_snapshots: list[object] = [
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            season_participant_id=commissioner_participant.id,
+            user_id=commissioner.id,
+            display_order=1,
+        ),
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            season_participant_id=member_participant.id,
+            user_id=member.id,
+            display_order=2,
+        ),
+    ]
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [member_participant],
+            [schedule],
+            [round_record],
+            [match],
+            participant_snapshots,
+            [commissioner, member],
+        ]
+    )
+
+    result = asyncio.run(
+        get_schedule(
+            db,
+            season_id=season.id,
+            actor_user_id=member.id,
+            actor_global_roles=(),
+            include_draft=True,
+        )
+    )
+
+    assert result.schedule.status is SeasonScheduleStatus.DRAFT
+    assert result.matches[0].player_one == commissioner
+    assert result.matches[0].player_two == member
+    assert result.validation.is_valid is True
 
 
 def test_published_match_edit_blockers_reject_result_activity_and_resolved_state() -> None:

@@ -110,6 +110,47 @@ function profileResponse({
   });
 }
 
+function seasonInviteNotificationResponse(status = "unread"): Record<string, unknown> {
+  return {
+    id: "notification-1",
+    season_id: "season-1",
+    actor_user_id: "user-2",
+    type: "season_invite",
+    status,
+    title: "Season invite: Friday Sealed",
+    body: "You were invited to Friday Sealed.",
+    resource_type: "season_invite",
+    resource_id: "invite-1",
+    metadata: {
+      invited_by_display_name: "Commander",
+      invited_by_username: "commish",
+      season_name: "Friday Sealed"
+    },
+    read_at: status === "read" ? "2026-06-25T13:00:00Z" : null,
+    archived_at: null,
+    created_at: "2026-06-25T12:00:00Z"
+  };
+}
+
+function inviteEnvelope(status = "accepted"): Record<string, unknown> {
+  return {
+    invite: {
+      id: "invite-1",
+      season_id: "season-1",
+      invitee: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+      invited_by: { id: "user-2", username: "commish", display_name: "Commander" },
+      status,
+      expires_at: "2099-06-08T12:00:00Z",
+      sent_at: "2026-06-25T12:00:00Z",
+      resent_at: null,
+      accepted_at: status === "accepted" ? "2026-06-25T13:00:00Z" : null,
+      declined_at: status === "declined" ? "2026-06-25T13:00:00Z" : null,
+      canceled_at: null,
+      available_actions: []
+    }
+  };
+}
+
 function createProfileRouteFetch({
   authDisplayName = "Planeswalker",
   authPermissions = [],
@@ -274,7 +315,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Cards" })).toBeNull();
     const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
     expect(userMenuButton).toBeTruthy();
-    expect(screen.queryByText("Notifications")).toBeNull();
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy();
 
     await user.click(userMenuButton);
     expect(screen.getByRole("menuitem", { name: "Home" })).toBeTruthy();
@@ -347,6 +388,127 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
+  });
+
+  it("shows invite notifications from the profile sidebar and keeps selected read details open", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+
+      if (url === "/api/v1/seasons/invites/invite-1/accept" && method === "POST") {
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const message = await screen.findByRole("button", { name: /Friday Sealed - Invite/i });
+    expect(within(message).getByText("From Commander")).toBeTruthy();
+
+    await user.click(message);
+
+    await waitFor(() => {
+      expect(screen.getByText("No unread messages.")).toBeTruthy();
+    });
+    expect(screen.getByRole("heading", { name: "Friday Sealed - Invite" })).toBeTruthy();
+    expect(
+      screen.getByText("You have been invited to accept or decline this season invite.")
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Accept invite" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/invites/invite-1/accept",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("shows declined invite state after declining from the profile notification detail", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+
+      if (url === "/api/v1/seasons/invites/invite-1/decline" && method === "POST") {
+        return jsonResponse(inviteEnvelope("declined"));
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed - Invite/i }));
+
+    await user.click(screen.getByRole("button", { name: "Decline invite" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/invites/invite-1/decline",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Invite declined.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });
 
   it("uses the league-stat card presentation for the upcoming season info panel", async () => {

@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
+    SeasonStatus,
 )
 from app.modules.users.models import User, UserStatus
 
@@ -396,6 +397,30 @@ async def _require_commissioner_or_admin(
     return actor_participant
 
 
+async def _require_draft_schedule_reader(
+    db: ScheduleDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonParticipant | None:
+    actor_participant = await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    if _is_admin(actor_global_roles):
+        return actor_participant
+    if actor_participant is None:
+        return None
+    if actor_participant.role is SeasonParticipantRole.COMMISSIONER:
+        return actor_participant
+    if season.status is SeasonStatus.SCHEDULED:
+        return actor_participant
+    raise ScheduleForbiddenError()
+
+
 async def _load_schedule_by_status(
     db: ScheduleDbSession,
     *,
@@ -752,6 +777,7 @@ async def create_or_replace_draft_schedule(
             },
         )
         db.add(schedule)
+        await db.flush()
 
         participant_snapshots = tuple(
             SeasonScheduleParticipant(
@@ -779,6 +805,7 @@ async def create_or_replace_draft_schedule(
         rounds_by_number = {round_record.round_number: round_record for round_record in rounds}
         for round_record in rounds:
             db.add(round_record)
+        await db.flush()
 
         match_records: list[SeasonMatch] = []
         for match in matches:
@@ -1005,7 +1032,7 @@ async def get_schedule(
     if season is None:
         raise ScheduleNotFoundError()
     if include_draft:
-        await _require_commissioner_or_admin(
+        await _require_draft_schedule_reader(
             db,
             season=season,
             actor_user_id=actor_user_id,

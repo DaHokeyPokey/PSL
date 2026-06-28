@@ -23,7 +23,10 @@ import type {
 } from "../../api/seasons";
 import { loadCardPool } from "../../api/vault";
 import type { CardPoolEntry } from "../../api/vault";
+import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "./seasonErrors";
+
+const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
 
 interface SeasonPageData {
   bracket: PlayoffBracket | null;
@@ -59,6 +62,7 @@ export function SeasonPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [selectedMatchWeekId, setSelectedMatchWeekId] = useState("");
+  const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
@@ -76,22 +80,39 @@ export function SeasonPage() {
     setError(null);
     setData(null);
 
-    void Promise.all([
-      loadSeason(seasonId),
-      loadSeasonStandings(seasonId),
-      loadOptionalSchedule(seasonId),
-      loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
-      loadOptionalPlayoffBracket(seasonId)
-    ])
-      .then(([season, standings, schedule, participantsResponse, bracket]) => {
-        if (isMounted) {
-          setData({
-            bracket,
+    void loadSeason(seasonId)
+      .then(async (season) => {
+        if (isUpcomingScheduledSeason(season)) {
+          const [participantsResponse, schedule] = await Promise.all([
+            loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
+            loadOptionalDraftSchedule(seasonId)
+          ]);
+          return {
+            bracket: null,
             participants: participantsResponse.items,
             schedule,
             season,
-            standings
-          });
+            standings: []
+          } satisfies SeasonPageData;
+        }
+
+        const [standings, schedule, participantsResponse, bracket] = await Promise.all([
+          loadSeasonStandings(seasonId),
+          loadOptionalSchedule(seasonId),
+          loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
+          loadOptionalPlayoffBracket(seasonId)
+        ]);
+        return {
+          bracket,
+          participants: participantsResponse.items,
+          schedule,
+          season,
+          standings
+        } satisfies SeasonPageData;
+      })
+      .then((loadedData) => {
+        if (isMounted) {
+          setData(loadedData);
         }
       })
       .catch((caught) => {
@@ -110,12 +131,20 @@ export function SeasonPage() {
     };
   }, [seasonId]);
 
-  const matchWeeks = useMemo(() => buildMatchWeeks(data?.schedule ?? null), [data?.schedule]);
+  const isUpcomingPage = data ? isUpcomingScheduledSeason(data.season) : false;
+  const matchWeeks = useMemo(
+    () => (isUpcomingPage ? [] : buildMatchWeeks(data?.schedule ?? null)),
+    [data?.schedule, isUpcomingPage]
+  );
+  const upcomingScheduleWeeks = useMemo(
+    () => (isUpcomingPage ? buildScheduleWeeks(data?.schedule ?? null) : []),
+    [data?.schedule, isUpcomingPage]
+  );
   const selectedMatchWeek =
     matchWeeks.find((week) => week.id === selectedMatchWeekId) ?? matchWeeks[0] ?? null;
   const selectedMatchPlayers = useMemo(
-    () => playersForWeek(selectedMatchWeek),
-    [selectedMatchWeek]
+    () => (isUpcomingPage ? [] : playersForWeek(selectedMatchWeek)),
+    [isUpcomingPage, selectedMatchWeek]
   );
 
   useEffect(() => {
@@ -127,6 +156,54 @@ export function SeasonPage() {
       setSelectedMatchWeekId(matchWeeks[0].id);
     }
   }, [matchWeeks, selectedMatchWeekId]);
+
+  useEffect(() => {
+    if (upcomingScheduleWeeks.length === 0) {
+      setUpcomingSchedulePageIndex(0);
+      return;
+    }
+    if (upcomingSchedulePageIndex >= upcomingScheduleWeeks.length) {
+      setUpcomingSchedulePageIndex(upcomingScheduleWeeks.length - 1);
+    }
+  }, [upcomingSchedulePageIndex, upcomingScheduleWeeks.length]);
+
+  useEffect(() => {
+    if (!seasonId || !data || !isUpcomingScheduledSeason(data.season)) {
+      return;
+    }
+
+    let isMounted = true;
+    const refreshSchedule = () => {
+      void loadOptionalDraftSchedule(seasonId)
+        .then((schedule) => {
+          if (!isMounted) {
+            return;
+          }
+          setData((current) =>
+            current && isUpcomingScheduledSeason(current.season)
+              ? {
+                  ...current,
+                  schedule
+                }
+              : current
+          );
+        })
+        .catch((caught) => {
+          if (isMounted) {
+            setError(safeSeasonError(caught, "We could not refresh the upcoming schedule."));
+          }
+        });
+    };
+
+    const intervalId = window.setInterval(refreshSchedule, UPCOMING_SCHEDULE_REFRESH_MS);
+    window.addEventListener("focus", refreshSchedule);
+
+    return () => {
+      isMounted = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", refreshSchedule);
+    };
+  }, [data, seasonId]);
 
   useEffect(() => {
     if (!seasonId || selectedMatchPlayers.length === 0) {
@@ -188,6 +265,93 @@ export function SeasonPage() {
         <div className="notification is-warning is-light">
           {error ?? "We could not load this season."}
         </div>
+      </section>
+    );
+  }
+
+  if (isUpcomingPage) {
+    return (
+      <section className="section psl-page-section">
+        <div className="psl-season-playoff-page psl-season-upcoming-page">
+          <aside className="box psl-playoff-leader-sidebar">
+            <div
+              aria-label={`${data.season.name} season symbol`}
+              className="psl-playoff-leader-avatar"
+              role="img"
+            >
+              <img alt="" src={buildProfileAvatar(data.season.name)} />
+            </div>
+            <div className="psl-playoff-leader-copy">
+              <h3 className="title is-4">{data.season.name}</h3>
+              <p className="psl-playoff-leader-title">Upcoming season</p>
+              <p className="psl-playoff-leader-record">
+                Accepted: {data.season.activeParticipantCount} of {data.season.participantLimit}
+              </p>
+            </div>
+            <div className="psl-playoff-actions">
+              <button
+                className="button psl-profile-sidebar-item psl-playoff-action-button"
+                onClick={() => {
+                  if (seasonId) {
+                    navigate(`/seasons/${seasonId}/season-vault-deck-builder`);
+                  }
+                }}
+                type="button"
+              >
+                Season Vault / Decks
+              </button>
+              <button
+                className="button psl-profile-sidebar-item psl-playoff-action-button"
+                onClick={() => setIsRulesOpen(true)}
+                type="button"
+              >
+                Season rules
+              </button>
+              <button className="button psl-profile-sidebar-item psl-playoff-action-button" type="button">
+                Ask the Commissioner
+              </button>
+            </div>
+          </aside>
+
+          <div className="psl-playoff-main-column psl-season-upcoming-main">
+            <section
+              aria-label="Upcoming season information"
+              className="box psl-tool-panel psl-season-upcoming-info-panel"
+            >
+              <div className="psl-section-header">
+                <div>
+                  <p className="psl-section-kicker">Upcoming season</p>
+                  <h1 className="title is-4">{data.season.name}</h1>
+                </div>
+              </div>
+              <SeasonInfoGrid season={data.season} />
+            </section>
+
+            <section
+              aria-label="Upcoming season schedule"
+              className="box psl-tool-panel psl-upcoming-schedule-section psl-season-member-schedule"
+            >
+              <div className="psl-upcoming-section-heading">
+                <h2 className="title is-5">Schedule</h2>
+              </div>
+              {data.schedule ? (
+                <ScheduleWeekTable
+                  ariaLabel="Upcoming season schedule"
+                  disabled={false}
+                  onPageChange={setUpcomingSchedulePageIndex}
+                  pageIndex={upcomingSchedulePageIndex}
+                  weeks={upcomingScheduleWeeks}
+                />
+              ) : (
+                <p>No schedule available.</p>
+              )}
+            </section>
+          </div>
+        </div>
+
+        {isRulesOpen ? (
+          <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
+        ) : null}
       </section>
     );
   }
@@ -351,6 +515,41 @@ export function SeasonPage() {
         <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
       ) : null}
     </section>
+  );
+}
+
+function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
+  const rows = [
+    { label: "Status", value: formatLifecyclePhase(season.status) },
+    { label: "Selected set", value: season.selectedSet?.name ?? "Not selected" },
+    { label: "Secondary set", value: season.secondarySelectedSet?.name ?? "No secondary set" },
+    { label: "Regular season", value: formatDateRange(season.seasonStartDate, season.seasonEndDate) },
+    { label: "Playoff window", value: formatDateRange(season.playoffStartDate, season.playoffEndDate) },
+    { label: "Week start", value: formatLifecyclePhase(season.weekStartDay) },
+    {
+      label: "Participants",
+      value: `${season.activeParticipantCount} of ${season.participantLimit}`
+    },
+    { label: "Playoff slots", value: String(season.playoffSlots) },
+    { label: "Deck minimum", value: `${season.deckMinimumSize} cards` },
+    { label: "Initial packs", value: String(season.initialPackCount) },
+    { label: "Season packs", value: String(season.seasonPackCount) },
+    { label: "Secondary season packs", value: String(season.secondarySeasonPackCount) },
+    {
+      label: "Max copies",
+      value: season.maxCopiesPerCard === null ? "No maximum" : String(season.maxCopiesPerCard)
+    }
+  ];
+
+  return (
+    <dl className="psl-season-info-grid">
+      {rows.map((row) => (
+        <div className="psl-season-info-item" key={row.label}>
+          <dt>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -672,6 +871,17 @@ async function loadOptionalSchedule(seasonId: string): Promise<SeasonSchedule | 
   }
 }
 
+async function loadOptionalDraftSchedule(seasonId: string): Promise<SeasonSchedule | null> {
+  try {
+    return await loadSeasonSchedule(seasonId, "draft");
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
+      return null;
+    }
+    throw caught;
+  }
+}
+
 async function loadOptionalPlayoffBracket(seasonId: string): Promise<PlayoffBracket | null> {
   try {
     return await loadPlayoffBracket(seasonId);
@@ -839,10 +1049,18 @@ function formatDateValue(value: string | null): string {
   return value ?? "Not set";
 }
 
+function formatDateRange(start: string | null, end: string | null): string {
+  return `${formatDateValue(start)} to ${formatDateValue(end)}`;
+}
+
 function formatLifecyclePhase(value: string): string {
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function isUpcomingScheduledSeason(season: SeasonDetail): boolean {
+  return season.lifecyclePhase === "scheduled";
 }
 
 function buildProfileAvatar(label: string): string {

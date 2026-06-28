@@ -99,6 +99,25 @@ export interface CommissionerSeasonFocusResponse {
   season: SeasonDetail | null;
 }
 
+export interface CommissionerDashboardMember {
+  user: SeasonUserSummary;
+  position: number;
+  matchRecord: string;
+  totalCardPoolCount: number;
+}
+
+export interface CommissionerDashboardResponse {
+  focus: CommissionerSeasonFocusKind;
+  season: SeasonDetail | null;
+  currentWeekLabel: string | null;
+  members: CommissionerDashboardMember[];
+}
+
+export interface CreateSeasonDefaults {
+  seasonStartDate: string;
+  weekStartDay: WeekDay;
+}
+
 export interface CommissionerDraftSeasonsResponse {
   items: SeasonDetail[];
   pagination: SearchPagination;
@@ -351,6 +370,12 @@ export interface ReplaceDraftSchedulePayload {
   replaceExisting: boolean;
 }
 
+export interface EditPublishedMatchPayload {
+  roundNumber: number;
+  playerOneUserId: string;
+  playerTwoUserId: string;
+}
+
 export interface PagedRequest {
   limit?: number;
   offset?: number;
@@ -370,6 +395,30 @@ export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonF
       "Invalid commissioner season focus response."
     ) as CommissionerSeasonFocusKind,
     season: body.season === null ? null : normalizeSeasonDetail(body.season)
+  };
+}
+
+export async function loadCommissionerDashboard(): Promise<CommissionerDashboardResponse> {
+  const response = await apiFetch<unknown>("/seasons/commissioner/dashboard");
+  const body = requireRecord(response, "Invalid commissioner dashboard response.");
+  return {
+    focus: readString(
+      body,
+      "focus",
+      "Invalid commissioner dashboard response."
+    ) as CommissionerSeasonFocusKind,
+    season: body.season === null ? null : normalizeSeasonDetail(body.season),
+    currentWeekLabel: readNullableString(body, "current_week_label"),
+    members: readArray(body, "members").map(normalizeCommissionerDashboardMember)
+  };
+}
+
+export async function loadCreateSeasonDefaults(): Promise<CreateSeasonDefaults> {
+  const response = await apiFetch<unknown>("/seasons/defaults/create");
+  const body = requireRecord(response, "Invalid Create Season defaults response.");
+  return {
+    seasonStartDate: readString(body, "season_start_date", "Invalid Create Season defaults response."),
+    weekStartDay: readString(body, "week_start_day", "Invalid Create Season defaults response.") as WeekDay
   };
 }
 
@@ -460,10 +509,14 @@ export async function archiveSeason(seasonId: string): Promise<SeasonDetail> {
   return normalizeSeasonEnvelope(response);
 }
 
-export async function cancelUpcomingSeason(seasonId: string): Promise<void> {
+export async function cancelSeason(seasonId: string): Promise<void> {
   await apiFetch<undefined>(`/seasons/${encodeURIComponent(seasonId)}/cancel`, {
     method: "POST"
   });
+}
+
+export async function cancelUpcomingSeason(seasonId: string): Promise<void> {
+  await cancelSeason(seasonId);
 }
 
 export async function loadSeasonSchedule(
@@ -552,6 +605,26 @@ export async function setScheduleAgreedTime(
     )}/agreed-time`,
     {
       body: { agreed_match_time_at: agreedMatchTimeAt },
+      method: "PUT"
+    }
+  );
+  const body = requireRecord(response, "Invalid schedule match response.");
+  return normalizeScheduleMatch(body.match);
+}
+
+export async function editPublishedMatch(
+  seasonId: string,
+  matchId: string,
+  payload: EditPublishedMatchPayload
+): Promise<ScheduleMatch> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(matchId)}`,
+    {
+      body: {
+        player_one_user_id: payload.playerOneUserId,
+        player_two_user_id: payload.playerTwoUserId,
+        round_number: payload.roundNumber
+      },
       method: "PUT"
     }
   );
@@ -778,11 +851,27 @@ export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
   return normalizeInviteEnvelope(response);
 }
 
+export async function acceptSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(
+    `/seasons/invites/${encodeURIComponent(inviteId)}/accept`,
+    { method: "POST" }
+  );
+  return normalizeInviteEnvelope(response);
+}
+
 export async function declineSeasonInvite(token: string): Promise<SeasonInvite> {
   const response = await apiFetch<unknown>("/seasons/invites/decline", {
     body: { token: token.trim() },
     method: "POST"
   });
+  return normalizeInviteEnvelope(response);
+}
+
+export async function declineSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
+  const response = await apiFetch<unknown>(
+    `/seasons/invites/${encodeURIComponent(inviteId)}/decline`,
+    { method: "POST" }
+  );
   return normalizeInviteEnvelope(response);
 }
 
@@ -919,6 +1008,20 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
     publishBlockers: readStringArray(season, "publish_blockers"),
     canArchive: readBoolean(season, "can_archive"),
     autoArchiveDueAt: readNullableString(season, "auto_archive_due_at")
+  };
+}
+
+function normalizeCommissionerDashboardMember(value: unknown): CommissionerDashboardMember {
+  const member = requireRecord(value, "Invalid commissioner dashboard response.");
+  return {
+    user: normalizeUserSummary(member.user, "Invalid commissioner dashboard response."),
+    position: readNumber(member, "position", "Invalid commissioner dashboard response."),
+    matchRecord: readString(member, "match_record", "Invalid commissioner dashboard response."),
+    totalCardPoolCount: readNumber(
+      member,
+      "total_card_pool_count",
+      "Invalid commissioner dashboard response."
+    )
   };
 }
 

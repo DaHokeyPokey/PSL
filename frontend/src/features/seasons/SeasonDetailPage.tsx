@@ -1,9 +1,8 @@
 import { Archive, Eye, MailPlus, Rocket, Search, UserMinus } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
-  CardSearchItem,
   CardSearchResponse,
   SetSearchItem,
   SetSearchResponse,
@@ -25,7 +24,7 @@ import {
   sendSeasonInvite,
   updateSeasonSettings
 } from "../../api/seasons";
-import { CardPoolDetail, CardPoolEntry, loadCardPool } from "../../api/vault";
+import { CardPoolDetail, loadCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
@@ -840,35 +839,26 @@ function SelectedSetResults({
   return (
     <div className="psl-card-grid">
       {results.items.map((card) => (
-        <article className="psl-card-result" key={`${ownerUserId}-${card.id}`}>
-          <CardImage card={card} />
-          <div>
-            <h3 className="title is-6">{card.name}</h3>
-            <p className="subtitle is-7">
-              {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
-            </p>
-            {card.typeLine ? <p>{card.typeLine}</p> : null}
-            {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
-            <div className="tags mt-2">
-              {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
-              {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}
-              {card.finishes.map((finish) => (
-                <span className="tag is-success is-light" key={finish}>
-                  {finish}
-                </span>
-              ))}
-            </div>
-            {canEditPool ? (
-              <SelectedSetQuantityControls
-                card={card}
-                onError={onPoolQuantityError}
-                onSaved={onPoolQuantitySaved}
-                ownerUserId={ownerUserId}
-                seasonId={seasonId}
-              />
-            ) : null}
-          </div>
-        </article>
+        <SeasonCardSummary
+          card={card}
+          headingLevel="h3"
+          key={`${ownerUserId}-${card.id}`}
+          tagChildren={card.finishes.map((finish) => (
+            <span className="tag is-success is-light" key={finish}>
+              {finish}
+            </span>
+          ))}
+        >
+          {canEditPool ? (
+            <SelectedSetQuantityControls
+              card={card}
+              onError={onPoolQuantityError}
+              onSaved={onPoolQuantitySaved}
+              ownerUserId={ownerUserId}
+              seasonId={seasonId}
+            />
+          ) : null}
+        </SeasonCardSummary>
       ))}
     </div>
   );
@@ -1234,48 +1224,19 @@ function CardPoolResults({ pool }: { pool: CardPoolDetail | null }) {
     <div className="psl-card-pool-list">
       <h3 className="title is-6">{ownerLabel} pool</h3>
       {pool.items.map((entry) => (
-        <article className="psl-card-result" key={entry.id}>
-          <CardPoolImage entry={entry} />
-          <div>
-            <h4 className="title is-6">{entry.card.name}</h4>
-            <p className="subtitle is-7">
-              {entry.card.set.name} ({entry.card.set.code.toUpperCase()}) #
-              {entry.card.collectorNumber}
-            </p>
-            {entry.card.typeLine ? <p>{entry.card.typeLine}</p> : null}
-            {entry.card.oracleText ? (
-              <p className="is-size-7">{entry.card.oracleText}</p>
-            ) : null}
-            <div className="tags mt-2">
-              {entry.card.manaCost ? (
-                <span className="tag is-light">{entry.card.manaCost}</span>
-              ) : null}
-              {entry.card.rarity ? (
-                <span className="tag is-info is-light">{entry.card.rarity}</span>
-              ) : null}
-              <span className="tag is-success is-light">
-                {entry.finish} x{entry.quantity}
-              </span>
-            </div>
-          </div>
-        </article>
+        <SeasonCardSummary
+          card={entry.card}
+          headingLevel="h4"
+          key={entry.id}
+          tagChildren={
+            <span className="tag is-success is-light">
+              {entry.finish} x{entry.quantity}
+            </span>
+          }
+        />
       ))}
     </div>
   );
-}
-
-function CardPoolImage({ entry }: { entry: CardPoolEntry }) {
-  const imageUrl = poolImageUri(entry, "small") ?? poolImageUri(entry, "normal");
-  if (!imageUrl) {
-    return <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />;
-  }
-
-  return <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />;
-}
-
-function poolImageUri(entry: CardPoolEntry, key: string): string | null {
-  const value = entry.card.imageUris[key];
-  return typeof value === "string" ? value : null;
 }
 
 function SeasonParticipationPanel({ pendingInvites }: { pendingInvites: SeasonInvite[] }) {
@@ -1368,7 +1329,57 @@ function SeasonParticipants({
   );
 }
 
-function CardImage({ card }: { card: CardSearchItem }) {
+interface SeasonCardSummaryCard {
+  collectorNumber: string;
+  imageUris: Record<string, unknown>;
+  manaCost: string | null;
+  name: string;
+  oracleText: string | null;
+  rarity: string | null;
+  set: {
+    code: string;
+    name: string;
+  };
+  typeLine: string | null;
+}
+
+function SeasonCardSummary({
+  card,
+  children,
+  headingLevel,
+  tagChildren
+}: {
+  card: SeasonCardSummaryCard;
+  children?: ReactNode;
+  headingLevel: "h3" | "h4";
+  tagChildren?: ReactNode;
+}) {
+  return (
+    <article className="psl-card-result">
+      <SeasonCardThumb card={card} />
+      <div>
+        {headingLevel === "h3" ? (
+          <h3 className="title is-6">{card.name}</h3>
+        ) : (
+          <h4 className="title is-6">{card.name}</h4>
+        )}
+        <p className="subtitle is-7">
+          {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
+        </p>
+        {card.typeLine ? <p>{card.typeLine}</p> : null}
+        {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
+        <div className="tags mt-2">
+          {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
+          {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}
+          {tagChildren}
+        </div>
+        {children}
+      </div>
+    </article>
+  );
+}
+
+function SeasonCardThumb({ card }: { card: SeasonCardSummaryCard }) {
   const imageUrl = imageUri(card, "small") ?? imageUri(card, "normal");
   if (!imageUrl) {
     return <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />;
@@ -1377,7 +1388,7 @@ function CardImage({ card }: { card: CardSearchItem }) {
   return <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />;
 }
 
-function imageUri(card: CardSearchItem, key: string): string | null {
+function imageUri(card: SeasonCardSummaryCard, key: string): string | null {
   const value = card.imageUris[key];
   return typeof value === "string" ? value : null;
 }

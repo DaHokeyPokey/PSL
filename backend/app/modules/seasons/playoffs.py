@@ -34,7 +34,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.results import build_regular_season_standings
+from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User
 
 SlotName = Literal["player_one", "player_two"]

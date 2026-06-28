@@ -97,3 +97,13 @@ AGENTS.md
 .lazytrails/schema/
 .lazytrails/sessions/
 # END local workflow package
+
+# Spec Kit TDD Execution - local-only artifacts
+# Add this block only after explicit approval.
+specs/*
+.specify/*
+.agents/*
+.codex/*
+codexchats.txt
+.lean-ctx/*
+# End Spec Kit TDD Execution local-only artifacts

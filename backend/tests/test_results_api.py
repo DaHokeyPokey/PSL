@@ -18,7 +18,8 @@ from app.modules.seasons.models import (
     SeasonMatchResultStatus,
     SeasonResultSubmission,
 )
-from app.modules.seasons.results import MatchResultContext, MatchResultScore, StandingRow
+from app.modules.seasons.results import MatchResultContext, MatchResultScore
+from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User, UserStatus
 
 

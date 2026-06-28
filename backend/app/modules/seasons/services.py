@@ -37,12 +37,15 @@ from app.modules.seasons.models import (
     SeasonPlayoffSeed,
     SeasonResultSubmission,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonWeeklySnapshot,
     WeekDay,
 )
+from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry
 
@@ -111,9 +114,31 @@ class CreatedSeasonResult:
 
 
 @dataclass(frozen=True)
+class SeasonCreateDefaultsResult:
+    season_start_date: date
+    week_start_day: WeekDay
+
+
+@dataclass(frozen=True)
 class CommissionerSeasonFocusResult:
     focus: CommissionerSeasonFocusKind
     detail: SeasonDetailResult | None
+
+
+@dataclass(frozen=True)
+class CommissionerDashboardMemberResult:
+    user: User
+    position: int
+    match_record: str
+    total_card_pool_count: int
+
+
+@dataclass(frozen=True)
+class CommissionerDashboardResult:
+    focus: CommissionerSeasonFocusKind
+    detail: SeasonDetailResult | None
+    current_week_label: str | None = None
+    members: tuple[CommissionerDashboardMemberResult, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -379,6 +404,11 @@ def _season_lifecycle_window(season: Season) -> tuple[date, date] | None:
     if playoff_end_date is None:
         return None
     return season.season_start_date, playoff_end_date + ARCHIVE_GRACE_PERIOD
+
+
+def _date_on_or_after_week_day(candidate: date, week_day: WeekDay) -> date:
+    days_until_week_day = (_week_day_index(week_day) - candidate.weekday()) % 7
+    return candidate + timedelta(days=days_until_week_day)
 
 
 def _windows_overlap(first: tuple[date, date], second: tuple[date, date]) -> bool:
@@ -1280,28 +1310,40 @@ def _season_completion_date(season: Season) -> date:
     return season.season_end_date or season.season_start_date or date.min
 
 
+def _season_in_dashboard_completed_buffer(
+    season: Season,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    return _business_today(now) <= _season_completion_date(season) + ARCHIVE_GRACE_PERIOD
+
+
 def _choose_commissioner_focus(
     seasons: list[Season],
+    *,
+    now: datetime | None = None,
 ) -> tuple[CommissionerSeasonFocusKind, Season] | None:
     current: list[Season] = []
     upcoming: list[Season] = []
     completed: list[Season] = []
 
     for season in seasons:
-        lifecycle = _lifecycle_state(season)
+        lifecycle = _lifecycle_state(season, now=now)
         if lifecycle.status is SeasonStatus.ACTIVE:
             current.append(season)
         elif lifecycle.status is SeasonStatus.SCHEDULED:
             upcoming.append(season)
-        elif lifecycle.status in {SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED}:
+        elif lifecycle.status in {SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED} and (
+            _season_in_dashboard_completed_buffer(season, now=now)
+        ):
             completed.append(season)
 
     if current:
         return "current", max(current, key=lambda season: season.season_start_date or date.min)
-    if upcoming:
-        return "upcoming", min(upcoming, key=lambda season: season.season_start_date or date.max)
     if completed:
         return "latest_completed", max(completed, key=_season_completion_date)
+    if upcoming:
+        return "upcoming", min(upcoming, key=lambda season: season.season_start_date or date.max)
     return None
 
 
@@ -1343,6 +1385,240 @@ async def get_commissioner_season_focus(
             actor_user_id=actor_user_id,
         ),
     )
+
+
+async def get_commissioner_dashboard(
+    db: SeasonDbSession,
+    *,
+    actor_is_admin: bool = False,
+    actor_user_id: uuid.UUID,
+) -> CommissionerDashboardResult:
+    season_query = select(Season).where(Season.status != SeasonStatus.DRAFT)
+    if not actor_is_admin:
+        season_query = season_query.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    result = await db.execute(season_query)
+    seasons = cast(list[Season], result.scalars().all())
+    chosen = _choose_commissioner_focus(seasons)
+    if chosen is None:
+        return CommissionerDashboardResult(focus="none", detail=None)
+
+    focus, season = chosen
+    current_schedule: SeasonSchedule | None = None
+    season_id = season.id
+    if focus == "current":
+        current_schedule = await _load_or_publish_current_regular_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=(GlobalRole.ADMIN,) if actor_is_admin else (),
+        )
+    selected_set = (
+        await _load_allowed_set(db, set_id=season.selected_set_id)
+        if season.selected_set_id is not None
+        else None
+    )
+    if season.selected_set_id is not None and selected_set is None:
+        raise SelectedSetNotFoundError()
+    detail = await _build_detail_result(
+        db,
+        season=season,
+        selected_set=selected_set,
+        actor_user_id=actor_user_id,
+    )
+    if focus != "current":
+        return CommissionerDashboardResult(focus=focus, detail=detail)
+
+    dashboard_state = await _build_current_commissioner_dashboard_state(
+        db,
+        schedule=current_schedule,
+        season_id=season_id,
+    )
+    return CommissionerDashboardResult(
+        focus=focus,
+        detail=detail,
+        current_week_label=dashboard_state[0],
+        members=dashboard_state[1],
+    )
+
+
+async def _build_current_commissioner_dashboard_state(
+    db: SeasonDbSession,
+    *,
+    schedule: SeasonSchedule | None,
+    season_id: uuid.UUID,
+) -> tuple[str, tuple[CommissionerDashboardMemberResult, ...]]:
+    participant_result = await db.execute(
+        select(SeasonParticipant, User)
+        .join(User, SeasonParticipant.user_id == User.id)
+        .where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+        .order_by(User.username.asc())
+    )
+    participants = tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all()))
+    standings: tuple[StandingRow, ...] = ()
+    current_week_label = "Schedule pending"
+    if schedule is not None:
+        rounds = await _load_schedule_rounds(db, schedule_id=schedule.id)
+        current_week_label = _current_schedule_week_label(rounds)
+        matches = await _load_schedule_matches(db, schedule_id=schedule.id)
+        results = await _load_schedule_match_results(
+            db,
+            match_ids=tuple(match.id for match in matches),
+        )
+        standings = build_regular_season_standings(
+            participants=participants,
+            matches=matches,
+            results=results,
+        )
+
+    pool_counts = await _load_season_card_pool_counts(db, season_id=season_id)
+    standing_by_user_id = {row.user.id: row for row in standings}
+    members = tuple(
+        _dashboard_member_result(
+            user=user,
+            fallback_position=index + 1,
+            pool_counts=pool_counts,
+            standing=standing_by_user_id.get(user.id),
+        )
+        for index, (_participant, user) in enumerate(participants)
+    )
+    return current_week_label, members
+
+
+async def _load_or_publish_current_regular_schedule(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonSchedule | None:
+    published_schedule = await _load_published_regular_schedule(db, season_id=season_id)
+    if published_schedule is not None:
+        return published_schedule
+
+    from app.modules.seasons import schedules as schedule_services
+
+    try:
+        result = await schedule_services.publish_schedule(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+            request_id=None,
+        )
+    except schedule_services.ScheduleServiceError:
+        return None
+    return result.schedule
+
+
+def _dashboard_member_result(
+    *,
+    user: User,
+    fallback_position: int,
+    pool_counts: dict[uuid.UUID, int],
+    standing: StandingRow | None,
+) -> CommissionerDashboardMemberResult:
+    return CommissionerDashboardMemberResult(
+        user=user,
+        position=standing.rank if standing is not None else fallback_position,
+        match_record=standing.match_record if standing is not None else "0-0",
+        total_card_pool_count=pool_counts.get(user.id, 0),
+    )
+
+
+async def _load_published_regular_schedule(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> SeasonSchedule | None:
+    result = await db.execute(
+        select(SeasonSchedule).where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return cast(SeasonSchedule | None, result.scalars().first())
+
+
+async def _load_schedule_rounds(
+    db: SeasonDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> tuple[SeasonScheduleRound, ...]:
+    result = await db.execute(
+        select(SeasonScheduleRound)
+        .where(SeasonScheduleRound.schedule_id == schedule_id)
+        .order_by(SeasonScheduleRound.round_number.asc())
+    )
+    return tuple(cast(list[SeasonScheduleRound], result.scalars().all()))
+
+
+async def _load_schedule_matches(
+    db: SeasonDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> tuple[SeasonMatch, ...]:
+    result = await db.execute(
+        select(SeasonMatch)
+        .where(SeasonMatch.schedule_id == schedule_id)
+        .order_by(SeasonMatch.round_id.asc(), SeasonMatch.created_at.asc())
+    )
+    return tuple(cast(list[SeasonMatch], result.scalars().all()))
+
+
+async def _load_schedule_match_results(
+    db: SeasonDbSession,
+    *,
+    match_ids: tuple[uuid.UUID, ...],
+) -> tuple[SeasonMatchResult, ...]:
+    if not match_ids:
+        return ()
+    result = await db.execute(
+        select(SeasonMatchResult).where(SeasonMatchResult.match_id.in_(match_ids))
+    )
+    return tuple(cast(list[SeasonMatchResult], result.scalars().all()))
+
+
+async def _load_season_card_pool_counts(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> dict[uuid.UUID, int]:
+    result = await db.execute(
+        select(
+            SeasonCardPoolEntry.user_id,
+            func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0),
+        )
+        .where(SeasonCardPoolEntry.season_id == season_id)
+        .group_by(SeasonCardPoolEntry.user_id)
+    )
+    return {user_id: int(total or 0) for user_id, total in result.all()}
+
+
+def _current_schedule_week_label(rounds: tuple[SeasonScheduleRound, ...]) -> str:
+    dated_rounds = tuple(
+        round_record for round_record in rounds if round_record.round_start_date is not None
+    )
+    if not dated_rounds:
+        return "Schedule pending"
+    today = _business_today()
+    started_rounds = tuple(
+        round_record
+        for round_record in dated_rounds
+        if round_record.round_start_date is not None and round_record.round_start_date <= today
+    )
+    if started_rounds:
+        return max(started_rounds, key=lambda round_record: round_record.round_number).label
+    return min(dated_rounds, key=lambda round_record: round_record.round_number).label
 
 
 async def list_commissioner_upcoming_seasons(
@@ -1392,6 +1668,35 @@ async def list_commissioner_upcoming_seasons(
         limit=limit,
         offset=offset,
         has_more=len(seasons) > offset + limit,
+    )
+
+
+async def get_create_season_defaults(
+    db: SeasonDbSession,
+    *,
+    week_start_day: WeekDay = WeekDay.SATURDAY,
+) -> SeasonCreateDefaultsResult:
+    candidate_start = _date_on_or_after_week_day(_business_today(), week_start_day)
+    result = await db.execute(select(Season).where(Season.status.in_(RESERVED_LIFECYCLE_STATUSES)))
+    windows = sorted(
+        (
+            window
+            for season in cast(list[Season], result.scalars().all())
+            if (window := _season_lifecycle_window(season)) is not None
+        ),
+        key=lambda window: (window[0], window[1]),
+    )
+    for window_start, window_end in windows:
+        if candidate_start < window_start:
+            break
+        if candidate_start <= window_end:
+            candidate_start = _date_on_or_after_week_day(
+                window_end + timedelta(days=1),
+                week_start_day,
+            )
+    return SeasonCreateDefaultsResult(
+        season_start_date=candidate_start,
+        week_start_day=week_start_day,
     )
 
 
@@ -1598,10 +1903,11 @@ async def cancel_upcoming_season(
             actor_is_admin=actor_is_admin,
         )
         lifecycle = _lifecycle_state(season, now=timestamp)
-        if season.status is not SeasonStatus.SCHEDULED or lifecycle.phase != "scheduled":
+        allowed_statuses = {SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE}
+        if season.status not in allowed_statuses or lifecycle.status not in allowed_statuses:
             raise SeasonValidationError(
                 code="season_cancel_not_allowed",
-                message="Only upcoming scheduled seasons can be canceled.",
+                message="Only upcoming or current seasons can be canceled.",
             )
 
         await write_audit_event(
@@ -2378,7 +2684,11 @@ async def send_season_invite(
             body=f"You were invited to {season.name}.",
             resource_type="season_invite",
             resource_id=invite.id,
-            metadata={"season_name": season.name},
+            metadata={
+                "invited_by_display_name": actor.display_name,
+                "invited_by_username": actor.username,
+                "season_name": season.name,
+            },
         )
         await write_audit_event(
             db,
@@ -2566,6 +2876,97 @@ async def accept_season_invite(
         raise
 
 
+async def accept_current_user_season_invite(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    timestamp = now or utc_now()
+    try:
+        invite = await _load_invite(db, invite_id=invite_id)
+        if (
+            invite is None
+            or invite.invitee_user_id != actor_user_id
+            or invite.status is not SeasonInviteStatus.PENDING
+        ):
+            raise InvalidSeasonInviteTokenError()
+        season = await _load_season_for_update(db, season_id=invite.season_id)
+        if season is None:
+            raise InvalidSeasonInviteTokenError()
+        if not _season_participation_window_open(season, now=timestamp):
+            raise SeasonParticipationWindowError()
+        active_participants = await _load_active_participants(db, season_id=season.id)
+        if _count_active_members(season, active_participants) >= season.participant_limit:
+            await write_audit_event(
+                db,
+                action="invite.accept",
+                outcome=AuditOutcome.DENIED,
+                actor_user_id=actor_user_id,
+                resource_type="season_invite",
+                resource_id=invite.id,
+                season_id=season.id,
+                request_id=request_id,
+                metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
+            )
+            await db.commit()
+            raise SeasonInviteCapacityError()
+
+        invitee = await _load_user(db, user_id=actor_user_id)
+        inviter = await _load_user(db, user_id=invite.invited_by_user_id)
+        if invitee is None or inviter is None:
+            raise InvalidSeasonInviteTokenError()
+        participant = await _load_participant(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+        )
+        if participant is None:
+            participant = SeasonParticipant(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                user_id=actor_user_id,
+                role=SeasonParticipantRole.MEMBER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="invite_acceptance",
+            )
+            db.add(participant)
+        else:
+            participant.status = SeasonParticipantStatus.ACTIVE
+            participant.role = SeasonParticipantRole.MEMBER
+            participant.joined_via = "invite_acceptance"
+            participant.removed_at = None
+            participant.removed_by_user_id = None
+        invite.status = SeasonInviteStatus.ACCEPTED
+        invite.accepted_at = timestamp
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="invite.accept",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await db.commit()
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=inviter,
+        )
+    except SeasonInviteCapacityError:
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def decline_season_invite(
     db: SeasonDbSession,
     *,
@@ -2582,6 +2983,65 @@ async def decline_season_invite(
             now=timestamp,
         )
         if invite is None or invite.invitee_user_id != actor_user_id:
+            raise InvalidSeasonInviteTokenError()
+        season = await _load_season(db, season_id=invite.season_id)
+        invitee = await _load_user(db, user_id=actor_user_id)
+        inviter = await _load_user(db, user_id=invite.invited_by_user_id)
+        if season is None or invitee is None or inviter is None:
+            raise InvalidSeasonInviteTokenError()
+        invite.status = SeasonInviteStatus.DECLINED
+        invite.declined_at = timestamp
+        await db.flush()
+        await _notify_active_commissioners(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.INVITE_DECLINED,
+            title=f"Invite declined: {season.name}",
+            body="An invitee declined a season invite.",
+            resource_type="season_invite",
+            resource_id=invite.id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await write_audit_event(
+            db,
+            action="invite.decline",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"invite_id": str(invite.id)},
+        )
+        await db.commit()
+        return SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=inviter,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def decline_current_user_season_invite(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    timestamp = now or utc_now()
+    try:
+        invite = await _load_invite(db, invite_id=invite_id)
+        if (
+            invite is None
+            or invite.invitee_user_id != actor_user_id
+            or invite.status is not SeasonInviteStatus.PENDING
+        ):
             raise InvalidSeasonInviteTokenError()
         season = await _load_season(db, season_id=invite.season_id)
         invitee = await _load_user(db, user_id=actor_user_id)
@@ -2699,7 +3159,10 @@ __all__ = [
     "NotificationPage",
     "SeasonCapacityError",
     "SeasonConflictError",
+    "CommissionerDashboardMemberResult",
+    "CommissionerDashboardResult",
     "CommissionerSeasonFocusResult",
+    "SeasonCreateDefaultsResult",
     "SeasonDbSession",
     "SeasonDetailResult",
     "SeasonDraftPage",
@@ -2721,6 +3184,7 @@ __all__ = [
     "SeasonServiceError",
     "SeasonValidationError",
     "SelectedSetNotFoundError",
+    "accept_current_user_season_invite",
     "accept_season_invite",
     "archive_season",
     "archive_notification",
@@ -2729,8 +3193,11 @@ __all__ = [
     "create_season",
     "delete_draft_season",
     "derive_playoff_end_date",
+    "decline_current_user_season_invite",
     "decline_season_invite",
     "get_commissioner_season_focus",
+    "get_commissioner_dashboard",
+    "get_create_season_defaults",
     "get_season_detail",
     "list_commissioner_draft_seasons",
     "list_commissioner_upcoming_seasons",

@@ -25,7 +25,6 @@ from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.seasons.results import (
     MatchResultContext,
     MatchResultScore,
-    StandingRow,
 )
 from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
@@ -34,8 +33,11 @@ from app.modules.seasons.schedules import (
     ScheduleValidationResult,
 )
 from app.modules.seasons.services import (
+    CommissionerDashboardMemberResult,
+    CommissionerDashboardResult,
     CommissionerSeasonFocusResult,
     NotificationPage,
+    SeasonCreateDefaultsResult,
     SeasonDetailResult,
     SeasonDraftPage,
     SeasonInviteCandidatePage,
@@ -46,6 +48,7 @@ from app.modules.seasons.services import (
     SeasonParticipantsPage,
     SeasonParticipationCapabilities,
 )
+from app.modules.seasons.standings import StandingRow
 
 
 class SearchPagination(BaseModel):
@@ -256,6 +259,20 @@ class SeasonEnvelope(BaseModel):
         return cls(season=SeasonDetailResponse.from_result(result))
 
 
+class SeasonCreateDefaultsResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    season_start_date: date
+    week_start_day: WeekDay
+
+    @classmethod
+    def from_result(cls, result: SeasonCreateDefaultsResult) -> Self:
+        return cls(
+            season_start_date=result.season_start_date,
+            week_start_day=result.week_start_day,
+        )
+
+
 class CommissionerSeasonFocusResponse(BaseModel):
     focus: str
     season: SeasonDetailResponse | None
@@ -269,6 +286,49 @@ class CommissionerSeasonFocusResponse(BaseModel):
                 if result.detail is not None
                 else None
             ),
+        )
+
+
+class CommissionerDashboardMemberResponse(BaseModel):
+    user: SeasonUserSummary
+    position: int
+    match_record: str
+    total_card_pool_count: int
+
+    @classmethod
+    def from_result(cls, result: CommissionerDashboardMemberResult) -> Self:
+        return cls(
+            user=SeasonUserSummary(
+                id=result.user.id,
+                username=result.user.username,
+                display_name=result.user.display_name,
+            ),
+            position=result.position,
+            match_record=result.match_record,
+            total_card_pool_count=result.total_card_pool_count,
+        )
+
+
+class CommissionerDashboardResponse(BaseModel):
+    focus: str
+    season: SeasonDetailResponse | None
+    current_week_label: str | None
+    members: list[CommissionerDashboardMemberResponse]
+
+    @classmethod
+    def from_result(cls, result: CommissionerDashboardResult) -> Self:
+        return cls(
+            focus=result.focus,
+            season=(
+                SeasonDetailResponse.from_result(result.detail)
+                if result.detail is not None
+                else None
+            ),
+            current_week_label=result.current_week_label,
+            members=[
+                CommissionerDashboardMemberResponse.from_result(member)
+                for member in result.members
+            ],
         )
 
 
@@ -1012,6 +1072,7 @@ __all__ = [
     "ScheduleMatchEnvelope",
     "SchedulePublishedMatchEditRequest",
     "ScheduleValidationEnvelope",
+    "CommissionerDashboardResponse",
     "CommissionerSeasonFocusResponse",
     "SeasonCreateRequest",
     "SeasonDraftListResponse",

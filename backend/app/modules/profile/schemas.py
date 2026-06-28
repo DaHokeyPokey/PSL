@@ -15,11 +15,13 @@ from app.modules.profile.services import (
     PlayoffStatsSummary,
     ProfileOpponentSummary,
     ProfileTitleOption,
+    ProfileView,
+    VaultSummary,
+)
+from app.modules.vault.profile_vault import (
     ProfileVaultEntryResult,
     ProfileVaultResult,
     ProfileVaultSaveItem,
-    ProfileView,
-    VaultSummary,
 )
 
 

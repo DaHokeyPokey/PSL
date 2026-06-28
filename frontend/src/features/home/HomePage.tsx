@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { loadProfile, type ProfileCurrentSeason } from "../../api/profile";
+import { listNotifications } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import {
   ADMIN_PORTAL_PERMISSIONS,
@@ -16,6 +17,7 @@ interface HomeCard {
   manaClass: MagicSymbolToneClass;
   path: string | null;
   title: string;
+  unreadCount?: number;
 }
 
 export function HomePage() {
@@ -24,6 +26,7 @@ export function HomePage() {
     description: "Finding your current season entry point.",
     path: null
   });
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -52,6 +55,18 @@ export function HomePage() {
         }
       });
 
+    void listNotifications({ status: "unread" })
+      .then((response) => {
+        if (isMounted) {
+          setUnreadNotificationCount(response.items.length);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setUnreadNotificationCount(0);
+        }
+      });
+
     return () => {
       isMounted = false;
     };
@@ -72,7 +87,8 @@ export function HomePage() {
       manaIcon: "ms-w",
       manaClass: "mana-white",
       path: "/profile",
-      title: "Profile"
+      title: "Profile",
+      unreadCount: unreadNotificationCount
     },
     {
       description: seasonCard.description,
@@ -162,6 +178,14 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
       <span className="psl-home-card-heading">
         <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
+        {card.unreadCount && card.unreadCount > 0 ? (
+          <span
+            aria-label={`${card.unreadCount} unread notifications`}
+            className="psl-home-card-notification-badge"
+          >
+            {card.unreadCount}
+          </span>
+        ) : null}
       </span>
       <span className="psl-home-card-copy">{card.description}</span>
     </>

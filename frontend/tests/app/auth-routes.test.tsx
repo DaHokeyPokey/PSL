@@ -91,6 +91,33 @@ function profileResponse({
   });
 }
 
+function notificationsResponse(count = 0): Response {
+  const items = Array.from({ length: count }, (_, index) => ({
+    id: `notification-${index + 1}`,
+    season_id: "season-1",
+    actor_user_id: "user-2",
+    type: "season_invite",
+    status: "unread",
+    title: "Season invite: Friday Sealed",
+    body: "You were invited to Friday Sealed.",
+    resource_type: "season_invite",
+    resource_id: `invite-${index + 1}`,
+    metadata: {
+      invited_by_display_name: "Commander",
+      invited_by_username: "commish",
+      season_name: "Friday Sealed"
+    },
+    read_at: null,
+    archived_at: null,
+    created_at: "2026-06-25T12:00:00Z"
+  }));
+
+  return jsonResponse({
+    items,
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
 function unverifiedUserResponse(): Response {
   return jsonResponse({
     user: {
@@ -212,6 +239,7 @@ describe("auth route behavior", () => {
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
       .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
       .mockResolvedValueOnce(profileResponse())
+      .mockResolvedValueOnce(notificationsResponse())
       .mockResolvedValueOnce(profileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -268,6 +296,13 @@ describe("auth route behavior", () => {
         });
       }
 
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return notificationsResponse();
+      }
+
       throw new Error(`Unexpected request: ${method} ${url}`);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -282,6 +317,38 @@ describe("auth route behavior", () => {
       expect(screen.getByText(/graveyard is still face down/i)).toBeTruthy();
     });
     expect(screen.getByRole("link", { name: "Back to home" })).toBeTruthy();
+  });
+
+  it("shows the unread notification count on the home Profile card", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse("Season Player");
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return notificationsResponse(2);
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/home");
+
+    const profileCard = await screen.findByRole("link", { name: /Profile/i });
+    await waitFor(() => {
+      expect(within(profileCard).getByLabelText("2 unread notifications")).toBeTruthy();
+    });
   });
 
   it("submits signup and shows the verification-required page without a token", async () => {
