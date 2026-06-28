@@ -1,0 +1,30 @@
+name: PR Security and Review Gates
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-security-review-gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-gates:
+    name: pr-gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run PR security and review gates
+        uses: DaHokeyPokey/pr-security-review-action@v1
+        with:
+          review_mode: advisory
+          comment_on_pr: true
+          enable_dependency_review: true
+          dependency_fail_on_severity: high
+          fail_on_secret_detection: true
+          fail_on_sensitive_path_changes: false
