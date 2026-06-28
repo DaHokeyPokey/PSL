@@ -28,28 +28,7 @@ from app.modules.seasons.results import (
 )
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
-
-
-class FakeScalarResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def first(self) -> object | None:
-        return self._values[0] if self._values else None
-
-
-class FakeExecuteResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def scalars(self) -> FakeScalarResult:
-        return FakeScalarResult(self._values)
+from tests.support.db_fakes import FakeExecuteResult
 
 
 class FakeResultsSession:

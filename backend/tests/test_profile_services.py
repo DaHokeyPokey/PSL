@@ -18,28 +18,7 @@ from app.modules.profile.models import Title
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
-
-
-class FakeScalarResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def first(self) -> object | None:
-        return self._values[0] if self._values else None
-
-
-class FakeExecuteResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def scalars(self) -> FakeScalarResult:
-        return FakeScalarResult(self._values)
+from tests.support.db_fakes import FakeExecuteResult
 
 
 class FakeSession:
