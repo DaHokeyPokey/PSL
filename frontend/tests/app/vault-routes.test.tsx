@@ -695,6 +695,14 @@ function renderVaultRoute() {
   );
 }
 
+function renderSeasonVaultRoute(seasonId = "season-1") {
+  return render(
+    <MemoryRouter initialEntries={[`/seasons/${seasonId}/season-vault-deck-builder`]}>
+      <AppRoutes />
+    </MemoryRouter>
+  );
+}
+
 function dragEventInit() {
   return {
     dataTransfer: {
@@ -2113,6 +2121,140 @@ describe("Vault / Deck Builder route", () => {
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
     expect(screen.queryByText("Ownership warnings match your last saved Vault state.")).toBeNull();
     expect(screen.queryByText("39 more cards needed to reach 40.")).toBeNull();
+  });
+
+  it("keeps the season copy-limit warning banner in the active deck workspace", async () => {
+    const savedDeckCard = BASE_SEARCH_CARDS[0];
+    const cardSummary = {
+      id: savedDeckCard?.id ?? "lightning-bolt-m10-146",
+      name: savedDeckCard?.name ?? "Lightning Bolt",
+      set: {
+        id: `set-${savedDeckCard?.set.code ?? "m10"}`,
+        code: savedDeckCard?.set.code ?? "m10",
+        name: savedDeckCard?.set.name ?? "Magic 2010",
+        released_at: null
+      },
+      collector_number: savedDeckCard?.collector_number ?? "146",
+      rarity: savedDeckCard?.rarity ?? "common",
+      mana_cost: savedDeckCard?.mana_cost ?? "{R}",
+      cmc: Number(savedDeckCard?.cmc ?? "1"),
+      type_line: savedDeckCard?.type_line ?? "Instant",
+      oracle_text: null,
+      image_uris: {
+        normal: "https://cards.example.test/lightning-bolt-m10-146.jpg",
+        small: "https://cards.example.test/lightning-bolt-m10-146-small.jpg"
+      }
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+        return jsonResponse({
+          pool: {
+            season_id: "season-1",
+            owner: {
+              id: "user-1",
+              username: "planeswalker",
+              display_name: "Planeswalker"
+            },
+            items: [
+              {
+                id: "season-entry-lightning-bolt",
+                season_id: "season-1",
+                owner_user_id: "user-1",
+                card: cardSummary,
+                finish: "nonfoil",
+                quantity: 3,
+                updated_at: "2026-06-05T12:00:00Z"
+              }
+            ],
+            pagination: {
+              limit: 200,
+              offset: 0,
+              has_more: false
+            }
+          }
+        });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/decks/user-1") && !init?.method) {
+        return jsonResponse({
+          decks: [
+            {
+              id: "season-deck-1",
+              season_id: "season-1",
+              owner_user_id: "user-1",
+              name: "Copy Limit Deck",
+              minimum_legal_card_count: 1,
+              max_copies_per_card: 2,
+              card_count: 3,
+              position: 0,
+              created_at: "2026-06-05T12:00:00Z",
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ]
+        });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
+        return jsonResponse({
+          deck: {
+            id: "season-deck-1",
+            season_id: "season-1",
+            owner_user_id: "user-1",
+            name: "Copy Limit Deck",
+            minimum_legal_card_count: 1,
+            max_copies_per_card: 2,
+            card_count: 3,
+            position: 0,
+            created_at: "2026-06-05T12:00:00Z",
+            updated_at: "2026-06-05T12:00:00Z",
+            has_minimum_size_warning: false,
+            minimum_size_shortfall: 0,
+            has_ownership_warnings: false,
+            has_copy_limit_warnings: true,
+            groups: [
+              {
+                name: "Lightning Bolt",
+                representative_card: cardSummary,
+                total_quantity: 3,
+                owned_quantity: 3,
+                uncovered_quantity: 0,
+                has_ownership_warning: false,
+                allowed_quantity: 2,
+                excess_quantity: 1,
+                has_copy_limit_warning: true,
+                selected_cards: ["selected-bolt-1", "selected-bolt-2", "selected-bolt-3"].map(
+                  (selectedCardId) => ({
+                    selected_card_id: selectedCardId,
+                    is_owned: true,
+                    has_ownership_warning: false,
+                    card: cardSummary
+                  })
+                )
+              }
+            ]
+          }
+        });
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("heading", { name: "Season Vault / Deck Builder" })).toHaveLength(2);
+    });
+
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    expect(
+      within(deckPanel).getByText("This deck exceeds the configured copy limit for at least one card.")
+    ).toBeTruthy();
   });
 
   it("lets players flip transform cards and open styled card details from Vault Search", async () => {

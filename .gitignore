@@ -103,5 +103,6 @@ AGENTS.md
 specs/*
 .specify/*
 .agents/*
+.codex/*
 codexchats.txt
 # End Spec Kit TDD Execution local-only artifacts

@@ -28,6 +28,7 @@ import {
   shuffleDraftSchedule,
   updateSeasonSettings
 } from "../../api/seasons";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
@@ -1084,21 +1085,9 @@ function SaveChangesDialog({
   }
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby="save-upcoming-season-dialog-heading"
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <header className="psl-vault-modal-header">
-          <h2 id="save-upcoming-season-dialog-heading">{heading}</h2>
-        </header>
-        <div className="psl-vault-confirmation-copy">
-          <p>{message}</p>
-          <p>{discardMessage}</p>
-        </div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           <button className="button" disabled={isSaving} onClick={onCancel} type="button">
             Cancel save
           </button>
@@ -1110,9 +1099,15 @@ function SaveChangesDialog({
             <Save aria-hidden="true" size={16} />
             <span>{isSaving ? "Saving" : "Confirm changes"}</span>
           </button>
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      headingId="save-upcoming-season-dialog-heading"
+      isOpen={isOpen}
+      title={heading}
+    >
+      <p>{message}</p>
+      <p>{discardMessage}</p>
+    </ConfirmationDialog>
   );
 }
 
@@ -1144,38 +1139,9 @@ function CancelSeasonDialog({
     : "cancel-upcoming-season-dialog-heading";
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <header className="psl-vault-modal-header">
-          <h2 id={headingId}>
-            {isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
-          </h2>
-        </header>
-        <div className="psl-vault-confirmation-copy">
-          {isFinalStep ? (
-            <>
-              <p>
-                Canceling will delete {displayName}, release all members, and remove outstanding
-                invites.
-              </p>
-              <p>This action is final.</p>
-            </>
-          ) : (
-            <>
-              <p>
-                This will cancel and delete {displayName}. All members and pending invites will be
-                released from this season.
-              </p>
-              <p>Continue only if this upcoming season should be permanently removed.</p>
-            </>
-          )}
-        </div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           {isFinalStep ? (
             <button className="button" disabled={isCanceling} onClick={onBack} type="button">
               Back
@@ -1194,9 +1160,30 @@ function CancelSeasonDialog({
               Continue
             </button>
           )}
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      headingId={headingId}
+      isOpen={step !== null}
+      title={isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
+    >
+      {isFinalStep ? (
+        <>
+          <p>
+            Canceling will delete {displayName}, release all members, and remove outstanding
+            invites.
+          </p>
+          <p>This action is final.</p>
+        </>
+      ) : (
+        <>
+          <p>
+            This will cancel and delete {displayName}. All members and pending invites will be
+            released from this season.
+          </p>
+          <p>Continue only if this upcoming season should be permanently removed.</p>
+        </>
+      )}
+    </ConfirmationDialog>
   );
 }
 

@@ -17,6 +17,7 @@ from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
+from app.modules.vault import profile_vault as vault_profile_vault
 
 
 class FakeScalarResult:
@@ -161,6 +162,41 @@ def make_png(width: int, height: int) -> bytes:
     return header + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
+def make_jpeg(width: int, height: int) -> bytes:
+    app0_payload = b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof0_payload = (
+        b"\x08"
+        + height.to_bytes(2, "big")
+        + width.to_bytes(2, "big")
+        + b"\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+    )
+    return (
+        b"\xff\xd8"
+        + b"\xff\xe0"
+        + (len(app0_payload) + 2).to_bytes(2, "big")
+        + app0_payload
+        + b"\xff\xc0"
+        + (len(sof0_payload) + 2).to_bytes(2, "big")
+        + sof0_payload
+        + b"\xff\xd9"
+    )
+
+
+def make_webp_vp8x(width: int, height: int, *, animated: bool = False) -> bytes:
+    flags = b"\x02" if animated else b"\x00"
+    return (
+        b"RIFF"
+        + (22).to_bytes(4, "little")
+        + b"WEBP"
+        + b"VP8X"
+        + (10).to_bytes(4, "little")
+        + flags
+        + b"\x00\x00\x00"
+        + (width - 1).to_bytes(3, "little")
+        + (height - 1).to_bytes(3, "little")
+    )
+
+
 def test_inspect_avatar_upload_accepts_valid_png() -> None:
     inspection = profile_services.inspect_avatar_upload(
         data=make_png(64, 64),
@@ -172,6 +208,58 @@ def test_inspect_avatar_upload_accepts_valid_png() -> None:
     assert (inspection.width, inspection.height) == (64, 64)
 
 
+def test_inspect_avatar_upload_normalizes_image_jpg_to_jpeg() -> None:
+    inspection = profile_services.inspect_avatar_upload(
+        data=make_jpeg(128, 96),
+        declared_content_type="image/jpg; charset=binary",
+    )
+
+    assert inspection.extension == "jpg"
+    assert inspection.content_type == "image/jpeg"
+    assert (inspection.width, inspection.height) == (128, 96)
+
+
+def test_inspect_avatar_upload_accepts_valid_webp() -> None:
+    inspection = profile_services.inspect_avatar_upload(
+        data=make_webp_vp8x(80, 72),
+        declared_content_type="image/webp",
+    )
+
+    assert inspection.extension == "webp"
+    assert inspection.content_type == "image/webp"
+    assert (inspection.width, inspection.height) == (80, 72)
+
+
+def test_inspect_avatar_upload_rejects_unsupported_declared_content_type() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=make_png(64, 64),
+            declared_content_type="image/gif",
+        )
+
+    assert exc_info.value.code == "avatar_unsupported_type"
+
+
+def test_inspect_avatar_upload_rejects_animated_png() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=make_png(64, 64) + b"acTL",
+            declared_content_type="image/png",
+        )
+
+    assert exc_info.value.code == "avatar_animated_not_allowed"
+
+
+def test_inspect_avatar_upload_rejects_animated_webp() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=make_webp_vp8x(80, 72, animated=True),
+            declared_content_type="image/webp",
+        )
+
+    assert exc_info.value.code == "avatar_animated_not_allowed"
+
+
 def test_inspect_avatar_upload_rejects_too_small_image() -> None:
     with pytest.raises(profile_services.ProfileValidationError) as exc_info:
         profile_services.inspect_avatar_upload(
@@ -180,6 +268,16 @@ def test_inspect_avatar_upload_rejects_too_small_image() -> None:
         )
 
     assert exc_info.value.code == "avatar_too_small"
+
+
+def test_inspect_avatar_upload_rejects_too_large_image() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=b"x" * (profile_services.PROFILE_AVATAR_MAX_BYTES + 1),
+            declared_content_type="image/png",
+        )
+
+    assert exc_info.value.code == "avatar_too_large"
 
 
 def test_update_profile_changes_username_and_selected_title(
@@ -279,6 +377,211 @@ def test_get_avatar_file_uses_saved_avatar_path(
     assert content_type == "image/png"
 
 
+def test_get_avatar_file_rejects_path_traversal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    user = make_user()
+    user.avatar_path = "../outside.png"
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+
+    with pytest.raises(profile_services.ProfileAvatarNotFoundError):
+        asyncio.run(
+            profile_services.get_avatar_file(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=uuid.uuid4(),
+                settings=settings,
+            )
+        )
+
+
+def test_get_avatar_file_rejects_missing_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    user = make_user()
+    user.avatar_path = "missing.png"
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+
+    with pytest.raises(profile_services.ProfileAvatarNotFoundError):
+        asyncio.run(
+            profile_services.get_avatar_file(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=uuid.uuid4(),
+                settings=settings,
+            )
+        )
+
+
+def test_get_avatar_file_rejects_unsupported_suffix(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    avatar_file = tmp_path / "avatar.gif"
+    avatar_file.write_bytes(b"gif-data")
+    user = make_user()
+    user.avatar_path = avatar_file.name
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+
+    with pytest.raises(profile_services.ProfileAvatarNotFoundError):
+        asyncio.run(
+            profile_services.get_avatar_file(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=uuid.uuid4(),
+                settings=settings,
+            )
+        )
+
+
+def test_upload_avatar_deletes_previous_file_after_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    previous_avatar = tmp_path / "previous.png"
+    previous_avatar.write_bytes(make_png(64, 64))
+    upload_data = make_png(96, 96)
+    user = make_user()
+    user.avatar_path = previous_avatar.name
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    async def fake_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+
+    asyncio.run(
+        profile_services.upload_avatar(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            settings=settings,
+            data=upload_data,
+            declared_content_type="image/png",
+            request_id="req-avatar-upload",
+        )
+    )
+
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+    assert user.avatar_path is not None
+    assert user.avatar_path != previous_avatar.name
+    assert not previous_avatar.exists()
+    assert (tmp_path / user.avatar_path).read_bytes() == upload_data
+
+
+def test_upload_avatar_removes_new_file_when_audit_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    user = make_user()
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def failing_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise RuntimeError("audit failed")
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", failing_write_audit_event)
+
+    with pytest.raises(RuntimeError, match="audit failed"):
+        asyncio.run(
+            profile_services.upload_avatar(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                settings=settings,
+                data=make_png(96, 96),
+                declared_content_type="image/png",
+            )
+        )
+
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+    assert not any(tmp_path.iterdir())
+
+
+def test_remove_avatar_deletes_previous_file_after_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    previous_avatar = tmp_path / "previous.png"
+    previous_avatar.write_bytes(make_png(64, 64))
+    user = make_user()
+    user.avatar_path = previous_avatar.name
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    async def fake_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+
+    asyncio.run(
+        profile_services.remove_avatar(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            settings=settings,
+            request_id="req-avatar-remove",
+        )
+    )
+
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+    assert user.avatar_path is None
+    assert not previous_avatar.exists()
+
+
 def test_get_profile_vault_returns_saved_items_with_total_quantities() -> None:
     user = make_user()
     set_record = make_set_record()
@@ -308,6 +611,14 @@ def test_get_profile_vault_returns_saved_items_with_total_quantities() -> None:
     assert result.items[0].entry.personal_quantity == 2
     assert result.items[0].entry.season_floor_quantity == 1
     assert result.items[0].total_quantity == 3
+
+
+def test_profile_vault_domain_exports_are_vault_owned() -> None:
+    assert profile_services.ProfileVaultSaveItem is vault_profile_vault.ProfileVaultSaveItem
+    assert profile_services.ProfileVaultEntryResult is vault_profile_vault.ProfileVaultEntryResult
+    assert profile_services.ProfileVaultResult is vault_profile_vault.ProfileVaultResult
+    assert callable(vault_profile_vault.get_profile_vault)
+    assert callable(vault_profile_vault.save_profile_vault)
 
 
 def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(

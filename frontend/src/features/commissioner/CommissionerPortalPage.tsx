@@ -14,6 +14,7 @@ import type {
   SeasonDetail,
   SeasonSchedule
 } from "../../api/seasons";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { CreateSeasonForm } from "./CreateSeasonForm";
@@ -613,32 +614,9 @@ function DashboardCancelSeasonDialog({
     : "cancel-current-season-dialog-heading";
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <header className="psl-vault-modal-header">
-          <h2 id={headingId}>
-            {isFinalStep ? "Cancel Current Season Permanently" : "Cancel Current Season"}
-          </h2>
-        </header>
-        <div className="psl-vault-confirmation-copy">
-          {isFinalStep ? (
-            <>
-              <p>Canceling will delete {displayName}, release all members, and remove its schedule.</p>
-              <p>This action is final.</p>
-            </>
-          ) : (
-            <>
-              <p>This will cancel and delete {displayName}. All members, matches, and season records will be removed.</p>
-              <p>Continue only if this current season should be permanently removed.</p>
-            </>
-          )}
-        </div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           {isFinalStep ? (
             <button className="button" disabled={isCanceling} onClick={onBack} type="button">
               Back
@@ -657,9 +635,24 @@ function DashboardCancelSeasonDialog({
               Continue
             </button>
           )}
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      headingId={headingId}
+      isOpen={step !== null}
+      title={isFinalStep ? "Cancel Current Season Permanently" : "Cancel Current Season"}
+    >
+      {isFinalStep ? (
+        <>
+          <p>Canceling will delete {displayName}, release all members, and remove its schedule.</p>
+          <p>This action is final.</p>
+        </>
+      ) : (
+        <>
+          <p>This will cancel and delete {displayName}. All members, matches, and season records will be removed.</p>
+          <p>Continue only if this current season should be permanently removed.</p>
+        </>
+      )}
+    </ConfirmationDialog>
   );
 }
 

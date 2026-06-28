@@ -24,9 +24,9 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.results import (
     MatchResultScore,
-    build_regular_season_standings,
     submit_match_result,
 )
+from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 
 

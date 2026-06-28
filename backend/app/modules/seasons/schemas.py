@@ -25,7 +25,6 @@ from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.seasons.results import (
     MatchResultContext,
     MatchResultScore,
-    StandingRow,
 )
 from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
@@ -49,6 +48,7 @@ from app.modules.seasons.services import (
     SeasonParticipantsPage,
     SeasonParticipationCapabilities,
 )
+from app.modules.seasons.standings import StandingRow
 
 
 class SearchPagination(BaseModel):

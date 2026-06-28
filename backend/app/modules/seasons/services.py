@@ -45,7 +45,7 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
-from app.modules.seasons.results import StandingRow, build_regular_season_standings
+from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry
 

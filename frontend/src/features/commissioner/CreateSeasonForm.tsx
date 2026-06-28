@@ -18,6 +18,7 @@ import {
   publishSeason,
   updateSeasonDraft
 } from "../../api/seasons";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -911,26 +912,9 @@ function CreateSeasonConfirmationDialog({
   }
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal"
-        role="dialog"
-      >
-        <div className="psl-vault-modal-header">
-          <h2 id={headingId}>{title}</h2>
-          <button
-            aria-label={closeAriaLabel}
-            className="psl-vault-modal-close"
-            onClick={onCancel}
-            type="button"
-          >
-            X
-          </button>
-        </div>
-        <div className="psl-vault-confirmation-copy">{children}</div>
-        <div className="psl-vault-confirmation-actions">
+    <ConfirmationDialog
+      actions={
+        <>
           <button className="button psl-vault-action-button" onClick={onCancel} type="button">
             Cancel
           </button>
@@ -938,9 +922,16 @@ function CreateSeasonConfirmationDialog({
             {confirmIcon ?? <Trash2 aria-hidden="true" size={15} />}
             <span>{confirmLabel}</span>
           </button>
-        </div>
-      </section>
-    </div>
+        </>
+      }
+      closeAriaLabel={closeAriaLabel}
+      headingId={headingId}
+      isOpen={isOpen}
+      onClose={onCancel}
+      title={title}
+    >
+      {children}
+    </ConfirmationDialog>
   );
 }
 
