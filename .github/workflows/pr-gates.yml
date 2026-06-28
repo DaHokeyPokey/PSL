@@ -24,7 +24,7 @@ jobs:
         with:
           review_mode: advisory
           comment_on_pr: true
-          enable_dependency_review: false
+          enable_dependency_review: true
           dependency_fail_on_severity: high
           fail_on_secret_detection: true
           fail_on_sensitive_path_changes: false
