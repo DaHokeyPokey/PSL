@@ -44,7 +44,7 @@ Current status:
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
-- The DBML planning artifact exists at `.lazytrails/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
+- No DBML planning artifact is present in this checkout; current schema documentation is reconciled from SQLAlchemy models, Alembic migrations, and `docs/database/README.md`.
 - The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 

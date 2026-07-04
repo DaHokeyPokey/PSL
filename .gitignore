@@ -1,5 +1,3 @@
-
-
 # Local environment and secrets
 .env
 .env.*
@@ -45,11 +43,16 @@ $RECYCLE.BIN/
 *.swp
 *.swo
 *~
+frontend/.vite/*
+frontend/node_modules/*
+local-data/
+specs/*
 
 # Local-only Codex and LazyTrails prompts/instructions
 prompts/
 AGENTS.md
 **/AGENTS.md
+.lazytrails/*
 
 # Local Codex agent generated output
 .lazytrails/output/
