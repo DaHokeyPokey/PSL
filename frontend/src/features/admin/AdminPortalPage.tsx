@@ -120,12 +120,6 @@ const EMPTY_CREATE_ROLE_FORM: CreateRoleFormState = {
 
 const MEMBERS_PER_PAGE = 10;
 
-const ROLE_PERMISSION_INHERITANCE: Record<string, readonly string[]> = {
-  admin: ["admin", "commissioner", "member"],
-  commissioner: ["commissioner", "member"],
-  member: ["member"]
-};
-
 const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }> = {
   audit: { group: "Admin", label: "Website logs" },
   matches: { group: "Season", label: "Matches" },
@@ -154,9 +148,10 @@ export function AdminPortalPage() {
   const { section } = useParams();
   const session = useAuthSession();
   const permissions = session.status === "authenticated" ? session.user.permissions : [];
-  const activeSection = resolveActiveSection(section, permissions);
+  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const activeSection = resolveActiveSection(section, permissions, isAdmin);
   const canViewActiveSection =
-    session.status === "authenticated" && hasPermission(permissions, activeSection.permission);
+    session.status === "authenticated" && canAccessAdminSection(permissions, activeSection.permission, isAdmin);
   const ActiveSectionIcon = activeSection.icon;
 
   return (
@@ -170,7 +165,7 @@ export function AdminPortalPage() {
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
               active={item.id === activeSection.id}
-              canView={hasPermission(permissions, item.permission)}
+              canView={canAccessAdminSection(permissions, item.permission, isAdmin)}
               item={item}
               key={item.id}
             />
@@ -333,17 +328,14 @@ function UsersSection() {
     setNotice(null);
     setError(null);
     try {
-      const response = await grantAdminMemberRole(
+      await grantAdminMemberRole(
         pendingRoleAssignment.member.id,
         pendingRoleAssignment.roleSlug
       );
-      setMembers((current) =>
-        current.map((item) =>
-          item.id === pendingRoleAssignment.member.id
-            ? applyAssignedRoles(item, response.roles, roles)
-            : item
-        )
-      );
+      const response = await listAdminMembers({ query: searchQuery });
+      setMembers(response.items);
+      setCurrentMemberPage(1);
+      setSelectedRoleByUserId(defaultRoleSelections(response.items));
       setSelectedRoleByUserId((current) => ({ ...current, [pendingRoleAssignment.member.id]: "" }));
       setNotice(`Role assigned to ${pendingRoleAssignment.member.username}.`);
       setPendingRoleAssignment(null);
@@ -366,11 +358,10 @@ function UsersSection() {
     setError(null);
     try {
       await revokeAdminMemberRole(member.id, roleSlug);
-      setMembers((current) =>
-        current.map((item) =>
-          item.id === member.id ? applyRemovedRole(item, roleSlug, roles) : item
-        )
-      );
+      const response = await listAdminMembers({ query: searchQuery });
+      setMembers(response.items);
+      setCurrentMemberPage(1);
+      setSelectedRoleByUserId(defaultRoleSelections(response.items));
       setNotice(`Role removed from ${member.username}.`);
     } catch (caught) {
       setError(safeAdminPortalError(caught));
@@ -1431,9 +1422,18 @@ function RoleActionDialog({
   );
 }
 
+function canAccessAdminSection(
+  permissions: readonly string[],
+  permission: string,
+  isAdmin: boolean
+): boolean {
+  return isAdmin || hasPermission(permissions, permission);
+}
+
 function resolveActiveSection(
   section: string | undefined,
-  permissions: readonly string[]
+  permissions: readonly string[],
+  isAdmin: boolean
 ): AdminSectionConfig {
   const explicitSection = ADMIN_SECTIONS.find((item) => item.id === section);
   if (explicitSection) {
@@ -1441,7 +1441,7 @@ function resolveActiveSection(
   }
 
   return (
-    ADMIN_SECTIONS.find((item) => hasPermission(permissions, item.permission)) ??
+    ADMIN_SECTIONS.find((item) => canAccessAdminSection(permissions, item.permission, isAdmin)) ??
     ADMIN_SECTIONS[0]
   );
 }
@@ -1489,7 +1489,8 @@ function sortedUnique(values: string[]): string[] {
 }
 
 function buildMemberPermissionTree(member: AdminMemberSummary, roleCatalog: AdminRole[]): PermissionTreeGroup[] {
-  const permissions = permissionsForRoleSlugs(expandDisplayedRoleSlugs(member.roles), roleCatalog);
+  void roleCatalog;
+  const permissions = member.effectivePermissions;
   const groupsByLabel = new Map<string, Map<string, PermissionTreeNode>>();
 
   sortedUnique(permissions).forEach((permission) => {
@@ -1519,54 +1520,6 @@ function buildMemberPermissionTree(member: AdminMemberSummary, roleCatalog: Admi
       first.label.localeCompare(second.label)
     )
   }));
-}
-
-function expandDisplayedRoleSlugs(roleSlugs: string[]): string[] {
-  const expanded = new Set<string>();
-  roleSlugs.forEach((roleSlug) => {
-    (ROLE_PERMISSION_INHERITANCE[roleSlug] ?? [roleSlug]).forEach((inheritedRoleSlug) => {
-      expanded.add(inheritedRoleSlug);
-    });
-  });
-  return Array.from(expanded);
-}
-
-function applyAssignedRoles(
-  member: AdminMemberSummary,
-  assignedRoles: string[],
-  roleCatalog: AdminRole[]
-): AdminMemberSummary {
-  const nextRoles = sortedUnique([...member.roles, ...assignedRoles]);
-  return {
-    ...member,
-    roles: nextRoles,
-    effectivePermissions: sortedUnique([
-      ...member.effectivePermissions,
-      ...permissionsForRoleSlugs(assignedRoles, roleCatalog)
-    ])
-  };
-}
-
-function applyRemovedRole(
-  member: AdminMemberSummary,
-  removedRole: string,
-  roleCatalog: AdminRole[]
-): AdminMemberSummary {
-  const removedPermissions = new Set(permissionsForRoleSlugs([removedRole], roleCatalog));
-  return {
-    ...member,
-    roles: member.roles.filter((roleSlug) => roleSlug !== removedRole),
-    effectivePermissions: member.effectivePermissions.filter(
-      (permission) => !removedPermissions.has(permission)
-    )
-  };
-}
-
-function permissionsForRoleSlugs(roleSlugs: string[], roleCatalog: AdminRole[]): string[] {
-  const roleSlugSet = new Set(roleSlugs);
-  return roleCatalog
-    .filter((role) => roleSlugSet.has(role.slug))
-    .flatMap((role) => role.permissions);
 }
 
 function defaultRoleSelections(members: AdminMemberSummary[]): Record<string, string> {

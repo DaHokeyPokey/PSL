@@ -46,6 +46,9 @@ class FakeExecuteResult:
     def scalar_one(self) -> object:
         return self._values[0]
 
+    def all(self) -> list[object]:
+        return self._values
+
 
 class FakeSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
@@ -630,7 +633,14 @@ def test_grant_role_permission_restores_revoked_assignment_and_audits() -> None:
         revoked_at=datetime(2026, 5, 2, 12, 0, tzinfo=UTC),
         revoked_by_user_id=uuid.uuid4(),
     )
-    db = FakeSession(execute_results=[[role], [permission], [role_permission]])
+    db = FakeSession(
+        execute_results=[
+            [role],
+            [permission],
+            [role_permission],
+            [(role.id, "audit.read"), (role.id, "results.write")],
+        ]
+    )
 
     view = asyncio.run(
         admin_services.grant_role_permission(
@@ -644,7 +654,7 @@ def test_grant_role_permission_restores_revoked_assignment_and_audits() -> None:
 
     audit_log = next(item for item in db.added if isinstance(item, AuditLog))
     assert view.role is role
-    assert view.permissions == ("results.write",)
+    assert view.permissions == ("audit.read", "results.write")
     assert role_permission.revoked_at is None
     assert role_permission.revoked_by_user_id is None
     assert role_permission.granted_by_user_id == actor_user_id
@@ -688,7 +698,14 @@ def test_revoke_role_permission_marks_assignment_revoked_and_audits() -> None:
         permission_id=permission.id,
         granted_at=datetime(2026, 5, 1, 12, 0, tzinfo=UTC),
     )
-    db = FakeSession(execute_results=[[role], [permission], [role_permission]])
+    db = FakeSession(
+        execute_results=[
+            [role],
+            [permission],
+            [role_permission],
+            [(role.id, "audit.read")],
+        ]
+    )
 
     view = asyncio.run(
         admin_services.revoke_role_permission(
@@ -702,7 +719,7 @@ def test_revoke_role_permission_marks_assignment_revoked_and_audits() -> None:
 
     audit_log = next(item for item in db.added if isinstance(item, AuditLog))
     assert view.role is role
-    assert view.permissions == ()
+    assert view.permissions == ("audit.read",)
     assert role_permission.revoked_at is not None
     assert role_permission.revoked_by_user_id == actor_user_id
     assert audit_log.action == "role.permission_revoke"
@@ -740,7 +757,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     actor_user_id = uuid.uuid4()
     user = make_user()
     role = make_role(slug="commissioner")
-    grant_db = FakeSession(execute_results=[[user], [role], []])
+    grant_db = FakeSession(execute_results=[[user], [role], [], ["commissioner", "scorekeeper"]])
 
     granted_view = asyncio.run(
         admin_services.grant_user_role(
@@ -755,7 +772,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     user_role = next(item for item in grant_db.added if isinstance(item, UserRole))
     grant_audit = next(item for item in grant_db.added if isinstance(item, AuditLog))
     assert granted_view.user_id == user.id
-    assert granted_view.roles == ("commissioner",)
+    assert granted_view.roles == ("commissioner", "scorekeeper")
     assert user_role.user_id == user.id
     assert user_role.role_id == role.id
     assert grant_audit.action == "role.user_role_grant"
@@ -766,7 +783,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     }
     assert grant_db.commit_count == 1
 
-    revoke_db = FakeSession(execute_results=[[user], [role], [user_role]])
+    revoke_db = FakeSession(execute_results=[[user], [role], [user_role], ["scorekeeper"]])
     revoked_view = asyncio.run(
         admin_services.revoke_user_role(
             cast(AsyncSession, revoke_db),
@@ -779,7 +796,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
 
     revoke_audit = next(item for item in revoke_db.added if isinstance(item, AuditLog))
     assert revoked_view.user_id == user.id
-    assert revoked_view.roles == ()
+    assert revoked_view.roles == ("scorekeeper",)
     assert user_role.revoked_at is not None
     assert user_role.revoked_by_user_id == actor_user_id
     assert revoke_audit.action == "role.user_role_revoke"

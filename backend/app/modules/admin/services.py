@@ -337,6 +337,11 @@ async def _permission_keys_by_role_id(
     }
 
 
+async def _role_view(db: AdminDbSession, role: Role) -> AdminRoleView:
+    permissions_by_role = await _permission_keys_by_role_id(db, role_ids=[role.id])
+    return AdminRoleView(role=role, permissions=permissions_by_role.get(role.id, ()))
+
+
 async def list_role_views(db: AdminDbSession) -> tuple[AdminRoleView, ...]:
     result = await db.execute(
         select(Role).where(Role.deleted_at.is_(None)).order_by(Role.slug.asc())
@@ -491,7 +496,7 @@ async def grant_role_permission(
         )
         await db.commit()
 
-    return AdminRoleView(role=role, permissions=(permission.permission_key,))
+    return await _role_view(db, role)
 
 
 async def revoke_role_permission(
@@ -517,7 +522,7 @@ async def revoke_role_permission(
         permission_id=permission.id,
     )
     if role_permission is None or role_permission.revoked_at is not None:
-        return AdminRoleView(role=role, permissions=())
+        return await _role_view(db, role)
 
     role_permission.revoked_at = utc_now()
     role_permission.revoked_by_user_id = actor_user_id
@@ -533,7 +538,21 @@ async def revoke_role_permission(
         metadata={"role": role.slug, "permission": permission.permission_key},
     )
     await db.commit()
-    return AdminRoleView(role=role, permissions=())
+    return await _role_view(db, role)
+
+
+async def _role_slugs_by_user_id(db: AdminDbSession, *, user_id: uuid.UUID) -> tuple[str, ...]:
+    result = await db.execute(
+        select(Role.slug)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.revoked_at.is_(None),
+            Role.deleted_at.is_(None),
+        )
+        .order_by(Role.slug.asc())
+    )
+    return tuple(sorted(set(result.scalars().all())))
 
 
 async def list_user_roles(
@@ -544,19 +563,9 @@ async def list_user_roles(
     user = await _load_user(db, user_id=user_id)
     if user is None:
         raise UserNotFoundError()
-    result = await db.execute(
-        select(Role.slug)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(
-            UserRole.user_id == user.id,
-            UserRole.revoked_at.is_(None),
-            Role.deleted_at.is_(None),
-        )
-        .order_by(Role.slug.asc())
-    )
     return AdminUserRolesView(
         user_id=user.id,
-        roles=tuple(sorted(set(result.scalars().all()))),
+        roles=await _role_slugs_by_user_id(db, user_id=user.id),
     )
 
 
@@ -653,7 +662,10 @@ async def grant_user_role(
         )
         await db.commit()
 
-    return AdminUserRolesView(user_id=user.id, roles=(role.slug,))
+    return AdminUserRolesView(
+        user_id=user.id,
+        roles=await _role_slugs_by_user_id(db, user_id=user.id),
+    )
 
 
 async def revoke_user_role(
@@ -675,7 +687,10 @@ async def revoke_user_role(
 
     user_role = await _load_user_role(db, user_id=user.id, role_id=role.id)
     if user_role is None or user_role.revoked_at is not None:
-        return AdminUserRolesView(user_id=user.id, roles=())
+        return AdminUserRolesView(
+            user_id=user.id,
+            roles=await _role_slugs_by_user_id(db, user_id=user.id),
+        )
 
     user_role.revoked_at = utc_now()
     user_role.revoked_by_user_id = actor_user_id
@@ -691,7 +706,10 @@ async def revoke_user_role(
         metadata={"role": role.slug},
     )
     await db.commit()
-    return AdminUserRolesView(user_id=user.id, roles=())
+    return AdminUserRolesView(
+        user_id=user.id,
+        roles=await _role_slugs_by_user_id(db, user_id=user.id),
+    )
 
 
 async def list_admin_audit_logs(

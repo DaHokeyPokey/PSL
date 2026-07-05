@@ -439,10 +439,20 @@ describe("Commissioner portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("allows Admin users to access the Commissioner dashboard", async () => {
+  it("blocks users with only narrow Admin portal permissions before loading portal content", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["audit.read"]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows Admin users to access the Commissioner dashboard without effective permissions", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["audit.read"], ["admin"]))
+      .mockResolvedValueOnce(verifiedUserResponse([], ["admin"]))
       .mockResolvedValueOnce(commissionerDashboardResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 

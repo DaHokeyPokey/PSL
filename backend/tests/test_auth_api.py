@@ -614,6 +614,23 @@ def test_require_verified_user_blocks_pending_users() -> None:
     assert exc_info.value.code == "email_verification_required"
 
 
+def test_require_permission_blocks_non_admin_without_effective_permission() -> None:
+    user = make_user()
+    context = AuthenticatedSessionContext(
+        user=user,
+        roles=("member",),
+        permissions=(),
+        session=make_session(user.id),
+    )
+    dependency = auth_dependencies.require_permission("schedule.read")
+
+    with pytest.raises(ApiError) as exc_info:
+        asyncio.run(dependency(context))
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == "permission_required"
+
+
 def test_require_permission_allows_admin_role_without_effective_permissions() -> None:
     user = make_user()
     context = AuthenticatedSessionContext(

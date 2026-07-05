@@ -13,7 +13,7 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(permissions: string[] = []): Response {
+function verifiedUserResponse(permissions: string[] = [], roles: string[] = ["admin"]): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -22,7 +22,7 @@ function verifiedUserResponse(permissions: string[] = []): Response {
       display_name: "Admin",
       email_verified: true,
       disabled: false,
-      roles: ["admin"],
+      roles,
       permissions
     }
   });
@@ -142,25 +142,15 @@ function membersResponse(count = 1): Response {
           created_at: "2026-06-01T12:00:00Z",
           roles: ["member"],
           effective_permissions: [
-            "audit.*",
-            "matches.*",
-            "playoffs.*",
-            "profile_decks.*",
-            "profile_vault.*",
-            "results.*",
-            "role_management.*",
-            "schedule.*",
-            "scryfall_sync.*",
-            "season_decks.*",
-            "season_invites.*",
-            "season_lifecycle.*",
-            "season_overview.*",
-            "season_settings.*",
-            "season_vault.*",
-            "site_health.*",
-            "standings.*",
-            "user_dashboard.*",
-            "user_management.*"
+            "matches.read",
+            "profile_decks.read",
+            "profile_decks.write",
+            "profile_vault.read",
+            "profile_vault.write",
+            "season_vault.read",
+            "season_vault.write",
+            "standings.read",
+            "user_dashboard.read"
           ]
         }
       : {
@@ -234,13 +224,36 @@ afterEach(() => {
 
 describe("Admin portal routes", () => {
   it("blocks users without Admin permissions before loading Admin data", async () => {
-    const fetchMock = vi.fn(async () => verifiedUserResponse(["season_overview.read"]));
+    const fetchMock = vi.fn(async () => verifiedUserResponse(["season_overview.read"], ["member"]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin");
 
     expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows Admin users to load Admin data without effective permissions", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse([], ["admin"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(membersResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("renders Admin sections without a Commissioner portal header link", async () => {
@@ -305,6 +318,18 @@ describe("Admin portal routes", () => {
   });
 
   it("loads members and assigns roles through the Admin member workbench", async () => {
+    let memberRoles = ["member"];
+    let effectivePermissions = [
+      "matches.read",
+      "profile_decks.read",
+      "profile_decks.write",
+      "profile_vault.read",
+      "profile_vault.write",
+      "season_vault.read",
+      "season_vault.write",
+      "standings.read",
+      "user_dashboard.read"
+    ];
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url.includes("/auth/me")) {
         return Promise.resolve(verifiedUserResponse(["user_management.read", "role_management.read"]));
@@ -313,13 +338,36 @@ describe("Admin portal routes", () => {
         return Promise.resolve(rolesResponse());
       }
       if (url.includes("/admin/members/user-2/roles/commissioner") && init?.method === "DELETE") {
-        return Promise.resolve(memberRolesResponse([]));
+        memberRoles = ["member"];
+        effectivePermissions = effectivePermissions.filter(
+          (permission) => permission !== "season_settings.write"
+        );
+        return Promise.resolve(memberRolesResponse(memberRoles));
       }
       if (url.includes("/admin/members/user-2/roles") && init?.method === "POST") {
-        return Promise.resolve(memberRolesResponse(["commissioner"]));
+        memberRoles = ["member", "commissioner"];
+        effectivePermissions = [...effectivePermissions, "season_settings.write"];
+        return Promise.resolve(memberRolesResponse(memberRoles));
       }
       if (url.includes("/admin/members")) {
-        return Promise.resolve(membersResponse());
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                id: "user-2",
+                username: "embermage",
+                display_name: "Ember Mage",
+                status: "active",
+                email_verified: true,
+                last_login_at: "2026-07-04T11:00:00Z",
+                created_at: "2026-06-01T12:00:00Z",
+                roles: memberRoles,
+                effective_permissions: effectivePermissions
+              }
+            ],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          })
+        );
       }
       return Promise.resolve(jsonResponse({}));
     });
@@ -367,12 +415,20 @@ describe("Admin portal routes", () => {
       );
     });
     expect(await screen.findByText("Role assigned to embermage.")).toBeTruthy();
-    expect(within(memberRow).getByText("member")).toBeTruthy();
-    expect(within(memberRow).getByText("commissioner")).toBeTruthy();
-    expect(within(permissionSummary).getByText("Commissioner")).toBeTruthy();
+    const assignedMemberRow = screen.getByText("embermage").closest("tr");
+    if (!(assignedMemberRow instanceof HTMLElement)) {
+      throw new Error("Assigned member row was not rendered.");
+    }
+    const assignedPermissionSummary = assignedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(assignedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Assigned permission summary was not rendered.");
+    }
+    expect(within(assignedMemberRow).getByText("member")).toBeTruthy();
+    expect(within(assignedMemberRow).getByText("commissioner")).toBeTruthy();
+    expect(within(assignedPermissionSummary).getByText("Commissioner")).toBeTruthy();
 
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-    fireEvent.click(within(memberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+    fireEvent.click(within(assignedMemberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/admin/members/user-2/roles/commissioner",
@@ -380,9 +436,90 @@ describe("Admin portal routes", () => {
       );
     });
     expect(confirmSpy).toHaveBeenCalledOnce();
-    expect(within(memberRow).getByText("member")).toBeTruthy();
-    expect(within(memberRow).queryByText("commissioner")).toBeNull();
-    expect(within(permissionSummary).queryByText("Commissioner")).toBeNull();
+    const removedMemberRow = screen.getByText("embermage").closest("tr");
+    if (!(removedMemberRow instanceof HTMLElement)) {
+      throw new Error("Removed member row was not rendered.");
+    }
+    const removedPermissionSummary = removedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(removedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Removed permission summary was not rendered.");
+    }
+    expect(within(removedMemberRow).getByText("member")).toBeTruthy();
+    expect(within(removedMemberRow).queryByText("commissioner")).toBeNull();
+    expect(within(removedPermissionSummary).queryByText("Commissioner")).toBeNull();
+  });
+
+  it("refreshes member effective permissions from the backend after role removal", async () => {
+    const memberWithCommissioner = {
+      id: "user-2",
+      username: "embermage",
+      display_name: "Ember Mage",
+      status: "active",
+      email_verified: true,
+      last_login_at: "2026-07-04T11:00:00Z",
+      created_at: "2026-06-01T12:00:00Z",
+      roles: ["member", "commissioner"],
+      effective_permissions: ["season_settings.write", "season_vault.read"]
+    };
+    const memberAfterRemoval = {
+      ...memberWithCommissioner,
+      roles: ["member"],
+      effective_permissions: ["season_settings.write", "season_vault.read"]
+    };
+    let memberListCount = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read", "role_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members/user-2/roles/commissioner") && init?.method === "DELETE") {
+        return Promise.resolve(memberRolesResponse(["member"]));
+      }
+      if (url.includes("/admin/members")) {
+        memberListCount += 1;
+        return Promise.resolve(
+          jsonResponse({
+            items: [memberListCount === 1 ? memberWithCommissioner : memberAfterRemoval],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    const memberRow = (await screen.findByText("embermage")).closest("tr");
+    if (!(memberRow instanceof HTMLElement)) {
+      throw new Error("Member row was not rendered.");
+    }
+    const permissionSummary = memberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(permissionSummary instanceof HTMLElement)) {
+      throw new Error("Permission summary was not rendered.");
+    }
+    expect(within(memberRow).getByText("commissioner")).toBeTruthy();
+    expect(within(permissionSummary).getByText("Commissioner")).toBeTruthy();
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+
+    await waitFor(() => {
+      expect(memberListCount).toBe(2);
+    });
+    const updatedMemberRow = (await screen.findByText("embermage")).closest("tr");
+    if (!(updatedMemberRow instanceof HTMLElement)) {
+      throw new Error("Updated member row was not rendered.");
+    }
+    const updatedPermissionSummary = updatedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(updatedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Updated permission summary was not rendered.");
+    }
+    expect(within(updatedMemberRow).queryByText("commissioner")).toBeNull();
+    expect(within(updatedPermissionSummary).getByText("Commissioner")).toBeTruthy();
   });
 
   it("loads existing RBAC roles and permissions in the portal shell", async () => {

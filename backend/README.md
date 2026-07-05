@@ -338,6 +338,7 @@ Profile-wide saved-vault behavior is implemented through Story V2-006, and profi
 Settings are read from environment variables with the `PSL_` prefix. In `local`, `development`, and `test` environments, the backend also loads the ignored local `backend/.env` file automatically. Process environment variables take precedence over `backend/.env`. Production-like environments must provide configuration through the process environment and do not load the local `.env` file.
 
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
+- `PSL_DATABASE_SCHEMA` - PostgreSQL schema for application tables and Alembic migrations; defaults to `psl`, must be a valid identifier, and is applied through runtime and migration `search_path` setup.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
 - `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.
