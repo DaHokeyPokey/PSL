@@ -665,8 +665,6 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(
         seasonEnvelope({
           active_participant_count: 1,
@@ -680,7 +678,7 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    expect((await screen.findAllByText("Upcoming Seasons")).length).toBeGreaterThanOrEqual(1);
     const portalSections = screen.getByLabelText("Commissioner portal sections");
     expect(
       within(portalSections).getByRole("button", { name: "Upcoming Seasons" }).getAttribute("aria-pressed")
@@ -690,23 +688,24 @@ describe("Commissioner portal routes", () => {
       "false"
     );
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getByText("Next start")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
     expect(screen.getByRole("button", { name: "Collapse upcoming season" }).getAttribute("aria-expanded")).toBe(
       "true"
     );
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("Foundations (FDN)").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Season Info")).toBeTruthy();
+    expect(screen.getByText("Season dossier")).toBeTruthy();
     expect(screen.queryByText("Required fields")).toBeNull();
-    expect(screen.queryByText("Season name")).toBeNull();
+    expect(screen.getByText("Season name")).toBeTruthy();
     expect(screen.queryByText("Edit section")).toBeNull();
     expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026 - Aug 29, 2026")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026 - Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Week starts on")).toBeTruthy();
     expect(screen.getByText("Playoff dates")).toBeTruthy();
     expect(screen.getByText("Sep 5, 2026 - Sep 12, 2026")).toBeTruthy();
@@ -727,13 +726,13 @@ describe("Commissioner portal routes", () => {
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(collapseButton);
     expect(screen.getByRole("button", { name: "Expand upcoming season" }).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
-    expect(screen.getByText("Upcoming Season")).toBeTruthy();
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("Upcoming Season").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
-    expect(await screen.findByText("Foundations (FDN)")).toBeTruthy();
+    expect((await screen.findAllByText("Foundations (FDN)")).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
 
     const editButton = screen.getByRole("button", { name: "Edit upcoming season settings" });
@@ -774,12 +773,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("autogenerates an upcoming round-robin schedule and confirms shuffle changes", async () => {
+  it("shows no schedule message without autogenerating when draft schedule is missing", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"])
-      )
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(
@@ -787,7 +784,36 @@ describe("Commissioner portal routes", () => {
           { error: { code: "schedule_not_found", message: "Schedule was not found." } },
           { status: 404 }
         )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findAllByText("Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
+    expect(within(schedule).queryByText("No schedule available.")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+    expect(await within(schedule).findByText("No schedule available.")).toBeTruthy();
+    expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/schedule/draft/generate",
+      expect.anything()
+    );
+  });
+
+  it("loads an upcoming draft schedule and confirms shuffle changes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"])
       )
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(
         upcomingDraftScheduleResponse({
@@ -812,13 +838,17 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     const members = screen.getByLabelText("Member invite search");
     const schedule = screen.getByLabelText("Upcoming season schedule");
     expect(members.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
+    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
     expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(schedule).getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
     expect(within(schedule).queryByText("embermage vs sentmage")).toBeNull();
     await waitFor(() => {
@@ -826,14 +856,6 @@ describe("Commissioner portal routes", () => {
         4,
         "/api/v1/seasons/season-1/schedule?view=draft",
         expect.objectContaining({ credentials: "include" })
-      );
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
-        "/api/v1/seasons/season-1/schedule/draft/generate",
-        expect.objectContaining({
-          body: JSON.stringify({ replace_existing: false }),
-          method: "POST"
-        })
       );
     });
 
@@ -857,7 +879,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        5,
         "/api/v1/seasons/season-1/schedule/draft/shuffle",
         expect.objectContaining({
           body: JSON.stringify({ replace_existing: true }),
@@ -896,17 +918,17 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("July League")).toBeTruthy();
-    expect(screen.getByText("August League")).toBeTruthy();
-    expect(screen.getByText("Jul 4, 2026")).toBeTruthy();
+    expect((await screen.findAllByText("July League")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("August League").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Jul 4, 2026").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Aug 1, 2026")).toBeTruthy();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("2/10")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(2);
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+    expect(screen.getAllByText("Foundations (FDN)").length).toBeGreaterThanOrEqual(2);
 
-    const julyRowName = screen.getByText("July League");
-    const augustRowName = screen.getByText("August League");
+    const julyRowName = screen.getAllByText("July League").at(-1)!;
+    const augustRowName = screen.getAllByText("August League").at(-1)!;
     expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -918,16 +940,15 @@ describe("Commissioner portal routes", () => {
       )
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
 
@@ -945,7 +966,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        4,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -961,7 +982,6 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(jsonResponse({
         invite: {
@@ -1016,7 +1036,7 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
     expect(await screen.findByText("embermage")).toBeTruthy();
@@ -1047,7 +1067,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(pendingInvite);
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        5,
         "/api/v1/seasons/season-1/invites/invite-sent/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -1058,7 +1078,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        6,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-2" }),
@@ -1074,7 +1094,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        8,
+        7,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-5" }),
@@ -1082,7 +1102,7 @@ describe("Commissioner portal routes", () => {
         })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
-        9,
+        8,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-6" }),
@@ -1224,7 +1244,7 @@ describe("Commissioner portal routes", () => {
       "/api/v1/seasons/season-1/publish",
       expect.objectContaining({ method: "POST" })
     );
-    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    expect((await screen.findAllByText("Upcoming Seasons")).length).toBeGreaterThanOrEqual(1);
     expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("Saved drafts")).toBeNull();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();

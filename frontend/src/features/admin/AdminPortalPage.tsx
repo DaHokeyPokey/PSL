@@ -40,10 +40,25 @@ import { ToastNotification } from "../../components/ToastNotification";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
 type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
+type PendingMemberRoleAssignment =
+  | { member: AdminMemberSummary; roleName: string; roleSlug: string }
+  | null;
 type PendingRoleAction =
   | { kind: "delete-role"; role: AdminRole }
   | { kind: "revoke-permission"; permissionKey: string; role: AdminRole }
   | null;
+
+type PermissionAction = "read" | "write";
+
+interface PermissionTreeNode {
+  actions: Partial<Record<PermissionAction, string>>;
+  label: string;
+}
+
+interface PermissionTreeGroup {
+  label: string;
+  nodes: PermissionTreeNode[];
+}
 
 interface AdminSectionConfig {
   id: AdminSectionId;
@@ -103,6 +118,38 @@ const EMPTY_CREATE_ROLE_FORM: CreateRoleFormState = {
   slug: ""
 };
 
+const MEMBERS_PER_PAGE = 10;
+
+const ROLE_PERMISSION_INHERITANCE: Record<string, readonly string[]> = {
+  admin: ["admin", "commissioner", "member"],
+  commissioner: ["commissioner", "member"],
+  member: ["member"]
+};
+
+const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }> = {
+  audit: { group: "Admin", label: "Website logs" },
+  matches: { group: "Season", label: "Matches" },
+  playoffs: { group: "Season", label: "Playoffs" },
+  profile_decks: { group: "Profile", label: "Decks" },
+  profile_vault: { group: "Vault", label: "Profile vault" },
+  results: { group: "Season", label: "Results" },
+  role_management: { group: "Admin", label: "Roles" },
+  schedule: { group: "Season", label: "Schedule" },
+  scryfall_sync: { group: "Admin", label: "Scryfall sync" },
+  season_decks: { group: "Season", label: "Season decks" },
+  season_invites: { group: "Commissioner", label: "Invites" },
+  season_lifecycle: { group: "Commissioner", label: "Lifecycle" },
+  season_overview: { group: "Season", label: "Overview" },
+  season_settings: { group: "Commissioner", label: "Settings" },
+  season_vault: { group: "Vault", label: "Season vault" },
+  site_health: { group: "Admin", label: "Database health" },
+  standings: { group: "Season", label: "Standings" },
+  user_dashboard: { group: "Profile", label: "Dashboard" },
+  user_management: { group: "Admin", label: "Members" }
+};
+
+const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
+
 export function AdminPortalPage() {
   const { section } = useParams();
   const session = useAuthSession();
@@ -114,15 +161,12 @@ export function AdminPortalPage() {
 
   return (
     <section className="section psl-page-section psl-admin-page">
-      <div className="psl-admin-header">
-        <div>
-          <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>
-          <h1>Admin portal</h1>
-        </div>
-      </div>
-
       <div className="psl-admin-workspace">
         <nav className="psl-admin-sidebar" aria-label="Admin portal sections">
+          <div className="psl-admin-sidebar-title">
+            <p className="heading">Admin</p>
+            <p className="title is-5">{activeSection.title}</p>
+          </div>
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
               active={item.id === activeSection.id}
@@ -205,12 +249,20 @@ function UsersSection() {
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoleByUserId, setSelectedRoleByUserId] = useState<Record<string, string>>({});
+  const [openPermissionTreeByUserId, setOpenPermissionTreeByUserId] = useState<Record<string, boolean>>({});
+  const [currentMemberPage, setCurrentMemberPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
+  const [pendingRoleAssignment, setPendingRoleAssignment] = useState<PendingMemberRoleAssignment>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const assignableRoles = useMemo(() => roles.filter(canAssignRole), [roles]);
+  const totalMemberPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
+  const visibleMembers = useMemo(() => {
+    const startIndex = (currentMemberPage - 1) * MEMBERS_PER_PAGE;
+    return members.slice(startIndex, startIndex + MEMBERS_PER_PAGE);
+  }, [currentMemberPage, members]);
 
   useEffect(() => {
     let isMounted = true;
@@ -223,7 +275,7 @@ function UsersSection() {
         }
         setMembers(memberResponse.items);
         setRoles(roleResponse.roles);
-        setSelectedRoleByUserId(defaultRoleSelections(memberResponse.items, roleResponse.roles));
+        setSelectedRoleByUserId(defaultRoleSelections(memberResponse.items));
       })
       .catch((caught) => {
         if (isMounted) {
@@ -241,6 +293,10 @@ function UsersSection() {
     };
   }, []);
 
+  useEffect(() => {
+    setCurrentMemberPage((current) => Math.min(current, totalMemberPages));
+  }, [totalMemberPages]);
+
   async function searchMembers(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsLoading(true);
@@ -248,7 +304,8 @@ function UsersSection() {
     try {
       const response = await listAdminMembers({ query: searchQuery });
       setMembers(response.items);
-      setSelectedRoleByUserId(defaultRoleSelections(response.items, roles));
+      setCurrentMemberPage(1);
+      setSelectedRoleByUserId(defaultRoleSelections(response.items));
     } catch (caught) {
       setError(safeAdminPortalError(caught));
     } finally {
@@ -256,23 +313,40 @@ function UsersSection() {
     }
   }
 
-  async function assignRole(member: AdminMemberSummary) {
-    const roleSlug = selectedRoleByUserId[member.id] || assignableRoles[0]?.slug || "";
-    if (!roleSlug) {
+  function assignRole(member: AdminMemberSummary) {
+    const roleSlug = selectedRoleByUserId[member.id] || "";
+    const role = assignableRoles.find((item) => item.slug === roleSlug) ?? null;
+    if (!role) {
       setError("Select a role before assigning access.");
+      return;
+    }
+    setNotice(null);
+    setError(null);
+    setPendingRoleAssignment({ member, roleName: role.displayName, roleSlug: role.slug });
+  }
+
+  async function confirmAssignRole() {
+    if (!pendingRoleAssignment) {
       return;
     }
     setIsMutating(true);
     setNotice(null);
     setError(null);
     try {
-      const response = await grantAdminMemberRole(member.id, roleSlug);
+      const response = await grantAdminMemberRole(
+        pendingRoleAssignment.member.id,
+        pendingRoleAssignment.roleSlug
+      );
       setMembers((current) =>
         current.map((item) =>
-          item.id === member.id ? { ...item, roles: sortedUnique(response.roles) } : item
+          item.id === pendingRoleAssignment.member.id
+            ? applyAssignedRoles(item, response.roles, roles)
+            : item
         )
       );
-      setNotice(`Role assigned to ${member.username}.`);
+      setSelectedRoleByUserId((current) => ({ ...current, [pendingRoleAssignment.member.id]: "" }));
+      setNotice(`Role assigned to ${pendingRoleAssignment.member.username}.`);
+      setPendingRoleAssignment(null);
     } catch (caught) {
       setError(safeAdminPortalError(caught));
     } finally {
@@ -291,10 +365,10 @@ function UsersSection() {
     setNotice(null);
     setError(null);
     try {
-      const response = await revokeAdminMemberRole(member.id, roleSlug);
+      await revokeAdminMemberRole(member.id, roleSlug);
       setMembers((current) =>
         current.map((item) =>
-          item.id === member.id ? { ...item, roles: sortedUnique(response.roles) } : item
+          item.id === member.id ? applyRemovedRole(item, roleSlug, roles) : item
         )
       );
       setNotice(`Role removed from ${member.username}.`);
@@ -351,81 +425,133 @@ function UsersSection() {
         {!isLoading && members.length === 0 ? (
           <p className="psl-admin-empty">No members match the current filters.</p>
         ) : null}
-        <div className="psl-admin-member-list">
-          {members.map((member) => (
-            <div className="psl-admin-member-row" key={member.id}>
-              <div className="psl-admin-member-identity">
-                <strong>{member.username}</strong>
-                <span>{member.displayName || "No display name"}</span>
-                <span className={`psl-admin-status-badge ${member.status === "active" ? "is-success" : "is-warning"}`}>
-                  {formatStatusLabel(member.status)}
-                </span>
-              </div>
-              <div>
-                <p className="heading">Roles</p>
-                <div className="psl-admin-role-pill-list">
-                  {member.roles.map((roleSlug) => (
-                    <span className="psl-admin-status-badge" key={roleSlug}>
-                      {roleSlug}
-                      {canRemoveMemberRole(roleSlug) ? (
-                        <button
-                          aria-label={`Remove ${roleSlug} from ${member.username}`}
-                          disabled={isMutating}
-                          onClick={() => void removeRole(member, roleSlug)}
-                          type="button"
-                        >
-                          <Trash2 aria-hidden="true" size={12} />
-                        </button>
-                      ) : null}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="heading">Effective permissions</p>
-                <div className="psl-admin-permission-chip-list">
-                  {member.effectivePermissions.slice(0, 8).map((permission) => (
-                    <span key={permission}>{permission}</span>
-                  ))}
-                  {member.effectivePermissions.length > 8 ? (
-                    <span>+{member.effectivePermissions.length - 8} more</span>
-                  ) : null}
-                </div>
-              </div>
-              <div className="psl-admin-member-role-control">
-                <label className="field">
-                  <span className="label">Role to assign</span>
-                  <span className="select is-fullwidth">
-                    <select
-                      onChange={(event) =>
-                        setSelectedRoleByUserId((current) => ({
-                          ...current,
-                          [member.id]: event.target.value
-                        }))
-                      }
-                      value={selectedRoleByUserId[member.id] || assignableRoles[0]?.slug || ""}
-                    >
-                      {assignableRoles.map((role) => (
-                        <option key={role.slug} value={role.slug}>
-                          {role.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                </label>
-                <button
-                  className="button is-primary"
-                  disabled={isMutating || assignableRoles.length === 0}
-                  onClick={() => void assignRole(member)}
-                  type="button"
-                >
-                  Assign role to {member.username}
-                </button>
-              </div>
+        {members.length > 0 ? (
+          <>
+            <div className="psl-admin-member-table-wrap">
+              <table className="table is-fullwidth psl-admin-member-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Roles</th>
+                    <th>Effective permissions</th>
+                    <th>Assign role</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleMembers.map((member) => {
+                    const permissionTree = buildMemberPermissionTree(member, roles);
+                    const isPermissionTreeOpen = Boolean(openPermissionTreeByUserId[member.id]);
+                    return (
+                      <tr key={member.id}>
+                        <td>
+                          <div className="psl-admin-member-identity">
+                            <strong>{member.username}</strong>
+                            <span>{member.displayName || "No display name"}</span>
+                            <span className={`psl-admin-status-badge ${member.status === "active" ? "is-success" : "is-warning"}`}>
+                              {formatStatusLabel(member.status)}
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="psl-admin-role-pill-list">
+                            {member.roles.map((roleSlug) => (
+                              <span className="psl-admin-status-badge" key={roleSlug}>
+                                {roleSlug}
+                                {canRemoveMemberRole(roleSlug) ? (
+                                  <button
+                                    aria-label={`Remove ${roleSlug} from ${member.username}`}
+                                    disabled={isMutating}
+                                    onClick={() => void removeRole(member, roleSlug)}
+                                    type="button"
+                                  >
+                                    <Trash2 aria-hidden="true" size={12} />
+                                  </button>
+                                ) : null}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>
+                          <MemberPermissionTree
+                            groups={permissionTree}
+                            isOpen={isPermissionTreeOpen}
+                            onToggle={() =>
+                              setOpenPermissionTreeByUserId((current) => ({
+                                ...current,
+                                [member.id]: !current[member.id]
+                              }))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <div className="psl-admin-member-role-control">
+                            <label className="field">
+                              <span className="label">Role to assign</span>
+                              <span className="select is-fullwidth">
+                                <select
+                                  onChange={(event) =>
+                                    setSelectedRoleByUserId((current) => ({
+                                      ...current,
+                                      [member.id]: event.target.value
+                                    }))
+                                  }
+                                  value={selectedRoleByUserId[member.id] || ""}
+                                >
+                                  <option value="">--</option>
+                                  {assignableRoles.map((role) => (
+                                    <option key={role.slug} value={role.slug}>
+                                      {role.displayName}
+                                    </option>
+                                  ))}
+                                </select>
+                              </span>
+                            </label>
+                            <button
+                              className="button psl-admin-assign-role-button"
+                              disabled={isMutating || !selectedRoleByUserId[member.id]}
+                              onClick={() => assignRole(member)}
+                              type="button"
+                            >
+                              Assign Role
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          ))}
-        </div>
+            <div className="psl-admin-member-pagination" aria-label="Member table pagination">
+              <button
+                className="button"
+                disabled={currentMemberPage === 1}
+                onClick={() => setCurrentMemberPage((current) => Math.max(1, current - 1))}
+                type="button"
+              >
+                Previous
+              </button>
+              <span>
+                Page {currentMemberPage} of {totalMemberPages} · {members.length} members
+              </span>
+              <button
+                className="button"
+                disabled={currentMemberPage === totalMemberPages}
+                onClick={() => setCurrentMemberPage((current) => Math.min(totalMemberPages, current + 1))}
+                type="button"
+              >
+                Next
+              </button>
+            </div>
+          </>
+        ) : null}
       </article>
+      <MemberRoleAssignmentDialog
+        action={pendingRoleAssignment}
+        isMutating={isMutating}
+        onCancel={() => setPendingRoleAssignment(null)}
+        onConfirm={() => void confirmAssignRole()}
+      />
     </div>
   );
 }
@@ -1097,6 +1223,160 @@ function RoleFlagList({ role }: { role: AdminRole }) {
   );
 }
 
+function MemberPermissionTree({
+  groups,
+  isOpen,
+  onToggle
+}: {
+  groups: PermissionTreeGroup[];
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  const visibleGroups = groups.filter((group) => group.nodes.length > 0);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
+  if (visibleGroups.length === 0) {
+    return <p className="psl-admin-empty">No effective permissions.</p>;
+  }
+
+  return (
+    <div className="psl-admin-permission-tree-shell">
+      <div className="psl-admin-permission-tree-summary">
+        {visibleGroups.map((group) => (
+          <span key={group.label}>{group.label}</span>
+        ))}
+      </div>
+      <button
+        aria-expanded={isOpen}
+        aria-label="Show permission tree"
+        className="button psl-admin-permission-tree-toggle"
+        onClick={onToggle}
+        type="button"
+      >
+        {isOpen ? "-" : "+"}
+      </button>
+      {isOpen ? (
+        <div className="psl-admin-permission-tree-menu">
+          {visibleGroups.map((group) => {
+            const groupChecked = group.nodes.every((node) => node.actions.read && node.actions.write);
+            const groupCollapsed = Boolean(collapsedGroups[group.label]);
+            return (
+              <div className="psl-admin-permission-tree-group" key={group.label}>
+                <div className="psl-admin-permission-tree-row psl-admin-permission-tree-row-main">
+                  <button
+                    aria-expanded={!groupCollapsed}
+                    aria-label={`${groupCollapsed ? "Expand" : "Collapse"} ${group.label}`}
+                    className="psl-admin-permission-tree-expander"
+                    onClick={() =>
+                      setCollapsedGroups((current) => ({
+                        ...current,
+                        [group.label]: !current[group.label]
+                      }))
+                    }
+                    type="button"
+                  >
+                    {groupCollapsed ? "+" : "-"}
+                  </button>
+                  <label>
+                    <input checked={groupChecked} readOnly type="checkbox" />
+                    <strong>{group.label}</strong>
+                  </label>
+                </div>
+                {!groupCollapsed ? (
+                  <div className="psl-admin-permission-tree-children">
+                    {group.nodes.map((node) => {
+                      const nodeChecked = Boolean(node.actions.read && node.actions.write);
+                      const nodeKey = `${group.label}-${node.label}`;
+                      const nodeCollapsed = Boolean(collapsedNodes[nodeKey]);
+                      return (
+                        <div className="psl-admin-permission-tree-node" key={nodeKey}>
+                          <div className="psl-admin-permission-tree-row psl-admin-permission-tree-row-sub">
+                            <button
+                              aria-expanded={!nodeCollapsed}
+                              aria-label={`${nodeCollapsed ? "Expand" : "Collapse"} ${node.label}`}
+                              className="psl-admin-permission-tree-expander"
+                              onClick={() =>
+                                setCollapsedNodes((current) => ({
+                                  ...current,
+                                  [nodeKey]: !current[nodeKey]
+                                }))
+                              }
+                              type="button"
+                            >
+                              {nodeCollapsed ? "+" : "-"}
+                            </button>
+                            <label>
+                              <input checked={nodeChecked} readOnly type="checkbox" />
+                              <span>{node.label}</span>
+                            </label>
+                          </div>
+                          {!nodeCollapsed ? (
+                            <div className="psl-admin-permission-tree-actions">
+                              <label>
+                                <input checked={Boolean(node.actions.read)} readOnly type="checkbox" />
+                                <span>Read</span>
+                              </label>
+                              <label>
+                                <input checked={Boolean(node.actions.write)} readOnly type="checkbox" />
+                                <span>Write</span>
+                              </label>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MemberRoleAssignmentDialog({
+  action,
+  isMutating,
+  onCancel,
+  onConfirm
+}: {
+  action: PendingMemberRoleAssignment;
+  isMutating: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!action) {
+    return null;
+  }
+
+  return (
+    <ConfirmationDialog
+      actions={
+        <>
+          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
+            Cancel
+          </button>
+          <button className="button psl-admin-assign-role-button" disabled={isMutating} onClick={onConfirm} type="button">
+            <span>{isMutating ? "Assigning" : "Confirm assignment"}</span>
+          </button>
+        </>
+      }
+      closeAriaLabel="Close role assignment confirmation"
+      headingId="admin-member-role-confirmation-heading"
+      isOpen={action !== null}
+      onClose={onCancel}
+      title="Assign member role"
+    >
+      <p>
+        Assign {action.roleName} to {action.member.username}?
+      </p>
+      <p>This may immediately change which Admin or Commissioner surfaces this member can access.</p>
+    </ConfirmationDialog>
+  );
+}
+
 function RoleActionDialog({
   action,
   isMutating,
@@ -1208,12 +1488,89 @@ function sortedUnique(values: string[]): string[] {
   return Array.from(new Set(values)).sort();
 }
 
-function defaultRoleSelections(
-  members: AdminMemberSummary[],
-  roles: AdminRole[]
-): Record<string, string> {
-  const firstAssignableRole = roles.find(canAssignRole)?.slug || "";
-  return Object.fromEntries(members.map((member) => [member.id, firstAssignableRole]));
+function buildMemberPermissionTree(member: AdminMemberSummary, roleCatalog: AdminRole[]): PermissionTreeGroup[] {
+  const permissions = permissionsForRoleSlugs(expandDisplayedRoleSlugs(member.roles), roleCatalog);
+  const groupsByLabel = new Map<string, Map<string, PermissionTreeNode>>();
+
+  sortedUnique(permissions).forEach((permission) => {
+    const [moduleName, action] = permission.split(".");
+    if (!moduleName || (action !== "read" && action !== "write" && action !== "*")) {
+      return;
+    }
+    const display = PERMISSION_MODULE_DISPLAY[moduleName] ?? {
+      group: "Admin",
+      label: formatModuleName(moduleName)
+    };
+    const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
+    const node = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
+    if (action === "*") {
+      node.actions.read = permission;
+      node.actions.write = permission;
+    } else {
+      node.actions[action] = permission;
+    }
+    groupNodes.set(display.label, node);
+    groupsByLabel.set(display.group, groupNodes);
+  });
+
+  return PERMISSION_GROUP_ORDER.map((label) => ({
+    label,
+    nodes: Array.from(groupsByLabel.get(label)?.values() ?? []).sort((first, second) =>
+      first.label.localeCompare(second.label)
+    )
+  }));
+}
+
+function expandDisplayedRoleSlugs(roleSlugs: string[]): string[] {
+  const expanded = new Set<string>();
+  roleSlugs.forEach((roleSlug) => {
+    (ROLE_PERMISSION_INHERITANCE[roleSlug] ?? [roleSlug]).forEach((inheritedRoleSlug) => {
+      expanded.add(inheritedRoleSlug);
+    });
+  });
+  return Array.from(expanded);
+}
+
+function applyAssignedRoles(
+  member: AdminMemberSummary,
+  assignedRoles: string[],
+  roleCatalog: AdminRole[]
+): AdminMemberSummary {
+  const nextRoles = sortedUnique([...member.roles, ...assignedRoles]);
+  return {
+    ...member,
+    roles: nextRoles,
+    effectivePermissions: sortedUnique([
+      ...member.effectivePermissions,
+      ...permissionsForRoleSlugs(assignedRoles, roleCatalog)
+    ])
+  };
+}
+
+function applyRemovedRole(
+  member: AdminMemberSummary,
+  removedRole: string,
+  roleCatalog: AdminRole[]
+): AdminMemberSummary {
+  const removedPermissions = new Set(permissionsForRoleSlugs([removedRole], roleCatalog));
+  return {
+    ...member,
+    roles: member.roles.filter((roleSlug) => roleSlug !== removedRole),
+    effectivePermissions: member.effectivePermissions.filter(
+      (permission) => !removedPermissions.has(permission)
+    )
+  };
+}
+
+function permissionsForRoleSlugs(roleSlugs: string[], roleCatalog: AdminRole[]): string[] {
+  const roleSlugSet = new Set(roleSlugs);
+  return roleCatalog
+    .filter((role) => roleSlugSet.has(role.slug))
+    .flatMap((role) => role.permissions);
+}
+
+function defaultRoleSelections(members: AdminMemberSummary[]): Record<string, string> {
+  return Object.fromEntries(members.map((member) => [member.id, ""]));
 }
 
 function canAssignRole(role: AdminRole): boolean {

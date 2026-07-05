@@ -58,7 +58,7 @@ export function CommissionerPortalPage() {
     activeSection === "create-season"
       ? "Create a Season"
       : activeSection === "upcoming-seasons"
-        ? "Commissioner Upcoming Seasons"
+        ? "Upcoming Seasons"
         : "Dashboard";
 
   return (
