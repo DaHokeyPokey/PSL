@@ -10,6 +10,7 @@ import { VerificationRequiredPage } from "../features/auth/VerificationRequiredP
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
+import { PlayoffBracketPage, RegularSeasonSnapshotPage } from "../features/playoffs/PlayoffViews";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
@@ -56,6 +57,14 @@ export function AppRoutes() {
           <Route
             path="seasons/:seasonId/playoff"
             element={<Navigate replace to=".." relative="path" />}
+          />
+          <Route
+            path="seasons/:seasonId/playoffs/:playoffId"
+            element={<PlayoffBracketPage />}
+          />
+          <Route
+            path="seasons/:seasonId/playoffs/:playoffId/regular-season"
+            element={<RegularSeasonSnapshotPage />}
           />
           <Route
             path="seasons/:seasonId/season-vault-deck-builder"

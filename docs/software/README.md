@@ -1,0 +1,144 @@
+# PSL Software Documentation
+
+## Purpose
+
+Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app for members, commissioners, and admins. It supports authenticated local league play, invite-only seasons, selected-set card browsing, card pools, decks, schedules, match results, standings, playoffs, Commissioner operations, Admin operations, and Scryfall-backed card data.
+
+## Applications and boundaries
+
+```text
+backend/   FastAPI API, SQLAlchemy async services/models, Alembic, Scryfall integration
+frontend/  React/Vite app, typed API clients, protected routes, PSL UI
+```
+
+The frontend talks to the backend through same-origin `/api/v1` requests. In local Vite development, `/api/v1` is proxied to `http://127.0.0.1:8000`.
+
+## Backend
+
+Primary backend areas:
+
+- `backend/app/api/router.py` mounts live API routers.
+- `backend/app/modules/auth/` handles users, sessions, account-action tokens, roles, permissions, and RBAC helpers.
+- `backend/app/modules/admin/` handles Admin RBAC/catalog/member operations, audit log reads, health summaries, and Scryfall sync status/control.
+- `backend/app/modules/cards/` handles local card and set search from synced Scryfall data.
+- `backend/app/modules/profile/` handles current-user profile, avatar/title data, saved vault, and current-season summaries.
+- `backend/app/modules/decks/` handles profile and season deck APIs.
+- `backend/app/modules/seasons/` handles season creation/settings/lifecycle, invites, notifications, schedules, results, standings, playoffs, dashboard/focus data, and selected-set browsing.
+- `backend/app/modules/vault/` handles season card-pool and profile-vault persistence.
+- `backend/app/integrations/scryfall/` and `backend/app/jobs/scryfall_sync.py` handle Scryfall sync integration and future scheduler boundaries.
+- `backend/app/cli/admin.py` contains local operator commands such as Admin grant and local seed commands.
+
+### Backend commands
+
+Run from `backend/`:
+
+```text
+uv sync --group dev
+uv run uvicorn app.main:app --reload
+uv run pytest
+uv run ruff check .
+uv run mypy app tests
+```
+
+Use focused pytest files for scoped changes. The route/test map in `.lazytrails/maps/route-test-map.md` maps backend areas to recommended tests.
+
+## Frontend
+
+Primary frontend areas:
+
+- `frontend/src/routes/AppRoutes.tsx` is the central route map.
+- `frontend/src/api/` contains typed backend API clients.
+- `frontend/src/auth/` contains session and permission helpers. Frontend gates are UX support only; backend authorization remains authoritative.
+- `frontend/src/features/auth/` contains auth pages and account-action flows.
+- `frontend/src/features/home/`, `profile/`, `vault/`, `season/`, and `schedule/` contain member-facing app surfaces.
+- `frontend/src/features/commissioner/` contains Commissioner portal pages and workflows.
+- `frontend/src/features/admin/` contains Admin portal pages and workflows.
+- `frontend/src/styles/app.css` contains PSL app styling.
+
+### Frontend commands
+
+Run from `frontend/` on Windows/PowerShell:
+
+```text
+npm.cmd install
+npm.cmd run dev -- --host 127.0.0.1 --port 5173
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run build
+```
+
+`npm.cmd run build` writes `frontend/dist/`, which is generated output and should not be edited directly.
+
+## Routes
+
+Implemented frontend routes include:
+
+- Public/auth: `/login`, `/signup`, `/verification-required`, `/verify-email`, `/reset-password` placeholder.
+- Authenticated app: `/home`, `/profile`, `/vault`, `/history` placeholder.
+- Seasons: `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`, `/season-invites`.
+- Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId`, `/commissioner/seasons/:seasonId/:section`.
+- Admin: `/admin`, `/admin/:section`.
+
+The legacy `/seasons` route redirects to `/home`. `/seasons/:seasonId/playoff` redirects to the parent season route.
+
+## API surface summary
+
+Live backend API areas under `/api/v1` include:
+
+- `/auth/*` for auth/session/account actions.
+- `/cards/*` for local card and set search.
+- `/profile/me`, `/profile/me/avatar`, `/profile/me/vault`, and `/profile/me/decks*` for current-user profile/vault/deck surfaces.
+- `/admin/*` for Admin RBAC, members, audit logs, health, and Scryfall sync controls.
+- `/seasons/*` for seasons, invites, notifications, schedules, results, standings, playoffs, season decks, and selected-set browsing.
+- `/seasons/{season_id}/card-pool/*` and `/seasons/{season_id}/card-pools/{owner_user_id}` for season card-pool reads/writes.
+
+## Auth and permissions
+
+PSL uses cookie-backed authenticated sessions. The default cookie name is `psl_session`; it is HttpOnly, SameSite=Lax, and Secure outside local/development/test environments.
+
+RBAC is backend-authoritative. The frontend uses effective permissions to show/hide navigation and controls, but protected actions must still be enforced by backend dependencies and services. The Admin wildcard permission `admin.*` acts as every permission; admins remain non-participants but can access active/upcoming season surfaces through current-season profile summaries.
+
+## Commissioner portal
+
+The Commissioner portal uses existing PSL styling and is organized as an operational control panel:
+
+- `/commissioner` focuses current, upcoming, or recently completed season data.
+- The current-season panel summarizes season identity, status, current week, schedule/compliance/standings signals, metrics, attention items, and actions.
+- Standings and schedule views are integrated with existing season data.
+- Create Season uses grouped set selectors. Primary deck set is single-select. Additional sets are multi-select in frontend UI state, but persistence still sends the first selected Additional set through the existing single secondary-set API field.
+- Upcoming Seasons supports scanning lined-up seasons, editing optional settings, managing invites, schedule actions, toast-based schedule-load errors, and explicit schedule generation/shuffle actions. Expanding a season does not auto-generate a draft schedule.
+
+## Admin portal
+
+The Admin portal currently includes:
+
+- Members table with 10-per-page pagination.
+- Role assignment/removal with confirmation-gated assignment.
+- Role/status chips and a display-only role-derived effective-permission tree.
+- Database health summary.
+- Website Logs audit feed.
+- Scryfall sync status/control surfaces where permitted.
+
+Failed login audit events remain visible in Website Logs but are excluded from Database health recent-error/degraded counts.
+
+## Scryfall integration
+
+The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, blocks concurrent in-process sync calls, and exposes safe Admin-only status/control endpoints. The browser never receives Scryfall credentials or raw provider payloads.
+
+## Known pending product/API work
+
+- Seasons page and season closeout workflow: needs fresh intake for target routes, roles, closeout rules, status transitions, standings/playoff handling, history behavior, notifications, permissions, reversibility, and validation.
+- Completed Seasons/history: placeholder behavior still needs product definition.
+- Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
+- Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
+- Production deployment and scheduler startup wiring remain deferred.
+
+## Validation guidance
+
+Use the smallest safe validation for the changed area. Examples:
+
+- Backend season work: focused pytest files such as `tests/test_season_api.py`, `tests/test_schedule_api.py`, `tests/test_results_api.py`, or `tests/test_playoff_api.py` as appropriate.
+- Backend Admin/RBAC work: `tests/test_admin_rbac_api.py`, `tests/test_rbac_services.py`, and related auth tests as needed.
+- Frontend route/API work: matching `frontend/tests/api/*` and `frontend/tests/app/*` files plus `npm.cmd run typecheck` when TypeScript contracts or route assembly change.
+
+Do not run dependency installs, networked validation, DB-writing commands, broad builds, or Git commands without explicit approval.

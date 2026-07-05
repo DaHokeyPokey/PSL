@@ -9,9 +9,17 @@ from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
     SeasonFinalSnapshot,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonWeeklySnapshot,
     WeekDay,
@@ -191,7 +199,7 @@ def test_weekly_snapshot_uses_new_york_business_boundary_across_dst() -> None:
     actor = _user(username="commissioner")
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
-    db = FakeSnapshotSession(execute_results=[[season], [], [], []])
+    db = FakeSnapshotSession(execute_results=[[season], [], [], [], [], []])
 
     snapshot = asyncio.run(
         capture_weekly_snapshot(
@@ -260,6 +268,8 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
             [],
             [(participant, owner)],
             [(entry, card, set_record, owner)],
+            [],
+            [],
         ]
     )
 
@@ -315,6 +325,164 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
     assert "password" not in str(snapshot.snapshot_json).lower()
     assert db.added == [snapshot]
     assert db.commit_count == 1
+
+
+def test_final_snapshot_captures_regular_season_matches_standings_and_seed_preview() -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    challenger = _user(username="challenger", display_name="Challenger")
+    set_record = _set_record()
+    finalized_at = datetime(2026, 8, 31, 4, 0, tzinfo=UTC)
+    season = _season(
+        set_record.id,
+        actor.id,
+        regular_season_finalized_at=finalized_at,
+    )
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    challenger_participant = _participant(season_id=season.id, user_id=challenger.id)
+    card = _card_record(set_record.id)
+    owner_entry = _pool_entry(season_id=season.id, user_id=owner.id, card_printing_id=card.id)
+    challenger_entry = _pool_entry(
+        season_id=season.id,
+        user_id=challenger.id,
+        card_printing_id=card.id,
+    )
+    regular_schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+        published_at=finalized_at,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=regular_schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 3, 7),
+    )
+    regular_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=owner_participant.id,
+        player_two_participant_id=challenger_participant.id,
+        player_one_user_id=owner.id,
+        player_two_user_id=challenger.id,
+        result_activity_started_at=finalized_at,
+    )
+    final_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=regular_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=owner.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+        resolved_at=finalized_at,
+        resolution_source="manager_resolution",
+    )
+    db = FakeSnapshotSession(
+        execute_results=[
+            [season],
+            [],
+            [(challenger_participant, challenger), (owner_participant, owner)],
+            [
+                (challenger_entry, card, set_record, challenger),
+                (owner_entry, card, set_record, owner),
+            ],
+            [regular_schedule],
+            [round_record],
+            [regular_match],
+            [final_result],
+            [],
+        ]
+    )
+
+    snapshot = asyncio.run(
+        capture_final_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor.id,
+            captured_at=datetime(2026, 9, 1, 5, 5, tzinfo=UTC),
+        )
+    )
+
+    assert snapshot.regular_season_finalized_at == finalized_at
+    assert snapshot.snapshot_json["matches"] == [
+        {
+            "id": str(regular_match.id),
+            "round_number": 1,
+            "round_label": "Week 1",
+            "status": "completed",
+            "is_bye": False,
+            "player_one_user_id": str(owner.id),
+            "player_one_username": "owner",
+            "player_two_user_id": str(challenger.id),
+            "player_two_username": "challenger",
+            "bye_user_id": None,
+            "bye_username": None,
+            "agreed_match_time_at": None,
+            "result_activity_started_at": "2026-08-31T04:00:00+00:00",
+            "result_status": "confirmed",
+            "winner_user_id": str(owner.id),
+            "winner_username": "owner",
+            "player_one_game_wins": 2,
+            "player_two_game_wins": 1,
+            "resolution_source": "manager_resolution",
+        }
+    ]
+    assert snapshot.snapshot_json["standings"] == [
+        {
+            "rank": 1,
+            "user_id": str(owner.id),
+            "username": "owner",
+            "display_name": "Pool Owner",
+            "match_record": "1-0",
+            "game_wins": 2,
+            "total_points": 5,
+            "power_ranking": "-",
+        },
+        {
+            "rank": 2,
+            "user_id": str(challenger.id),
+            "username": "challenger",
+            "display_name": "Challenger",
+            "match_record": "0-1",
+            "game_wins": 1,
+            "total_points": 1,
+            "power_ranking": "-",
+        },
+    ]
+    assert snapshot.snapshot_json["leaderboard"] == [
+        {
+            "seed_number": 1,
+            "user_id": str(owner.id),
+            "username": "owner",
+            "display_name": "Pool Owner",
+            "match_record": "1-0",
+            "total_points": 5,
+            "power_ranking": "-",
+        },
+        {
+            "seed_number": 2,
+            "user_id": str(challenger.id),
+            "username": "challenger",
+            "display_name": "Challenger",
+            "match_record": "0-1",
+            "total_points": 1,
+            "power_ranking": "-",
+        },
+    ]
+    assert "owner@example.com" not in str(snapshot.snapshot_json)
+    assert db.commit_count == 1
+
 
 
 def test_final_snapshot_is_idempotent_for_season() -> None:

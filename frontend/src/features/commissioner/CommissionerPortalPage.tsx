@@ -13,15 +13,19 @@ import {
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { ApiClientError } from "../../api/client";
 import {
   cancelSeason,
   editPublishedMatch,
+  generatePlayoffBracket,
   loadCommissionerDashboard,
+  loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeasonStandings
 } from "../../api/seasons";
 import type {
   CommissionerDashboardResponse,
+  PlayoffBracket,
   ScheduleMatch,
   SeasonDetail,
   SeasonSchedule,
@@ -138,6 +142,9 @@ function CommissionerDashboard() {
   const [editForm, setEditForm] = useState<DashboardMatchEditForm>(() => emptyMatchEditForm());
   const [schedulePageIndex, setSchedulePageIndex] = useState(0);
   const [isSavingMatch, setIsSavingMatch] = useState(false);
+  const [playoffBracket, setPlayoffBracket] = useState<PlayoffBracket | null>(null);
+  const [isPlayoffLoading, setIsPlayoffLoading] = useState(false);
+  const [isGeneratingPlayoffBracket, setIsGeneratingPlayoffBracket] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
@@ -245,6 +252,41 @@ function CommissionerDashboard() {
       isMounted = false;
     };
   }, [currentSeasonId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    setPlayoffBracket(null);
+
+    if (!currentSeasonId) {
+      setIsPlayoffLoading(false);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    setIsPlayoffLoading(true);
+    void loadOptionalPublishedPlayoffBracket(currentSeasonId)
+      .then((response) => {
+        if (isMounted) {
+          setPlayoffBracket(response);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setActionError(safeSeasonError(caught, "Playoff status could not be loaded."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsPlayoffLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentSeasonId]);
+
   const scheduleWeeks = useMemo(() => buildDashboardScheduleWeeks(schedule), [schedule]);
 
   function requestCancelSeason() {
@@ -254,6 +296,24 @@ function CommissionerDashboard() {
     setCancelSeasonDialogStep("first");
     setActionError(null);
     setNotice(null);
+  }
+
+  async function handleGeneratePlayoffBracket() {
+    if (!currentSeasonId) {
+      return;
+    }
+    setActionError(null);
+    setNotice(null);
+    setIsGeneratingPlayoffBracket(true);
+    try {
+      const nextBracket = await generatePlayoffBracket(currentSeasonId);
+      setPlayoffBracket(nextBracket);
+      navigate(`/seasons/${encodeURIComponent(currentSeasonId)}/playoffs/${encodeURIComponent(nextBracket.id)}`);
+    } catch (caught) {
+      setActionError(safeSeasonError(caught, "Playoff bracket could not be generated."));
+    } finally {
+      setIsGeneratingPlayoffBracket(false);
+    }
   }
 
   async function confirmCancelSeason() {
@@ -502,6 +562,26 @@ function CommissionerDashboard() {
       </div>
 
       {isCurrentSeason ? (
+        <DashboardPlayoffPrepSection
+          bracket={playoffBracket}
+          isGenerating={isGeneratingPlayoffBracket}
+          isLoadingBracket={isPlayoffLoading}
+          onGenerate={() => void handleGeneratePlayoffBracket()}
+          onOpenPlayoff={(playoffId) =>
+            navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`)
+          }
+          onOpenRegularSeason={(playoffId) =>
+            navigate(
+              `/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
+            )
+          }
+          schedule={schedule}
+          season={activeSeason}
+          standings={standings}
+          members={dashboard.members}
+        />
+      ) : null}
+      {isCurrentSeason ? (
         <DashboardStandingsSection
           error={standingsError}
           isLoading={isStandingsLoading}
@@ -520,6 +600,11 @@ function CommissionerDashboard() {
           notice={scheduleNotice}
           onCancelEdit={cancelEditingMatch}
           onEdit={startEditingMatch}
+          onOpenMatch={(matchId) =>
+            navigate(
+              `/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`
+            )
+          }
           onPageChange={setSchedulePageIndex}
           onSave={() => void saveEditedMatch()}
           onUpdateEditField={updateEditField}
@@ -637,6 +722,7 @@ function DashboardScheduleSection({
   notice,
   onCancelEdit,
   onEdit,
+  onOpenMatch,
   onPageChange,
   onSave,
   onUpdateEditField,
@@ -653,6 +739,7 @@ function DashboardScheduleSection({
   notice: string | null;
   onCancelEdit: () => void;
   onEdit: (match: ScheduleMatch) => void;
+  onOpenMatch: (matchId: string) => void;
   onPageChange: (pageIndex: number) => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
@@ -725,6 +812,7 @@ function DashboardScheduleSection({
                 <th>Week</th>
                 <th>Match</th>
                 <th>Date</th>
+                <th>Closeout</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -732,13 +820,14 @@ function DashboardScheduleSection({
               {visibleWeek.matches.length === 0 ? (
                 <tr>
                   <td>{formatScheduleWeekLabel(visibleWeek.label)}</td>
-                  <td colSpan={3}>No matches this week.</td>
+                  <td colSpan={4}>No matches this week.</td>
                 </tr>
               ) : null}
               {visibleWeek.matches.map((match) => {
             const matchLabel = formatScheduleMatchLabel(match);
             const isEditing = editingMatchId === match.id;
             const canEdit = isEditableDashboardMatch(match, today);
+            const closeout = dashboardMatchCloseout(match);
 
             return (
               <Fragment key={match.id}>
@@ -746,6 +835,19 @@ function DashboardScheduleSection({
                   <td>{formatScheduleWeekLabel(match.roundLabel)}</td>
                   <th scope="row">{matchLabel}</th>
                   <td>{formatDateValue(match.roundStartDate)}</td>
+                  <td>
+                    <span className={`tag ${closeout.tone}`}>{closeout.label}</span>
+                    {closeout.needsAction ? (
+                      <button
+                        aria-label={`Open match ${matchLabel}`}
+                        className="button is-small is-light ml-2"
+                        onClick={() => onOpenMatch(match.id)}
+                        type="button"
+                      >
+                        Open match
+                      </button>
+                    ) : null}
+                  </td>
                   <td>
                     {canEdit ? (
                       <button
@@ -764,7 +866,7 @@ function DashboardScheduleSection({
                 </tr>
                 {isEditing ? (
                   <tr className="psl-commissioner-schedule-edit-row">
-                    <td colSpan={4}>
+                    <td colSpan={5}>
                       <form
                         className="psl-commissioner-dashboard-match-edit"
                         onSubmit={(event) => {
@@ -835,6 +937,149 @@ function DashboardScheduleSection({
           </table>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+function DashboardPlayoffPrepSection({
+  bracket,
+  isGenerating,
+  isLoadingBracket,
+  members,
+  onGenerate,
+  onOpenPlayoff,
+  onOpenRegularSeason,
+  schedule,
+  season,
+  standings
+}: {
+  bracket: PlayoffBracket | null;
+  isGenerating: boolean;
+  isLoadingBracket: boolean;
+  members: CommissionerDashboardResponse["members"];
+  onGenerate: () => void;
+  onOpenPlayoff: (playoffId: string) => void;
+  onOpenRegularSeason: (playoffId: string) => void;
+  schedule: SeasonSchedule | null;
+  season: SeasonDetail;
+  standings: StandingRow[];
+}) {
+  const matches = schedule?.matches ?? [];
+  const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
+  const finalMatchCount = matches.length - unresolvedMatches.length;
+  const submittedPoolCount = members.filter((member) => member.totalCardPoolCount > 0).length;
+  const seedPreview = standings.slice(0, season.playoffSlots);
+  const allScheduledMatchesClosed = schedule !== null && unresolvedMatches.length === 0;
+
+  return (
+    <section className="psl-commissioner-panel" aria-label="Playoff closeout and prep">
+      <div className="psl-section-header">
+        <div>
+          <p className="heading">Current season</p>
+          <h3 className="title is-5">Closeout & playoff prep</h3>
+          <p className="psl-commissioner-empty-copy">
+            Review readiness now, then approve the season from the dedicated playoff route.
+          </p>
+        </div>
+        {isLoadingBracket ? <span className="tag is-light">Checking bracket…</span> : null}
+      </div>
+
+      <div className="psl-commissioner-metrics">
+        <article className="psl-commissioner-metric">
+          <p>Readiness</p>
+          <p>{allScheduledMatchesClosed ? "Ready for approval review" : "Needs match cleanup"}</p>
+        </article>
+        <article className="psl-commissioner-metric">
+          <p>Schedule status</p>
+          <p>{schedule ? `${finalMatchCount} final / ${matches.length} total` : "Published schedule pending"}</p>
+        </article>
+        <article className="psl-commissioner-metric">
+          <p>Pool compliance</p>
+          <p>{`${submittedPoolCount} of ${members.length} submitted`}</p>
+        </article>
+      </div>
+
+      <div className="psl-commissioner-settings-grid">
+        <article className="psl-commissioner-setting-group">
+          <h4 className="title is-6">Checklist</h4>
+          <div className="psl-commissioner-checklist">
+            <div className={`psl-commissioner-check${schedule ? " is-complete" : " is-incomplete"}`}>
+              <span>{schedule ? "✓" : "!"}</span>
+              <span>{schedule ? "Published regular-season schedule loaded." : "Published schedule still missing."}</span>
+            </div>
+            <div
+              className={`psl-commissioner-check${allScheduledMatchesClosed ? " is-complete" : " is-incomplete"}`}
+            >
+              <span>{allScheduledMatchesClosed ? "✓" : "!"}</span>
+              <span>
+                {allScheduledMatchesClosed
+                  ? "Every visible regular-season match is closed."
+                  : `${unresolvedMatches.length} match${unresolvedMatches.length === 1 ? "" : "es"} still need attention.`}
+              </span>
+            </div>
+            <div className="psl-commissioner-check is-incomplete">
+              <span>i</span>
+              <span>Card-pool compliance is informational only and will not block approval.</span>
+            </div>
+          </div>
+        </article>
+
+        <article className="psl-commissioner-setting-group">
+          <h4 className="title is-6">Seed preview</h4>
+          {seedPreview.length > 0 ? (
+            <div className="psl-commissioner-person-list">
+              {seedPreview.map((row) => (
+                <article className="psl-commissioner-person" key={row.member.id}>
+                  <div>
+                    <h4>{`Seed #${row.rank}`}</h4>
+                    <p>{row.member.displayName ?? row.member.username}</p>
+                  </div>
+                  <div>
+                    <h4>{row.matchRecord}</h4>
+                    <p>{`${row.totalPoints} points`}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="psl-commissioner-empty-copy">Seed preview will appear after standings populate.</p>
+          )}
+        </article>
+      </div>
+
+      <p className="psl-commissioner-footnote">
+        Resolve scheduled matches from the Schedule table. Completed-match disputes are still enforced by backend
+        approval checks on the playoff review route.
+      </p>
+
+      <div className="psl-commissioner-dashboard-actions">
+        {bracket ? (
+          <>
+            <button
+              className="button psl-commissioner-action-primary"
+              onClick={() => onOpenPlayoff(bracket.id)}
+              type="button"
+            >
+              <ExternalLink aria-hidden="true" size={16} />
+              <span>Open playoff page</span>
+            </button>
+            {bracket.status !== "draft" ? (
+              <button className="button is-light" onClick={() => onOpenRegularSeason(bracket.id)} type="button">
+                <span>Regular Season</span>
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <button
+            className="button psl-commissioner-action-primary"
+            disabled={isGenerating}
+            onClick={onGenerate}
+            type="button"
+          >
+            <span>{isGenerating ? "Generating" : "Generate playoff bracket"}</span>
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -982,6 +1227,16 @@ function isEditableDashboardMatch(match: ScheduleMatch, today: string): boolean 
   );
 }
 
+function dashboardMatchCloseout(match: ScheduleMatch): { label: string; needsAction: boolean; tone: string } {
+  if (match.isBye) {
+    return { label: "Bye", needsAction: false, tone: "is-light" };
+  }
+  if (match.status === "scheduled") {
+    return { label: "Needs closeout", needsAction: true, tone: "is-warning is-light" };
+  }
+  return { label: "Final", needsAction: false, tone: "is-success is-light" };
+}
+
 function formatScheduleMatchLabel(match: ScheduleMatch): string {
   return `${match.playerOne?.username ?? "TBD"} vs ${match.playerTwo?.username ?? "TBD"}`;
 }
@@ -994,4 +1249,15 @@ function todayDateString(): string {
   const now = new Date();
   const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   return localDate.toISOString().slice(0, 10);
+}
+
+async function loadOptionalPublishedPlayoffBracket(seasonId: string): Promise<PlayoffBracket | null> {
+  try {
+    return await loadPlayoffBracket(seasonId);
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === "playoff_not_found") {
+      return null;
+    }
+    throw caught;
+  }
 }

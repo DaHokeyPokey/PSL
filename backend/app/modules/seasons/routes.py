@@ -43,6 +43,7 @@ from app.modules.seasons.schemas import (
     PlayoffBracketEnvelope,
     PlayoffGenerateRequest,
     PlayoffSeedAdjustmentRequest,
+    RegularSeasonSnapshotEnvelope,
     ResultForfeitRequest,
     ResultResolutionRequest,
     ResultSubmissionRequest,
@@ -1066,6 +1067,49 @@ async def get_playoff_bracket(
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)
     return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/playoffs/{playoff_id}", response_model=PlayoffBracketEnvelope)
+async def get_playoff_bracket_by_id(
+    season_id: uuid.UUID,
+    playoff_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.read")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> PlayoffBracketEnvelope:
+    try:
+        result = await playoff_services.get_playoff_bracket_by_id(
+            db,
+            season_id=season_id,
+            playoff_id=playoff_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return PlayoffBracketEnvelope.from_result(result)
+
+
+@router.get(
+    "/{season_id}/playoffs/{playoff_id}/regular-season",
+    response_model=RegularSeasonSnapshotEnvelope,
+)
+async def get_regular_season_snapshot_for_playoff(
+    season_id: uuid.UUID,
+    playoff_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("playoffs.read")),
+    db: playoff_services.PlayoffDbSession = Depends(get_db_session),
+) -> RegularSeasonSnapshotEnvelope:
+    try:
+        snapshot = await playoff_services.get_regular_season_snapshot_for_playoff(
+            db,
+            season_id=season_id,
+            playoff_id=playoff_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except playoff_services.PlayoffServiceError as exc:
+        _raise_playoff_api_error(exc)
+    return RegularSeasonSnapshotEnvelope.from_snapshot(snapshot)
 
 
 @router.post(

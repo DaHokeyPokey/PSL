@@ -465,6 +465,76 @@ describe("Commissioner portal routes", () => {
     expect(emberStanding.className).toContain("is-out-of-compliance");
   });
 
+  it("renders a closeout and playoff-prep panel for the current season dashboard", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 8",
+          members: [
+            {
+              user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              position: 1,
+              match_record: "2-0",
+              total_card_pool_count: 52
+            },
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 2,
+              match_record: "1-1",
+              total_card_pool_count: 0
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            {
+              id: "match-1",
+              round_number: 3,
+              round_label: "Week 3",
+              round_start_date: "2026-07-18",
+              status: "scheduled",
+              is_bye: false,
+              player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(within(panel).getByRole("heading", { name: "Closeout & playoff prep" })).toBeTruthy();
+    expect(within(panel).getByText("Seed preview")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Generate playoff bracket" })).toBeTruthy();
+    expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Open match commish vs embermage" })).toBeTruthy();
+  });
+
   it("cancels the current Dashboard season after two confirmations", async () => {
     const fetchMock = vi
       .fn()
@@ -484,6 +554,9 @@ describe("Commissioner portal routes", () => {
       )
       .mockResolvedValueOnce(scheduleEnvelope({ matches: [] }))
       .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -491,7 +564,7 @@ describe("Commissioner portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Current Season" })).toBeTruthy();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel season" }));
@@ -506,7 +579,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -548,6 +621,9 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(scheduleEnvelope())
       .mockResolvedValueOnce(standingsResponse())
       .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
         jsonResponse({
           match: {
             id: "match-1",
@@ -586,7 +662,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/schedule/matches/match-1",
         expect.objectContaining({
           body: JSON.stringify({

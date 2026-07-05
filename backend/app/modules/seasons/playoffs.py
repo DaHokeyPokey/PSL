@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol, cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -16,6 +16,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     Season,
+    SeasonFinalSnapshot,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -34,6 +35,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.snapshots import capture_final_snapshot
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User
 
@@ -107,6 +109,15 @@ class PlayoffForbiddenError(PlayoffServiceError):
             status_code=403,
             code="playoff_permission_denied",
             message="Playoff permission denied.",
+        )
+
+
+class PlayoffSnapshotNotFoundError(PlayoffServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="season_snapshot_not_found",
+            message="Regular-season snapshot not found.",
         )
 
 
@@ -184,6 +195,23 @@ async def _load_bracket(
     for_update: bool = False,
 ) -> SeasonPlayoffBracket | None:
     statement = select(SeasonPlayoffBracket).where(SeasonPlayoffBracket.season_id == season_id)
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
+    return cast(SeasonPlayoffBracket | None, result.scalars().first())
+
+
+async def _load_bracket_by_id(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+    playoff_id: uuid.UUID,
+    for_update: bool = False,
+) -> SeasonPlayoffBracket | None:
+    statement = select(SeasonPlayoffBracket).where(
+        SeasonPlayoffBracket.id == playoff_id,
+        SeasonPlayoffBracket.season_id == season_id,
+    )
     if for_update:
         statement = statement.with_for_update()
     result = await db.execute(statement)
@@ -336,6 +364,34 @@ async def _load_match_result(
     return cast(SeasonMatchResult | None, result.scalars().first())
 
 
+async def _load_final_snapshot(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> SeasonFinalSnapshot | None:
+    result = await db.execute(
+        select(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id)
+    )
+    return cast(SeasonFinalSnapshot | None, result.scalars().first())
+
+
+async def _actor_can_review_draft(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> bool:
+    if _is_admin(actor_global_roles):
+        return True
+    participant = await _load_active_participant(
+        db,
+        season_id=season_id,
+        user_id=actor_user_id,
+    )
+    return participant is not None and participant.role is SeasonParticipantRole.COMMISSIONER
+
+
 def _unresolved_regular_match_ids(
     *,
     matches: tuple[SeasonMatch, ...],
@@ -354,11 +410,7 @@ def _unresolved_regular_match_ids(
     return tuple(
         match.id
         for match in matches
-        if (
-            not match.is_bye
-            and match.status is SeasonMatchStatus.SCHEDULED
-            and match.id not in resolved
-        )
+        if not match.is_bye and match.id not in resolved
     )
 
 
@@ -911,6 +963,70 @@ async def get_playoff_bracket(
     )
 
 
+async def get_playoff_bracket_by_id(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+    playoff_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> PlayoffBracketResult:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise PlayoffNotFoundError()
+    if not _is_admin(actor_global_roles) and await _load_active_participant(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+    ) is None:
+        raise PlayoffForbiddenError()
+    bracket = await _load_bracket_by_id(db, season_id=season.id, playoff_id=playoff_id)
+    if bracket is None:
+        raise PlayoffNotFoundError()
+    if (
+        bracket.status is SeasonPlayoffBracketStatus.DRAFT
+        and not await _actor_can_review_draft(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+    ):
+        raise PlayoffNotFoundError()
+    schedule = await _load_schedule(db, schedule_id=bracket.schedule_id)
+    if schedule is None:
+        raise PlayoffNotFoundError()
+    return PlayoffBracketResult(
+        bracket=bracket,
+        schedule=schedule,
+        seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
+        matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+    )
+
+
+async def get_regular_season_snapshot_for_playoff(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+    playoff_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> SeasonFinalSnapshot:
+    bracket_result = await get_playoff_bracket_by_id(
+        db,
+        season_id=season_id,
+        playoff_id=playoff_id,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    if bracket_result.bracket.status is SeasonPlayoffBracketStatus.DRAFT:
+        raise PlayoffSnapshotNotFoundError()
+    snapshot = await _load_final_snapshot(db, season_id=season_id)
+    if snapshot is None:
+        raise PlayoffSnapshotNotFoundError()
+    return snapshot
+
+
 async def adjust_draft_playoff_seeds(
     db: PlayoffDbSession,
     *,
@@ -1049,18 +1165,37 @@ async def publish_playoff_bracket(
         result_rows = await _load_results(db, schedule_id=schedule.id)
         if result_rows:
             raise PlayoffValidationError(("playoff_result_activity_started",))
+        regular_schedule = await _load_regular_schedule(db, season_id=season.id)
+        if regular_schedule is None:
+            raise PlayoffValidationError(("regular_schedule_required",))
+        regular_matches = await _load_regular_matches(db, schedule_id=regular_schedule.id)
+        regular_results = await _load_results(db, schedule_id=regular_schedule.id)
+        unresolved = _unresolved_regular_match_ids(matches=regular_matches, results=regular_results)
+        if unresolved:
+            raise PlayoffValidationError(("regular_season_unresolved_matches",))
         bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
         bracket.published_at = timestamp
         bracket.published_by_user_id = actor_user_id
         schedule.status = SeasonScheduleStatus.PUBLISHED
         schedule.published_at = timestamp
         schedule.published_by_user_id = actor_user_id
+        season.regular_season_finalized_at = timestamp
+        season.regular_season_finalized_by_user_id = actor_user_id
+        season.status = SeasonStatus.ACTIVE
+        await db.flush()
+        await capture_final_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor_user_id,
+            captured_at=timestamp,
+            commit=False,
+        )
         await _notify_actor(
             db,
             season=season,
             actor_user_id=actor_user_id,
-            title="Playoff bracket published",
-            body=f"The playoff bracket for {season.name} is now visible.",
+            title="Playoffs approved",
+            body=f"The regular season for {season.name} was finalized and the playoff bracket was published.",
             resource_id=bracket.id,
             metadata={"status": "published"},
         )
@@ -1073,15 +1208,15 @@ async def publish_playoff_bracket(
             resource_id=bracket.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={},
+            metadata={"regular_season_finalized_at": timestamp.isoformat()},
         )
         await db.flush()
         await db.commit()
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=schedule,
-            seeds=(),
-            matches=(),
+            seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
+            matches=await _load_bracket_matches(db, bracket_id=bracket.id),
         )
     except Exception:
         await db.rollback()
@@ -1329,27 +1464,34 @@ async def reopen_playoff_bracket(
         schedule = await _load_schedule(db, schedule_id=bracket.schedule_id, for_update=True)
         if schedule is None:
             raise PlayoffNotFoundError()
-        if bracket.status is not SeasonPlayoffBracketStatus.FINALIZED:
-            raise PlayoffValidationError(("playoff_bracket_not_finalized",))
-        if season.archived_at is not None:
-            raise PlayoffValidationError(("season_already_archived",))
-        bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
+        if bracket.status is not SeasonPlayoffBracketStatus.PUBLISHED:
+            raise PlayoffValidationError(("playoff_bracket_not_published",))
+        playoff_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
+        result_rows = await _load_results(db, schedule_id=schedule.id)
+        if result_rows or any(match.result_activity_started_at is not None for match in playoff_matches):
+            raise PlayoffValidationError(("playoff_result_activity_started",))
+        bracket.status = SeasonPlayoffBracketStatus.DRAFT
         bracket.reopened_at = timestamp
         bracket.reopened_by_user_id = actor_user_id
-        bracket.finalized_at = None
-        bracket.finalized_by_user_id = None
-        bracket.champion_user_id = None
-        season.playoffs_finalized_at = None
-        season.playoffs_finalized_by_user_id = None
+        bracket.published_at = None
+        bracket.published_by_user_id = None
+        schedule.status = SeasonScheduleStatus.DRAFT
+        schedule.published_at = None
+        schedule.published_by_user_id = None
+        season.regular_season_finalized_at = None
+        season.regular_season_finalized_by_user_id = None
         season.status = SeasonStatus.ACTIVE
+        await db.execute(
+            delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season.id)
+        )
         await _notify_actor(
             db,
             season=season,
             actor_user_id=actor_user_id,
-            title="Season reopened",
-            body=f"The playoffs for {season.name} were reopened before archive.",
+            title="Playoff approval reopened",
+            body=f"The regular-season approval for {season.name} was reopened and the bracket returned to draft review.",
             resource_id=bracket.id,
-            metadata={"status": "reopened"},
+            metadata={"status": "draft"},
         )
         await write_audit_event(
             db,
@@ -1360,15 +1502,15 @@ async def reopen_playoff_bracket(
             resource_id=bracket.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={},
+            metadata={"reopened_at": timestamp.isoformat()},
         )
         await db.flush()
         await db.commit()
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=schedule,
-            seeds=(),
-            matches=(),
+            seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
+            matches=await _load_bracket_matches(db, bracket_id=bracket.id),
         )
     except Exception:
         await db.rollback()
@@ -1382,12 +1524,15 @@ __all__ = [
     "PlayoffForbiddenError",
     "PlayoffNotFoundError",
     "PlayoffServiceError",
+    "PlayoffSnapshotNotFoundError",
     "PlayoffValidationError",
     "advance_playoff_match_result",
     "adjust_draft_playoff_seeds",
     "finalize_playoff_bracket",
     "generate_playoff_bracket",
     "get_playoff_bracket",
+    "get_playoff_bracket_by_id",
+    "get_regular_season_snapshot_for_playoff",
     "publish_playoff_bracket",
     "reopen_playoff_bracket",
 ]

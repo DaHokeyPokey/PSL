@@ -11,7 +11,7 @@ import {
   XCircle
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -433,6 +433,7 @@ export function MemberSchedulePanel({
 
 export function SeasonMatchPage() {
   const { matchId, seasonId } = useParams();
+  const location = useLocation();
   const session = useAuthSession();
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const [season, setSeason] = useState<SeasonDetail | null>(null);
@@ -538,6 +539,9 @@ export function SeasonMatchPage() {
   }
 
   const matchTitle = matchDisplayLabel(match);
+  const backToCommissioner = new URLSearchParams(location.search).get("from") === "commissioner";
+  const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
+  const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const canEditAgreedTime =
     !match.isBye &&
     Boolean(
@@ -554,8 +558,8 @@ export function SeasonMatchPage() {
             <h1 className="title is-3">{matchTitle}</h1>
             <p className="subtitle is-6">{season.name}</p>
           </div>
-          <Link className="button is-light" to={`/seasons/${encodeURIComponent(season.id)}`}>
-            Back to season
+          <Link className="button is-light" to={backLinkTarget}>
+            {backLinkLabel}
           </Link>
         </div>
 
