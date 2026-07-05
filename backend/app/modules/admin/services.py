@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, text
 
 from app.core.security import utc_now
-from app.modules.audit.models import AuditOutcome
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
 from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
@@ -46,6 +47,41 @@ class AdminRoleView:
 class AdminUserRolesView:
     user_id: uuid.UUID
     roles: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminMemberView:
+    user: User
+    roles: tuple[str, ...] = ()
+    effective_permissions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminMemberPage:
+    results: tuple[AdminMemberView, ...]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminAuditLogPage:
+    results: tuple[AuditLog, ...]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdminHealthView:
+    overall_status: str
+    database_status: str
+    connection_status: str
+    recent_error_count: int
+    recent_warning_count: int
+    last_checked_at: datetime
+    latest_sync_status: str | None
+    latest_sync_finished_at: datetime | None
 
 
 class AdminRbacServiceError(Exception):
@@ -524,6 +560,46 @@ async def list_user_roles(
     )
 
 
+async def list_admin_members(
+    db: AdminDbSession,
+    *,
+    query: str | None,
+    limit: int,
+    offset: int,
+) -> AdminMemberPage:
+    normalized_query = (query or "").strip().casefold()
+    statement = select(User).order_by(User.username.asc(), User.id.asc())
+    if normalized_query:
+        like_query = f"%{normalized_query}%"
+        statement = statement.where(
+            or_(
+                func.lower(User.username).like(like_query),
+                func.lower(User.display_name).like(like_query),
+            )
+        )
+    result = await db.execute(statement.offset(offset).limit(limit + 1))
+    users = tuple(cast(list[User], result.scalars().all()))
+    visible_users = users[:limit]
+
+    member_views: list[AdminMemberView] = []
+    for user in visible_users:
+        state = await rbac.load_user_rbac_state(db, user_id=user.id)
+        member_views.append(
+            AdminMemberView(
+                user=user,
+                roles=state.roles,
+                effective_permissions=state.permissions,
+            )
+        )
+
+    return AdminMemberPage(
+        results=tuple(member_views),
+        limit=limit,
+        offset=offset,
+        has_more=len(users) > limit,
+    )
+
+
 async def grant_user_role(
     db: AdminDbSession,
     *,
@@ -618,6 +694,103 @@ async def revoke_user_role(
     return AdminUserRolesView(user_id=user.id, roles=())
 
 
+async def list_admin_audit_logs(
+    db: AdminDbSession,
+    *,
+    outcome: str | None,
+    query: str | None,
+    limit: int,
+    offset: int,
+) -> AdminAuditLogPage:
+    statement = select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    if outcome:
+        try:
+            normalized_outcome = AuditOutcome(outcome.strip().casefold())
+        except ValueError as exc:
+            raise AdminRbacValidationError(
+                code="invalid_audit_outcome",
+                message="Audit outcome must be succeeded, failed, or denied.",
+            ) from exc
+        statement = statement.where(AuditLog.outcome == normalized_outcome)
+    normalized_query = (query or "").strip().casefold()
+    if normalized_query:
+        like_query = f"%{normalized_query}%"
+        statement = statement.where(
+            or_(
+                func.lower(AuditLog.action).like(like_query),
+                func.lower(AuditLog.resource_type).like(like_query),
+                func.lower(AuditLog.request_id).like(like_query),
+            )
+        )
+    result = await db.execute(statement.offset(offset).limit(limit + 1))
+    audit_logs = tuple(cast(list[AuditLog], result.scalars().all()))
+    return AdminAuditLogPage(
+        results=audit_logs[:limit],
+        limit=limit,
+        offset=offset,
+        has_more=len(audit_logs) > limit,
+    )
+
+
+async def load_admin_health(db: AdminReadDbSession) -> AdminHealthView:
+    last_checked_at = utc_now()
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception:
+        return AdminHealthView(
+            overall_status="unhealthy",
+            database_status="unhealthy",
+            connection_status="unavailable",
+            recent_error_count=0,
+            recent_warning_count=0,
+            last_checked_at=last_checked_at,
+            latest_sync_status=None,
+            latest_sync_finished_at=None,
+        )
+
+    window_start = last_checked_at - timedelta(hours=24)
+    error_count = await _count_recent_audit_outcomes(
+        db,
+        outcome=AuditOutcome.FAILED,
+        excluded_actions=("auth.login",),
+        window_start=window_start,
+    )
+    warning_count = await _count_recent_audit_outcomes(
+        db,
+        outcome=AuditOutcome.DENIED,
+        window_start=window_start,
+    )
+    latest_sync = await load_latest_scryfall_sync_run(db)
+    overall_status = "healthy" if error_count == 0 else "degraded"
+    return AdminHealthView(
+        overall_status=overall_status,
+        database_status="healthy",
+        connection_status="connected",
+        recent_error_count=error_count,
+        recent_warning_count=warning_count,
+        last_checked_at=last_checked_at,
+        latest_sync_status=latest_sync.status.value if latest_sync is not None else None,
+        latest_sync_finished_at=latest_sync.finished_at if latest_sync is not None else None,
+    )
+
+
+async def _count_recent_audit_outcomes(
+    db: AdminReadDbSession,
+    *,
+    outcome: AuditOutcome,
+    excluded_actions: tuple[str, ...] = (),
+    window_start: datetime,
+) -> int:
+    statement = select(func.count(AuditLog.id)).where(
+        AuditLog.outcome == outcome,
+        AuditLog.created_at >= window_start,
+    )
+    if excluded_actions:
+        statement = statement.where(AuditLog.action.not_in(excluded_actions))
+    result = await db.execute(statement)
+    return int(result.scalar_one())
+
+
 async def load_latest_scryfall_sync_run(db: AdminReadDbSession) -> ScryfallSyncRun | None:
     result = await db.execute(
         select(ScryfallSyncRun)
@@ -629,6 +802,10 @@ async def load_latest_scryfall_sync_run(db: AdminReadDbSession) -> ScryfallSyncR
 
 __all__ = [
     "AdminDbSession",
+    "AdminAuditLogPage",
+    "AdminHealthView",
+    "AdminMemberPage",
+    "AdminMemberView",
     "AdminReadDbSession",
     "AdminRbacServiceError",
     "AdminRoleView",
@@ -637,9 +814,12 @@ __all__ = [
     "delete_role",
     "grant_role_permission",
     "grant_user_role",
+    "list_admin_audit_logs",
+    "list_admin_members",
     "list_permissions",
     "list_role_views",
     "list_user_roles",
+    "load_admin_health",
     "load_latest_scryfall_sync_run",
     "revoke_role_permission",
     "revoke_user_role",

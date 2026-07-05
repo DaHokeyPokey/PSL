@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from functools import lru_cache
+from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
@@ -10,6 +11,14 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings, quote_postgres_identifier
+
+
+def _set_connection_search_path(dbapi_connection: Any, schema: str) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(f"SET search_path TO {schema}")
+    finally:
+        cursor.close()
 
 
 def _database_url() -> str:
@@ -29,13 +38,9 @@ def get_engine() -> AsyncEngine:
     )
     schema = quote_postgres_identifier(settings.database_schema)
 
-    @event.listens_for(engine.sync_engine, "connect")
-    def _set_search_path(dbapi_connection, _connection_record) -> None:  # type: ignore[no-untyped-def]
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute(f"SET search_path TO {schema}")
-        finally:
-            cursor.close()
+    @event.listens_for(engine.sync_engine, "checkout")
+    def _set_search_path(dbapi_connection, _connection_record, _connection_proxy) -> None:  # type: ignore[no-untyped-def]
+        _set_connection_search_path(dbapi_connection, schema)
 
     return engine
 

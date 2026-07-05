@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 import zlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from struct import pack
 from typing import cast
@@ -12,9 +12,11 @@ import pytest
 
 from app.core.config import Settings
 from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
+from app.modules.seasons.models import Season, SeasonStatus, WeekDay
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
@@ -68,6 +70,38 @@ def make_set_record(*, code: str = "dmu", name: str = "Dominaria United") -> Scr
         name=name,
         set_type="expansion",
         is_allowed_for_beta=True,
+    )
+
+
+def make_season(
+    *,
+    status: SeasonStatus = SeasonStatus.ACTIVE,
+    selected_set_id: uuid.UUID | None = None,
+) -> Season:
+    return Season(
+        id=uuid.uuid4(),
+        name="Friday Sealed",
+        slug="friday-sealed",
+        status=status,
+        created_by_user_id=uuid.uuid4(),
+        selected_set_id=selected_set_id,
+        secondary_selected_set_id=None,
+        season_start_date=date(2026, 6, 6),
+        week_start_day=WeekDay.SATURDAY,
+        business_timezone="America/New_York",
+        season_end_date=date(2026, 8, 29),
+        playoff_start_date=date(2026, 9, 5),
+        playoff_end_date=date(2026, 9, 12),
+        playoff_slots=4,
+        participant_limit=8,
+        include_commissioner_as_member=False,
+        deck_minimum_size=40,
+        initial_pack_count=6,
+        season_pack_count=15,
+        secondary_season_pack_count=0,
+        max_copies_per_card=None,
+        created_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
     )
 
 
@@ -257,6 +291,83 @@ def test_inspect_avatar_upload_rejects_too_large_image() -> None:
         )
 
     assert exc_info.value.code == "avatar_too_large"
+
+
+def test_admin_profile_current_season_links_active_season_without_participation() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    season = make_season(selected_set_id=set_record.id)
+    db = FakeSession(
+        execute_results=[
+            [season],
+            [],
+            [set_record],
+        ]
+    )
+
+    result = asyncio.run(
+        profile_services._build_current_season(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+
+    assert result.state == "current"
+    assert result.season_id == season.id
+    assert result.season_name == "Friday Sealed"
+    assert result.allowed_set is set_record
+    assert result.start_date == date(2026, 6, 6)
+    assert result.deck_size == 40
+    assert result.participant_limit == 8
+    assert result.current_record is None
+    assert result.opponent is None
+    assert result.message == "Admin access."
+
+
+def test_profile_current_season_keeps_non_admin_nonparticipant_blocked() -> None:
+    user = make_user()
+    season = make_season()
+    db = FakeSession(execute_results=[[season], []])
+
+    result = asyncio.run(
+        profile_services._build_current_season(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+        )
+    )
+
+    assert result.state == "not_participating"
+    assert result.season_id is None
+    assert result.message == "Not participating."
+
+
+def test_admin_profile_current_season_links_upcoming_without_participation() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    season = make_season(status=SeasonStatus.SCHEDULED, selected_set_id=set_record.id)
+    db = FakeSession(
+        execute_results=[
+            [],
+            [season],
+            [set_record],
+        ]
+    )
+
+    result = asyncio.run(
+        profile_services._build_current_season(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+
+    assert result.state == "upcoming"
+    assert result.season_id == season.id
+    assert result.season_name == "Friday Sealed"
+    assert result.allowed_set is set_record
+    assert result.start_date == date(2026, 6, 6)
+    assert result.participant_limit == 8
 
 
 def test_update_profile_changes_username_and_selected_title(

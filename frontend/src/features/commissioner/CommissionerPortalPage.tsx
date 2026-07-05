@@ -1,18 +1,31 @@
-import { CalendarDays, CalendarPlus, LayoutDashboard, Pencil, Save, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  CalendarDays,
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  LayoutDashboard,
+  Pencil,
+  Save,
+  Trash2,
+  X
+} from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   cancelSeason,
   editPublishedMatch,
   loadCommissionerDashboard,
-  loadSeasonSchedule
+  loadSeasonSchedule,
+  loadSeasonStandings
 } from "../../api/seasons";
 import type {
   CommissionerDashboardResponse,
   ScheduleMatch,
   SeasonDetail,
-  SeasonSchedule
+  SeasonSchedule,
+  StandingRow
 } from "../../api/seasons";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -21,6 +34,7 @@ import { CreateSeasonForm } from "./CreateSeasonForm";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
 type CancelSeasonDialogStep = "first" | "final";
+type CommissionerMessageQueue = "ask" | "disputes";
 
 interface DashboardMatchEditForm {
   roundNumber: string;
@@ -117,11 +131,16 @@ function CommissionerDashboard() {
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
+  const [standings, setStandings] = useState<StandingRow[]>([]);
+  const [isStandingsLoading, setIsStandingsLoading] = useState(false);
+  const [standingsError, setStandingsError] = useState<string | null>(null);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<DashboardMatchEditForm>(() => emptyMatchEditForm());
+  const [schedulePageIndex, setSchedulePageIndex] = useState(0);
   const [isSavingMatch, setIsSavingMatch] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
+  const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
 
   useEffect(() => {
     let isMounted = true;
@@ -160,6 +179,7 @@ function CommissionerDashboard() {
     setScheduleNotice(null);
     setEditingMatchId(null);
     setEditForm(emptyMatchEditForm());
+    setSchedulePageIndex(0);
 
     if (!currentSeasonId) {
       setIsScheduleLoading(false);
@@ -190,6 +210,42 @@ function CommissionerDashboard() {
       isMounted = false;
     };
   }, [currentSeasonId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    setStandings([]);
+    setStandingsError(null);
+
+    if (!currentSeasonId) {
+      setIsStandingsLoading(false);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    setIsStandingsLoading(true);
+    void loadSeasonStandings(currentSeasonId)
+      .then((response) => {
+        if (isMounted) {
+          setStandings(response);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setStandingsError(safeSeasonError(caught, "Standings could not be loaded."));
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsStandingsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentSeasonId]);
+  const scheduleWeeks = useMemo(() => buildDashboardScheduleWeeks(schedule), [schedule]);
 
   function requestCancelSeason() {
     if (!currentSeasonId) {
@@ -286,8 +342,8 @@ function CommissionerDashboard() {
   if (isLoading) {
     return (
       <section
-        aria-labelledby="commissioner-dashboard-heading"
-        className="psl-commissioner-panel psl-commissioner-dashboard"
+        aria-label="Commissioner Dashboard"
+        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
       >
         <p role="status">Loading Commissioner Dashboard.</p>
       </section>
@@ -297,8 +353,8 @@ function CommissionerDashboard() {
   if (loadError) {
     return (
       <section
-        aria-labelledby="commissioner-dashboard-heading"
-        className="psl-commissioner-panel psl-commissioner-dashboard"
+        aria-label="Commissioner Dashboard"
+        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
       >
         <p role="alert">{loadError}</p>
       </section>
@@ -309,7 +365,7 @@ function CommissionerDashboard() {
     return (
       <section
         aria-labelledby="commissioner-dashboard-heading"
-        className="psl-commissioner-panel psl-commissioner-dashboard"
+        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
       >
         {notice ? (
           <ToastNotification onDismiss={() => setNotice(null)} tone="success">
@@ -320,7 +376,7 @@ function CommissionerDashboard() {
           <div>
             <p className="heading">Dashboard</p>
             <h2 className="title is-4" id="commissioner-dashboard-heading">
-              No Upcoming/Current/Completed Seasons
+              No active season
             </h2>
           </div>
           <LayoutDashboard aria-hidden="true" size={24} />
@@ -329,7 +385,6 @@ function CommissionerDashboard() {
     );
   }
 
-  const focusLabel = dashboardFocusLabel(dashboard.focus);
   const activeSeason = dashboard.season;
 
   return (
@@ -344,35 +399,98 @@ function CommissionerDashboard() {
           {actionError}
         </p>
       ) : null}
-      <div className="psl-commissioner-panel psl-commissioner-dashboard-summary">
-        <div className="psl-commissioner-dashboard-header">
+      <div className="psl-commissioner-panel psl-current-season-control-panel">
+        <div className="psl-current-season-brief-head">
           <div>
-            <p className="heading">Dashboard</p>
+            <div className="psl-current-season-brief-kicker">
+              <p className="heading">{isCurrentSeason ? "Current Season" : "Season focus"}</p>
+            </div>
             <h2 className="title is-4" id="commissioner-dashboard-heading">
-              {focusLabel}
+              {activeSeason.name}
             </h2>
+            <p className="psl-current-season-brief-subtitle">
+              {formatLifecyclePhase(activeSeason.lifecyclePhase)} / {formatLifecyclePhase(activeSeason.status)}
+            </p>
           </div>
-          <LayoutDashboard aria-hidden="true" size={24} />
+          <p className="psl-current-season-stage">
+            <span>Stage</span>
+            <strong>{formatScheduleWeekLabel(dashboard.currentWeekLabel ?? "Schedule pending")}</strong>
+          </p>
         </div>
-        <dl className="psl-commissioner-dashboard-status">
-          <DashboardStat label="League" value={activeSeason.name} />
-          {isCurrentSeason ? (
-            <DashboardStat label="Current week" value={dashboard.currentWeekLabel ?? "Schedule pending"} />
-          ) : null}
-          <DashboardStat label="Regular season ends" value={formatDateValue(activeSeason.seasonEndDate)} />
-          <DashboardStat label="Playoffs start" value={formatDateValue(activeSeason.playoffStartDate)} />
-        </dl>
+
+        <ol className="psl-current-season-timeline" aria-label="Season timeline">
+          <TimelinePoint label="Season starts" value={formatDateValue(activeSeason.seasonStartDate)} />
+          <TimelinePoint label="Season ends" value={formatDateValue(activeSeason.seasonEndDate)} />
+          <TimelinePoint label="Playoffs start" value={formatDateValue(activeSeason.playoffStartDate)} />
+          <TimelinePoint label="Playoffs end" value={formatDateValue(activeSeason.playoffEndDate)} />
+        </ol>
+
+        <section className="psl-current-season-message-center" aria-labelledby="current-season-message-center-heading">
+          <div className="psl-current-season-message-head">
+            <div>
+              <p className="heading">Commissioner attention</p>
+              <h3 className="title is-6" id="current-season-message-center-heading">
+                Message center
+              </h3>
+            </div>
+          </div>
+          <div className="psl-current-season-message-workspace">
+            <div className="psl-current-season-message-queues" role="tablist" aria-label="Commissioner message queues">
+              <button
+                aria-selected={activeMessageQueue === "disputes"}
+                className={activeMessageQueue === "disputes" ? "is-active" : undefined}
+                onClick={() => setActiveMessageQueue("disputes")}
+                role="tab"
+                type="button"
+              >
+                <span>Disputes</span>
+                <strong>0</strong>
+              </button>
+              <button
+                aria-selected={activeMessageQueue === "ask"}
+                className={activeMessageQueue === "ask" ? "is-active" : undefined}
+                onClick={() => setActiveMessageQueue("ask")}
+                role="tab"
+                type="button"
+              >
+                <span>Ask a commissioner</span>
+                <strong>0</strong>
+              </button>
+            </div>
+            <div className="psl-current-season-message-inbox" role="tabpanel">
+              <p className="psl-current-season-message-empty">
+                {activeMessageQueue === "disputes"
+                  ? "No dispute messages are connected to this dashboard yet."
+                  : "No ask-a-commissioner messages are connected to this dashboard yet."}
+              </p>
+            </div>
+            <div className="psl-current-season-message-reader" aria-label="Selected message">
+              <p className="heading">Message</p>
+              <p>Select a connected message to read the thread, reply, or mark it addressed.</p>
+              <div className="psl-current-season-message-actions">
+                <button className="button psl-vault-action-button" disabled type="button">
+                  Reply
+                </button>
+                <button className="button psl-vault-action-button" disabled type="button">
+                  Mark addressed
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <div className="psl-commissioner-dashboard-actions">
           <button
-            className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
+            className="button psl-vault-action-button psl-commissioner-dashboard-open-button psl-commissioner-action-primary"
             onClick={() => navigate(`/seasons/${encodeURIComponent(activeSeason.id)}`)}
             type="button"
           >
-            Open season page
+            <ExternalLink aria-hidden="true" size={15} />
+            <span>Open season</span>
           </button>
           {isCurrentSeason ? (
             <button
-              className="button is-danger psl-commissioner-dashboard-cancel-button"
+              className="button psl-commissioner-dashboard-cancel-button psl-commissioner-action-danger"
               onClick={requestCancelSeason}
               type="button"
             >
@@ -384,20 +502,12 @@ function CommissionerDashboard() {
       </div>
 
       {isCurrentSeason ? (
-        <div className="psl-commissioner-dashboard-members" aria-label="Current season members">
-          {dashboard.members.map((member) => (
-            <article className="psl-home-card mana-commander psl-commissioner-member-card" key={member.user.id}>
-              <span className="psl-home-card-heading">
-                <span className="psl-home-card-title">{member.user.username}</span>
-              </span>
-              <span className="psl-home-card-copy">
-                <span>Position {member.position}</span>
-                <span>W/L {member.matchRecord}</span>
-                <span>{member.totalCardPoolCount} cards</span>
-              </span>
-            </article>
-          ))}
-        </div>
+        <DashboardStandingsSection
+          error={standingsError}
+          isLoading={isStandingsLoading}
+          members={dashboard.members}
+          standings={standings}
+        />
       ) : null}
       {isCurrentSeason ? (
         <DashboardScheduleSection
@@ -410,9 +520,12 @@ function CommissionerDashboard() {
           notice={scheduleNotice}
           onCancelEdit={cancelEditingMatch}
           onEdit={startEditingMatch}
+          onPageChange={setSchedulePageIndex}
           onSave={() => void saveEditedMatch()}
           onUpdateEditField={updateEditField}
+          pageIndex={schedulePageIndex}
           schedule={schedule}
+          weeks={scheduleWeeks}
         />
       ) : null}
       <DashboardCancelSeasonDialog
@@ -428,6 +541,92 @@ function CommissionerDashboard() {
   );
 }
 
+function DashboardStandingsSection({
+  error,
+  isLoading,
+  members,
+  standings
+}: {
+  error: string | null;
+  isLoading: boolean;
+  members: CommissionerDashboardResponse["members"];
+  standings: StandingRow[];
+}) {
+  const memberCompliance = new Map(
+    members.map((member) => [
+      member.user.id,
+      {
+        cardCount: member.totalCardPoolCount,
+        isCompliant: member.totalCardPoolCount > 0
+      }
+    ])
+  );
+
+  return (
+    <section className="psl-commissioner-panel psl-commissioner-standings-panel" aria-label="Current season standings">
+      <div className="psl-commissioner-dashboard-schedule-header">
+        <div>
+          <p className="heading">Current season</p>
+          <h3 className="title is-5">Standings</h3>
+          <p className="psl-commissioner-empty-copy">Highlighted rows need card-pool follow-up.</p>
+        </div>
+      </div>
+      {isLoading ? <p role="status">Loading standings.</p> : null}
+      {error ? (
+        <p className="notification is-danger is-light" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {!isLoading && !error && standings.length === 0 ? (
+        <p className="psl-commissioner-empty-copy">No standings yet.</p>
+      ) : null}
+      {standings.length > 0 ? (
+        <div className="psl-commissioner-table-wrap">
+          <table className="table is-fullwidth psl-commissioner-standings-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Player</th>
+                <th>Record</th>
+                <th>Points</th>
+                <th>Game wins</th>
+                <th>Card pool</th>
+                <th>Follow-up</th>
+              </tr>
+            </thead>
+            <tbody>
+              {standings.map((row) => {
+                const compliance = memberCompliance.get(row.member.id);
+                const cardCount = compliance?.cardCount ?? null;
+                const isCompliant = compliance?.isCompliant ?? true;
+                return (
+                  <tr
+                    className={!isCompliant ? "is-out-of-compliance" : undefined}
+                    key={row.member.id}
+                    title={!isCompliant ? "Card pool compliance needs follow-up" : undefined}
+                  >
+                    <td>#{row.rank}</td>
+                    <th scope="row">{row.member.username}</th>
+                    <td>{row.matchRecord}</td>
+                    <td>{row.totalPoints}</td>
+                    <td>{row.gameWins}</td>
+                    <td>{cardCount === null ? "-" : cardCount}</td>
+                    <td>
+                      <span className={`psl-commissioner-compliance-pill${isCompliant ? " is-complete" : " is-pending"}`}>
+                        {isCompliant ? "Submitted" : "Needs card pool"}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function DashboardScheduleSection({
   editForm,
   editingMatchId,
@@ -438,9 +637,12 @@ function DashboardScheduleSection({
   notice,
   onCancelEdit,
   onEdit,
+  onPageChange,
   onSave,
   onUpdateEditField,
-  schedule
+  pageIndex,
+  schedule,
+  weeks
 }: {
   editForm: DashboardMatchEditForm;
   editingMatchId: string | null;
@@ -451,22 +653,24 @@ function DashboardScheduleSection({
   notice: string | null;
   onCancelEdit: () => void;
   onEdit: (match: ScheduleMatch) => void;
+  onPageChange: (pageIndex: number) => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
     field: K,
     value: DashboardMatchEditForm[K]
   ) => void;
+  pageIndex: number;
   schedule: SeasonSchedule | null;
+  weeks: DashboardScheduleWeek[];
 }) {
   const today = todayDateString();
-  const editableMatches = schedule
-    ? schedule.matches.filter((match) => isEditableDashboardMatch(match, today))
-    : [];
   const editableRounds = schedule
     ? schedule.rounds
         .filter((round) => !round.roundStartDate || round.roundStartDate > today)
         .sort((first, second) => first.roundNumber - second.roundNumber)
     : [];
+  const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
+  const visibleWeek = weeks[safePageIndex];
 
   return (
     <section className="psl-commissioner-panel psl-commissioner-dashboard-schedule" aria-label="Current season schedule">
@@ -489,101 +693,174 @@ function DashboardScheduleSection({
       ) : null}
       {isLoading ? <p role="status">Loading schedule.</p> : null}
       {!isLoading && !schedule ? <p className="psl-commissioner-empty-copy">Schedule pending.</p> : null}
-      {!isLoading && schedule && editableMatches.length === 0 ? (
-        <p className="psl-commissioner-empty-copy">No upcoming matches to edit.</p>
+      {!isLoading && schedule && weeks.length === 0 ? (
+        <p className="psl-commissioner-empty-copy">No schedule rounds.</p>
       ) : null}
-      {editableMatches.length > 0 ? (
-        <div className="psl-commissioner-dashboard-match-list">
-          {editableMatches.map((match) => {
+      {weeks.length > 0 ? (
+        <div className="psl-upcoming-schedule-table-wrap psl-commissioner-schedule-table-wrap">
+          <div className="psl-upcoming-schedule-pagination" aria-label="Schedule week pagination">
+            <button
+              className="button psl-vault-action-button"
+              disabled={isSaving || safePageIndex === 0}
+              onClick={() => onPageChange(safePageIndex - 1)}
+              type="button"
+            >
+              <ChevronLeft aria-hidden="true" size={16} />
+              <span>Previous week</span>
+            </button>
+            <span>{`Week ${safePageIndex + 1} of ${weeks.length}`}</span>
+            <button
+              className="button psl-vault-action-button"
+              disabled={isSaving || safePageIndex === weeks.length - 1}
+              onClick={() => onPageChange(safePageIndex + 1)}
+              type="button"
+            >
+              <span>Next week</span>
+              <ChevronRight aria-hidden="true" size={16} />
+            </button>
+          </div>
+          <table className="table is-fullwidth psl-upcoming-schedule-table psl-commissioner-schedule-table">
+            <thead>
+              <tr>
+                <th>Week</th>
+                <th>Match</th>
+                <th>Date</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleWeek.matches.length === 0 ? (
+                <tr>
+                  <td>{formatScheduleWeekLabel(visibleWeek.label)}</td>
+                  <td colSpan={3}>No matches this week.</td>
+                </tr>
+              ) : null}
+              {visibleWeek.matches.map((match) => {
             const matchLabel = formatScheduleMatchLabel(match);
             const isEditing = editingMatchId === match.id;
+            const canEdit = isEditableDashboardMatch(match, today);
 
             return (
-              <article className="psl-commissioner-dashboard-match-row" key={match.id}>
-                <div className="psl-commissioner-dashboard-match-main">
-                  <span className="tag is-light">{match.roundLabel}</span>
-                  <strong>{matchLabel}</strong>
-                  <span>{formatDateValue(match.roundStartDate)}</span>
-                </div>
+              <Fragment key={match.id}>
+                <tr>
+                  <td>{formatScheduleWeekLabel(match.roundLabel)}</td>
+                  <th scope="row">{matchLabel}</th>
+                  <td>{formatDateValue(match.roundStartDate)}</td>
+                  <td>
+                    {canEdit ? (
+                      <button
+                        aria-label={`Edit match ${matchLabel}`}
+                        className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
+                        onClick={() => onEdit(match)}
+                        type="button"
+                      >
+                        <Pencil aria-hidden="true" size={16} />
+                        <span>Edit match</span>
+                      </button>
+                    ) : (
+                      <span className="psl-commissioner-schedule-locked">Locked</span>
+                    )}
+                  </td>
+                </tr>
                 {isEditing ? (
-                  <form
-                    className="psl-commissioner-dashboard-match-edit"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      onSave();
-                    }}
-                  >
-                    <label htmlFor={`dashboard-match-week-${match.id}`}>
-                      <span>Match week</span>
-                      <select
-                        id={`dashboard-match-week-${match.id}`}
-                        onChange={(event) => onUpdateEditField("roundNumber", event.target.value)}
-                        value={editForm.roundNumber}
+                  <tr className="psl-commissioner-schedule-edit-row">
+                    <td colSpan={4}>
+                      <form
+                        className="psl-commissioner-dashboard-match-edit"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          onSave();
+                        }}
                       >
-                        {editableRounds.map((round) => (
-                          <option key={round.id} value={round.roundNumber}>
-                            {round.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label htmlFor={`dashboard-match-player-one-${match.id}`}>
-                      <span>Player one</span>
-                      <select
-                        id={`dashboard-match-player-one-${match.id}`}
-                        onChange={(event) => onUpdateEditField("playerOneUserId", event.target.value)}
-                        value={editForm.playerOneUserId}
-                      >
-                        {members.map((member) => (
-                          <option key={member.user.id} value={member.user.id}>
-                            {member.user.username}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label htmlFor={`dashboard-match-player-two-${match.id}`}>
-                      <span>Player two</span>
-                      <select
-                        id={`dashboard-match-player-two-${match.id}`}
-                        onChange={(event) => onUpdateEditField("playerTwoUserId", event.target.value)}
-                        value={editForm.playerTwoUserId}
-                      >
-                        {members.map((member) => (
-                          <option key={member.user.id} value={member.user.id}>
-                            {member.user.username}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <div className="psl-commissioner-dashboard-match-actions">
-                      <button className="button" disabled={isSaving} onClick={onCancelEdit} type="button">
-                        <X aria-hidden="true" size={16} />
-                        <span>Cancel edit</span>
-                      </button>
-                      <button className="button is-primary" disabled={isSaving} type="submit">
-                        <Save aria-hidden="true" size={16} />
-                        <span>{isSaving ? "Saving" : "Save match"}</span>
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <button
-                    aria-label={`Edit match ${matchLabel}`}
-                    className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
-                    onClick={() => onEdit(match)}
-                    type="button"
-                  >
-                    <Pencil aria-hidden="true" size={16} />
-                    <span>Edit match</span>
-                  </button>
-                )}
-              </article>
+                        <label htmlFor={`dashboard-match-week-${match.id}`}>
+                          <span>Match week</span>
+                          <select
+                            id={`dashboard-match-week-${match.id}`}
+                            onChange={(event) => onUpdateEditField("roundNumber", event.target.value)}
+                            value={editForm.roundNumber}
+                          >
+                            {editableRounds.map((round) => (
+                              <option key={round.id} value={round.roundNumber}>
+                                {formatScheduleWeekLabel(round.label)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label htmlFor={`dashboard-match-player-one-${match.id}`}>
+                          <span>Player one</span>
+                          <select
+                            id={`dashboard-match-player-one-${match.id}`}
+                            onChange={(event) => onUpdateEditField("playerOneUserId", event.target.value)}
+                            value={editForm.playerOneUserId}
+                          >
+                            {members.map((member) => (
+                              <option key={member.user.id} value={member.user.id}>
+                                {member.user.username}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label htmlFor={`dashboard-match-player-two-${match.id}`}>
+                          <span>Player two</span>
+                          <select
+                            id={`dashboard-match-player-two-${match.id}`}
+                            onChange={(event) => onUpdateEditField("playerTwoUserId", event.target.value)}
+                            value={editForm.playerTwoUserId}
+                          >
+                            {members.map((member) => (
+                              <option key={member.user.id} value={member.user.id}>
+                                {member.user.username}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="psl-commissioner-dashboard-match-actions">
+                          <button className="button" disabled={isSaving} onClick={onCancelEdit} type="button">
+                            <X aria-hidden="true" size={16} />
+                            <span>Cancel edit</span>
+                          </button>
+                          <button className="button is-primary" disabled={isSaving} type="submit">
+                            <Save aria-hidden="true" size={16} />
+                            <span>{isSaving ? "Saving" : "Save match"}</span>
+                          </button>
+                        </div>
+                      </form>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
             );
-          })}
+              })}
+            </tbody>
+          </table>
         </div>
       ) : null}
     </section>
   );
+}
+
+interface DashboardScheduleWeek {
+  label: string;
+  matches: ScheduleMatch[];
+  roundNumber: number;
+}
+
+function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): DashboardScheduleWeek[] {
+  if (schedule === null) {
+    return [];
+  }
+  const matchesByRound = new Map<number, ScheduleMatch[]>();
+  for (const match of schedule.matches) {
+    const matches = matchesByRound.get(match.roundNumber) ?? [];
+    matches.push(match);
+    matchesByRound.set(match.roundNumber, matches);
+  }
+  const weeks = schedule.rounds.map((round) => ({
+    label: round.label,
+    matches: matchesByRound.get(round.roundNumber) ?? [],
+    roundNumber: round.roundNumber
+  }));
+  return weeks.sort((first, second) => first.roundNumber - second.roundNumber);
 }
 
 function DashboardCancelSeasonDialog({
@@ -656,30 +933,27 @@ function DashboardCancelSeasonDialog({
   );
 }
 
-function DashboardStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
-}
-
-function dashboardFocusLabel(focus: CommissionerDashboardResponse["focus"]): string {
-  if (focus === "current") {
-    return "Current Season";
-  }
-  if (focus === "latest_completed") {
-    return "Recently Completed Season";
-  }
-  return "Upcoming Season";
-}
-
 function formatDateValue(value: SeasonDetail["seasonEndDate"]): string {
   if (!value) {
     return "Not scheduled";
   }
   return value;
+}
+
+function TimelinePoint({ label, value }: { label: string; value: string }) {
+  return (
+    <li>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </li>
+  );
+}
+
+function formatLifecyclePhase(value: string): string {
+  return value
+    .split("_")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
 }
 
 function emptyMatchEditForm(): DashboardMatchEditForm {
@@ -710,6 +984,10 @@ function isEditableDashboardMatch(match: ScheduleMatch, today: string): boolean 
 
 function formatScheduleMatchLabel(match: ScheduleMatch): string {
   return `${match.playerOne?.username ?? "TBD"} vs ${match.playerTwo?.username ?? "TBD"}`;
+}
+
+function formatScheduleWeekLabel(value: string): string {
+  return value.replace(/^Round\b/i, "Week");
 }
 
 function todayDateString(): string {

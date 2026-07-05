@@ -45,6 +45,7 @@ async def get_profile(
         view = await profile_services.get_profile(
             db,
             user_id=context.user.id,
+            actor_global_roles=context.global_roles,
             settings=settings,
         )
     except profile_services.ProfileServiceError as exc:

@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -93,12 +93,15 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
       ) : null}
 
       <div className="box psl-tool-panel">
-        <div className="level">
+        <div className="level psl-admin-sync-command">
           <div className="level-left">
             <div>
-              <p className="heading">Current state</p>
+              <p className="heading">Manual sync control</p>
               <p className="title is-5">
-                {isLoading ? "Loading" : status?.isRunning ? "running" : "Ready"}
+                {isLoading ? "Loading status" : status?.isRunning ? "Sync running" : "Ready"}
+              </p>
+              <p className="psl-admin-sync-help">
+                Manual runs are disabled while a sync is already running.
               </p>
             </div>
           </div>
@@ -110,7 +113,9 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
               type="button"
             >
               <RefreshCw aria-hidden="true" size={18} />
-              <span>{isRunningSync ? "Running sync" : "Run sync"}</span>
+              <span>
+                {isRunningSync ? "Running sync" : latestRunFailed(status) ? "Retry sync" : "Run sync"}
+              </span>
             </button>
           </div>
         </div>
@@ -124,16 +129,33 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
 
 function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
   if (run === null) {
-    return <p className="has-text-grey">No Scryfall sync runs have been recorded.</p>;
+    return (
+      <article className="box psl-result-item psl-admin-sync-empty">
+        <Clock3 aria-hidden="true" size={22} />
+        <div>
+          <h2 className="title is-5">No recorded sync runs</h2>
+          <p className="subtitle is-6">Run a manual sync to populate Scryfall-backed card data.</p>
+        </div>
+      </article>
+    );
   }
 
+  const StatusIcon =
+    run.status === "succeeded" ? CheckCircle2 : run.status === "failed" ? AlertTriangle : Clock3;
+
   return (
-    <article className="box psl-result-item">
+    <article className="box psl-result-item psl-admin-sync-run">
       <div>
-        <h2 className="title is-5">{run.status}</h2>
+        <div className="psl-admin-sync-run-title">
+          <StatusIcon aria-hidden="true" size={22} />
+          <h2 className="title is-5">{formatSyncStatus(run.status)}</h2>
+          <span className={`psl-admin-status-badge ${statusBadgeClass(run.status)}`}>
+            {formatSyncStatus(run.status)}
+          </span>
+        </div>
         <p className="subtitle is-6">
           Started {formatSyncTime(run.startedAt)}
-          {run.finishedAt ? ` · Finished ${formatSyncTime(run.finishedAt)}` : ""}
+          {run.finishedAt ? ` - Finished ${formatSyncTime(run.finishedAt)}` : ""}
         </p>
         {run.safeErrorSummary ? (
           <div className="notification is-warning is-light">{run.safeErrorSummary}</div>
@@ -149,6 +171,30 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
       </div>
     </article>
   );
+}
+
+function latestRunFailed(status: ScryfallSyncStatus | null): boolean {
+  return status?.latestRun?.status === "failed";
+}
+
+function formatSyncStatus(status: ScryfallSyncRunSummary["status"]): string {
+  return status
+    .split("_")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+function statusBadgeClass(status: ScryfallSyncRunSummary["status"]): string {
+  if (status === "succeeded") {
+    return "is-success";
+  }
+  if (status === "failed") {
+    return "is-danger";
+  }
+  if (status === "running") {
+    return "is-info";
+  }
+  return "is-warning";
 }
 
 function formatSyncTime(value: string): string {

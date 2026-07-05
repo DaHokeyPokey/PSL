@@ -216,6 +216,8 @@ def permission_matches(held_permission: str, required_permission: str) -> bool:
     required = normalize_permission_key(required_permission)
     if held == required:
         return True
+    if held == f"{ADMIN_ROLE_SLUG}.*":
+        return True
 
     module_name, separator, action = required.partition(".")
     if not separator or not module_name or not action:

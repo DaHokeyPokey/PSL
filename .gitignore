@@ -53,6 +53,8 @@ prompts/
 AGENTS.md
 **/AGENTS.md
 .lazytrails/*
+.agents/*
+skills-lock.json
 
 # Local Codex agent generated output
 .lazytrails/output/

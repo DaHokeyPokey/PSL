@@ -22,6 +22,11 @@ import {
   RequireAuthenticated
 } from "./RouteGuards";
 
+const COMMISSIONER_ROUTE_PERMISSIONS = [
+  ...COMMISSIONER_PORTAL_PERMISSIONS,
+  ...ADMIN_PORTAL_PERMISSIONS
+];
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -64,7 +69,7 @@ export function AppRoutes() {
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
+          <Route element={<RequireAnyPermission permissions={COMMISSIONER_ROUTE_PERMISSIONS} />}>
             <Route path="commissioner" element={<CommissionerPortalPage />} />
             <Route path="commissioner/create-season" element={<CommissionerPortalPage />} />
             <Route path="commissioner/upcoming-seasons" element={<CommissionerPortalPage />} />

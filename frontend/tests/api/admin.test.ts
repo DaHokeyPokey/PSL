@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createAdminRbacRole,
+  deleteAdminRbacRole,
+  grantAdminRbacRolePermission,
+  grantAdminMemberRole,
+  listAdminAuditLogs,
+  listAdminMembers,
   loadAdminRbacPermissions,
   loadAdminRbacRoles,
+  loadAdminHealth,
   loadScryfallSyncStatus,
+  revokeAdminRbacRolePermission,
+  revokeAdminMemberRole,
   triggerScryfallSync
 } from "../../src/api/admin";
 
@@ -91,6 +100,219 @@ describe("Admin API", () => {
         permissionKey: "role_management.read"
       })
     );
+  });
+
+  it("creates custom Admin roles through the existing RBAC endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        role: {
+          id: "role-2",
+          slug: "scorekeeper",
+          display_name: "Scorekeeper",
+          description: "Records results.",
+          is_protected: false,
+          is_system: false,
+          is_default: false,
+          is_admin_role: false,
+          deleted_at: null,
+          permissions: []
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const role = await createAdminRbacRole({
+      description: "Records results.",
+      displayName: "Scorekeeper",
+      slug: "scorekeeper"
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/rbac/roles",
+      expect.objectContaining({
+        body: JSON.stringify({
+          description: "Records results.",
+          display_name: "Scorekeeper",
+          slug: "scorekeeper"
+        }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(role.slug).toBe("scorekeeper");
+  });
+
+  it("grants and revokes role permissions through existing RBAC endpoints", async () => {
+    const roleEnvelope = {
+      role: {
+        id: "role-2",
+        slug: "scorekeeper",
+        display_name: "Scorekeeper",
+        description: null,
+        is_protected: false,
+        is_system: false,
+        is_default: false,
+        is_admin_role: false,
+        deleted_at: null,
+        permissions: ["results.write"]
+      }
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(roleEnvelope));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await grantAdminRbacRolePermission("scorekeeper", "results.write");
+    await revokeAdminRbacRolePermission("scorekeeper", "results.write");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/admin/rbac/roles/scorekeeper/permissions",
+      expect.objectContaining({
+        body: JSON.stringify({ permission_key: "results.write" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/admin/rbac/roles/scorekeeper/permissions/results.write",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("deletes custom roles through the existing RBAC endpoint", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await deleteAdminRbacRole("scorekeeper");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/rbac/roles/scorekeeper",
+      expect.objectContaining({
+        credentials: "include",
+        method: "DELETE"
+      })
+    );
+  });
+
+  it("loads safe Admin member summaries", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [
+          {
+            id: "user-1",
+            username: "player",
+            display_name: "Player",
+            status: "active",
+            email_verified: true,
+            last_login_at: null,
+            created_at: "2026-07-04T12:00:00Z",
+            roles: ["member"],
+            effective_permissions: ["season_vault.read"]
+          }
+        ],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await listAdminMembers({ query: "player" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/members?limit=25&offset=0&query=player",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(response.items[0]).toEqual(
+      expect.objectContaining({
+        emailVerified: true,
+        roles: ["member"],
+        username: "player"
+      })
+    );
+  });
+
+  it("assigns and removes member roles through Admin endpoints", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ user_id: "user-1", roles: ["member", "scorekeeper"] })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await grantAdminMemberRole("user-1", "scorekeeper");
+    await revokeAdminMemberRole("user-1", "scorekeeper");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/admin/members/user-1/roles",
+      expect.objectContaining({
+        body: JSON.stringify({ role_slug: "scorekeeper" }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/admin/members/user-1/roles/scorekeeper",
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("loads safe Admin audit logs", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        items: [
+          {
+            id: "audit-1",
+            action: "role.user_role_grant",
+            outcome: "succeeded",
+            actor_user_id: "user-1",
+            resource_type: "user",
+            resource_id: "user-2",
+            season_id: null,
+            request_id: "request-1",
+            metadata: { role: "scorekeeper" },
+            created_at: "2026-07-04T12:00:00Z"
+          }
+        ],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await listAdminAuditLogs({ outcome: "succeeded", query: "role" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/audit-logs?limit=25&offset=0&outcome=succeeded&query=role",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(response.items[0]).toEqual(
+      expect.objectContaining({
+        action: "role.user_role_grant",
+        metadata: { role: "scorekeeper" },
+        outcome: "succeeded"
+      })
+    );
+  });
+
+  it("loads safe Admin health summary", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        overall_status: "healthy",
+        database_status: "healthy",
+        connection_status: "connected",
+        recent_error_count: 0,
+        recent_warning_count: 1,
+        last_checked_at: "2026-07-04T12:00:00Z",
+        latest_sync_status: "succeeded",
+        latest_sync_finished_at: "2026-07-04T11:00:00Z"
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await loadAdminHealth();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/health",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(response.overallStatus).toBe("healthy");
+    expect(response.recentWarningCount).toBe(1);
   });
 
   it("loads safe Scryfall sync status from the Admin endpoint", async () => {

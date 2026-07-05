@@ -612,3 +612,18 @@ def test_require_verified_user_blocks_pending_users() -> None:
 
     assert exc_info.value.status_code == 403
     assert exc_info.value.code == "email_verification_required"
+
+
+def test_require_permission_allows_admin_role_without_effective_permissions() -> None:
+    user = make_user()
+    context = AuthenticatedSessionContext(
+        user=user,
+        global_roles=(GlobalRole.ADMIN,),
+        permissions=(),
+        session=make_session(user.id),
+    )
+    dependency = auth_dependencies.require_permission("schedule.read")
+
+    result = asyncio.run(dependency(context))
+
+    assert result is context

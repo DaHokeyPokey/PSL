@@ -39,9 +39,7 @@ export function ConfirmationDialog({
               className="psl-vault-modal-close"
               onClick={onClose}
               type="button"
-            >
-              X
-            </button>
+            />
           ) : null}
         </div>
         <div className="psl-vault-confirmation-copy">{children}</div>

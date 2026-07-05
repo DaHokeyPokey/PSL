@@ -29,6 +29,10 @@ export function hasPermission(permissions: readonly string[], requiredPermission
       return true;
     }
 
+    if (normalizedPermission === "admin.*") {
+      return true;
+    }
+
     const permissionParts = splitPermission(normalizedPermission);
 
     if (permissionParts === null || permissionParts.moduleName !== requiredParts.moduleName) {

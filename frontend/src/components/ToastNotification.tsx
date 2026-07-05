@@ -59,9 +59,7 @@ export function ToastNotification({
         className="psl-toast-dismiss-button"
         onClick={dismiss}
         type="button"
-      >
-        x
-      </button>
+      />
     </div>
   );
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import getpass as getpass_module
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import cast
 
 import pytest
@@ -12,6 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cli import admin as admin_cli
 from app.core.config import Settings
 from app.modules.auth import rbac as auth_rbac
+from app.modules.cards.models import ScryfallSet
+from app.modules.seasons.models import (
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonParticipant,
+    SeasonSchedule,
+    SeasonScheduleStatus,
+    SeasonStatus,
+)
 from app.modules.users.models import User, UserStatus
 
 PROMPTED_PASSWORD_SENTINEL = "-".join(("prompted", "seed", "value"))
@@ -23,6 +33,9 @@ class FakeScalarResult:
 
     def all(self) -> list[object]:
         return self._values
+
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
 
 
 class FakeExecuteResult:
@@ -93,6 +106,25 @@ def make_user(
         password_hash="old-hash",
         status=status,
         email_verified_at=email_verified_at,
+    )
+
+
+def make_scryfall_set() -> ScryfallSet:
+    return ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="tst",
+        mtgo_code=None,
+        arena_code=None,
+        name="Test Set",
+        set_type="expansion",
+        released_at=date(2026, 1, 1),
+        card_count=300,
+        digital=False,
+        icon_svg_uri=None,
+        scryfall_uri=None,
+        search_uri=None,
+        is_allowed_for_beta=True,
     )
 
 
@@ -318,3 +350,79 @@ def test_seed_local_users_cli_prompts_once_and_does_not_echo_password(
     assert seen == {"db": fake_db, "password": PROMPTED_PASSWORD_SENTINEL}
     assert "Local seed users ready." in captured.out
     assert PROMPTED_PASSWORD_SENTINEL not in captured.out + captured.err
+
+
+def test_seed_local_active_season_creates_published_in_progress_schedule_from_seed_users() -> None:
+    seeded_users = [
+        make_user(username="psl_commissioner", email="psl_commissioner@example.test"),
+        *[
+            make_user(
+                username=f"psl_member_{index:02d}",
+                email=f"psl_member_{index:02d}@example.test",
+            )
+            for index in range(1, 9)
+        ],
+    ]
+    synced_set = make_scryfall_set()
+    db = FakeSession(
+        execute_results=[
+            [],  # No existing active seed season.
+            seeded_users,
+            [synced_set],
+        ]
+    )
+
+    result = asyncio.run(admin_cli.seed_local_active_season(cast(AsyncSession, db)))
+
+    assert result == admin_cli.LocalSeedActiveSeasonResult(
+        season_created=True,
+        fallback_set_created=False,
+        participant_count=9,
+        match_count=45,
+        completed_result_count=2,
+    )
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+
+    seasons = [item for item in db.added if isinstance(item, Season)]
+    assert len(seasons) == 1
+    season = seasons[0]
+    assert season.name == admin_cli.LOCAL_ACTIVE_SEASON_NAME
+    assert season.slug == admin_cli.LOCAL_ACTIVE_SEASON_SLUG
+    assert season.status is SeasonStatus.ACTIVE
+    assert season.selected_set_id == synced_set.id
+
+    participants = [item for item in db.added if isinstance(item, SeasonParticipant)]
+    assert len(participants) == 9
+
+    schedules = [item for item in db.added if isinstance(item, SeasonSchedule)]
+    assert len(schedules) == 1
+    assert schedules[0].status is SeasonScheduleStatus.PUBLISHED
+
+    matches = [item for item in db.added if isinstance(item, SeasonMatch)]
+    assert len(matches) == 45
+    assert len([match for match in matches if not match.is_bye]) == 36
+    assert len([match for match in matches if match.is_bye]) == 9
+    assert len([match for match in matches if match.status.value == "completed"]) == 2
+
+    results = [item for item in db.added if isinstance(item, SeasonMatchResult)]
+    assert len(results) == 2
+
+
+def test_seed_local_active_season_cli_requires_confirmation_before_db(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(admin_cli, "get_settings", lambda: Settings(environment="local"))
+    monkeypatch.setattr(
+        admin_cli,
+        "get_sessionmaker",
+        lambda: (_ for _ in ()).throw(AssertionError("unexpected database access")),
+    )
+
+    exit_code = admin_cli.main(["seed-local-active-season"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "--confirm-local-seed" in captured.err
+    assert captured.out == ""
