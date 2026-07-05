@@ -21,6 +21,8 @@ import {
   listCommissionerUpcomingSeasons,
   loadMatchResult,
   loadPlayoffBracket,
+  loadPlayoffBracketById,
+  loadRegularSeasonSnapshotForPlayoff,
   loadSeasonSchedule,
   loadSeason,
   listCommissionerDraftSeasons,
@@ -294,6 +296,72 @@ function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "p
       ],
       warnings: ["six_player_first_round_byes"]
     }
+  };
+}
+
+function regularSeasonSnapshotEnvelope(): unknown {
+  return {
+    regular_season_snapshot: {
+      season: {
+        id: "season-1",
+        name: "Friday Sealed",
+        status: "active",
+        selected_set_id: "set-1",
+        season_start_date: "2026-06-06",
+        season_end_date: "2026-08-29",
+        week_start_day: "saturday",
+        business_timezone: "America/New_York",
+        regular_season_finalized_at: "2026-09-05T12:00:00Z",
+        playoffs_finalized_at: null
+      },
+      standings: [
+        {
+          rank: 1,
+          user_id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          match_record: "3-0",
+          game_wins: 6,
+          total_points: 15,
+          power_ranking: "-"
+        }
+      ],
+      leaderboard: [
+        {
+          seed_number: 1,
+          user_id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          match_record: "3-0",
+          total_points: 15,
+          power_ranking: "-"
+        }
+      ],
+      matches: [
+        {
+          id: "match-1",
+          round_number: 1,
+          round_label: "Week 1",
+          status: "completed",
+          is_bye: false,
+          player_one_user_id: "user-1",
+          player_one_username: "commish",
+          player_two_user_id: "user-2",
+          player_two_username: "member",
+          bye_user_id: null,
+          bye_username: null,
+          agreed_match_time_at: null,
+          result_activity_started_at: "2026-06-07T20:00:00Z",
+          result_status: "confirmed",
+          winner_user_id: "user-1",
+          winner_username: "commish",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          resolution_source: "player_agreement"
+        }
+      ]
+    },
+    captured_at: "2026-09-05T12:05:00Z"
   };
 }
 
@@ -1080,6 +1148,37 @@ describe("season API", () => {
       6,
       "/api/v1/seasons/season-1/playoffs/reopen",
       expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("loads a dedicated playoff route and its frozen regular-season snapshot", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(regularSeasonSnapshotEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const bracket = await loadPlayoffBracketById("season-1", "bracket-1");
+    const snapshot = await loadRegularSeasonSnapshotForPlayoff("season-1", "bracket-1");
+
+    expect(bracket.status).toBe("draft");
+    expect(snapshot.capturedAt).toBe("2026-09-05T12:05:00Z");
+    expect(snapshot.season.name).toBe("Friday Sealed");
+    expect(snapshot.leaderboard[0]).toMatchObject({ seedNumber: 1, username: "commish" });
+    expect(snapshot.matches[0]).toMatchObject({
+      playerOneUsername: "commish",
+      resultStatus: "confirmed",
+      roundLabel: "Week 1"
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/playoffs/bracket-1",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/playoffs/bracket-1/regular-season",
+      expect.objectContaining({ credentials: "include" })
     );
   });
 

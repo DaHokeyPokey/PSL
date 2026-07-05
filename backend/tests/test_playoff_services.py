@@ -4,6 +4,8 @@ import asyncio
 import uuid
 from datetime import UTC, date, datetime
 
+import pytest
+
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import GlobalRole
 from app.modules.seasons.models import (
@@ -247,7 +249,7 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
     assert db.commit_count == 1
 
 
-def test_publish_playoff_bracket_marks_schedule_visible_and_audits() -> None:
+def test_publish_playoff_bracket_blocks_when_regular_season_has_unresolved_matches() -> None:
     actor = _user(0, username="commissioner")
     season = _season(actor.id)
     manager = _participant(
@@ -255,9 +257,179 @@ def test_publish_playoff_bracket_marks_schedule_visible_and_audits() -> None:
         user_id=actor.id,
         role=SeasonParticipantRole.COMMISSIONER,
     )
-    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
-    bracket = _bracket(season, schedule)
-    db = FakePlayoffSession(execute_results=[[season], [manager], [bracket], [schedule], []])
+    playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, playoff_schedule)
+    regular_schedule = _regular_schedule(season.id)
+    unresolved_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=uuid.uuid4(),
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_schedule],
+            [],
+            [regular_schedule],
+            [unresolved_match],
+            [],
+        ]
+    )
+
+    with pytest.raises(Exception) as raised:
+        asyncio.run(
+            publish_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                request_id="request-123",
+                now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    error = raised.value
+    assert getattr(error, "blockers", ()) == ("regular_season_unresolved_matches",)
+
+
+@pytest.mark.parametrize(
+    "non_final_status",
+    [SeasonMatchResultStatus.PENDING, SeasonMatchResultStatus.DISPUTED],
+)
+def test_publish_playoff_bracket_blocks_when_completed_regular_match_has_non_final_result(
+    non_final_status: SeasonMatchResultStatus,
+) -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, playoff_schedule)
+    regular_schedule = _regular_schedule(season.id)
+    unresolved_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=uuid.uuid4(),
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+    )
+    unresolved_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=unresolved_match.id,
+        status=non_final_status,
+        attempt_number=1,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_schedule],
+            [],
+            [regular_schedule],
+            [unresolved_match],
+            [unresolved_result],
+        ]
+    )
+
+    with pytest.raises(Exception) as raised:
+        asyncio.run(
+            publish_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                request_id="request-123",
+                now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    error = raised.value
+    assert getattr(error, "blockers", ()) == ("regular_season_unresolved_matches",)
+
+
+
+def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_keeps_season_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, playoff_schedule)
+    regular_schedule = _regular_schedule(season.id)
+    regular_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=uuid.uuid4(),
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+    )
+    final_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=regular_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=regular_match.player_one_user_id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    snapshot_calls: list[dict[str, object]] = []
+
+    async def fake_capture_final_snapshot(*args: object, **kwargs: object) -> object:
+        snapshot_calls.append({"args": args, **kwargs})
+        return object()
+
+    monkeypatch.setattr(
+        "app.modules.seasons.playoffs.capture_final_snapshot",
+        fake_capture_final_snapshot,
+        raising=False,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_schedule],
+            [],
+            [regular_schedule],
+            [regular_match],
+            [final_result],
+            [],
+            [],
+        ]
+    )
+    timestamp = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
 
     result = asyncio.run(
         publish_playoff_bracket(
@@ -266,13 +438,25 @@ def test_publish_playoff_bracket_marks_schedule_visible_and_audits() -> None:
             actor_user_id=actor.id,
             actor_global_roles=(),
             request_id="request-123",
-            now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+            now=timestamp,
         )
     )
 
     assert result.bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
     assert result.schedule.status is SeasonScheduleStatus.PUBLISHED
     assert result.bracket.published_by_user_id == actor.id
+    assert season.regular_season_finalized_at == timestamp
+    assert season.regular_season_finalized_by_user_id == actor.id
+    assert season.status is SeasonStatus.ACTIVE
+    assert snapshot_calls == [
+        {
+            "args": (db,),
+            "captured_at": timestamp,
+            "captured_by_user_id": actor.id,
+            "commit": False,
+            "season_id": season.id,
+        }
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_publish"]
     assert db.commit_count == 1
@@ -571,9 +755,10 @@ def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
     assert [audit.action for audit in audit_logs] == ["match.playoff_advance"]
 
 
-def test_finalize_and_reopen_playoff_bracket_records_outputs_and_audits() -> None:
+def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits() -> None:
     actor = _user(0, username="commissioner")
-    season = _season(actor.id)
+    existing_regular_season_finalize = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
+    season = _season(actor.id, regular_season_finalized_at=existing_regular_season_finalize)
     manager = _participant(
         season_id=season.id,
         user_id=actor.id,
@@ -622,10 +807,6 @@ def test_finalize_and_reopen_playoff_bracket_records_outputs_and_audits() -> Non
             [bracket],
             [championship],
             list(seeds),
-            [season],
-            [manager],
-            [bracket],
-            [schedule],
         ]
     )
     timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
@@ -643,13 +824,65 @@ def test_finalize_and_reopen_playoff_bracket_records_outputs_and_audits() -> Non
 
     assert finalized.bracket.status is SeasonPlayoffBracketStatus.FINALIZED
     assert finalized.bracket.champion_user_id == champion.id
-    assert season.regular_season_finalized_at == timestamp
+    assert season.regular_season_finalized_at == existing_regular_season_finalize
     assert season.playoffs_finalized_at == timestamp
     assert season.status is SeasonStatus.COMPLETED
     assert seeds[0].final_place == 1
     assert seeds[0].final_label == "Champion"
     assert seeds[1].final_place == 2
     assert seeds[1].final_label == "Runner-up"
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert len(notifications) == 1
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_finalize"]
+
+
+
+def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_activity() -> None:
+    actor = _user(0, username="commissioner")
+    timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
+    season = _season(
+        actor.id,
+        regular_season_finalized_at=timestamp,
+        regular_season_finalized_by_user_id=actor.id,
+    )
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    schedule.published_at = timestamp
+    schedule.published_by_user_id = actor.id
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    bracket.published_at = timestamp
+    bracket.published_by_user_id = actor.id
+    playoff_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=uuid.uuid4(),
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+        result_activity_started_at=None,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [schedule],
+            [playoff_match],
+            [],
+            [],
+            [],
+            [],
+        ]
+    )
 
     reopened = asyncio.run(
         reopen_playoff_bracket(
@@ -662,13 +895,69 @@ def test_finalize_and_reopen_playoff_bracket_records_outputs_and_audits() -> Non
         )
     )
 
-    assert reopened.bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
-    assert season.playoffs_finalized_at is None
-    assert schedule.status is SeasonScheduleStatus.PUBLISHED
-    notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert len(notifications) == 2
+    assert reopened.bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert schedule.status is SeasonScheduleStatus.DRAFT
+    assert schedule.published_at is None
+    assert schedule.published_by_user_id is None
+    assert bracket.published_at is None
+    assert bracket.published_by_user_id is None
+    assert season.regular_season_finalized_at is None
+    assert season.regular_season_finalized_by_user_id is None
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
-    assert [audit.action for audit in audit_logs] == [
-        "season.playoff_finalize",
-        "season.playoff_reopen",
-    ]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_reopen"]
+
+
+
+def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
+    actor = _user(0, username="commissioner")
+    timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
+    season = _season(
+        actor.id,
+        regular_season_finalized_at=timestamp,
+        regular_season_finalized_by_user_id=actor.id,
+    )
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    playoff_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=uuid.uuid4(),
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+        result_activity_started_at=timestamp,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [schedule],
+            [playoff_match],
+            [],
+        ]
+    )
+
+    with pytest.raises(Exception) as raised:
+        asyncio.run(
+            reopen_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                request_id="request-456",
+                now=timestamp,
+            )
+        )
+
+    error = raised.value
+    assert getattr(error, "blockers", ()) == ("playoff_result_activity_started",)

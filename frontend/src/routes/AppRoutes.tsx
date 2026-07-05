@@ -10,6 +10,7 @@ import { VerificationRequiredPage } from "../features/auth/VerificationRequiredP
 import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
 import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
+import { PlayoffBracketPage, RegularSeasonSnapshotPage } from "../features/playoffs/PlayoffViews";
 import { ProfilePage } from "../features/profile/ProfilePage";
 import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
 import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
@@ -53,6 +54,14 @@ export function AppRoutes() {
             element={<Navigate replace to=".." relative="path" />}
           />
           <Route
+            path="seasons/:seasonId/playoffs/:playoffId"
+            element={<PlayoffBracketPage />}
+          />
+          <Route
+            path="seasons/:seasonId/playoffs/:playoffId/regular-season"
+            element={<RegularSeasonSnapshotPage />}
+          />
+          <Route
             path="seasons/:seasonId/season-vault-deck-builder"
             element={<SeasonVaultDeckBuilderPage />}
           />
@@ -64,7 +73,7 @@ export function AppRoutes() {
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          <Route element={<RequireAnyPermission permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
+          <Route element={<RequireAnyPermission allowedRoles={["admin"]} permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
             <Route path="commissioner" element={<CommissionerPortalPage />} />
             <Route path="commissioner/create-season" element={<CommissionerPortalPage />} />
             <Route path="commissioner/upcoming-seasons" element={<CommissionerPortalPage />} />
@@ -74,7 +83,7 @@ export function AppRoutes() {
               element={<CommissionerPortalPage />}
             />
           </Route>
-          <Route element={<RequireAnyPermission permissions={ADMIN_PORTAL_PERMISSIONS} />}>
+          <Route element={<RequireAnyPermission allowedRoles={["admin"]} permissions={ADMIN_PORTAL_PERMISSIONS} />}>
             <Route path="admin" element={<AdminPortalPage />} />
             <Route path="admin/:section" element={<AdminPortalPage />} />
           </Route>

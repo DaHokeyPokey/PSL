@@ -7,7 +7,9 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.auth.models import ModulePermission, Role
+from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
+from app.modules.users.models import User
 
 
 class AdminPermissionResponse(BaseModel):
@@ -127,6 +129,99 @@ class AdminUserRolesResponse(BaseModel):
     roles: list[str]
 
 
+class AdminPaginationResponse(BaseModel):
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class AdminMemberResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+    status: str
+    email_verified: bool
+    last_login_at: datetime | None
+    created_at: datetime | None
+    roles: list[str]
+    effective_permissions: list[str]
+
+    @classmethod
+    def from_member_view(
+        cls,
+        *,
+        user: User,
+        roles: tuple[str, ...],
+        effective_permissions: tuple[str, ...],
+    ) -> Self:
+        return cls(
+            id=user.id,
+            username=user.username,
+            display_name=user.display_name,
+            status=user.status.value,
+            email_verified=user.email_verified_at is not None,
+            last_login_at=user.last_login_at,
+            created_at=getattr(user, "created_at", None),
+            roles=list(roles),
+            effective_permissions=list(effective_permissions),
+        )
+
+
+class AdminMemberListResponse(BaseModel):
+    items: list[AdminMemberResponse]
+    pagination: AdminPaginationResponse
+
+
+class AdminAuditLogResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    id: uuid.UUID
+    action: str
+    outcome: str
+    actor_user_id: uuid.UUID | None
+    resource_type: str | None
+    resource_id: uuid.UUID | None
+    season_id: uuid.UUID | None
+    request_id: str | None
+    metadata: dict[str, object]
+    created_at: datetime
+
+    @classmethod
+    def from_audit_log(cls, audit_log: AuditLog) -> Self:
+        return cls(
+            id=audit_log.id,
+            action=audit_log.action,
+            outcome=(
+                audit_log.outcome.value
+                if hasattr(audit_log.outcome, "value")
+                else str(audit_log.outcome)
+            ),
+            actor_user_id=audit_log.actor_user_id,
+            resource_type=audit_log.resource_type,
+            resource_id=audit_log.resource_id,
+            season_id=audit_log.season_id,
+            request_id=audit_log.request_id,
+            metadata=dict(audit_log.metadata_json),
+            created_at=audit_log.created_at,
+        )
+
+
+class AdminAuditLogListResponse(BaseModel):
+    items: list[AdminAuditLogResponse]
+    pagination: AdminPaginationResponse
+
+
+class AdminHealthResponse(BaseModel):
+    overall_status: str
+    database_status: str
+    connection_status: str
+    recent_error_count: int
+    recent_warning_count: int
+    last_checked_at: datetime
+    latest_sync_status: str | None
+    latest_sync_finished_at: datetime | None
+
+
 class AdminScryfallSyncRunResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -169,7 +264,13 @@ class AdminScryfallSyncRunEnvelope(BaseModel):
 
 
 __all__ = [
+    "AdminAuditLogListResponse",
+    "AdminAuditLogResponse",
     "AdminCreateRoleRequest",
+    "AdminHealthResponse",
+    "AdminMemberListResponse",
+    "AdminMemberResponse",
+    "AdminPaginationResponse",
     "AdminPermissionResponse",
     "AdminRbacPermissionsResponse",
     "AdminRbacRolesResponse",

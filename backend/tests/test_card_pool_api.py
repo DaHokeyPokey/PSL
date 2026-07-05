@@ -36,32 +36,11 @@ from app.modules.vault.services import (
     list_card_pool,
     update_card_pool_entry,
 )
+from tests.support.db_fakes import FakeExecuteResult
 
 
 class FakeDb:
     pass
-
-
-class FakeScalarResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def first(self) -> object | None:
-        return self._values[0] if self._values else None
-
-
-class FakeExecuteResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
-
-    def all(self) -> list[object]:
-        return self._values
-
-    def scalars(self) -> FakeScalarResult:
-        return FakeScalarResult(self._values)
 
 
 class FakeCardPoolSession:

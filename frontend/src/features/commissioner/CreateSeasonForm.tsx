@@ -1,4 +1,4 @@
-import { ChevronDown, RefreshCw, Save, Send, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw, Save, Send, Trash2 } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +26,8 @@ interface CreateSeasonFormState {
   name: string;
   selectedSetId: string;
   selectedSetLabel: string;
+  secondarySelectedSetIds: string[];
+  secondarySelectedSetLabels: string[];
   secondarySelectedSetId: string;
   secondarySelectedSetLabel: string;
   seasonStartDate: string;
@@ -48,6 +50,8 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   name: "",
   selectedSetId: "",
   selectedSetLabel: "",
+  secondarySelectedSetIds: [],
+  secondarySelectedSetLabels: [],
   secondarySelectedSetId: "",
   secondarySelectedSetLabel: "",
   seasonStartDate: "",
@@ -89,6 +93,20 @@ const WEEK_DAY_OPTIONS: WeekDay[] = [
   "thursday",
   "friday"
 ];
+const CREATE_SEASON_SET_GROUP_SUFFIXES = [" Commander", " Tokens", " Promos", " Extras"];
+
+interface CreateSeasonSetFilterGroup {
+  groupName: string;
+  kind: "group";
+  sets: SetSearchItem[];
+}
+
+interface CreateSeasonSetFilterSet {
+  kind: "set";
+  set: SetSearchItem;
+}
+
+type CreateSeasonSetFilterItem = CreateSeasonSetFilterGroup | CreateSeasonSetFilterSet;
 
 export function CreateSeasonForm() {
   const session = useAuthSession();
@@ -108,6 +126,8 @@ export function CreateSeasonForm() {
   const [secondarySetSearchQuery, setSecondarySetSearchQuery] = useState("");
   const [secondarySetSearchResults, setSecondarySetSearchResults] = useState<SetSearchResponse | null>(null);
   const [openSetPicker, setOpenSetPicker] = useState<"primary" | "secondary" | null>(null);
+  const [expandedPrimarySetGroups, setExpandedPrimarySetGroups] = useState<string[]>([]);
+  const [expandedSecondarySetGroups, setExpandedSecondarySetGroups] = useState<string[]>([]);
   const [isLoadingDrafts, setIsLoadingDrafts] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -272,6 +292,8 @@ export function CreateSeasonForm() {
     setSecondarySetSearchQuery("");
     setSecondarySetSearchResults(null);
     setOpenSetPicker(null);
+    setExpandedPrimarySetGroups([]);
+    setExpandedSecondarySetGroups([]);
   }
 
   async function persistDraft() {
@@ -293,6 +315,8 @@ export function CreateSeasonForm() {
     setSecondarySetSearchQuery(secondarySetLabel(draft));
     setSecondarySetSearchResults(null);
     setOpenSetPicker(null);
+    setExpandedPrimarySetGroups([]);
+    setExpandedSecondarySetGroups([]);
     setError(null);
     setSuccess(null);
   }
@@ -339,32 +363,78 @@ export function CreateSeasonForm() {
     }
   }
 
-  function handleSelectSet(kind: "primary" | "secondary", set: SetSearchItem) {
+  function handleSelectPrimarySet(set: SetSearchItem) {
     const label = `${set.name} (${set.code.toUpperCase()})`;
-    if (kind === "primary") {
-      setForm((current) => ({
-        ...current,
-        selectedSetId: set.id,
-        selectedSetLabel: label
-      }));
-      setPrimarySetSearchQuery(label);
-      setPrimarySetSearchResults(null);
-      setOpenSetPicker(null);
-      return;
-    }
     setForm((current) => ({
       ...current,
-      secondarySelectedSetId: set.id,
-      secondarySelectedSetLabel: label
+      selectedSetId: set.id,
+      selectedSetLabel: label
     }));
-    setSecondarySetSearchQuery(label);
-    setSecondarySetSearchResults(null);
+    setPrimarySetSearchQuery(label);
     setOpenSetPicker(null);
+  }
+
+  function toggleSecondarySet(set: SetSearchItem) {
+    const label = `${set.name} (${set.code.toUpperCase()})`;
+    setForm((current) => {
+      const isSelected = current.secondarySelectedSetIds.includes(set.id);
+      const nextIds = isSelected
+        ? current.secondarySelectedSetIds.filter((id) => id !== set.id)
+        : [...current.secondarySelectedSetIds, set.id];
+      const nextLabels = isSelected
+        ? current.secondarySelectedSetLabels.filter((currentLabel) => currentLabel !== label)
+        : [...current.secondarySelectedSetLabels, label];
+      return {
+        ...current,
+        secondarySelectedSetId: nextIds[0] ?? "",
+        secondarySelectedSetIds: nextIds,
+        secondarySelectedSetLabel: nextLabels[0] ?? "",
+        secondarySelectedSetLabels: nextLabels,
+        secondarySeasonPackCount: nextIds.length > 0 ? current.secondarySeasonPackCount : "0"
+      };
+    });
+  }
+
+  function toggleSecondarySetGroup(sets: SetSearchItem[]) {
+    setForm((current) => {
+      const groupIsSelected = sets.every((set) => current.secondarySelectedSetIds.includes(set.id));
+      const nextIds = groupIsSelected
+        ? current.secondarySelectedSetIds.filter((id) => sets.every((set) => set.id !== id))
+        : [
+            ...current.secondarySelectedSetIds,
+            ...sets.filter((set) => !current.secondarySelectedSetIds.includes(set.id)).map((set) => set.id)
+          ];
+      const groupLabels = sets.map((set) => `${set.name} (${set.code.toUpperCase()})`);
+      const nextLabels = groupIsSelected
+        ? current.secondarySelectedSetLabels.filter((label) => !groupLabels.includes(label))
+        : [
+            ...current.secondarySelectedSetLabels,
+            ...groupLabels.filter((label) => !current.secondarySelectedSetLabels.includes(label))
+          ];
+      return {
+        ...current,
+        secondarySelectedSetId: nextIds[0] ?? "",
+        secondarySelectedSetIds: nextIds,
+        secondarySelectedSetLabel: nextLabels[0] ?? "",
+        secondarySelectedSetLabels: nextLabels,
+        secondarySeasonPackCount: nextIds.length > 0 ? current.secondarySeasonPackCount : "0"
+      };
+    });
+  }
+
+  function toggleExpandedPrimarySetGroup(groupName: string) {
+    setExpandedPrimarySetGroups((current) => toggleValue(current, groupName));
+  }
+
+  function toggleExpandedSecondarySetGroup(groupName: string) {
+    setExpandedSecondarySetGroups((current) => toggleValue(current, groupName));
   }
 
   function clearSecondarySet() {
     setForm((current) => ({
       ...current,
+      secondarySelectedSetIds: [],
+      secondarySelectedSetLabels: [],
       secondarySelectedSetId: "",
       secondarySelectedSetLabel: "",
       secondarySeasonPackCount: "0"
@@ -445,259 +515,288 @@ export function CreateSeasonForm() {
         </ToastNotification>
       ) : null}
       <form className="psl-commissioner-panel psl-create-season-form" onSubmit={handleSaveDraft}>
-        <div className="psl-create-season-heading">
-          <div className="psl-create-season-draft-controls">
-            <label className="field">
-              <span className="label">Saved drafts</span>
-              <span className="control">
-                <span className="select is-fullwidth">
-                  <select
-                    disabled={isLoadingDrafts || drafts.length === 0 || isBusy}
-                    onChange={(event) => setSelectedDraftId(event.target.value)}
-                    value={selectedDraftId}
-                  >
-                    {isLoadingDrafts ? <option value="">Loading drafts</option> : null}
-                    {!isLoadingDrafts ? <option value="">---</option> : null}
-                    {!isLoadingDrafts && drafts.length > 0
-                      ? drafts.map((draft) => (
-                          <option key={draft.id} value={draft.id}>
-                            {draft.name}
-                          </option>
-                        ))
-                      : null}
-                  </select>
-                </span>
-              </span>
-            </label>
-            <div className="buttons psl-create-season-draft-actions">
-              <button
-                className="button is-small psl-vault-action-button psl-create-season-draft-action-button"
-                disabled={!selectedDraftId || isLoadingDrafts || isBusy}
-                onClick={handleLoadSelectedDraft}
-                type="button"
-              >
-                <RefreshCw aria-hidden="true" size={15} />
-                <span>Load</span>
-              </button>
-              <button
-                className="button is-small psl-vault-action-button psl-create-season-draft-action-button"
-                disabled={!selectedDraftId || isLoadingDrafts || isBusy}
-                onClick={openDeleteSelectedDraft}
-                type="button"
-              >
-                <Trash2 aria-hidden="true" size={15} />
-                <span>Delete</span>
-              </button>
-            </div>
-            {draftError ? <p className="help is-danger">{draftError}</p> : null}
+        <div className="psl-create-season-command-bar">
+          <div>
+            <p className="heading">Season draft</p>
+            <p className="psl-create-season-command-title">
+              {activeDraftName ? activeDraftName : "New season setup"}
+            </p>
+          </div>
+          <p>Configure the league, sets, schedule dates, deck rules, and playoff settings before publishing.</p>
+          <div className="buttons psl-create-season-command-actions">
+            <button className="button psl-vault-action-button" disabled={isBusy} type="submit">
+              <Save aria-hidden="true" size={16} />
+              <span>{isSaving ? "Saving" : "Save draft"}</span>
+            </button>
+            <button
+              className="button psl-vault-action-button"
+              disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
+              onClick={() => void handleSaveAndPublish()}
+              type="button"
+            >
+              <Send aria-hidden="true" size={16} />
+              <span>{isPublishing ? "Publishing" : "Save and publish"}</span>
+            </button>
+            <button
+              className="button psl-vault-action-button"
+              disabled={isBusy}
+              onClick={() => {
+                setError(null);
+                setSuccess(null);
+                setIsClearDraftConfirmationOpen(true);
+              }}
+              type="button"
+            >
+              <RefreshCw aria-hidden="true" size={16} />
+              <span>Clear draft</span>
+            </button>
           </div>
         </div>
-        {error ? <div className="notification is-danger is-light">{error}</div> : null}
-        {!error && publishReadinessError ? (
-          <div className="notification is-danger is-light">{publishReadinessError}</div>
-        ) : null}
-        {activeDraftName ? (
-          <p className="psl-create-season-editing-indicator">Editing draft: {activeDraftName}</p>
-        ) : null}
+        <div className="psl-create-season-layout">
+          <aside className="psl-create-season-draft-rail" aria-label="Draft controls">
+            <div className="psl-create-season-heading">
+              <div className="psl-create-season-draft-controls">
+                <label className="field">
+                  <span className="label">Saved drafts</span>
+                  <span className="control">
+                    <span className="select is-fullwidth">
+                      <select
+                        disabled={isLoadingDrafts || drafts.length === 0 || isBusy}
+                        onChange={(event) => setSelectedDraftId(event.target.value)}
+                        value={selectedDraftId}
+                      >
+                        {isLoadingDrafts ? <option value="">Loading drafts</option> : null}
+                        {!isLoadingDrafts ? <option value="">---</option> : null}
+                        {!isLoadingDrafts && drafts.length > 0
+                          ? drafts.map((draft) => (
+                              <option key={draft.id} value={draft.id}>
+                                {draft.name}
+                              </option>
+                            ))
+                          : null}
+                      </select>
+                    </span>
+                  </span>
+                </label>
+                <div className="buttons psl-create-season-draft-actions">
+                  <button
+                    className="button is-small psl-vault-action-button psl-create-season-draft-action-button"
+                    disabled={!selectedDraftId || isLoadingDrafts || isBusy}
+                    onClick={handleLoadSelectedDraft}
+                    type="button"
+                  >
+                    <RefreshCw aria-hidden="true" size={15} />
+                    <span>Load</span>
+                  </button>
+                  <button
+                    className="button is-small psl-vault-action-button psl-create-season-draft-action-button"
+                    disabled={!selectedDraftId || isLoadingDrafts || isBusy}
+                    onClick={openDeleteSelectedDraft}
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" size={15} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+                {draftError ? <p className="help is-danger">{draftError}</p> : null}
+              </div>
+            </div>
 
-        <fieldset>
-          <legend>Season</legend>
-          <div className="psl-create-season-row-grid psl-create-season-season-grid">
-            <label className="field psl-create-season-field psl-create-season-span-6">
-              <RequiredLabel required>Season name</RequiredLabel>
-              <span className="control">
-                <input
-                  aria-label="Season name"
-                  className="input"
-                  onChange={(event) => updateField("name", event.target.value)}
-                  required
-                  type="text"
-                  value={form.name}
+            <div className="psl-create-season-publish-panel">
+              <p className="heading">Draft status</p>
+              <p>{activeDraftName ? "Loaded saved draft" : "New season draft"}</p>
+            </div>
+          </aside>
+
+          <div className="psl-create-season-main">
+            {error ? <div className="notification is-danger is-light">{error}</div> : null}
+            {!error && publishReadinessError ? (
+              <div className="notification is-danger is-light">{publishReadinessError}</div>
+            ) : null}
+            {activeDraftName ? (
+              <p className="psl-create-season-editing-indicator">Editing draft: {activeDraftName}</p>
+            ) : null}
+
+            <fieldset className="psl-create-season-stage psl-create-season-stage-season">
+              <legend>Season</legend>
+              <div className="psl-create-season-row-grid psl-create-season-season-grid">
+                <label className="field psl-create-season-field psl-create-season-span-6">
+                  <RequiredLabel required>Season name</RequiredLabel>
+                  <span className="control">
+                    <input
+                      aria-label="Season name"
+                      className="input"
+                      onChange={(event) => updateField("name", event.target.value)}
+                      required
+                      type="text"
+                      value={form.name}
+                    />
+                  </span>
+                </label>
+                <SelectField
+                  className="psl-create-season-span-3"
+                  label="Participant limit"
+                  onChange={(value) => updateField("participantLimit", value)}
+                  options={PARTICIPANT_LIMIT_OPTIONS}
+                  value={form.participantLimit}
                 />
-              </span>
-            </label>
-            <SelectField
-              className="psl-create-season-span-3"
-              label="Participant limit"
-              onChange={(value) => updateField("participantLimit", value)}
-              options={PARTICIPANT_LIMIT_OPTIONS}
-              value={form.participantLimit}
-            />
-            <label className="field psl-create-season-field psl-create-season-span-3 psl-create-season-toggle-field">
-              <span className="label">Commissioner</span>
-              <span className="control">
-                <span className="psl-create-season-toggle-control">
-                  <input
-                    aria-label="Include Commissioner as Member"
-                    checked={form.includeCommissionerAsMember}
-                    onChange={(event) =>
-                      updateField("includeCommissionerAsMember", event.target.checked)
-                    }
-                    type="checkbox"
-                  />
-                  <span>Include Commissioner as Member</span>
-                </span>
-              </span>
-            </label>
-          </div>
-        </fieldset>
+                <label className="field psl-create-season-field psl-create-season-span-3 psl-create-season-toggle-field">
+                  <span className="label">Commissioner</span>
+                  <span className="control">
+                    <span className="psl-create-season-toggle-control">
+                      <input
+                        aria-label="Include Commissioner as Member"
+                        checked={form.includeCommissionerAsMember}
+                        onChange={(event) =>
+                          updateField("includeCommissionerAsMember", event.target.checked)
+                        }
+                        type="checkbox"
+                      />
+                      <span>Include Commissioner as Member</span>
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
 
-        <fieldset>
-          <legend>Sets</legend>
-          <div className="psl-create-season-row-grid psl-create-season-set-grid">
-            <SetPicker
-              className="psl-create-season-span-6"
-              isSearching={isSearchingPrimarySets}
-              label="Primary deck set"
-              required
-              isOpen={openSetPicker === "primary"}
-              onQueryChange={setPrimarySetSearchQuery}
-              onSelect={(set) => handleSelectSet("primary", set)}
-              onToggle={() => setOpenSetPicker((current) => (current === "primary" ? null : "primary"))}
-              query={primarySetSearchQuery}
-              results={primarySetSearchResults}
-              selectedLabel={form.selectedSetLabel}
-            />
-            <SetPicker
-              className="psl-create-season-span-6"
-              isSearching={isSearchingSecondarySets}
-              label="Secondary deck set"
-              onClear={clearSecondarySet}
-              isOpen={openSetPicker === "secondary"}
-              onQueryChange={setSecondarySetSearchQuery}
-              onSelect={(set) => handleSelectSet("secondary", set)}
-              onToggle={() => setOpenSetPicker((current) => (current === "secondary" ? null : "secondary"))}
-              query={secondarySetSearchQuery}
-              results={secondarySetSearchResults}
-              selectedLabel={form.secondarySelectedSetLabel}
-            />
-          </div>
-        </fieldset>
+            <fieldset className="psl-create-season-stage psl-create-season-stage-sets">
+              <legend>Sets</legend>
+              <div className="psl-create-season-row-grid psl-create-season-set-grid">
+                <SetPicker
+                  className="psl-create-season-span-6"
+                  isSearching={isSearchingPrimarySets}
+                  label="Primary deck set"
+                  mode="single"
+                  required
+                  expandedGroups={expandedPrimarySetGroups}
+                  isOpen={openSetPicker === "primary"}
+                  onQueryChange={setPrimarySetSearchQuery}
+                  onSelect={handleSelectPrimarySet}
+                  onToggle={() => setOpenSetPicker((current) => (current === "primary" ? null : "primary"))}
+                  onToggleExpandedGroup={toggleExpandedPrimarySetGroup}
+                  query={primarySetSearchQuery}
+                  results={primarySetSearchResults}
+                  selectedIds={form.selectedSetId ? [form.selectedSetId] : []}
+                  selectedLabel={form.selectedSetLabel}
+                />
+                <SetPicker
+                  className="psl-create-season-span-6"
+                  isSearching={isSearchingSecondarySets}
+                  label="Additional sets"
+                  mode="multiple"
+                  onClear={clearSecondarySet}
+                  expandedGroups={expandedSecondarySetGroups}
+                  isOpen={openSetPicker === "secondary"}
+                  onQueryChange={setSecondarySetSearchQuery}
+                  onSelect={toggleSecondarySet}
+                  onToggle={() => setOpenSetPicker((current) => (current === "secondary" ? null : "secondary"))}
+                  onToggleExpandedGroup={toggleExpandedSecondarySetGroup}
+                  onToggleGroup={toggleSecondarySetGroup}
+                  query={secondarySetSearchQuery}
+                  results={secondarySetSearchResults}
+                  selectedIds={form.secondarySelectedSetIds}
+                  selectedLabel={additionalSetSummary(form.secondarySelectedSetLabels)}
+                />
+              </div>
+            </fieldset>
 
-        <fieldset>
-          <legend>Calendar</legend>
-          <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
-            <DateField
-              className="psl-create-season-span-4"
-              label="Season start date"
-              onChange={(value) => updateField("seasonStartDate", value)}
-              required
-              value={form.seasonStartDate}
-            />
-            <DateField
-              className="psl-create-season-span-4"
-              label="Regular season end date"
-              onChange={handleSeasonEndDateChange}
-              required
-              value={form.seasonEndDate}
-            />
-            <SelectField
-              className="psl-create-season-span-4"
-              label="Week starts on"
-              onChange={(value) => updateField("weekStartDay", value as WeekDay)}
-              options={WEEK_DAY_OPTIONS.map((day) => ({ label: titleCase(day), value: day }))}
-              required
-              value={form.weekStartDay}
-            />
-          </div>
-        </fieldset>
+            <fieldset className="psl-create-season-stage psl-create-season-stage-calendar">
+              <legend>Calendar</legend>
+              <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
+                <DateField
+                  className="psl-create-season-span-4"
+                  label="Season start date"
+                  onChange={(value) => updateField("seasonStartDate", value)}
+                  required
+                  value={form.seasonStartDate}
+                />
+                <DateField
+                  className="psl-create-season-span-4"
+                  label="Regular season end date"
+                  onChange={handleSeasonEndDateChange}
+                  required
+                  value={form.seasonEndDate}
+                />
+                <SelectField
+                  className="psl-create-season-span-4"
+                  label="Week starts on"
+                  onChange={(value) => updateField("weekStartDay", value as WeekDay)}
+                  options={WEEK_DAY_OPTIONS.map((day) => ({ label: titleCase(day), value: day }))}
+                  required
+                  value={form.weekStartDay}
+                />
+              </div>
+            </fieldset>
 
-        <fieldset>
-          <legend>Decks and Packs</legend>
-          <div className="psl-create-season-row-grid psl-create-season-decks-grid">
-            <SelectField
-              className="psl-create-season-span-3"
-              label="Deck minimum size"
-              onChange={(value) => updateField("deckMinimumSize", value)}
-              options={DECK_MINIMUM_SIZE_OPTIONS}
-              value={form.deckMinimumSize}
-            />
-            <SelectField
-              className="psl-create-season-span-3"
-              label="Max copies per card"
-              onChange={(value) => updateField("maxCopiesPerCard", value)}
-              options={MAX_COPIES_OPTIONS}
-              value={form.maxCopiesPerCard}
-            />
-            <SelectField
-              className="psl-create-season-span-3"
-              label="Initial pack count"
-              onChange={(value) => updateField("initialPackCount", value)}
-              options={INITIAL_PACK_OPTIONS}
-              value={form.initialPackCount}
-            />
-            <SelectField
-              className="psl-create-season-span-3"
-              label="Season packs"
-              onChange={(value) => updateField("seasonPackCount", value)}
-              options={SEASON_PACK_OPTIONS}
-              value={form.seasonPackCount}
-            />
-            <SelectField
-              className="psl-create-season-span-3"
-              disabled={!form.secondarySelectedSetId}
-              label="Secondary season packs"
-              onChange={(value) => updateField("secondarySeasonPackCount", value)}
-              options={SEASON_PACK_OPTIONS}
-              value={form.secondarySelectedSetId ? form.secondarySeasonPackCount : "0"}
-            />
-          </div>
-        </fieldset>
+            <fieldset className="psl-create-season-stage psl-create-season-stage-decks">
+              <legend>Decks and Packs</legend>
+              <div className="psl-create-season-row-grid psl-create-season-decks-grid">
+                <SelectField
+                  className="psl-create-season-span-3"
+                  label="Deck minimum size"
+                  onChange={(value) => updateField("deckMinimumSize", value)}
+                  options={DECK_MINIMUM_SIZE_OPTIONS}
+                  value={form.deckMinimumSize}
+                />
+                <SelectField
+                  className="psl-create-season-span-3"
+                  label="Max copies per card"
+                  onChange={(value) => updateField("maxCopiesPerCard", value)}
+                  options={MAX_COPIES_OPTIONS}
+                  value={form.maxCopiesPerCard}
+                />
+                <SelectField
+                  className="psl-create-season-span-3"
+                  label="Initial pack count"
+                  onChange={(value) => updateField("initialPackCount", value)}
+                  options={INITIAL_PACK_OPTIONS}
+                  value={form.initialPackCount}
+                />
+                <SelectField
+                  className="psl-create-season-span-3"
+                  label="Season packs"
+                  onChange={(value) => updateField("seasonPackCount", value)}
+                  options={SEASON_PACK_OPTIONS}
+                  value={form.seasonPackCount}
+                />
+                <SelectField
+                  className="psl-create-season-span-3"
+                  disabled={form.secondarySelectedSetIds.length === 0}
+                  label="Additional set packs"
+                  onChange={(value) => updateField("secondarySeasonPackCount", value)}
+                  options={SEASON_PACK_OPTIONS}
+                  value={form.secondarySelectedSetIds.length > 0 ? form.secondarySeasonPackCount : "0"}
+                />
+              </div>
+            </fieldset>
 
-        <fieldset>
-          <legend>Playoffs</legend>
-          <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
-            <DateField
-              className="psl-create-season-span-4"
-              label="Playoff start date"
-              onChange={handlePlayoffStartDateChange}
-              required
-              value={form.playoffStartDate}
-            />
-            <DateField
-              className="psl-create-season-span-4"
-              label="Playoff end date"
-              onChange={(value) => updateField("playoffEndDate", value)}
-              required
-              value={form.playoffEndDate}
-            />
-            <SelectField
-              className="psl-create-season-span-4"
-              label="Playoff slots"
-              onChange={(value) => updateField("playoffSlots", value)}
-              options={PLAYOFF_SLOT_OPTIONS}
-              value={form.playoffSlots}
-            />
+            <fieldset className="psl-create-season-stage psl-create-season-stage-playoffs">
+              <legend>Playoffs</legend>
+              <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
+                <DateField
+                  className="psl-create-season-span-4"
+                  label="Playoff start date"
+                  onChange={handlePlayoffStartDateChange}
+                  required
+                  value={form.playoffStartDate}
+                />
+                <DateField
+                  className="psl-create-season-span-4"
+                  label="Playoff end date"
+                  onChange={(value) => updateField("playoffEndDate", value)}
+                  required
+                  value={form.playoffEndDate}
+                />
+                <SelectField
+                  className="psl-create-season-span-4"
+                  label="Playoff slots"
+                  onChange={(value) => updateField("playoffSlots", value)}
+                  options={PLAYOFF_SLOT_OPTIONS}
+                  value={form.playoffSlots}
+                />
+              </div>
+            </fieldset>
           </div>
-        </fieldset>
-
-        <div className="buttons psl-form-actions">
-          <button className="button psl-vault-action-button" disabled={isBusy} type="submit">
-            <Save aria-hidden="true" size={16} />
-            <span>{isSaving ? "Saving" : "Save draft"}</span>
-          </button>
-          <button
-            className="button psl-vault-action-button"
-            disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
-            onClick={() => void handleSaveAndPublish()}
-            type="button"
-          >
-            <Send aria-hidden="true" size={16} />
-            <span>{isPublishing ? "Publishing" : "Save and publish"}</span>
-          </button>
-          <button
-            className="button psl-vault-action-button"
-            disabled={isBusy}
-            onClick={() => {
-              setError(null);
-              setSuccess(null);
-              setIsClearDraftConfirmationOpen(true);
-            }}
-            type="button"
-          >
-            <RefreshCw aria-hidden="true" size={16} />
-            <span>Clear draft</span>
-          </button>
         </div>
       </form>
       <CreateSeasonConfirmationDialog
@@ -776,7 +875,7 @@ function SelectField({
   value: string;
 }) {
   return (
-    <label className={`field psl-create-season-field ${className}`.trim()}>
+    <label className={`field psl-create-season-field psl-create-season-select-field ${className}`.trim()}>
       <RequiredLabel required={required}>{label}</RequiredLabel>
       <span className="control">
         <span className="select is-fullwidth">
@@ -804,44 +903,59 @@ function SelectField({
 
 function SetPicker({
   className = "",
+  expandedGroups,
   isOpen,
   isSearching,
   label,
+  mode,
   onClear,
   onQueryChange,
   required = false,
   onSelect,
   onToggle,
+  onToggleExpandedGroup,
+  onToggleGroup,
   query,
   results,
+  selectedIds,
   selectedLabel
 }: {
   className?: string;
+  expandedGroups: string[];
   isOpen: boolean;
   isSearching: boolean;
   label: string;
+  mode: "single" | "multiple";
   onClear?: () => void;
   onQueryChange: (value: string) => void;
   required?: boolean;
   onSelect: (set: SetSearchItem) => void;
   onToggle: () => void;
+  onToggleExpandedGroup: (groupName: string) => void;
+  onToggleGroup?: (sets: SetSearchItem[]) => void;
   query: string;
   results: SetSearchResponse | null;
+  selectedIds: string[];
   selectedLabel: string;
 }) {
   const visibleSets = results?.items ?? [];
+  const setFilterItems = groupCreateSeasonSetFilterItems(visibleSets);
+  const selectionLabel = selectedLabel || "Select set";
 
   return (
     <div className={`field psl-create-season-field psl-filter-dropdown psl-create-season-set-picker ${className}`.trim()}>
-      <RequiredLabel required={required}>{label}</RequiredLabel>
+      <div className="psl-create-season-set-picker-label">
+        <RequiredLabel required={required}>{label}</RequiredLabel>
+        <span>{mode === "single" ? "Single-select" : "Multi-select"}</span>
+      </div>
       <button
         aria-expanded={isOpen}
         aria-label={label}
-        className="button psl-filter-dropdown-trigger psl-create-season-set-trigger"
+        className={`button psl-filter-dropdown-trigger psl-create-season-set-trigger${selectedLabel ? " has-selection" : ""}`}
         onClick={onToggle}
         type="button"
       >
-        <span>{selectedLabel || "Select set"}</span>
+        <span>{selectionLabel}</span>
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {isOpen ? (
@@ -867,22 +981,117 @@ function SetPicker({
               <p className="psl-filter-empty">No sets found.</p>
             ) : null}
             {!isSearching
-              ? visibleSets.map((set) => (
-                  <button
-                    className="button psl-create-season-set-option"
-                    key={set.id}
-                    onClick={() => onSelect(set)}
-                    type="button"
-                  >
-                    <span>{set.name}</span>
-                    <span>{set.code.toUpperCase()}</span>
-                  </button>
-                ))
+              ? setFilterItems.map((item) =>
+                  item.kind === "group" ? (
+                    <CreateSeasonSetFilterGroup
+                      expanded={expandedGroups.includes(item.groupName)}
+                      groupName={item.groupName}
+                      key={item.groupName}
+                      mode={mode}
+                      onToggleExpanded={() => onToggleExpandedGroup(item.groupName)}
+                      onToggleGroup={mode === "multiple" && onToggleGroup ? () => onToggleGroup(item.sets) : undefined}
+                      onToggleSet={onSelect}
+                      selectedIds={selectedIds}
+                      sets={item.sets}
+                    />
+                  ) : (
+                    <CreateSeasonSetFilterOption
+                      disabled={mode === "single" && selectedIds.length > 0 && !selectedIds.includes(item.set.id)}
+                      key={item.set.id}
+                      onToggle={() => onSelect(item.set)}
+                      selected={selectedIds.includes(item.set.id)}
+                      set={item.set}
+                    />
+                  )
+                )
               : null}
           </div>
         </div>
       ) : null}
     </div>
+  );
+}
+
+function CreateSeasonSetFilterGroup({
+  expanded,
+  groupName,
+  mode,
+  onToggleExpanded,
+  onToggleGroup,
+  onToggleSet,
+  selectedIds,
+  sets
+}: {
+  expanded: boolean;
+  groupName: string;
+  mode: "single" | "multiple";
+  onToggleExpanded: () => void;
+  onToggleGroup?: () => void;
+  onToggleSet: (set: SetSearchItem) => void;
+  selectedIds: string[];
+  sets: SetSearchItem[];
+}) {
+  const groupIsSelected = sets.every((set) => selectedIds.includes(set.id));
+  const ExpandIcon = expanded ? ChevronDown : ChevronRight;
+
+  return (
+    <div className="psl-set-filter-group">
+      <div className="psl-set-filter-group-header">
+        {mode === "multiple" && onToggleGroup ? (
+          <label className="psl-filter-option psl-set-filter-group-option">
+            <input checked={groupIsSelected} onChange={onToggleGroup} type="checkbox" />
+            <span>{groupName}</span>
+          </label>
+        ) : (
+          <div className="psl-filter-option psl-set-filter-group-option psl-create-season-set-group-label">
+            <span>{groupName}</span>
+          </div>
+        )}
+        <button
+          aria-expanded={expanded}
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${groupName} sets`}
+          className="button psl-set-filter-expand"
+          onClick={onToggleExpanded}
+          type="button"
+        >
+          <ExpandIcon aria-hidden="true" size={15} />
+        </button>
+      </div>
+      {expanded ? (
+        <div className="psl-set-filter-children">
+          {sets.map((set) => (
+            <CreateSeasonSetFilterOption
+              disabled={mode === "single" && selectedIds.length > 0 && !selectedIds.includes(set.id)}
+              key={set.id}
+              onToggle={() => onToggleSet(set)}
+              selected={selectedIds.includes(set.id)}
+              set={set}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CreateSeasonSetFilterOption({
+  disabled = false,
+  onToggle,
+  selected,
+  set
+}: {
+  disabled?: boolean;
+  onToggle: () => void;
+  selected: boolean;
+  set: SetSearchItem;
+}) {
+  return (
+    <label className={`psl-filter-option${disabled ? " is-disabled" : ""}`.trim()}>
+      <input checked={selected} disabled={disabled} onChange={onToggle} type="checkbox" />
+      <span>
+        {set.name} ({set.code.toUpperCase()})
+      </span>
+    </label>
   );
 }
 
@@ -970,12 +1179,16 @@ function nextDateInputValue(value: string): string | null {
 }
 
 function formFromSeason(season: SeasonDetail): CreateSeasonFormState {
+  const secondaryLabel = secondarySetLabel(season);
+  const secondarySetId = season.secondarySelectedSetId ?? "";
   return {
     name: season.name,
     selectedSetId: season.selectedSetId ?? "",
     selectedSetLabel: setLabel(season),
-    secondarySelectedSetId: season.secondarySelectedSetId ?? "",
-    secondarySelectedSetLabel: secondarySetLabel(season),
+    secondarySelectedSetId: secondarySetId,
+    secondarySelectedSetIds: secondarySetId ? [secondarySetId] : [],
+    secondarySelectedSetLabel: secondaryLabel,
+    secondarySelectedSetLabels: secondaryLabel ? [secondaryLabel] : [],
     seasonStartDate: season.seasonStartDate ?? "",
     seasonEndDate: season.seasonEndDate ?? "",
     weekStartDay: season.weekStartDay,
@@ -1039,8 +1252,8 @@ function validateDraftForm(form: CreateSeasonFormState): string | null {
   if (initialPackCount > seasonPackCount) {
     return "Initial pack count cannot exceed season packs.";
   }
-  if (!form.secondarySelectedSetId && numberField(form.secondarySeasonPackCount, 0, 0) !== 0) {
-    return "Secondary season packs require a secondary deck set.";
+  if (form.secondarySelectedSetIds.length === 0 && numberField(form.secondarySeasonPackCount, 0, 0) !== 0) {
+    return "Additional set packs require an additional set.";
   }
   return null;
 }
@@ -1086,6 +1299,67 @@ function secondarySetLabel(season: SeasonDetail): string {
   return season.secondarySelectedSet
     ? `${season.secondarySelectedSet.name} (${season.secondarySelectedSet.code.toUpperCase()})`
     : "";
+}
+
+function additionalSetSummary(labels: string[]): string {
+  if (labels.length === 0) {
+    return "";
+  }
+  if (labels.length === 1) {
+    return labels[0];
+  }
+  return `${labels.length} sets selected`;
+}
+
+function groupCreateSeasonSetFilterItems(sets: SetSearchItem[]): CreateSeasonSetFilterItem[] {
+  const setNames = new Set(sets.map((set) => set.name));
+  const setsByGroup = new Map<string, SetSearchItem[]>();
+  for (const set of sets) {
+    const groupName = createSeasonSetGroupName(set.name, setNames);
+    setsByGroup.set(groupName, [...(setsByGroup.get(groupName) ?? []), set]);
+  }
+
+  const emittedGroups = new Set<string>();
+  const items: CreateSeasonSetFilterItem[] = [];
+  for (const set of sets) {
+    const groupName = createSeasonSetGroupName(set.name, setNames);
+    const groupedSets = setsByGroup.get(groupName) ?? [set];
+    if (groupedSets.length > 1) {
+      if (!emittedGroups.has(groupName)) {
+        items.push({ groupName, kind: "group", sets: groupedSets });
+        emittedGroups.add(groupName);
+      }
+      continue;
+    }
+
+    items.push({ kind: "set", set });
+  }
+
+  return items;
+}
+
+function createSeasonSetGroupName(name: string, setNames: Set<string>): string {
+  const separatorIndex = name.indexOf(":");
+  if (separatorIndex <= 0) {
+    for (const suffix of CREATE_SEASON_SET_GROUP_SUFFIXES) {
+      if (name.endsWith(suffix)) {
+        const baseName = name.slice(0, -suffix.length).trim();
+        if (setNames.has(baseName)) {
+          return baseName;
+        }
+      }
+    }
+
+    return name;
+  }
+
+  return name.slice(0, separatorIndex).trim();
+}
+
+function toggleValue(values: string[], value: string): string[] {
+  return values.includes(value)
+    ? values.filter((currentValue) => currentValue !== value)
+    : [...values, value];
 }
 
 function upsertDraft(drafts: SeasonDetail[], savedSeason: SeasonDetail): SeasonDetail[] {

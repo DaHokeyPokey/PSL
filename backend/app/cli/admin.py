@@ -6,7 +6,9 @@ import getpass
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from uuid import uuid4
+from datetime import timedelta
+from typing import cast
+from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,12 +26,34 @@ from app.modules.auth.services import (
     normalize_email,
     normalize_username,
 )
+from app.modules.cards.models import ScryfallSet
+from app.modules.seasons import schedules as schedule_services
+from app.modules.seasons.models import (
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
+    SeasonStatus,
+    WeekDay,
+)
 from app.modules.users.models import User, UserStatus
 
 SAFE_FAILURE_MESSAGE = "Admin bootstrap failed. Check database configuration and connectivity."
 SAFE_SEED_FAILURE_MESSAGE = "Local seed failed. Check database configuration and connectivity."
 LOCAL_SEED_ALLOWED_ENVIRONMENTS = frozenset({"local", "development", "test"})
 LOCAL_SEED_REASON = "local_seed_users"
+LOCAL_ACTIVE_SEASON_NAME = "PSL Local Active Test Season"
+LOCAL_ACTIVE_SEASON_SLUG = "psl-local-active-test-season"
+LOCAL_FALLBACK_SET_CODE = "psl-local"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -47,6 +71,15 @@ class LocalSeedUsersResult:
     role_assignments_added: int
 
 
+@dataclass(frozen=True, kw_only=True)
+class LocalSeedActiveSeasonResult:
+    season_created: bool
+    fallback_set_created: bool
+    participant_count: int
+    match_count: int
+    completed_result_count: int
+
+
 class LocalSeedUsersError(Exception):
     pass
 
@@ -60,6 +93,10 @@ class LocalSeedUnsafeEnvironmentError(LocalSeedUsersError):
 
 
 class LocalSeedUserConflictError(LocalSeedUsersError):
+    pass
+
+
+class LocalSeedRequiredUsersMissingError(LocalSeedUsersError):
     pass
 
 
@@ -113,6 +150,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--confirm-local-seed",
         action="store_true",
         help="Required confirmation that local seed users should be written.",
+    )
+
+    seed_local_active_season = subparsers.add_parser(
+        "seed-local-active-season",
+        help="Create a local-only in-progress test season for portal testing.",
+    )
+    seed_local_active_season.add_argument(
+        "--confirm-local-seed",
+        action="store_true",
+        help="Required confirmation that local seed data should be written.",
     )
 
     return parser
@@ -234,6 +281,254 @@ async def seed_local_users(
         raise
 
 
+async def _load_seed_users_by_username(
+    db: AsyncSession,
+    *,
+    usernames: tuple[str, ...],
+) -> dict[str, User]:
+    result = await db.execute(select(User).where(User.username.in_(usernames)))
+    users = cast(list[User], result.scalars().all())
+    return {user.username: user for user in users}
+
+
+async def _load_local_active_season(db: AsyncSession) -> Season | None:
+    result = await db.execute(select(Season).where(Season.slug == LOCAL_ACTIVE_SEASON_SLUG))
+    return cast(Season | None, result.scalars().first())
+
+
+async def _load_or_create_local_seed_set(db: AsyncSession) -> tuple[ScryfallSet, bool]:
+    allowed_set_result = await db.execute(
+        select(ScryfallSet)
+        .where(ScryfallSet.is_allowed_for_beta.is_(True))
+        .order_by(ScryfallSet.released_at.desc().nulls_last(), ScryfallSet.code.asc())
+    )
+    allowed_set = cast(ScryfallSet | None, allowed_set_result.scalars().first())
+    if allowed_set is not None:
+        return allowed_set, False
+
+    fallback_set_result = await db.execute(
+        select(ScryfallSet).where(ScryfallSet.code == LOCAL_FALLBACK_SET_CODE)
+    )
+    fallback_set = cast(ScryfallSet | None, fallback_set_result.scalars().first())
+    if fallback_set is not None:
+        return fallback_set, False
+
+    fallback_set = ScryfallSet(
+        id=uuid5(NAMESPACE_DNS, "psl.local.seed.set"),
+        scryfall_id=uuid5(NAMESPACE_DNS, "psl.local.seed.set.scryfall"),
+        code=LOCAL_FALLBACK_SET_CODE,
+        mtgo_code=None,
+        arena_code=None,
+        name="PSL Local Test Set",
+        set_type="expansion",
+        released_at=utc_now().date(),
+        card_count=0,
+        digital=False,
+        icon_svg_uri=None,
+        scryfall_uri=None,
+        search_uri=None,
+        is_allowed_for_beta=True,
+    )
+    db.add(fallback_set)
+    await db.flush()
+    return fallback_set, True
+
+
+async def seed_local_active_season(db: AsyncSession) -> LocalSeedActiveSeasonResult:
+    existing_season = await _load_local_active_season(db)
+    if existing_season is not None:
+        return LocalSeedActiveSeasonResult(
+            season_created=False,
+            fallback_set_created=False,
+            participant_count=0,
+            match_count=0,
+            completed_result_count=0,
+        )
+
+    try:
+        required_usernames = (
+            "psl_commissioner",
+            *(f"psl_member_{index:02d}" for index in range(1, 9)),
+        )
+        users_by_username = await _load_seed_users_by_username(db, usernames=required_usernames)
+        missing_usernames = sorted(set(required_usernames) - set(users_by_username))
+        if missing_usernames:
+            raise LocalSeedRequiredUsersMissingError()
+
+        selected_set, fallback_set_created = await _load_or_create_local_seed_set(db)
+        timestamp = utc_now()
+        today = timestamp.date()
+        season_start_date = today - timedelta(days=14)
+        commissioner = users_by_username["psl_commissioner"]
+        season = Season(
+            id=uuid4(),
+            name=LOCAL_ACTIVE_SEASON_NAME,
+            slug=LOCAL_ACTIVE_SEASON_SLUG,
+            status=SeasonStatus.ACTIVE,
+            created_by_user_id=commissioner.id,
+            selected_set_id=selected_set.id,
+            secondary_selected_set_id=None,
+            season_start_date=season_start_date,
+            week_start_day=WeekDay.SATURDAY,
+            business_timezone="America/New_York",
+            season_end_date=today + timedelta(days=28),
+            playoff_start_date=today + timedelta(days=35),
+            playoff_end_date=today + timedelta(days=42),
+            playoff_slots=4,
+            participant_limit=len(required_usernames),
+            include_commissioner_as_member=True,
+            deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
+            max_copies_per_card=None,
+            published_at=timestamp,
+            published_by_user_id=commissioner.id,
+        )
+        db.add(season)
+        await db.flush()
+
+        participants: list[SeasonParticipant] = []
+        for username in required_usernames:
+            user = users_by_username[username]
+            participant = SeasonParticipant(
+                id=uuid4(),
+                season_id=season.id,
+                user_id=user.id,
+                role=(
+                    SeasonParticipantRole.COMMISSIONER
+                    if username == "psl_commissioner"
+                    else SeasonParticipantRole.MEMBER
+                ),
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="local_seed_active_season",
+                joined_at=timestamp,
+            )
+            db.add(participant)
+            participants.append(participant)
+        await db.flush()
+
+        generated = schedule_services.generate_round_robin_draft(
+            participant_user_ids=tuple(participant.user_id for participant in participants)
+        )
+        schedule = SeasonSchedule(
+            id=uuid4(),
+            season_id=season.id,
+            kind=SeasonScheduleKind.REGULAR_SEASON,
+            status=SeasonScheduleStatus.PUBLISHED,
+            version=1,
+            published_at=timestamp,
+            published_by_user_id=commissioner.id,
+            metadata_json={
+                "source": "local_seed_active_season",
+                "round_count": len(participants),
+            },
+        )
+        db.add(schedule)
+        await db.flush()
+
+        for index, participant in enumerate(participants, start=1):
+            db.add(
+                SeasonScheduleParticipant(
+                    id=uuid4(),
+                    schedule_id=schedule.id,
+                    season_participant_id=participant.id,
+                    user_id=participant.user_id,
+                    display_order=index,
+                )
+            )
+
+        round_records = {
+            round_number: SeasonScheduleRound(
+                id=uuid4(),
+                schedule_id=schedule.id,
+                round_number=round_number,
+                label=f"Round {round_number}",
+                round_start_date=season_start_date + timedelta(weeks=round_number - 1),
+            )
+            for round_number in range(1, len(participants) + 1)
+        }
+        for round_record in round_records.values():
+            db.add(round_record)
+        await db.flush()
+
+        participants_by_user_id = {
+            participant.user_id: participant for participant in participants
+        }
+        matches: list[SeasonMatch] = []
+        for draft_match in generated.matches:
+            player_one = participants_by_user_id[draft_match.player_one_user_id]
+            player_two = participants_by_user_id[draft_match.player_two_user_id]
+            match = SeasonMatch(
+                id=uuid4(),
+                season_id=season.id,
+                schedule_id=schedule.id,
+                round_id=round_records[draft_match.round_number].id,
+                status=SeasonMatchStatus.SCHEDULED,
+                is_bye=False,
+                player_one_participant_id=player_one.id,
+                player_two_participant_id=player_two.id,
+                player_one_user_id=player_one.user_id,
+                player_two_user_id=player_two.user_id,
+            )
+            db.add(match)
+            matches.append(match)
+
+        for draft_bye in generated.byes:
+            bye_participant = participants_by_user_id[draft_bye.user_id]
+            match = SeasonMatch(
+                id=uuid4(),
+                season_id=season.id,
+                schedule_id=schedule.id,
+                round_id=round_records[draft_bye.round_number].id,
+                status=SeasonMatchStatus.SCHEDULED,
+                is_bye=True,
+                bye_participant_id=bye_participant.id,
+                bye_user_id=bye_participant.user_id,
+            )
+            db.add(match)
+            matches.append(match)
+        await db.flush()
+
+        first_round_id = round_records[1].id
+        first_round_matches = [
+            match for match in matches if not match.is_bye and match.round_id == first_round_id
+        ]
+        completed_results = 0
+        for match in first_round_matches[:2]:
+            match.status = SeasonMatchStatus.COMPLETED
+            match.result_activity_started_at = timestamp
+            db.add(
+                SeasonMatchResult(
+                    id=uuid4(),
+                    season_id=season.id,
+                    schedule_id=schedule.id,
+                    match_id=match.id,
+                    status=SeasonMatchResultStatus.CONFIRMED,
+                    attempt_number=1,
+                    winner_user_id=match.player_one_user_id,
+                    player_one_game_wins=2,
+                    player_two_game_wins=1,
+                    resolved_by_user_id=commissioner.id,
+                    resolved_at=timestamp,
+                    resolution_source="local_seed_active_season",
+                )
+            )
+            completed_results += 1
+
+        await db.commit()
+        return LocalSeedActiveSeasonResult(
+            season_created=True,
+            fallback_set_created=fallback_set_created,
+            participant_count=len(participants),
+            match_count=len(matches),
+            completed_result_count=completed_results,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def _seed_local_users(confirm_local_seed: bool) -> int:
     _ensure_local_seed_allowed(confirm_local_seed=confirm_local_seed)
     password = getpass.getpass("Shared local seed password: ")
@@ -251,6 +546,26 @@ async def _seed_local_users(confirm_local_seed: bool) -> int:
     return 0
 
 
+async def _seed_local_active_season(confirm_local_seed: bool) -> int:
+    _ensure_local_seed_allowed(confirm_local_seed=confirm_local_seed)
+
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as db:
+        result = await seed_local_active_season(db)
+
+    if result.season_created:
+        print(
+            "Local active season ready. "
+            f"Participants: {result.participant_count}. "
+            f"Matches: {result.match_count}. "
+            f"Completed results: {result.completed_result_count}. "
+            f"Fallback set created: {result.fallback_set_created}."
+        )
+    else:
+        print("Local active season already present.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -260,6 +575,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return asyncio.run(_grant_admin(args.identifier))
         if args.command == "seed-local-users":
             return asyncio.run(_seed_local_users(args.confirm_local_seed))
+        if args.command == "seed-local-active-season":
+            return asyncio.run(_seed_local_active_season(args.confirm_local_seed))
     except AdminBootstrapUserNotFoundError:
         print("No user found for that identifier.", file=sys.stderr)
         return 1
@@ -278,13 +595,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    except LocalSeedRequiredUsersMissingError:
+        print(
+            "Local active season seed requires local seed users. Run seed-local-users first.",
+            file=sys.stderr,
+        )
+        return 1
     except PasswordValidationError:
         print("Seed password does not meet the password policy.", file=sys.stderr)
         return 1
     except Exception:
         message = (
             SAFE_SEED_FAILURE_MESSAGE
-            if getattr(args, "command", None) == "seed-local-users"
+            if getattr(args, "command", None) in {"seed-local-users", "seed-local-active-season"}
             else SAFE_FAILURE_MESSAGE
         )
         print(message, file=sys.stderr)

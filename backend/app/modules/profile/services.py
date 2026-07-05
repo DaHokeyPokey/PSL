@@ -13,6 +13,7 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import services as auth_services
+from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
 from app.modules.profile import avatars
 from app.modules.profile.models import Title, UserTitle
@@ -291,6 +292,15 @@ async def _load_upcoming_season_for_user(
     return cast(Season | None, result.scalars().first())
 
 
+async def _load_upcoming_season(db: ProfileDbSession) -> Season | None:
+    result = await db.execute(
+        select(Season)
+        .where(Season.status == SeasonStatus.SCHEDULED)
+        .order_by(Season.season_start_date.asc(), Season.created_at.asc())
+    )
+    return cast(Season | None, result.scalars().first())
+
+
 async def _load_regular_schedule(
     db: ProfileDbSession,
     *,
@@ -501,11 +511,17 @@ async def _build_current_season(
     db: ProfileDbSession,
     *,
     user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
     now: datetime | None = None,
 ) -> CurrentSeasonSummary:
+    actor_is_admin = GlobalRole.ADMIN in actor_global_roles
     season = await _load_active_season(db)
     if season is None:
-        upcoming = await _load_upcoming_season_for_user(db, user_id=user_id)
+        upcoming = (
+            await _load_upcoming_season(db)
+            if actor_is_admin
+            else await _load_upcoming_season_for_user(db, user_id=user_id)
+        )
         if upcoming is None:
             return CurrentSeasonSummary(state="none", message="No active season")
         return CurrentSeasonSummary(
@@ -520,6 +536,17 @@ async def _build_current_season(
 
     participant = await _load_active_participant(db, season_id=season.id, user_id=user_id)
     if participant is None:
+        if actor_is_admin:
+            return CurrentSeasonSummary(
+                state="current",
+                season_id=season.id,
+                season_name=season.name,
+                allowed_set=await _load_selected_set(db, set_id=season.selected_set_id),
+                start_date=season.season_start_date,
+                deck_size=season.deck_minimum_size,
+                participant_limit=season.participant_limit,
+                message="Admin access.",
+            )
         return CurrentSeasonSummary(state="not_participating", message="Not participating.")
 
     schedule = await _load_regular_schedule(db, season_id=season.id)
@@ -706,6 +733,7 @@ async def _build_profile_view(
     *,
     user: User,
     settings: Settings,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     assigned_titles = await _load_assigned_titles(db, user_id=user.id)
     title_options = tuple(_profile_title_option(title) for title in assigned_titles)
@@ -724,7 +752,11 @@ async def _build_profile_view(
         available_titles=title_options,
         selected_title=selected_title,
         avatar_url=avatar_url,
-        current_season=await _build_current_season(db, user_id=user.id),
+        current_season=await _build_current_season(
+            db,
+            user_id=user.id,
+            actor_global_roles=actor_global_roles,
+        ),
         league_stats=await _build_league_stats(db, user_id=user.id),
         playoff_stats=await _build_playoff_stats(db, user_id=user.id),
         vault_summary=await _build_vault_summary(db, user_id=user.id),
@@ -736,11 +768,17 @@ async def get_profile(
     *,
     user_id: uuid.UUID,
     settings: Settings,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     user = await _load_user(db, user_id=user_id)
     if user is None:
         raise ProfileNotFoundError()
-    return await _build_profile_view(db, user=user, settings=settings)
+    return await _build_profile_view(
+        db,
+        user=user,
+        settings=settings,
+        actor_global_roles=actor_global_roles,
+    )
 
 
 async def get_profile_vault(

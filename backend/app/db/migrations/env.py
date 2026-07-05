@@ -2,11 +2,11 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.core.config import get_settings
+from app.core.config import get_settings, quote_postgres_identifier
 from app.db.base import Base
 
 config = context.config
@@ -24,20 +24,34 @@ def get_url() -> str:
     return settings.database_url.replace("%", "%%")
 
 
+def get_schema() -> str:
+    return quote_postgres_identifier(get_settings().database_schema)
+
+
 def run_migrations_offline() -> None:
+    schema = get_schema()
     context.configure(
         url=get_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        include_schemas=False,
+        version_table_schema=None,
+        output_buffer=None,
     )
 
     with context.begin_transaction():
+        context.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        context.execute(f"SET search_path TO {schema}")
         context.run_migrations()
 
 
 def do_run_migrations(connection: Connection) -> None:
+    schema = get_schema()
+    connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+    connection.execute(text(f"SET search_path TO {schema}"))
+    connection.commit()
     context.configure(
         connection=connection,
         target_metadata=target_metadata,

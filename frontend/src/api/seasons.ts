@@ -353,6 +353,70 @@ export interface PlayoffBracket {
   warnings: string[];
 }
 
+export interface RegularSeasonSnapshotSeason {
+  id: string;
+  name: string;
+  status: SeasonStatus;
+  selectedSetId: string | null;
+  seasonStartDate: string | null;
+  seasonEndDate: string | null;
+  weekStartDay: WeekDay;
+  businessTimezone: string;
+  regularSeasonFinalizedAt: string | null;
+  playoffsFinalizedAt: string | null;
+}
+
+export interface RegularSeasonSnapshotStanding {
+  rank: number;
+  userId: string;
+  username: string;
+  displayName: string | null;
+  matchRecord: string;
+  gameWins: number;
+  totalPoints: number;
+  powerRanking: string;
+}
+
+export interface RegularSeasonSnapshotSeedPreview {
+  seedNumber: number;
+  userId: string;
+  username: string;
+  displayName: string | null;
+  matchRecord: string;
+  totalPoints: number;
+  powerRanking: string;
+}
+
+export interface RegularSeasonSnapshotMatch {
+  id: string;
+  roundNumber: number | null;
+  roundLabel: string | null;
+  status: SeasonMatchStatus;
+  isBye: boolean;
+  playerOneUserId: string | null;
+  playerOneUsername: string | null;
+  playerTwoUserId: string | null;
+  playerTwoUsername: string | null;
+  byeUserId: string | null;
+  byeUsername: string | null;
+  agreedMatchTimeAt: string | null;
+  resultActivityStartedAt: string | null;
+  resultStatus: SeasonMatchResultStatus | null;
+  winnerUserId: string | null;
+  winnerUsername: string | null;
+  playerOneGameWins: number | null;
+  playerTwoGameWins: number | null;
+  resolutionSource: string | null;
+}
+
+export interface RegularSeasonSnapshot {
+  capturedAt: string;
+  season: RegularSeasonSnapshotSeason;
+  standings: RegularSeasonSnapshotStanding[];
+  leaderboard: RegularSeasonSnapshotSeedPreview[];
+  matches: RegularSeasonSnapshotMatch[];
+}
+
 export interface ScheduleDraftMatchPayload {
   roundNumber: number;
   playerOneUserId: string;
@@ -720,6 +784,26 @@ export async function loadSeasonStandings(seasonId: string): Promise<StandingRow
 export async function loadPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
   const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/playoffs`);
   return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function loadPlayoffBracketById(
+  seasonId: string,
+  playoffId: string
+): Promise<PlayoffBracket> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}`
+  );
+  return normalizePlayoffBracketEnvelope(response);
+}
+
+export async function loadRegularSeasonSnapshotForPlayoff(
+  seasonId: string,
+  playoffId: string
+): Promise<RegularSeasonSnapshot> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
+  );
+  return normalizeRegularSeasonSnapshotEnvelope(response);
 }
 
 export async function generatePlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
@@ -1307,6 +1391,115 @@ function normalizePlayoffMatch(value: unknown): PlayoffMatch {
     winnerPlace: readNullableNumber(match, "winner_place"),
     loserPlace: readNullableNumber(match, "loser_place")
   };
+}
+
+function normalizeRegularSeasonSnapshotEnvelope(response: unknown): RegularSeasonSnapshot {
+  const body = requireRecord(response, "Invalid regular season snapshot response.");
+  return {
+    capturedAt: readString(body, "captured_at", "Invalid regular season snapshot response."),
+    season: normalizeRegularSeasonSnapshotSeason(body.regular_season_snapshot),
+    standings: normalizeRegularSeasonSnapshotStandings(body.regular_season_snapshot),
+    leaderboard: normalizeRegularSeasonSnapshotLeaderboard(body.regular_season_snapshot),
+    matches: normalizeRegularSeasonSnapshotMatches(body.regular_season_snapshot)
+  };
+}
+
+function normalizeRegularSeasonSnapshotSeason(value: unknown): RegularSeasonSnapshotSeason {
+  const snapshot = requireRecord(value, "Invalid regular season snapshot response.");
+  const season = requireRecord(snapshot.season, "Invalid regular season snapshot response.");
+  return {
+    id: readString(season, "id", "Invalid regular season snapshot response."),
+    name: readString(season, "name", "Invalid regular season snapshot response."),
+    status: readString(season, "status", "Invalid regular season snapshot response.") as SeasonStatus,
+    selectedSetId: readNullableString(season, "selected_set_id"),
+    seasonStartDate: readNullableString(season, "season_start_date"),
+    seasonEndDate: readNullableString(season, "season_end_date"),
+    weekStartDay: readString(season, "week_start_day", "Invalid regular season snapshot response.") as WeekDay,
+    businessTimezone: readString(
+      season,
+      "business_timezone",
+      "Invalid regular season snapshot response."
+    ),
+    regularSeasonFinalizedAt: readNullableString(season, "regular_season_finalized_at"),
+    playoffsFinalizedAt: readNullableString(season, "playoffs_finalized_at")
+  };
+}
+
+function normalizeRegularSeasonSnapshotStandings(
+  value: unknown
+): RegularSeasonSnapshotStanding[] {
+  const snapshot = requireRecord(value, "Invalid regular season snapshot response.");
+  return readArray(snapshot, "standings").map((entry) => {
+    const standing = requireRecord(entry, "Invalid regular season snapshot response.");
+    return {
+      rank: readNumber(standing, "rank", "Invalid regular season snapshot response."),
+      userId: readString(standing, "user_id", "Invalid regular season snapshot response."),
+      username: readString(standing, "username", "Invalid regular season snapshot response."),
+      displayName: readNullableString(standing, "display_name"),
+      matchRecord: readString(
+        standing,
+        "match_record",
+        "Invalid regular season snapshot response."
+      ),
+      gameWins: readNumber(standing, "game_wins", "Invalid regular season snapshot response."),
+      totalPoints: readNumber(
+        standing,
+        "total_points",
+        "Invalid regular season snapshot response."
+      ),
+      powerRanking: readString(
+        standing,
+        "power_ranking",
+        "Invalid regular season snapshot response."
+      )
+    };
+  });
+}
+
+function normalizeRegularSeasonSnapshotLeaderboard(
+  value: unknown
+): RegularSeasonSnapshotSeedPreview[] {
+  const snapshot = requireRecord(value, "Invalid regular season snapshot response.");
+  return readArray(snapshot, "leaderboard").map((entry) => {
+    const seed = requireRecord(entry, "Invalid regular season snapshot response.");
+    return {
+      seedNumber: readNumber(seed, "seed_number", "Invalid regular season snapshot response."),
+      userId: readString(seed, "user_id", "Invalid regular season snapshot response."),
+      username: readString(seed, "username", "Invalid regular season snapshot response."),
+      displayName: readNullableString(seed, "display_name"),
+      matchRecord: readString(seed, "match_record", "Invalid regular season snapshot response."),
+      totalPoints: readNumber(seed, "total_points", "Invalid regular season snapshot response."),
+      powerRanking: readString(seed, "power_ranking", "Invalid regular season snapshot response.")
+    };
+  });
+}
+
+function normalizeRegularSeasonSnapshotMatches(value: unknown): RegularSeasonSnapshotMatch[] {
+  const snapshot = requireRecord(value, "Invalid regular season snapshot response.");
+  return readArray(snapshot, "matches").map((entry) => {
+    const match = requireRecord(entry, "Invalid regular season snapshot response.");
+    return {
+      id: readString(match, "id", "Invalid regular season snapshot response."),
+      roundNumber: readNullableNumber(match, "round_number"),
+      roundLabel: readNullableString(match, "round_label"),
+      status: readString(match, "status", "Invalid regular season snapshot response.") as SeasonMatchStatus,
+      isBye: readBoolean(match, "is_bye"),
+      playerOneUserId: readNullableString(match, "player_one_user_id"),
+      playerOneUsername: readNullableString(match, "player_one_username"),
+      playerTwoUserId: readNullableString(match, "player_two_user_id"),
+      playerTwoUsername: readNullableString(match, "player_two_username"),
+      byeUserId: readNullableString(match, "bye_user_id"),
+      byeUsername: readNullableString(match, "bye_username"),
+      agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+      resultActivityStartedAt: readNullableString(match, "result_activity_started_at"),
+      resultStatus: readNullableString(match, "result_status") as SeasonMatchResultStatus | null,
+      winnerUserId: readNullableString(match, "winner_user_id"),
+      winnerUsername: readNullableString(match, "winner_username"),
+      playerOneGameWins: readNullableNumber(match, "player_one_game_wins"),
+      playerTwoGameWins: readNullableNumber(match, "player_two_game_wins"),
+      resolutionSource: readNullableString(match, "resolution_source")
+    };
+  });
 }
 
 function normalizeNullableSchedulePlayer(value: unknown): SchedulePlayer | null {

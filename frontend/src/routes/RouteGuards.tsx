@@ -70,7 +70,13 @@ export function RequirePermission({ permission }: { permission: string }) {
   return <Outlet />;
 }
 
-export function RequireAnyPermission({ permissions }: { permissions: readonly string[] }) {
+export function RequireAnyPermission({
+  allowedRoles = [],
+  permissions
+}: {
+  allowedRoles?: readonly string[];
+  permissions: readonly string[];
+}) {
   const session = useAuthSession();
 
   if (session.status === "loading") {
@@ -81,7 +87,9 @@ export function RequireAnyPermission({ permissions }: { permissions: readonly st
     return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
   }
 
-  if (!hasAnyPermission(session.user.permissions, permissions)) {
+  const hasAllowedRole = allowedRoles.some((role) => session.user.roles.includes(role));
+
+  if (!hasAllowedRole && !hasAnyPermission(session.user.permissions, permissions)) {
     return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
   }
 

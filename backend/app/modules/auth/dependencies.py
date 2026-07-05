@@ -217,6 +217,8 @@ def require_permission(
     async def _require_permission(
         context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
     ) -> auth_services.AuthenticatedSessionContext:
+        if rbac.ADMIN_ROLE_SLUG in context.roles:
+            return context
         if not rbac.has_permission(context.permissions, permission_key):
             raise ApiError(
                 status_code=status.HTTP_403_FORBIDDEN,

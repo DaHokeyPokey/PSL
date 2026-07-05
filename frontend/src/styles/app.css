@@ -30,6 +30,8 @@
   --accent-purple: #4a2d73;
   --border-color: rgba(90, 55, 28, 0.25);
   --shadow-color: rgba(77, 44, 20, 0.25);
+  --focus-ring: rgba(184, 134, 47, 0.46);
+  --surface-noise: rgba(90, 55, 28, 0.035);
   --input-bg: #fffaf0;
   --input-text: #24160d;
   --mana-size: 2rem;
@@ -84,7 +86,9 @@
   --accent-green: #5fa96d;
   --accent-purple: #8d68cc;
   --border-color: rgba(214, 168, 73, 0.35);
-  --shadow-color: rgba(0, 0, 0, 0.55);
+  --shadow-color: rgba(11, 8, 6, 0.62);
+  --focus-ring: rgba(214, 168, 73, 0.52);
+  --surface-noise: rgba(255, 248, 230, 0.028);
   --input-bg: #211813;
   --input-text: #f7e6c4;
 }
@@ -103,6 +107,8 @@
   --accent-purple: #4a2d73;
   --border-color: rgba(90, 55, 28, 0.25);
   --shadow-color: rgba(77, 44, 20, 0.25);
+  --focus-ring: rgba(184, 134, 47, 0.46);
+  --surface-noise: rgba(90, 55, 28, 0.035);
   --input-bg: #fffaf0;
   --input-text: #24160d;
 }
@@ -132,7 +138,11 @@
 }
 
 html {
+  min-height: 100%;
+  scroll-behavior: smooth;
   background:
+    radial-gradient(circle at 18% 12%, rgba(214, 168, 73, 0.16), transparent 26rem),
+    radial-gradient(circle at 82% 8%, rgba(45, 95, 63, 0.12), transparent 24rem),
     linear-gradient(135deg, rgba(212, 166, 66, 0.08), transparent 36%),
     repeating-linear-gradient(
       45deg,
@@ -150,11 +160,32 @@ body {
   margin: 0;
   background: transparent;
   color: var(--psl-text);
+  font-variant-numeric: tabular-nums;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--surface-noise) 1px, transparent 0),
+    radial-gradient(circle at 10px 14px, var(--surface-noise) 0.8px, transparent 0);
+  background-size:
+    18px 18px,
+    26px 26px;
 }
 
 button,
 a {
   outline-offset: 3px;
+}
+
+button:focus-visible,
+a:focus-visible,
+.button:focus-visible {
+  outline: 2px solid var(--focus-ring);
 }
 
 a {
@@ -189,6 +220,7 @@ h3,
 .psl-profile-sidebar-item,
 .psl-commissioner-sidebar-item,
 .psl-admin-sidebar-item,
+.psl-admin-sidebar-title,
 .psl-home-card-title,
 .button {
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
@@ -199,6 +231,8 @@ h3,
 .help,
 .subtitle {
   color: var(--psl-text-muted);
+  line-height: 1.55;
+  text-wrap: pretty;
 }
 
 .box,
@@ -325,6 +359,7 @@ h3,
 }
 
 .psl-toast-dismiss-button {
+  position: relative;
   display: inline-grid;
   width: 1.6rem;
   min-width: 1.6rem;
@@ -337,12 +372,38 @@ h3,
   cursor: pointer;
   font: inherit;
   line-height: 1;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    transform 180ms ease;
+}
+
+.psl-toast-dismiss-button::before,
+.psl-toast-dismiss-button::after {
+  content: "";
+  position: absolute;
+  width: 0.72rem;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.psl-toast-dismiss-button::before {
+  transform: rotate(45deg);
+}
+
+.psl-toast-dismiss-button::after {
+  transform: rotate(-45deg);
 }
 
 .psl-toast-dismiss-button:hover,
 .psl-toast-dismiss-button:focus-visible {
   border-color: var(--accent-gold);
   background: rgba(214, 168, 73, 0.18);
+}
+
+.psl-toast-dismiss-button:active {
+  transform: scale(0.96);
 }
 
 .tag {
@@ -390,7 +451,7 @@ h3,
 }
 
 .psl-app {
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .psl-navbar,
@@ -1464,6 +1525,21 @@ h3,
   font-weight: 700;
 }
 
+.psl-create-season-set-group-label {
+  min-height: 2rem;
+  margin: 0;
+}
+
+.psl-filter-option.is-disabled {
+  color: var(--psl-text-muted);
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+.psl-filter-option.is-disabled input {
+  cursor: not-allowed;
+}
+
 .psl-set-filter-expand {
   width: 2rem;
   height: 2rem;
@@ -2075,12 +2151,24 @@ h3,
 
 .psl-eyebrow {
   color: var(--psl-green);
+  font-style: italic;
   letter-spacing: 0;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .button {
   gap: 0.35rem;
+  border-radius: 6px;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
 }
 
 .button.is-primary {
@@ -2308,43 +2396,208 @@ h3,
 
 .psl-commissioner-dashboard-summary {
   display: grid;
-  gap: 1rem;
+  gap: 0.95rem;
+  padding: 1.1rem;
 }
 
-.psl-commissioner-dashboard-status {
+.psl-commissioner-season-hero {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 9rem);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.psl-commissioner-season-title-block {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.psl-commissioner-season-eyebrow-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.psl-commissioner-season-eyebrow-row .heading,
+.psl-commissioner-season-title-block .title,
+.psl-commissioner-season-subtitle {
   margin: 0;
 }
 
-.psl-commissioner-dashboard-status div {
+.psl-commissioner-season-title-block .title {
+  color: var(--psl-text-strong);
+  text-wrap: balance;
+}
+
+.psl-commissioner-season-subtitle {
+  color: var(--psl-text-muted);
+}
+
+.psl-commissioner-season-badge,
+.psl-commissioner-compliance-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 999px;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.psl-commissioner-season-badge {
+  gap: 0.3rem;
+  min-height: 1.55rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.68rem;
+}
+
+.psl-commissioner-season-badge.is-healthy,
+.psl-commissioner-ops-item.is-healthy {
+  border-color: rgba(54, 161, 105, 0.5);
+  background: rgba(54, 161, 105, 0.12);
+}
+
+.psl-commissioner-season-badge.is-warning,
+.psl-commissioner-ops-item.is-warning {
+  border-color: rgba(184, 134, 47, 0.62);
+  background: rgba(184, 134, 47, 0.14);
+}
+
+.psl-commissioner-season-week-card {
   display: grid;
-  gap: 0.2rem;
+  align-content: center;
+  justify-items: center;
   min-width: 0;
   padding: 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.38);
+  border-radius: 8px;
+  background: var(--psl-surface-soft);
+}
+
+.psl-commissioner-season-week-card span,
+.psl-commissioner-season-week-card small {
+  color: var(--psl-text-muted);
+  font-weight: 700;
+}
+
+.psl-commissioner-season-week-card span {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+
+.psl-commissioner-season-week-card strong {
+  color: var(--psl-text-strong);
+  font-size: 2.2rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.psl-commissioner-ops-ribbon {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  padding: 0.55rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: rgba(44, 34, 31, 0.46);
+}
+
+.psl-commissioner-ops-item {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-commissioner-ops-item span,
+.psl-commissioner-dashboard-status dt,
+.psl-commissioner-season-metrics dt {
+  color: var(--psl-text-muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-commissioner-ops-item strong,
+.psl-commissioner-dashboard-status dd,
+.psl-commissioner-season-metrics dd {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.psl-commissioner-season-info-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(16rem, 0.8fr);
+  gap: 0.75rem;
+  align-items: stretch;
+}
+
+.psl-commissioner-dashboard-status,
+.psl-commissioner-season-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.55rem;
+  margin: 0;
+}
+
+.psl-commissioner-dashboard-status div,
+.psl-commissioner-season-metrics div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.65rem;
   border: 1px solid var(--psl-border-soft);
   border-radius: 6px;
   background: var(--psl-surface-soft);
 }
 
+.psl-commissioner-season-metrics div.is-warning {
+  border-color: rgba(184, 134, 47, 0.62);
+  background: rgba(184, 134, 47, 0.12);
+}
+
 .psl-commissioner-dashboard-status dt,
-.psl-commissioner-dashboard-status dd {
+.psl-commissioner-dashboard-status dd,
+.psl-commissioner-season-metrics dt,
+.psl-commissioner-season-metrics dd {
   min-width: 0;
   margin: 0;
 }
 
-.psl-commissioner-dashboard-status dt {
-  color: var(--psl-text-muted);
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
+.psl-commissioner-attention-panel {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-soft);
 }
 
-.psl-commissioner-dashboard-status dd {
-  color: var(--psl-text-strong);
-  font-weight: 800;
-  overflow-wrap: anywhere;
+.psl-commissioner-attention-panel .heading,
+.psl-commissioner-attention-panel .title {
+  margin: 0;
+}
+
+.psl-commissioner-attention-panel ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1rem;
+  color: var(--psl-text-muted);
+}
+
+.psl-commissioner-attention-panel li::marker {
+  color: var(--psl-gold);
 }
 
 .psl-commissioner-dashboard-open-button {
@@ -2354,10 +2607,12 @@ h3,
 .psl-commissioner-dashboard-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.55rem;
   align-items: center;
+  padding-top: 0.15rem;
 }
 
+.button.psl-commissioner-action-primary,
 .button.psl-commissioner-dashboard-cancel-button,
 .button.psl-commissioner-dashboard-edit-match-button {
   display: inline-flex;
@@ -2365,19 +2620,114 @@ h3,
   align-items: center;
 }
 
-.psl-commissioner-dashboard-members {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 1rem;
+.button.psl-commissioner-action-primary {
+  min-height: 2.25rem;
+  border-color: rgba(184, 134, 47, 0.58);
+  background: var(--psl-surface-soft);
+  color: var(--psl-text-strong);
 }
 
-.psl-commissioner-member-card {
-  min-height: 10rem;
+.button.psl-commissioner-action-primary:hover,
+.button.psl-commissioner-action-primary:focus-visible {
+  border-color: var(--psl-gold);
+  background: var(--psl-surface-raised);
 }
 
-.psl-commissioner-member-card .psl-home-card-copy {
+.button.psl-commissioner-action-danger {
+  min-height: 2.25rem;
+  border-color: transparent;
+  background: transparent;
+  color: #ffbf69;
+}
+
+.button.psl-commissioner-action-danger:hover,
+.button.psl-commissioner-action-danger:focus-visible {
+  border-color: rgba(184, 134, 47, 0.45);
+  background: rgba(184, 134, 47, 0.1);
+  color: #ffd8a6;
+}
+
+.psl-commissioner-standings-panel {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.85rem;
+}
+
+.psl-commissioner-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.psl-commissioner-standings-table,
+.psl-commissioner-schedule-table {
+  margin-bottom: 0;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--psl-surface-raised);
+}
+
+.psl-commissioner-standings-table th,
+.psl-commissioner-standings-table td,
+.psl-commissioner-schedule-table th,
+.psl-commissioner-schedule-table td {
+  border-color: var(--psl-border-soft);
+  color: var(--psl-text);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.psl-commissioner-standings-table thead th,
+.psl-commissioner-schedule-table thead th {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-commissioner-standings-table tbody th,
+.psl-commissioner-schedule-table tbody th {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+}
+
+.psl-commissioner-standings-table tr.is-out-of-compliance th,
+.psl-commissioner-standings-table tr.is-out-of-compliance td {
+  border-top-color: rgba(184, 134, 47, 0.58);
+  border-bottom-color: rgba(184, 134, 47, 0.58);
+  background:
+    linear-gradient(90deg, rgba(184, 134, 47, 0.34), rgba(184, 134, 47, 0.08)),
+    var(--psl-surface-raised);
+}
+
+.psl-commissioner-compliance-pill {
+  min-height: 1.75rem;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.78rem;
+}
+
+.psl-commissioner-compliance-pill.is-complete {
+  border-color: rgba(54, 161, 105, 0.6);
+  color: #86df9f;
+  background: rgba(54, 161, 105, 0.14);
+}
+
+.psl-commissioner-compliance-pill.is-pending {
+  border-color: rgba(184, 134, 47, 0.65);
+  color: #ffbf69;
+  background: rgba(184, 134, 47, 0.18);
+}
+
+.psl-commissioner-schedule-table-wrap {
+  overflow-x: auto;
+}
+
+.psl-commissioner-schedule-locked {
+  color: var(--psl-text-muted);
+  font-weight: 800;
+}
+
+.psl-commissioner-schedule-edit-row td {
+  background: rgba(184, 134, 47, 0.08);
 }
 
 .psl-commissioner-dashboard-schedule {
@@ -2470,18 +2820,338 @@ h3,
   justify-content: flex-end;
 }
 
+.psl-current-season-control-panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1rem 1.05rem;
+  border-color: rgba(184, 134, 47, 0.34);
+  background:
+    linear-gradient(135deg, rgba(184, 134, 47, 0.08), transparent 42%),
+    var(--psl-surface);
+}
+
+.psl-current-season-brief-head,
+.psl-current-season-brief-kicker,
+.psl-current-season-message-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.psl-current-season-brief-head {
+  align-items: flex-end;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--psl-border-soft);
+}
+
+.psl-current-season-brief-kicker,
+.psl-current-season-message-head {
+  align-items: center;
+}
+
+.psl-current-season-brief-kicker {
+  flex-wrap: wrap;
+}
+
+.psl-current-season-brief-head .heading,
+.psl-current-season-brief-head .title,
+.psl-current-season-message-head .heading,
+.psl-current-season-message-head .title,
+.psl-current-season-stage,
+.psl-current-season-message-empty,
+.psl-current-season-message-reader p {
+  margin: 0;
+}
+
+.psl-current-season-brief-head .title {
+  margin-top: 0.28rem;
+  color: var(--psl-text-strong);
+  font-size: clamp(1.45rem, 2.4vw, 2rem);
+  line-height: 1.06;
+  text-wrap: balance;
+}
+
+.psl-current-season-brief-subtitle,
+.psl-current-season-message-empty,
+.psl-current-season-message-reader p {
+  color: var(--psl-text-muted);
+}
+
+.psl-current-season-message-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.psl-current-season-stage {
+  display: grid;
+  justify-items: end;
+  min-width: 8rem;
+}
+
+.psl-current-season-stage span {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.74rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.psl-current-season-stage strong {
+  color: var(--psl-text-strong);
+  font-size: 1.2rem;
+  line-height: 1.1;
+  text-align: right;
+}
+
+.psl-current-season-timeline {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--psl-border-soft);
+  list-style: none;
+}
+
+.psl-current-season-timeline li {
+  position: relative;
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding-right: 0.85rem;
+}
+
+.psl-current-season-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.7rem;
+  right: 0.45rem;
+  width: 1px;
+  height: calc(100% - 1.4rem);
+  background: var(--psl-border-soft);
+}
+
+.psl-current-season-timeline span {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.psl-current-season-timeline strong {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.psl-current-season-message-center {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  padding-top: 0.1rem;
+}
+
+.psl-current-season-message-workspace {
+  display: grid;
+  grid-template-columns: minmax(11rem, 0.45fr) minmax(14rem, 0.8fr) minmax(16rem, 1fr);
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.psl-current-season-message-queues,
+.psl-current-season-message-inbox,
+.psl-current-season-message-reader {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.psl-current-season-message-queues {
+  gap: 0.35rem;
+}
+
+.psl-current-season-message-queues button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.65rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--psl-text);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.psl-current-season-message-queues button:hover,
+.psl-current-season-message-queues button:focus-visible,
+.psl-current-season-message-queues button.is-active {
+  border-color: var(--psl-border-soft);
+  background: rgba(255, 248, 230, 0.055);
+}
+
+.psl-current-season-message-queues span,
+.psl-current-season-message-queues strong {
+  font-weight: 800;
+}
+
+.psl-current-season-message-inbox,
+.psl-current-season-message-reader {
+  gap: 0.6rem;
+  padding-left: 0.85rem;
+  border-left: 1px solid var(--psl-border-soft);
+}
+
+.psl-current-season-message-empty {
+  display: grid;
+  min-height: 6.5rem;
+  align-content: center;
+  color: var(--psl-text-muted);
+}
+
+.psl-current-season-message-reader {
+  color: var(--psl-text-muted);
+}
+
+.psl-current-season-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.psl-current-season-control-panel .psl-commissioner-dashboard-actions {
+  justify-content: flex-start;
+  border-top: 1px solid var(--psl-border-soft);
+  padding-top: 0.65rem;
+}
+
+.psl-current-season-state-panel {
+  min-height: 8rem;
+  align-content: center;
+}
+
+.psl-current-season-state-panel p {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-weight: 800;
+}
+
 .psl-create-season-workspace {
   display: grid;
   gap: 1rem;
   align-items: start;
 }
 
-.psl-create-season-heading {
+.psl-create-season-command-bar {
+  display: grid;
+  grid-template-columns: minmax(14rem, 0.7fr) minmax(18rem, 1fr) auto;
+  gap: 1rem 1.25rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 8px;
+  background: rgba(44, 34, 31, 0.68);
+}
+
+.psl-create-season-command-bar .heading,
+.psl-create-season-command-bar p {
+  margin: 0;
+}
+
+.psl-create-season-command-title {
+  color: var(--psl-text-strong);
+  font-size: 1.42rem;
+  font-weight: 900;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.psl-create-season-command-actions {
   display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+
+.psl-create-season-command-actions .button {
+  min-height: 2.45rem;
+  justify-content: center;
+}
+
+.psl-create-season-layout {
+  display: grid;
+  grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.psl-create-season-draft-rail {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.psl-create-season-heading {
+  display: grid;
   gap: 0.75rem;
-  margin-bottom: 1rem;
+  margin-bottom: 0;
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-soft);
+}
+
+.psl-create-season-publish-panel {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-soft);
+}
+
+.psl-create-season-publish-panel .heading,
+.psl-create-season-publish-panel p {
+  margin: 0;
+}
+
+.psl-create-season-publish-panel p {
+  color: var(--psl-text-muted);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.psl-create-season-publish-panel .psl-form-actions {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.psl-create-season-publish-panel .psl-form-actions .button {
+  justify-content: center;
+  width: 100%;
+}
+
+.psl-create-season-main {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
 }
 
 .psl-season-set-results {
@@ -2551,7 +3221,7 @@ h3,
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: #fff8e6;
+  color: var(--psl-text);
   font-size: 0.85rem;
   line-height: 1.2;
 }
@@ -2584,8 +3254,47 @@ h3,
   margin-bottom: 0;
 }
 
+.psl-create-season-set-picker-label {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.25rem;
+  margin-bottom: 0.35rem;
+}
+
+.psl-create-season-set-picker-label .label {
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.psl-create-season-set-picker-label > span:last-child {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
 .psl-create-season-set-trigger {
-  min-height: 2.5rem;
+  min-height: 3rem;
+  justify-content: space-between;
+  border-color: var(--psl-border);
+  background: var(--psl-surface-raised);
+  color: var(--psl-text);
+  text-align: left;
+}
+
+.psl-create-season-set-trigger.has-selection {
+  border-color: var(--psl-gold);
+  background:
+    linear-gradient(90deg, rgba(184, 134, 47, 0.18), transparent),
+    var(--psl-surface-raised);
+  color: var(--psl-text-strong);
+}
+
+.psl-create-season-select-field .select select {
+  border-color: var(--psl-border);
+  background: var(--psl-bg);
+  font-weight: 800;
 }
 
 .psl-create-season-set-menu {
@@ -2615,10 +3324,9 @@ h3,
 
 .psl-create-season-draft-controls {
   display: grid;
-  grid-template-columns: minmax(11rem, 18rem) auto;
-  gap: 0.5rem;
-  align-items: end;
-  justify-content: start;
+  grid-template-columns: 1fr;
+  gap: 0.65rem;
+  align-items: stretch;
 }
 
 .psl-create-season-draft-controls .field,
@@ -2633,21 +3341,61 @@ h3,
 
 .psl-create-season-form {
   display: grid;
-  gap: 1rem;
+  gap: 0;
+  padding: 1.1rem;
+  border-color: var(--psl-border-soft);
+  background: var(--psl-surface);
 }
 
 .psl-create-season-form fieldset {
   min-width: 0;
   margin: 0;
-  padding: 0;
-  border: 0;
+  padding: 1rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-soft);
 }
 
 .psl-create-season-form legend {
+  padding: 0 0.45rem;
   margin-bottom: 0.65rem;
   color: var(--psl-text-strong);
-  font-size: 1rem;
+  font-size: 1.05rem;
   font-weight: 800;
+}
+
+.psl-create-season-stage {
+  position: relative;
+}
+
+.psl-create-season-stage::before {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.psl-create-season-stage-season::before {
+  content: "01";
+}
+
+.psl-create-season-stage-sets::before {
+  content: "02";
+}
+
+.psl-create-season-stage-calendar::before {
+  content: "03";
+}
+
+.psl-create-season-stage-decks::before {
+  content: "04";
+}
+
+.psl-create-season-stage-playoffs::before {
+  content: "05";
 }
 
 .psl-create-season-grid {
@@ -2698,10 +3446,128 @@ h3,
   gap: 1rem;
 }
 
+.psl-upcoming-season-finder {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1rem 1.05rem;
+  border: 1px solid rgba(184, 134, 47, 0.34);
+  border-radius: 10px;
+  background:
+    linear-gradient(135deg, rgba(184, 134, 47, 0.08), transparent 42%),
+    var(--psl-surface);
+}
+
+.psl-upcoming-season-finder-head,
+.psl-upcoming-season-finder-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.42fr);
+  gap: 0.75rem 1rem;
+  min-width: 0;
+}
+
+.psl-upcoming-season-finder-head {
+  align-items: end;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--psl-border-soft);
+}
+
+.psl-upcoming-season-finder-lower {
+  align-items: center;
+}
+
+.psl-upcoming-season-finder-copy,
+.psl-upcoming-season-finder .field,
+.psl-upcoming-queue-stage {
+  margin: 0;
+}
+
+.psl-upcoming-season-finder .heading,
+.psl-upcoming-season-finder .title,
+.psl-upcoming-season-finder-copy p {
+  margin: 0;
+}
+
+.psl-upcoming-season-finder .title {
+  margin-top: 0.28rem;
+  color: var(--psl-text-strong);
+  font-size: clamp(1.45rem, 2.4vw, 2rem);
+  line-height: 1.06;
+  text-wrap: balance;
+}
+
+.psl-upcoming-season-finder-copy p:last-child {
+  margin-top: 0.25rem;
+  max-width: 32rem;
+  color: var(--psl-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.psl-upcoming-queue-stage {
+  display: grid;
+  justify-items: end;
+  min-width: 8rem;
+}
+
+.psl-upcoming-queue-stage span,
+.psl-upcoming-queue-metrics span {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.psl-upcoming-queue-stage strong {
+  color: var(--psl-text-strong);
+  font-size: 1.2rem;
+  line-height: 1.1;
+  text-align: right;
+}
+
+.psl-upcoming-queue-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(0, 0.75fr);
+  gap: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.psl-upcoming-queue-metrics div {
+  position: relative;
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding-right: 0.85rem;
+}
+
+.psl-upcoming-queue-metrics div:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.35rem;
+  right: 0.45rem;
+  width: 1px;
+  height: calc(100% - 0.7rem);
+  background: var(--psl-border-soft);
+}
+
+.psl-upcoming-queue-metrics strong {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+
 .psl-upcoming-season-item {
   display: grid;
   gap: 1rem;
   min-width: 0;
+}
+
+.psl-upcoming-season-item.is-expanded .psl-upcoming-season-collapse-row {
+  border-color: rgba(184, 134, 47, 0.62);
+  box-shadow: inset 3px 0 0 rgba(184, 134, 47, 0.72);
 }
 
 .psl-upcoming-season-details {
@@ -2712,14 +3578,28 @@ h3,
 
 .psl-upcoming-season-collapse-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1.4fr) minmax(10rem, 0.9fr) auto;
+  grid-template-columns: 2.25rem minmax(16rem, 1.35fr) minmax(13rem, 0.9fr) minmax(9rem, 0.58fr) minmax(10rem, 0.75fr);
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
-  padding: 0.7rem 0.75rem;
+  padding: 0.8rem;
   border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
+  border-radius: 10px;
+  background:
+    linear-gradient(90deg, rgba(184, 134, 47, 0.14), transparent 44%),
+    var(--psl-surface-raised);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background-color 140ms ease;
+}
+
+.psl-upcoming-season-collapse-row:hover,
+.psl-upcoming-season-collapse-row:focus-within {
+  border-color: rgba(184, 134, 47, 0.58);
+  background:
+    linear-gradient(90deg, rgba(184, 134, 47, 0.18), transparent 48%),
+    var(--psl-surface-raised);
 }
 
 .psl-upcoming-collapse-button {
@@ -2747,6 +3627,37 @@ h3,
   color: var(--psl-text-strong);
   font-weight: 900;
   overflow-wrap: anywhere;
+}
+
+.psl-upcoming-collapse-cell small {
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.psl-upcoming-collapse-primary strong {
+  font-size: 1.05rem;
+}
+
+.psl-upcoming-collapse-phase strong {
+  color: var(--psl-green);
+}
+
+.psl-upcoming-command-grid,
+.psl-upcoming-operations-grid {
+  display: grid;
+  grid-template-columns: minmax(18rem, 0.9fr) minmax(0, 1.1fr);
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-upcoming-command-grid {
+  align-items: stretch;
+}
+
+.psl-upcoming-operations-grid {
+  align-items: start;
 }
 
 .psl-upcoming-season-header,
@@ -2794,13 +3705,22 @@ h3,
   display: grid;
   gap: 0.85rem;
   min-width: 0;
-  padding-top: 1rem;
-  border-top: 1px solid var(--psl-border-soft);
+  padding: 0.95rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 10px;
+  background: var(--psl-surface);
 }
 
-.psl-upcoming-season-summary {
-  padding-top: 0;
-  border-top: 0;
+.psl-upcoming-season-summary,
+.psl-upcoming-schedule-section {
+  border-color: rgba(184, 134, 47, 0.34);
+  background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-season-context {
+  margin: 0.2rem 0 0;
+  color: var(--psl-text-muted);
+  font-weight: 700;
 }
 
 .psl-upcoming-required-grid,
@@ -2816,6 +3736,10 @@ h3,
   margin: 0;
 }
 
+.psl-upcoming-required-grid {
+  grid-template-columns: 1fr;
+}
+
 .psl-upcoming-required-grid div,
 .psl-upcoming-display-grid div {
   min-width: 0;
@@ -2823,6 +3747,10 @@ h3,
   border: 1px solid var(--psl-border-soft);
   border-radius: 8px;
   background: var(--psl-surface-raised);
+}
+
+.psl-upcoming-season-summary .psl-upcoming-required-grid div {
+  background: var(--psl-surface);
 }
 
 .psl-upcoming-required-grid dt,
@@ -2954,6 +3882,9 @@ h3,
 .psl-upcoming-candidate-list {
   display: grid;
   gap: 0.5rem;
+  max-height: 28rem;
+  overflow: auto;
+  padding-right: 0.15rem;
 }
 
 .psl-upcoming-candidate-row {
@@ -3823,6 +4754,25 @@ h3,
   background: var(--psl-surface);
 }
 
+.psl-admin-sidebar-title {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.55rem 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--psl-border-soft);
+  margin-bottom: 0.25rem;
+}
+
+.psl-admin-sidebar-title .heading,
+.psl-admin-sidebar-title .title {
+  margin: 0;
+}
+
+.psl-admin-sidebar-title .title {
+  color: var(--psl-text-strong);
+  overflow-wrap: anywhere;
+}
+
 .psl-admin-sidebar-item {
   display: flex;
   align-items: center;
@@ -3864,6 +4814,7 @@ h3,
 
 .psl-admin-panel,
 .psl-admin-focus {
+  min-width: 0;
   padding: 1rem;
   border: 1px solid var(--psl-border-soft);
   border-radius: 8px;
@@ -3958,6 +4909,703 @@ h3,
 .psl-admin-rbac-table span {
   margin-top: 0.2rem;
   color: var(--psl-text-muted);
+}
+
+.psl-admin-rbac-create-panel,
+.psl-admin-role-detail-panel,
+.psl-admin-role-list-panel,
+.psl-admin-operational-placeholder,
+.psl-admin-sync-run,
+.psl-admin-sync-empty {
+  background:
+    linear-gradient(180deg, rgba(255, 248, 230, 0.035), transparent 38%),
+    var(--psl-surface);
+}
+
+.psl-admin-role-create-form {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.8fr) minmax(10rem, 1fr) minmax(12rem, 1.2fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.psl-admin-role-create-form .field,
+.psl-admin-permission-toolbar .field {
+  margin-bottom: 0;
+}
+
+.psl-admin-rbac-workbench {
+  display: grid;
+  grid-template-columns: minmax(15rem, 0.72fr) minmax(0, 1.8fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-admin-role-list-panel {
+  position: sticky;
+  top: 1rem;
+}
+
+.psl-admin-role-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+
+.psl-admin-role-select {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.psl-admin-role-select:hover,
+.psl-admin-role-select:focus-visible,
+.psl-admin-role-select.is-active {
+  border-color: var(--psl-gold);
+  background: var(--psl-surface-soft);
+}
+
+.psl-admin-role-select strong,
+.psl-admin-role-select small {
+  display: block;
+}
+
+.psl-admin-role-select small {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-admin-role-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.psl-admin-role-flags small,
+.psl-admin-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: fit-content;
+  min-height: 1.55rem;
+  padding: 0.18rem 0.48rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 999px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.psl-admin-status-badge.is-success {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-status-badge.is-warning {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-status-badge.is-danger {
+  border-color: var(--psl-red);
+  background: var(--psl-red-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-status-badge.is-info {
+  border-color: var(--psl-blue);
+  background: var(--psl-blue-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-role-delete-affordance {
+  display: inline-grid;
+  width: 2.35rem;
+  min-width: 2.35rem;
+  place-items: center;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-muted);
+  cursor: pointer;
+}
+
+.psl-admin-role-delete-affordance:hover,
+.psl-admin-role-delete-affordance:focus-visible {
+  border-color: var(--psl-red);
+  background: var(--psl-red-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-role-detail-header,
+.psl-admin-permission-module-heading,
+.psl-admin-permission-row,
+.psl-admin-placeholder-state-grid,
+.psl-admin-sync-run-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.psl-admin-role-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 1rem 0;
+}
+
+.psl-admin-role-summary div {
+  padding: 0.7rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-admin-role-summary dt,
+.psl-admin-role-summary dd {
+  margin: 0;
+}
+
+.psl-admin-role-summary dt {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-admin-role-summary dd {
+  color: var(--psl-text-strong);
+  font-weight: 800;
+}
+
+.psl-admin-permission-toolbar {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(10rem, 0.45fr);
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.psl-admin-permission-module-heading {
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.psl-admin-permission-module-heading span {
+  color: var(--psl-text-muted);
+  font-weight: 700;
+}
+
+.psl-admin-permission-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.psl-admin-permission-row {
+  align-items: center;
+  padding: 0.65rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-admin-permission-row strong,
+.psl-admin-permission-row span {
+  display: block;
+}
+
+.psl-admin-permission-row span {
+  color: var(--psl-text-muted);
+}
+
+.psl-admin-permission-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 8rem;
+}
+
+.psl-admin-operational-placeholder {
+  min-height: 11rem;
+}
+
+.psl-admin-placeholder-state-grid {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}
+
+.psl-admin-sync-command {
+  align-items: center;
+  gap: 1rem;
+}
+
+.psl-admin-sync-help {
+  margin-top: 0.2rem;
+  color: var(--psl-text-muted);
+}
+
+.psl-admin-sync-empty,
+.psl-admin-sync-run {
+  gap: 1rem;
+}
+
+.psl-admin-sync-run-title {
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 0.2rem;
+}
+
+.psl-admin-sync-run-title .title {
+  margin-bottom: 0;
+}
+
+.psl-admin-member-toolbar,
+.psl-admin-audit-toolbar {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+  margin: 1rem 0;
+}
+
+.psl-admin-audit-toolbar {
+  grid-template-columns: minmax(14rem, 1fr) minmax(10rem, 0.35fr) auto;
+}
+
+.psl-admin-member-toolbar .field,
+.psl-admin-audit-toolbar .field {
+  margin-bottom: 0;
+}
+
+.psl-admin-audit-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.psl-admin-member-table-wrap {
+  max-width: 100%;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+  overflow: auto;
+}
+
+.psl-admin-member-table {
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 0;
+  table-layout: fixed;
+}
+
+.psl-admin-member-table th {
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.psl-admin-member-table th,
+.psl-admin-member-table td {
+  border-color: var(--psl-border-soft);
+  vertical-align: top;
+}
+
+.psl-admin-member-table th:nth-child(1),
+.psl-admin-member-table td:nth-child(1) {
+  width: 22%;
+}
+
+.psl-admin-member-table th:nth-child(2),
+.psl-admin-member-table td:nth-child(2) {
+  width: 18%;
+}
+
+.psl-admin-member-table th:nth-child(3),
+.psl-admin-member-table td:nth-child(3) {
+  width: 34%;
+}
+
+.psl-admin-member-table th:nth-child(4),
+.psl-admin-member-table td:nth-child(4) {
+  width: 26%;
+}
+
+.psl-admin-member-identity {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.psl-admin-member-identity strong {
+  color: var(--psl-text-strong);
+}
+
+.psl-admin-member-identity span:not(.psl-admin-status-badge) {
+  color: var(--psl-text-muted);
+}
+
+.psl-admin-member-identity .psl-admin-status-badge {
+  min-height: 1.55rem;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface);
+  color: var(--psl-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.psl-admin-member-identity .psl-admin-status-badge.is-success {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-member-identity .psl-admin-status-badge.is-warning {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold-soft);
+  color: var(--psl-text);
+}
+
+.psl-admin-role-pill-list,
+.psl-admin-permission-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.psl-admin-role-pill-list .psl-admin-status-badge {
+  max-width: 100%;
+  min-height: 1.55rem;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface);
+  color: var(--psl-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.psl-admin-role-pill-list button {
+  display: inline-grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.psl-admin-role-pill-list button:hover,
+.psl-admin-role-pill-list button:focus-visible {
+  background: var(--psl-red-soft);
+}
+
+.psl-admin-permission-chip-list span,
+.psl-admin-audit-metadata span {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 1.55rem;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface);
+  color: var(--psl-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.psl-admin-permission-tree-shell {
+  position: relative;
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.psl-admin-permission-tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.psl-admin-permission-tree-summary span,
+.psl-admin-permission-tree-menu label {
+  color: var(--psl-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+}
+
+.psl-admin-permission-tree-summary span {
+  display: inline-flex;
+  min-height: 1.55rem;
+  align-items: center;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 6px;
+  background: var(--psl-surface);
+}
+
+.button.psl-admin-permission-tree-toggle {
+  justify-self: start;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.15rem 0.65rem;
+  border-color: rgba(184, 134, 47, 0.58);
+  background: var(--psl-surface-raised);
+  color: var(--psl-cream);
+}
+
+.psl-admin-permission-tree-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 18rem;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
+  overflow: auto;
+}
+
+.psl-admin-permission-tree-group,
+.psl-admin-permission-tree-node {
+  position: relative;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.psl-admin-permission-tree-row,
+.psl-admin-permission-tree-row label,
+.psl-admin-permission-tree-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.psl-admin-permission-tree-row {
+  min-width: 0;
+}
+
+.psl-admin-permission-tree-expander {
+  display: inline-grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 4px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.psl-admin-permission-tree-expander:hover,
+.psl-admin-permission-tree-expander:focus-visible {
+  border-color: rgba(184, 134, 47, 0.58);
+  color: var(--psl-cream);
+}
+
+.psl-admin-permission-tree-children,
+.psl-admin-permission-tree-actions {
+  position: relative;
+  display: grid;
+  gap: 0.3rem;
+  margin-left: 0.6rem;
+  padding-left: 1rem;
+}
+
+.psl-admin-permission-tree-children::before,
+.psl-admin-permission-tree-actions::before {
+  position: absolute;
+  top: 0;
+  bottom: 0.65rem;
+  left: 0.25rem;
+  width: 1px;
+  background: var(--psl-border-soft);
+  content: "";
+}
+
+.psl-admin-permission-tree-node::before,
+.psl-admin-permission-tree-actions label::before {
+  position: absolute;
+  left: -0.75rem;
+  width: 0.7rem;
+  height: 1px;
+  background: var(--psl-border-soft);
+  content: "";
+}
+
+.psl-admin-permission-tree-node::before {
+  top: 0.78rem;
+}
+
+.psl-admin-permission-tree-actions label {
+  position: relative;
+}
+
+.psl-admin-permission-tree-actions label::before {
+  top: 0.72rem;
+}
+
+.psl-admin-permission-tree-actions {
+  grid-template-columns: 1fr;
+}
+
+.psl-admin-member-role-control {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.psl-admin-member-role-control .field {
+  margin-bottom: 0;
+}
+
+.psl-admin-member-role-control .select,
+.psl-admin-member-role-control select {
+  width: 100%;
+}
+
+.button.psl-admin-assign-role-button {
+  width: 100%;
+  border-color: rgba(184, 134, 47, 0.58);
+  background:
+    linear-gradient(180deg, rgba(184, 134, 47, 0.18), rgba(184, 134, 47, 0.08)),
+    var(--psl-surface-raised);
+  color: var(--psl-cream);
+  white-space: nowrap;
+}
+
+.button.psl-admin-assign-role-button:hover,
+.button.psl-admin-assign-role-button:focus-visible {
+  border-color: rgba(184, 134, 47, 0.78);
+  background:
+    linear-gradient(180deg, rgba(184, 134, 47, 0.24), rgba(184, 134, 47, 0.12)),
+    var(--psl-surface-soft);
+  color: var(--psl-cream);
+}
+
+.button.psl-admin-assign-role-button:disabled {
+  border-color: var(--psl-border-soft);
+  background: var(--psl-surface-raised);
+  color: var(--psl-text-muted);
+  opacity: 0.72;
+}
+
+.psl-admin-member-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.8rem;
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.psl-admin-member-pagination .button {
+  border-color: var(--psl-border-soft);
+  background: var(--psl-surface-raised);
+  color: var(--psl-text);
+}
+
+.psl-admin-member-pagination .button:not(:disabled):hover,
+.psl-admin-member-pagination .button:not(:disabled):focus-visible {
+  border-color: rgba(184, 134, 47, 0.58);
+  color: var(--psl-cream);
+}
+
+.psl-admin-health-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.psl-admin-health-card {
+  display: grid;
+  gap: 0.45rem;
+  min-height: 5.25rem;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-admin-health-card > span {
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.psl-admin-audit-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto minmax(14rem, 1.2fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-admin-audit-row strong,
+.psl-admin-audit-row span {
+  display: block;
+}
+
+.psl-admin-audit-row > div:first-child span {
+  margin-top: 0.25rem;
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-admin-audit-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  justify-content: flex-end;
 }
 
 /* Example theme alignment */
@@ -4202,7 +5850,7 @@ html.psl-document-vault {
 }
 
 .psl-main {
-  min-height: calc(100vh - 3.25rem);
+  min-height: calc(100dvh - 3.25rem);
   padding: 0 1rem 3rem;
 }
 
@@ -4214,7 +5862,7 @@ html.psl-document-vault {
 .psl-app.psl-app-vault {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  height: 100vh;
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
 }
@@ -4435,7 +6083,7 @@ html.psl-document-vault {
 }
 
 .psl-auth-page {
-  min-height: 100vh;
+  min-height: 100dvh;
   justify-content: center;
   max-width: 42rem;
 }
@@ -5402,7 +7050,7 @@ html.psl-document-vault {
 .psl-vault-page {
   box-sizing: border-box;
   display: grid;
-  min-height: calc(100vh - 3.25rem);
+  min-height: calc(100dvh - 3.25rem);
   width: calc(100vw - 2rem);
   max-width: none;
   margin-right: calc(50% - 50vw + 1rem);
@@ -5418,8 +7066,8 @@ html.psl-document-vault {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: stretch;
   gap: 1rem;
-  height: calc(100vh - 4.3125rem);
-  min-height: calc(100vh - 4.3125rem);
+  height: calc(100dvh - 4.3125rem);
+  min-height: calc(100dvh - 4.3125rem);
   width: 100%;
 }
 
@@ -6655,15 +8303,51 @@ html.psl-document-vault {
 }
 
 .psl-vault-modal-close {
+  position: relative;
   display: inline-grid;
   width: 2rem;
   height: 2rem;
   place-items: center;
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--psl-border-soft);
+  border-radius: 999px;
+  background: rgba(255, 248, 230, 0.06);
   color: var(--text-secondary);
   cursor: pointer;
   font-weight: 800;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.psl-vault-modal-close::before,
+.psl-vault-modal-close::after {
+  content: "";
+  position: absolute;
+  width: 0.78rem;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.psl-vault-modal-close::before {
+  transform: rotate(45deg);
+}
+
+.psl-vault-modal-close::after {
+  transform: rotate(-45deg);
+}
+
+.psl-vault-modal-close:hover,
+.psl-vault-modal-close:focus-visible {
+  border-color: var(--accent-gold);
+  background: rgba(214, 168, 73, 0.14);
+  color: var(--psl-cream);
+}
+
+.psl-vault-modal-close:active {
+  transform: scale(0.96);
 }
 
 .psl-vault-confirmation-copy {
@@ -6709,9 +8393,66 @@ html.psl-document-vault {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 1ms !important;
+  }
+}
+
 @media screen and (max-width: 1050px) {
-  .psl-commissioner-dashboard-status {
+  .psl-create-season-layout,
+  .psl-create-season-command-bar,
+  .psl-upcoming-season-finder,
+  .psl-upcoming-season-finder-head,
+  .psl-upcoming-season-finder-lower,
+  .psl-upcoming-command-grid,
+  .psl-upcoming-operations-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-create-season-draft-rail {
+    position: static;
+  }
+
+  .psl-create-season-command-actions {
+    justify-content: flex-start;
+  }
+
+  .psl-create-season-publish-panel .psl-form-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .psl-upcoming-season-collapse-row {
+    grid-template-columns: auto minmax(0, 1fr) minmax(8rem, 0.7fr);
+  }
+
+  .psl-commissioner-dashboard-status,
+  .psl-commissioner-season-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-commissioner-dashboard-grid,
+  .psl-commissioner-ops-ribbon,
+  .psl-commissioner-season-info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-current-season-timeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem 0;
+  }
+
+  .psl-current-season-timeline li:nth-child(2)::after {
+    display: none;
   }
 
   .psl-commissioner-dashboard-match-edit {
@@ -6802,11 +8543,47 @@ html.psl-document-vault {
 }
 
 @media screen and (max-width: 768px) {
-  .psl-commissioner-dashboard-status {
+  .psl-commissioner-dashboard-status,
+  .psl-commissioner-season-hero,
+  .psl-commissioner-season-metrics {
     grid-template-columns: 1fr;
   }
 
+  .psl-current-season-brief-head,
+  .psl-current-season-brief-kicker,
+  .psl-current-season-message-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .psl-current-season-stage {
+    justify-items: start;
+  }
+
+  .psl-current-season-stage strong {
+    text-align: left;
+  }
+
+  .psl-current-season-timeline,
+  .psl-current-season-message-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-current-season-message-inbox,
+  .psl-current-season-message-reader {
+    padding-top: 0.75rem;
+    padding-left: 0;
+    border-top: 1px solid var(--psl-border-soft);
+    border-left: 0;
+  }
+
+  .psl-current-season-timeline li::after {
+    display: none;
+  }
+
   .psl-commissioner-dashboard-match-row,
+  .psl-commissioner-standings-row,
+  .psl-commissioner-member-row,
   .psl-commissioner-dashboard-match-edit {
     grid-template-columns: 1fr;
   }
@@ -6826,6 +8603,35 @@ html.psl-document-vault {
   .button.psl-commissioner-dashboard-edit-match-button {
     justify-content: center;
     width: 100%;
+  }
+
+  .psl-create-season-publish-panel .psl-form-actions,
+  .psl-create-season-row-grid,
+  .psl-create-season-season-grid,
+  .psl-create-season-set-grid,
+  .psl-create-season-decks-grid,
+  .psl-create-season-three-column-grid,
+  .psl-create-season-command-bar,
+  .psl-upcoming-season-finder,
+  .psl-upcoming-season-finder-head,
+  .psl-upcoming-season-finder-lower,
+  .psl-upcoming-queue-metrics,
+  .psl-upcoming-season-collapse-row,
+  .psl-upcoming-required-grid,
+  .psl-upcoming-display-grid,
+  .psl-upcoming-edit-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-create-season-span-3,
+  .psl-create-season-span-4,
+  .psl-create-season-span-6,
+  .psl-create-season-span-8 {
+    grid-column: auto;
+  }
+
+  .psl-create-season-command-actions .button {
+    flex: 1 1 12rem;
   }
 
   .psl-home-card {
@@ -7154,6 +8960,19 @@ html.psl-document-vault {
   }
 
   .psl-admin-role-tags {
+    justify-content: flex-start;
+  }
+
+  .psl-admin-member-toolbar,
+  .psl-admin-audit-toolbar,
+  .psl-admin-member-row,
+  .psl-admin-member-role-control,
+  .psl-admin-health-grid,
+  .psl-admin-audit-row {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-admin-audit-metadata {
     justify-content: flex-start;
   }
 

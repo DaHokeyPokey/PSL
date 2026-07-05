@@ -1,6 +1,6 @@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -13,7 +13,7 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(permissions: string[] = []): Response {
+function verifiedUserResponse(permissions: string[] = [], roles: string[] = ["admin"]): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -22,7 +22,7 @@ function verifiedUserResponse(permissions: string[] = []): Response {
       display_name: "Admin",
       email_verified: true,
       disabled: false,
-      roles: ["admin"],
+      roles,
       permissions
     }
   });
@@ -42,6 +42,28 @@ function rolesResponse(): Response {
         is_admin_role: true,
         deleted_at: null,
         permissions: ["role_management.read", "scryfall_sync.write"]
+      },
+      {
+        id: "role-member",
+        slug: "member",
+        display_name: "Member",
+        description: "Default player access.",
+        is_protected: false,
+        is_system: true,
+        is_default: true,
+        is_admin_role: false,
+        deleted_at: null,
+        permissions: [
+          "matches.read",
+          "profile_decks.read",
+          "profile_decks.write",
+          "profile_vault.read",
+          "profile_vault.write",
+          "season_vault.read",
+          "season_vault.write",
+          "standings.read",
+          "user_dashboard.read"
+        ]
       },
       {
         id: "role-2",
@@ -107,6 +129,85 @@ function syncStatusResponse(): Response {
   });
 }
 
+function membersResponse(count = 1): Response {
+  const items = Array.from({ length: count }, (_, index) =>
+    index === 0
+      ? {
+          id: "user-2",
+          username: "embermage",
+          display_name: "Ember Mage",
+          status: "active",
+          email_verified: true,
+          last_login_at: "2026-07-04T11:00:00Z",
+          created_at: "2026-06-01T12:00:00Z",
+          roles: ["member"],
+          effective_permissions: [
+            "matches.read",
+            "profile_decks.read",
+            "profile_decks.write",
+            "profile_vault.read",
+            "profile_vault.write",
+            "season_vault.read",
+            "season_vault.write",
+            "standings.read",
+            "user_dashboard.read"
+          ]
+        }
+      : {
+          id: `user-${index + 2}`,
+          username: `member${index + 1}`,
+          display_name: `Member ${index + 1}`,
+          status: "active",
+          email_verified: true,
+          last_login_at: "2026-07-04T11:00:00Z",
+          created_at: "2026-06-01T12:00:00Z",
+          roles: ["member"],
+          effective_permissions: ["season_vault.read"]
+        }
+  );
+  return jsonResponse({
+    items,
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function memberRolesResponse(roles: string[] = ["member", "scorekeeper"]): Response {
+  return jsonResponse({ user_id: "user-2", roles });
+}
+
+function healthResponse(): Response {
+  return jsonResponse({
+    overall_status: "healthy",
+    database_status: "healthy",
+    connection_status: "connected",
+    recent_error_count: 0,
+    recent_warning_count: 1,
+    last_checked_at: "2026-07-04T12:00:00Z",
+    latest_sync_status: "succeeded",
+    latest_sync_finished_at: "2026-07-04T11:00:00Z"
+  });
+}
+
+function auditLogsResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "audit-1",
+        action: "role.user_role_grant",
+        outcome: "succeeded",
+        actor_user_id: "user-1",
+        resource_type: "user",
+        resource_id: "user-2",
+        season_id: null,
+        request_id: "request-1",
+        metadata: { role: "scorekeeper" },
+        created_at: "2026-07-04T12:00:00Z"
+      }
+    ],
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -123,7 +224,7 @@ afterEach(() => {
 
 describe("Admin portal routes", () => {
   it("blocks users without Admin permissions before loading Admin data", async () => {
-    const fetchMock = vi.fn(async () => verifiedUserResponse(["season_overview.read"]));
+    const fetchMock = vi.fn(async () => verifiedUserResponse(["season_overview.read"], ["member"]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin");
@@ -132,35 +233,66 @@ describe("Admin portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("allows Admin users to load Admin data without effective permissions", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse([], ["admin"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(membersResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it("renders Admin sections without a Commissioner portal header link", async () => {
     window.localStorage.setItem(
       "psl-last-commissioner-portal-path",
       "/commissioner/seasons/season-1/schedule"
     );
-    const fetchMock = vi.fn(async () =>
-      verifiedUserResponse([
-        "audit.read",
-        "role_management.read",
-        "scryfall_sync.read",
-        "season_settings.write",
-        "site_health.read",
-        "user_management.read"
-      ])
-    );
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(
+          verifiedUserResponse([
+            "audit.read",
+            "role_management.read",
+            "scryfall_sync.read",
+            "season_settings.write",
+            "site_health.read",
+            "user_management.read"
+          ])
+        );
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(membersResponse(11));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin");
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Admin portal" })).toBeTruthy();
-    const adminHeader = document.querySelector(".psl-admin-header");
-    if (!(adminHeader instanceof HTMLElement)) {
-      throw new Error("Admin portal header was not rendered.");
-    }
-    expect(within(adminHeader).getByRole("heading", { name: "Admin portal" })).toBeTruthy();
-    expect(within(adminHeader).queryByRole("link", { name: "Commissioner portal" })).toBeNull();
     const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
-    expect(within(sectionNav).getByRole("link", { name: "Users" }).getAttribute("href")).toBe(
+    expect(within(sectionNav).getByText("Admin")).toBeTruthy();
+    expect(within(sectionNav).getAllByText("Members").length).toBeGreaterThan(1);
+    expect(within(sectionNav).queryByRole("link", { name: "Commissioner portal" })).toBeNull();
+    expect(within(sectionNav).getByRole("link", { name: "Members" }).getAttribute("href")).toBe(
       "/admin"
     );
     expect(
@@ -169,10 +301,225 @@ describe("Admin portal routes", () => {
     expect(
       within(sectionNav).getByRole("link", { name: "Scryfall sync" }).getAttribute("href")
     ).toBe("/admin/scryfall-sync");
-    expect(within(sectionNav).getByRole("link", { name: "Health" })).toBeTruthy();
-    expect(within(sectionNav).getByRole("link", { name: "Audit" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "User list unavailable" })).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(within(sectionNav).getByRole("link", { name: "Database health" })).toBeTruthy();
+    expect(within(sectionNav).getByRole("link", { name: "Website logs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Members" })).toBeTruthy();
+    expect(await screen.findByText("Page 1 of 2 · 11 members")).toBeTruthy();
+    expect(screen.queryByText("member11")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("member11")).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/members?limit=25&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("loads members and assigns roles through the Admin member workbench", async () => {
+    let memberRoles = ["member"];
+    let effectivePermissions = [
+      "matches.read",
+      "profile_decks.read",
+      "profile_decks.write",
+      "profile_vault.read",
+      "profile_vault.write",
+      "season_vault.read",
+      "season_vault.write",
+      "standings.read",
+      "user_dashboard.read"
+    ];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read", "role_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members/user-2/roles/commissioner") && init?.method === "DELETE") {
+        memberRoles = ["member"];
+        effectivePermissions = effectivePermissions.filter(
+          (permission) => permission !== "season_settings.write"
+        );
+        return Promise.resolve(memberRolesResponse(memberRoles));
+      }
+      if (url.includes("/admin/members/user-2/roles") && init?.method === "POST") {
+        memberRoles = ["member", "commissioner"];
+        effectivePermissions = [...effectivePermissions, "season_settings.write"];
+        return Promise.resolve(memberRolesResponse(memberRoles));
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                id: "user-2",
+                username: "embermage",
+                display_name: "Ember Mage",
+                status: "active",
+                email_verified: true,
+                last_login_at: "2026-07-04T11:00:00Z",
+                created_at: "2026-06-01T12:00:00Z",
+                roles: memberRoles,
+                effective_permissions: effectivePermissions
+              }
+            ],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ember" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    const memberRow = screen.getByText("embermage").closest("tr");
+    if (!(memberRow instanceof HTMLElement)) {
+      throw new Error("Member row was not rendered.");
+    }
+    expect(within(memberRow).getByText("member")).toBeTruthy();
+    const permissionSummary = memberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(permissionSummary instanceof HTMLElement)) {
+      throw new Error("Permission summary was not rendered.");
+    }
+    expect(within(permissionSummary).getByText("Profile")).toBeTruthy();
+    expect(within(permissionSummary).getByText("Season")).toBeTruthy();
+    expect(within(permissionSummary).getByText("Vault")).toBeTruthy();
+    expect(within(permissionSummary).queryByText("Commissioner")).toBeNull();
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+    expect(within(memberRow).getByLabelText("Profile")).toBeTruthy();
+    expect(within(memberRow).getByLabelText("Decks")).toBeTruthy();
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+    fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
+    expect(screen.getByRole("dialog", { name: "Assign member role" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/members?limit=25&offset=0&query=ember",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/members/user-2/roles",
+        expect.objectContaining({
+          body: JSON.stringify({ role_slug: "commissioner" }),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByText("Role assigned to embermage.")).toBeTruthy();
+    const assignedMemberRow = screen.getByText("embermage").closest("tr");
+    if (!(assignedMemberRow instanceof HTMLElement)) {
+      throw new Error("Assigned member row was not rendered.");
+    }
+    const assignedPermissionSummary = assignedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(assignedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Assigned permission summary was not rendered.");
+    }
+    expect(within(assignedMemberRow).getByText("member")).toBeTruthy();
+    expect(within(assignedMemberRow).getByText("commissioner")).toBeTruthy();
+    expect(within(assignedPermissionSummary).getByText("Commissioner")).toBeTruthy();
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(within(assignedMemberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/members/user-2/roles/commissioner",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    const removedMemberRow = screen.getByText("embermage").closest("tr");
+    if (!(removedMemberRow instanceof HTMLElement)) {
+      throw new Error("Removed member row was not rendered.");
+    }
+    const removedPermissionSummary = removedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(removedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Removed permission summary was not rendered.");
+    }
+    expect(within(removedMemberRow).getByText("member")).toBeTruthy();
+    expect(within(removedMemberRow).queryByText("commissioner")).toBeNull();
+    expect(within(removedPermissionSummary).queryByText("Commissioner")).toBeNull();
+  });
+
+  it("refreshes member effective permissions from the backend after role removal", async () => {
+    const memberWithCommissioner = {
+      id: "user-2",
+      username: "embermage",
+      display_name: "Ember Mage",
+      status: "active",
+      email_verified: true,
+      last_login_at: "2026-07-04T11:00:00Z",
+      created_at: "2026-06-01T12:00:00Z",
+      roles: ["member", "commissioner"],
+      effective_permissions: ["season_settings.write", "season_vault.read"]
+    };
+    const memberAfterRemoval = {
+      ...memberWithCommissioner,
+      roles: ["member"],
+      effective_permissions: ["season_settings.write", "season_vault.read"]
+    };
+    let memberListCount = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read", "role_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members/user-2/roles/commissioner") && init?.method === "DELETE") {
+        return Promise.resolve(memberRolesResponse(["member"]));
+      }
+      if (url.includes("/admin/members")) {
+        memberListCount += 1;
+        return Promise.resolve(
+          jsonResponse({
+            items: [memberListCount === 1 ? memberWithCommissioner : memberAfterRemoval],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    const memberRow = (await screen.findByText("embermage")).closest("tr");
+    if (!(memberRow instanceof HTMLElement)) {
+      throw new Error("Member row was not rendered.");
+    }
+    const permissionSummary = memberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(permissionSummary instanceof HTMLElement)) {
+      throw new Error("Permission summary was not rendered.");
+    }
+    expect(within(memberRow).getByText("commissioner")).toBeTruthy();
+    expect(within(permissionSummary).getByText("Commissioner")).toBeTruthy();
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+
+    await waitFor(() => {
+      expect(memberListCount).toBe(2);
+    });
+    const updatedMemberRow = (await screen.findByText("embermage")).closest("tr");
+    if (!(updatedMemberRow instanceof HTMLElement)) {
+      throw new Error("Updated member row was not rendered.");
+    }
+    const updatedPermissionSummary = updatedMemberRow.querySelector(".psl-admin-permission-tree-summary");
+    if (!(updatedPermissionSummary instanceof HTMLElement)) {
+      throw new Error("Updated permission summary was not rendered.");
+    }
+    expect(within(updatedMemberRow).queryByText("commissioner")).toBeNull();
+    expect(within(updatedPermissionSummary).getByText("Commissioner")).toBeTruthy();
   });
 
   it("loads existing RBAC roles and permissions in the portal shell", async () => {
@@ -194,11 +541,13 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Roles & Permissions" })).toBeTruthy();
     expect(await screen.findByText("role_management.read")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Role" })).toBeTruthy();
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
     expect(screen.getAllByText("scryfall_sync.write").length).toBeGreaterThan(0);
-    expect(screen.getByRole("columnheader", { name: "Module" })).toBeTruthy();
-    expect(screen.getByText("Role Management")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Create role" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Roles" })).toBeTruthy();
+    expect(screen.getByText("Selected role")).toBeTruthy();
+    expect(screen.getAllByText("Role Management").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("button", { name: "Create role" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/admin/rbac/roles",
@@ -227,19 +576,65 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Admin portal sections" })).toBeTruthy();
-    expect(await screen.findByText("succeeded")).toBeTruthy();
+    expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
   });
 
-  it("keeps Health and Audit as non-fetching placeholders without backend details", async () => {
-    const fetchMock = vi.fn(async () => verifiedUserResponse(["site_health.read"]));
+  it("loads database health without exposing backend internals", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["site_health.read"]));
+      }
+      if (url.includes("/admin/health")) {
+        return Promise.resolve(healthResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin/health");
 
-    expect(await screen.findByRole("heading", { name: "Health" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Status endpoint unavailable" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Database health" })).toBeTruthy();
+    expect(await screen.findByText("Overall status")).toBeTruthy();
+    expect(screen.getAllByText("Healthy").length).toBeGreaterThan(0);
+    expect(screen.getByText("1 warning")).toBeTruthy();
     expect(screen.queryByText(/database host/i)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/database_url/i)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/health",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("loads website logs with filters and safe details", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["audit.read"]));
+      }
+      if (url.includes("/admin/audit-logs")) {
+        return Promise.resolve(auditLogsResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/audit");
+
+    expect(await screen.findByRole("heading", { name: "Website logs" })).toBeTruthy();
+    expect(await screen.findByText("role.user_role_grant")).toBeTruthy();
+    expect(screen.getByText("succeeded")).toBeTruthy();
+    expect(screen.getByText('"role": "scorekeeper"')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "role" } });
+    fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "succeeded" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter logs" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/audit-logs?limit=25&offset=0&outcome=succeeded&query=role",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(screen.queryByText(/ip_hash/i)).toBeNull();
+    expect(screen.queryByText(/user_agent_hash/i)).toBeNull();
   });
 });

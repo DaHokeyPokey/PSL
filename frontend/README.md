@@ -4,7 +4,7 @@ This is the Progressive Sealed League React/Vite frontend.
 
 Current status:
 
-- Architecture is approved in `.lazytrails/architecture-plan.md`.
+- Current architecture and app-surface documentation is reconciled in `docs/software/README.md`.
 - `.lazytrails/implementation-plan-v2.md` is the active remaining-roadmap planning reference.
 - `.lazytrails/execution-plan-v2.md` is the active frontend/session routing reference.
 - Task 006 created the frontend package/tooling foundation, app shell, typed API client, router foundation, Bulma/app CSS, and focused tests.
@@ -155,14 +155,14 @@ Story 004A task 006 moved the active competitive frontend to season-first routes
 - Season detail lets participants/Admins browse and search the selected set through `GET /api/v1/seasons/{season_id}/selected-set/cards`; blank queries are omitted from the request.
 - Season detail lets active participants save their own selected-set card quantities through `PUT /api/v1/seasons/{season_id}/card-pool/entries`, with finish and non-negative integer controls.
 - Season detail lets active participants view member-visible pool data through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` without rendering owner email or unrelated PII.
-- The Commissioner portal at `/commissioner`, `/commissioner/create-season`, and `/commissioner/upcoming-seasons` is permission-gated by season-management permissions and appears in primary navigation for permitted users. `/commissioner` selects the active current season first, otherwise the next upcoming season, otherwise the recently completed season during the one-week buffer; current-season Dashboard content shows league/week/end/playoff timing, member cards, editable future scheduled matches, and current-season cancel/delete with two confirmations. `/commissioner/create-season` loads backend-backed default season start dates, defaults playoff start to the day after regular season end until manually overridden, and blocks publish readiness when playoff start is not after regular season end. `/commissioner/upcoming-seasons` loads all returned published scheduled seasons as start-date-ordered collapsed rows, shows accepted members as `active/limit`, keeps publish-required fields read-only, lets Commissioners edit optional settings with a confirmation modal, keeps the Members section collapsed until opened, and searches invite candidates by username/display name while rendering username only. Commissioners can send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows. `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` still mount the portal shell but currently fall back to Dashboard.
-- The Admin portal at `/admin` and `/admin/:section` is permission-gated by Admin permissions and provides Users, Roles & Permissions, Scryfall Sync, Health, and Audit sections. Roles & Permissions reads the existing RBAC catalog APIs. Users, Health, and Audit remain honest placeholders because safe backend list/status/audit feed endpoints are not implemented in this slice.
+- The Commissioner portal at `/commissioner`, `/commissioner/create-season`, and `/commissioner/upcoming-seasons` is permission-gated by season-management permissions or the Admin role and appears in primary navigation for permitted users. `/commissioner` selects the active current season first, otherwise the next upcoming season, otherwise the recently completed season during the one-week buffer; current-season Dashboard content shows league/week/end/playoff timing, member cards, editable future scheduled matches, and current-season cancel/delete with two confirmations. `/commissioner/create-season` loads backend-backed default season start dates, defaults playoff start to the day after regular season end until manually overridden, and blocks publish readiness when playoff start is not after regular season end. `/commissioner/upcoming-seasons` loads all returned published scheduled seasons as start-date-ordered collapsed rows, shows accepted members as `active/limit`, keeps publish-required fields read-only, lets Commissioners edit optional settings with a confirmation modal, keeps the Members section collapsed until opened, and searches invite candidates by username/display name while rendering username only. Commissioners can send individual or selected invites, cancel pending invites, and cancel/delete an upcoming season from edit mode after two confirmation windows. `/commissioner/seasons/:seasonId` and `/commissioner/seasons/:seasonId/:section` still mount the portal shell but currently fall back to Dashboard.
+- The Admin portal at `/admin` and `/admin/:section` is permission-gated by Admin permissions and provides Users, Roles & Permissions, Scryfall Sync, Health, and Audit sections. Roles & Permissions reads the existing RBAC catalog APIs. Users, Health, and Audit use the backend member-list, database-health, and audit-feed endpoints.
 - Invite accept/decline at `/season-invites` reads the initial email-link token from the browser URL, immediately removes it from visible browser location with route replacement, and sends the token only in authenticated request bodies to the backend accept/decline endpoints.
 - Profile notifications use `GET /api/v1/seasons/notifications`, mark selected unread messages read, and accept or decline invite notifications through invite-id endpoints without exposing raw invite tokens.
 
 Backend authorization remains authoritative. Frontend permission checks are user-experience gates only.
 
-Known limitation: full invite-list endpoints are not implemented yet. Season detail invite UI outside `/commissioner/upcoming-seasons` may still ask for the invitee user ID where needed. Completed Seasons remains a placeholder sidebar action; dedicated Current Season sidebar content was replaced by the focused Dashboard. Safe Admin user-list, health-summary, and audit-feed endpoints are also future work.
+Known limitation: full invite-list endpoints are not implemented yet. Season detail invite UI outside `/commissioner/upcoming-seasons` may still ask for the invitee user ID where needed. Completed Seasons remains a placeholder sidebar action; dedicated Current Season sidebar content was replaced by the focused Dashboard.
 
 ## Frontend areas
 
@@ -220,7 +220,6 @@ Not implemented yet:
 - `/history`, non-notification profile sidebar actions, and the `League Insights` dashboard section beyond their current placeholder states.
 - Broader profile/account settings beyond username, title, and avatar edits.
 - Deck rename, submitted/active deck state, playoff-specific deck locks, and `/profile` deck-count summary reconciliation for persisted decks.
-- Safe Admin health feed and safe Admin audit feed UI backed by safe backend read endpoints.
-- Safe Admin user-list/search UI and full invite-list management UI.
+- Full invite-list management UI.
 - Backend-owned notification summary and explicit notification audience/category workflow.
 - A component library.

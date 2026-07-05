@@ -44,7 +44,7 @@ Current status:
 - PostgreSQL is the durable persistence target.
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
-- The DBML planning artifact exists at `.lazytrails/schema/psl.dbml` and is reconciled with the approved season-first beta scope.
+- No DBML planning artifact is present in this checkout; current schema documentation is reconciled from SQLAlchemy models, Alembic migrations, and `docs/database/README.md`.
 - The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
 - No production runtime config, scheduler startup wiring, or committed secrets exist yet.
 
@@ -338,6 +338,7 @@ Profile-wide saved-vault behavior is implemented through Story V2-006, and profi
 Settings are read from environment variables with the `PSL_` prefix. In `local`, `development`, and `test` environments, the backend also loads the ignored local `backend/.env` file automatically. Process environment variables take precedence over `backend/.env`. Production-like environments must provide configuration through the process environment and do not load the local `.env` file.
 
 - `PSL_DATABASE_URL` - required for database sessions and Alembic commands.
+- `PSL_DATABASE_SCHEMA` - PostgreSQL schema for application tables and Alembic migrations; defaults to `psl`, must be a valid identifier, and is applied through runtime and migration `search_path` setup.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy.
 - `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.

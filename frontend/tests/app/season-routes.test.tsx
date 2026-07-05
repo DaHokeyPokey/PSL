@@ -317,8 +317,9 @@ function standingsEnvelope(): unknown {
   };
 }
 
-function playoffBracketEnvelope(status: "finalized" | "published" = "published"): unknown {
+function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "published"): unknown {
   const finalized = status === "finalized";
+  const draft = status === "draft";
   return {
     playoff_bracket: {
       id: "bracket-1",
@@ -329,14 +330,14 @@ function playoffBracketEnvelope(status: "finalized" | "published" = "published")
         id: "playoff-schedule-1",
         season_id: "season-1",
         kind: "playoff",
-        status: "published",
+        status: draft ? "draft" : "published",
         version: 1,
-        published_at: "2026-09-05T12:00:00Z"
+        published_at: draft ? null : "2026-09-05T12:00:00Z"
       },
       generated_at: "2026-09-01T12:00:00Z",
       generated_by_user_id: "user-1",
-      published_at: "2026-09-05T12:00:00Z",
-      published_by_user_id: "user-1",
+      published_at: draft ? null : "2026-09-05T12:00:00Z",
+      published_by_user_id: draft ? null : "user-1",
       finalized_at: finalized ? "2026-09-20T12:00:00Z" : null,
       finalized_by_user_id: finalized ? "user-1" : null,
       reopened_at: null,
@@ -380,6 +381,72 @@ function playoffBracketEnvelope(status: "finalized" | "published" = "published")
       ],
       warnings: []
     }
+  };
+}
+
+function regularSeasonSnapshotEnvelope(): unknown {
+  return {
+    regular_season_snapshot: {
+      season: {
+        id: "season-1",
+        name: "Friday Sealed",
+        status: "active",
+        selected_set_id: "set-1",
+        season_start_date: "2026-06-06",
+        season_end_date: "2026-08-29",
+        week_start_day: "saturday",
+        business_timezone: "America/New_York",
+        regular_season_finalized_at: "2026-09-05T12:00:00Z",
+        playoffs_finalized_at: null
+      },
+      standings: [
+        {
+          rank: 1,
+          user_id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          match_record: "3-0",
+          game_wins: 6,
+          total_points: 15,
+          power_ranking: "-"
+        }
+      ],
+      leaderboard: [
+        {
+          seed_number: 1,
+          user_id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          match_record: "3-0",
+          total_points: 15,
+          power_ranking: "-"
+        }
+      ],
+      matches: [
+        {
+          id: "match-1",
+          round_number: 1,
+          round_label: "Week 1",
+          status: "completed",
+          is_bye: false,
+          player_one_user_id: "user-1",
+          player_one_username: "commish",
+          player_two_user_id: "user-2",
+          player_two_username: "member",
+          bye_user_id: null,
+          bye_username: null,
+          agreed_match_time_at: null,
+          result_activity_started_at: "2026-06-07T20:00:00Z",
+          result_status: "confirmed",
+          winner_user_id: "user-1",
+          winner_username: "commish",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          resolution_source: "player_agreement"
+        }
+      ]
+    },
+    captured_at: "2026-09-05T12:05:00Z"
   };
 }
 
@@ -503,8 +570,9 @@ function inviteEnvelope(status = "pending"): unknown {
 }
 
 function renderAt(path: string, onPathChange?: (path: string) => void) {
+  const initialEntries = [path];
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={initialEntries}>
       {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
     </MemoryRouter>
@@ -640,6 +708,122 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
     });
+  });
+
+  it("renders the dedicated playoff review route for commissioners with approval copy", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    expect(
+      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    ).toBeTruthy();
+    expect(screen.getByText("Draft review")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Regular Season" })).toBeNull();
+  });
+
+  it("confirms playoff approval, redirects to the published playoff route, and explains reopen limits", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    );
+
+    expect(screen.getByRole("dialog", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
+    expect(screen.getByText(/publishes the playoff bracket/i)).toBeTruthy();
+    expect(screen.getByText(/freezes the regular-season snapshot/i)).toBeTruthy();
+    expect(screen.getByText(/reopen playoff approval only before playoff results or submissions/i)).toBeTruthy();
+
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Approve Playoffs & Complete Regular Season"
+      })
+    );
+
+    expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-1");
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/playoffs/publish",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+  });
+
+  it("shows a safe reopen blocker when playoff activity already started", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_lifecycle.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(
+        jsonResponse({ code: "playoff_result_activity_started" }, { status: 409 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reopen playoff approval" }));
+
+    expect(
+      await screen.findByText(
+        "Playoff approval cannot be reopened after playoff results or submissions are recorded."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("playoff_result_activity_started")).toBeNull();
+  });
+
+  it("keeps draft playoff routes private for non-managers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    expect(await screen.findByText("Playoff bracket is not published yet.")).toBeTruthy();
+    expect(screen.queryByText("Draft review")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    ).toBeNull();
+  });
+
+  it("renders the frozen regular-season summary route for approved playoffs", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
+      .mockResolvedValueOnce(jsonResponse(regularSeasonSnapshotEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
+
+    expect(await screen.findByRole("heading", { name: /regular season/i })).toBeTruthy();
+    expect(screen.getByText("Frozen snapshot captured 2026-09-05T12:05:00Z")).toBeTruthy();
+    expect(screen.getByText("Seed #1")).toBeTruthy();
+    expect(screen.getByText("commish defeated member 2-1.")).toBeTruthy();
   });
 
   it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
@@ -923,6 +1107,22 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+  });
+
+  it("returns to the Commissioner portal when match entry opens from Commissioner", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("confirmed", [resultSubmissionEnvelope("Close games.")])));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/matches/match-1?from=commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
+    const backLink = screen.getByRole("link", { name: "Back to Commissioner portal" });
+    expect(backLink.getAttribute("href")).toBe("/commissioner");
   });
 
   it("lets participants submit private results without revealing opponent entries", async () => {

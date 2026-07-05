@@ -79,7 +79,7 @@ export function HomePage() {
   const canUseCommissionerPortal = hasAnyPermission(
     session.user.permissions,
     COMMISSIONER_PORTAL_PERMISSIONS
-  );
+  ) || hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
   const canUseAdminPortal = hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
   const cards: HomeCard[] = [
     {

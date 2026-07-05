@@ -10,6 +10,7 @@ from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
     NotificationType,
+    SeasonFinalSnapshot,
     SeasonInviteStatus,
     SeasonMatchResultStatus,
     SeasonMatchStatus,
@@ -1053,6 +1054,18 @@ class PlayoffBracketEnvelope(BaseModel):
         return cls(playoff_bracket=PlayoffBracketResponse.from_result(result))
 
 
+class RegularSeasonSnapshotEnvelope(BaseModel):
+    regular_season_snapshot: dict[str, object]
+    captured_at: datetime
+
+    @classmethod
+    def from_snapshot(cls, snapshot: SeasonFinalSnapshot) -> Self:
+        return cls(
+            regular_season_snapshot=snapshot.snapshot_json,
+            captured_at=snapshot.captured_at,
+        )
+
+
 __all__ = [
     "MatchResultEnvelope",
     "NotificationEnvelope",
@@ -1060,6 +1073,7 @@ __all__ = [
     "PlayoffBracketEnvelope",
     "PlayoffGenerateRequest",
     "PlayoffSeedAdjustmentRequest",
+    "RegularSeasonSnapshotEnvelope",
     "ResultForfeitRequest",
     "ResultResolutionRequest",
     "ResultSubmissionRequest",

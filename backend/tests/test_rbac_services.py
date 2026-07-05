@@ -61,10 +61,13 @@ def make_user(*, active: bool = True, verified: bool = True) -> User:
     )
 
 
-def test_permission_matching_supports_exact_write_read_and_module_wildcard_only() -> None:
+def test_permission_matching_supports_exact_write_read_module_wildcard_and_admin_wildcard() -> None:
     assert rbac.has_permission(["season_settings.write"], "season_settings.read")
     assert rbac.has_permission(["season_settings.*"], "season_settings.write")
     assert rbac.has_permission(["season_settings.read"], "season_settings.read")
+    assert rbac.has_permission(["admin.*"], "season_settings.write")
+    assert rbac.has_permission(["admin.*"], "schedule.read")
+    assert rbac.has_permission(["admin.*"], "standings.write")
 
     assert not rbac.has_permission(["season_settings.read"], "season_settings.write")
     assert not rbac.has_permission(["*"], "season_settings.write")

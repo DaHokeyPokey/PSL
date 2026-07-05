@@ -20,7 +20,6 @@ import {
   WeekDay,
   cancelSeasonInvite,
   cancelUpcomingSeason,
-  generateDraftSchedule,
   listCommissionerUpcomingSeasons,
   loadSeasonSchedule,
   searchSeasonInviteCandidates,
@@ -66,7 +65,7 @@ export function UpcomingSeasonsPage() {
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
-  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(false);
+  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
@@ -77,6 +76,7 @@ export function UpcomingSeasonsPage() {
   const [editForm, setEditForm] = useState<UpcomingSeasonEditState>(emptyEditForm());
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [seasonSearchQuery, setSeasonSearchQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [candidates, setCandidates] = useState<SeasonInviteCandidate[]>([]);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(() => new Set());
@@ -124,6 +124,26 @@ export function UpcomingSeasonsPage() {
   const selectedSeason = useMemo(() => {
     return seasons.find((season) => season.id === selectedSeasonId) ?? null;
   }, [seasons, selectedSeasonId]);
+  const filteredSeasons = useMemo(() => {
+    const normalizedQuery = seasonSearchQuery.trim().toLowerCase();
+    if (!normalizedQuery) {
+      return seasons;
+    }
+    return seasons.filter((season) =>
+      [
+        season.name,
+        formatDate(season.seasonStartDate),
+        formatDate(season.seasonEndDate),
+        formatLifecyclePhase(season.lifecyclePhase),
+        setLabel(season.selectedSet),
+        setLabel(season.secondarySelectedSet)
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalizedQuery)
+    );
+  }, [seasonSearchQuery, seasons]);
+  const queueStats = useMemo(() => buildUpcomingQueueStats(seasons), [seasons]);
 
   useEffect(() => {
     let isMounted = true;
@@ -182,17 +202,12 @@ export function UpcomingSeasonsPage() {
       setNotice(null);
       try {
         const existingSchedule = await loadOptionalDraftSchedule(seasonId);
-        if (existingSchedule !== null) {
-          setSchedule(existingSchedule);
-        } else {
-          const generatedSchedule = await generateDraftSchedule(seasonId, false);
-          setSchedule(generatedSchedule);
-          setNotice("Schedule generated.");
-        }
+        setSchedule(existingSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
       } catch (caught) {
-        setError(safeSeasonError(caught, "Schedule could not be loaded."));
+        setHasLoadedSchedule(true);
+        setError("Schedule could not be loaded.");
       } finally {
         setIsScheduleLoading(false);
       }
@@ -224,7 +239,7 @@ export function UpcomingSeasonsPage() {
   }
 
   function resetScheduleState() {
-    setIsScheduleCollapsed(false);
+    setIsScheduleCollapsed(true);
     setSchedule(null);
     setHasLoadedSchedule(false);
     setIsScheduleLoading(false);
@@ -572,18 +587,68 @@ export function UpcomingSeasonsPage() {
           {notice}
         </ToastNotification>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <ToastNotification onDismiss={() => setError(null)} tone="danger">
+          {error}
+        </ToastNotification>
+      ) : null}
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
         {isLoading ? <p role="status">Loading upcoming seasons.</p> : null}
         {!isLoading && seasons.length === 0 ? <p>No upcoming seasons.</p> : null}
 
         {seasons.length > 0 ? (
+          <>
+            <div className="psl-upcoming-season-finder">
+              <div className="psl-upcoming-season-finder-head">
+                <div className="psl-upcoming-season-finder-copy">
+                  <p className="heading">Season queue</p>
+                  <h3 className="title is-5">Upcoming Seasons</h3>
+                  <p>Find the next league, check readiness, then open only the season that needs work.</p>
+                </div>
+              </div>
+              <div className="psl-upcoming-season-finder-lower">
+                <div className="psl-upcoming-queue-metrics" aria-label="Upcoming season queue summary">
+                  <div>
+                    <span>Season name</span>
+                    <strong>{queueStats.nextSeasonName}</strong>
+                  </div>
+                  <div>
+                    <span>Next start</span>
+                    <strong>{queueStats.nextStartLabel}</strong>
+                  </div>
+                  <div>
+                    <span>Seats filled</span>
+                    <strong>{queueStats.participantTotal}</strong>
+                  </div>
+                </div>
+                <label className="field psl-create-season-field" htmlFor="upcoming-season-search">
+                  <span className="label">Find season</span>
+                  <span className="control has-icons-left">
+                    <input
+                      className="input"
+                      id="upcoming-season-search"
+                      onChange={(event) => setSeasonSearchQuery(event.target.value)}
+                      placeholder="Name, date, phase, or set"
+                      type="search"
+                      value={seasonSearchQuery}
+                    />
+                    <span className="icon is-left">
+                      <Search aria-hidden="true" size={16} />
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+            {filteredSeasons.length === 0 ? <p>No matching upcoming seasons.</p> : null}
           <div className="psl-upcoming-season-stack">
-            {seasons.map((selectedSeason) => {
+            {filteredSeasons.map((selectedSeason) => {
               const isSeasonExpanded = expandedSeasonId === selectedSeason.id;
               return (
-                <div className="psl-upcoming-season-item" key={selectedSeason.id}>
+                <div
+                  className={`psl-upcoming-season-item${isSeasonExpanded ? " is-expanded" : ""}`}
+                  key={selectedSeason.id}
+                >
             <div className="psl-upcoming-season-collapse-row">
               <button
                 aria-controls={`upcoming-season-details-${selectedSeason.id}`}
@@ -601,17 +666,25 @@ export function UpcomingSeasonsPage() {
                   <ChevronRight aria-hidden="true" size={16} />
                 )}
               </button>
-              <div className="psl-upcoming-collapse-cell">
+              <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-primary">
                 <span>Season</span>
                 <strong>{selectedSeason.name}</strong>
+                <small>{setLabel(selectedSeason.selectedSet)}</small>
               </div>
               <div className="psl-upcoming-collapse-cell">
                 <span>Regular season start</span>
                 <strong>{formatDate(selectedSeason.seasonStartDate)}</strong>
+                <small>{formatDateRange(selectedSeason.seasonStartDate, selectedSeason.seasonEndDate)}</small>
               </div>
               <div className="psl-upcoming-collapse-cell">
                 <span>Participants</span>
                 <strong>{participantFraction(selectedSeason)}</strong>
+                <small>{selectedSeason.pendingInviteCount} pending invites</small>
+              </div>
+              <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-phase">
+                <span>Status</span>
+                <strong>{formatLifecyclePhase(selectedSeason.lifecyclePhase)}</strong>
+                <small>{selectedSeason.canPublish ? "Ready to publish" : "Setup in progress"}</small>
               </div>
             </div>
 
@@ -620,11 +693,15 @@ export function UpcomingSeasonsPage() {
                 className="psl-upcoming-season-details"
                 id={`upcoming-season-details-${selectedSeason.id}`}
               >
+                <div className="psl-upcoming-command-grid">
                 <section className="psl-upcoming-season-summary" aria-label="Upcoming season info">
                   <div className="psl-upcoming-season-title-row">
                     <div>
-                      <p className="heading">Season Info</p>
+                      <p className="heading">Season dossier</p>
                       <h3 className="title is-5">{selectedSeason.name}</h3>
+                      <p className="psl-upcoming-season-context">
+                        {formatLifecyclePhase(selectedSeason.lifecyclePhase)} · starts {formatDate(selectedSeason.seasonStartDate)}
+                      </p>
                     </div>
                     <div className="psl-upcoming-season-participants" aria-label="Accepted participants">
                       <Users aria-hidden="true" size={18} />
@@ -661,6 +738,7 @@ export function UpcomingSeasonsPage() {
                 <section className="psl-upcoming-edit-section" aria-label="Edit section">
                   <div className="psl-upcoming-section-heading">
                     <div>
+                      <p className="heading">Preseason controls</p>
                       <h4 className="title is-6">Optional settings</h4>
                     </div>
                     <div className="psl-upcoming-edit-actions">
@@ -744,7 +822,7 @@ export function UpcomingSeasonsPage() {
                       />
                       {selectedSeason.secondarySelectedSet ? (
                         <SelectField
-                          label="Secondary season packs"
+                          label="Additional set packs"
                           onChange={(value) => updateEditField("secondarySeasonPackCount", value)}
                           options={SEASON_PACK_OPTIONS}
                           value={editForm.secondarySeasonPackCount}
@@ -789,7 +867,7 @@ export function UpcomingSeasonsPage() {
                       />
                       {selectedSeason.secondarySelectedSet ? (
                         <ReadonlyField
-                          label="Secondary season packs"
+                          label="Additional set packs"
                           value={`${selectedSeason.secondarySeasonPackCount} packs`}
                         />
                       ) : null}
@@ -800,7 +878,9 @@ export function UpcomingSeasonsPage() {
                     </dl>
                   )}
                 </section>
+                </div>
 
+                <div className="psl-upcoming-operations-grid">
                 <section className="psl-upcoming-invite-section" aria-label="Member invite search">
                   <div className="psl-upcoming-section-heading">
                     <div className="psl-upcoming-collapsible-heading">
@@ -818,7 +898,10 @@ export function UpcomingSeasonsPage() {
                           <ChevronDown aria-hidden="true" size={16} />
                         )}
                       </button>
-                      <h4 className="title is-6">Members</h4>
+                      <div>
+                        <p className="heading">Roster</p>
+                        <h4 className="title is-6">Members</h4>
+                      </div>
                     </div>
                     {!isMembersCollapsed ? (
                       <button
@@ -912,7 +995,10 @@ export function UpcomingSeasonsPage() {
                           <ChevronDown aria-hidden="true" size={16} />
                         )}
                       </button>
-                      <h4 className="title is-6">Schedule</h4>
+                      <div>
+                        <p className="heading">Pairings</p>
+                        <h4 className="title is-6">Schedule</h4>
+                      </div>
                     </div>
                     {!isScheduleCollapsed ? (
                       <button
@@ -946,12 +1032,14 @@ export function UpcomingSeasonsPage() {
                     </div>
                   ) : null}
                 </section>
+                </div>
               </div>
             ) : null}
                 </div>
               );
             })}
           </div>
+          </>
         ) : null}
       </section>
 
@@ -1283,6 +1371,26 @@ function participantFraction(season: SeasonDetail): string {
   return `${season.activeParticipantCount}/${season.participantLimit}`;
 }
 
+function buildUpcomingQueueStats(seasons: SeasonDetail[]): {
+  nextSeasonName: string;
+  nextStartLabel: string;
+  participantTotal: string;
+} {
+  const datedSeasons = seasons.filter((season) => season.seasonStartDate !== null);
+  const nextSeason = datedSeasons.reduce<SeasonDetail | null>((current, season) => {
+    if (current === null || season.seasonStartDate! < current.seasonStartDate!) {
+      return season;
+    }
+    return current;
+  }, seasons[0] ?? null);
+
+  return {
+    nextSeasonName: nextSeason?.name ?? "No seasons queued",
+    nextStartLabel: nextSeason ? formatDate(nextSeason.seasonStartDate) : "Not set",
+    participantTotal: nextSeason ? participantFraction(nextSeason) : "0/0"
+  };
+}
+
 function setLabel(set: SeasonDetail["selectedSet"]): string {
   return set ? `${set.name} (${set.code.toUpperCase()})` : "Not selected";
 }
@@ -1318,6 +1426,13 @@ function formatDateRange(start: string | null, end: string | null): string {
 
 function formatWeekDay(value: WeekDay): string {
   return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
+function formatLifecyclePhase(value: string): string {
+  return value
+    .split("_")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
 }
 
 function batchInviteMessage(sentCount: number, failedCount: number): string {

@@ -13,11 +13,19 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
     SeasonFinalSnapshot,
+    SeasonHistoryEvent,
+    SeasonMatch,
+    SeasonMatchResult,
     SeasonParticipant,
     SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonWeeklySnapshot,
     WeekDay,
 )
+from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
 
@@ -200,6 +208,73 @@ async def _load_card_pool_rows(
     return cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet, User]], result.all())
 
 
+async def _load_regular_schedule(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> SeasonSchedule | None:
+    result = await db.execute(
+        select(SeasonSchedule).where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return cast(SeasonSchedule | None, result.scalars().first())
+
+
+async def _load_schedule_round_rows(
+    db: SnapshotDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> list[SeasonScheduleRound]:
+    result = await db.execute(
+        select(SeasonScheduleRound)
+        .where(SeasonScheduleRound.schedule_id == schedule_id)
+        .order_by(SeasonScheduleRound.round_number.asc())
+    )
+    return cast(list[SeasonScheduleRound], result.scalars().all())
+
+
+async def _load_match_rows(
+    db: SnapshotDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> list[SeasonMatch]:
+    result = await db.execute(
+        select(SeasonMatch)
+        .where(SeasonMatch.schedule_id == schedule_id)
+        .order_by(SeasonMatch.id.asc())
+    )
+    return cast(list[SeasonMatch], result.scalars().all())
+
+
+async def _load_result_rows(
+    db: SnapshotDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> list[SeasonMatchResult]:
+    result = await db.execute(
+        select(SeasonMatchResult)
+        .where(SeasonMatchResult.schedule_id == schedule_id)
+        .order_by(SeasonMatchResult.id.asc())
+    )
+    return cast(list[SeasonMatchResult], result.scalars().all())
+
+
+async def _load_history_rows(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> list[SeasonHistoryEvent]:
+    result = await db.execute(
+        select(SeasonHistoryEvent)
+        .where(SeasonHistoryEvent.season_id == season_id)
+        .order_by(SeasonHistoryEvent.occurred_at.asc(), SeasonHistoryEvent.id.asc())
+    )
+    return cast(list[SeasonHistoryEvent], result.scalars().all())
+
+
 def _iso_datetime(value: datetime | None) -> str | None:
     return _as_utc(value).isoformat() if value is not None else None
 
@@ -255,18 +330,131 @@ def _build_card_pools_snapshot(
     ]
 
 
+def _build_standings_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, object]]:
+    return [
+        {
+            "rank": row.rank,
+            "user_id": str(row.user.id),
+            "username": row.user.username,
+            "display_name": row.user.display_name,
+            "match_record": row.match_record,
+            "game_wins": row.game_wins,
+            "total_points": row.total_points,
+            "power_ranking": row.power_ranking,
+        }
+        for row in rows
+    ]
+
+
+def _build_leaderboard_snapshot(
+    rows: tuple[StandingRow, ...],
+    *,
+    playoff_slots: int,
+) -> list[dict[str, object]]:
+    return [
+        {
+            "seed_number": index,
+            "user_id": str(row.user.id),
+            "username": row.user.username,
+            "display_name": row.user.display_name,
+            "match_record": row.match_record,
+            "total_points": row.total_points,
+            "power_ranking": row.power_ranking,
+        }
+        for index, row in enumerate(rows[:playoff_slots], start=1)
+    ]
+
+
+def _build_matches_snapshot(
+    matches: list[SeasonMatch],
+    *,
+    participant_rows: list[tuple[SeasonParticipant, User]],
+    result_rows: list[SeasonMatchResult],
+    round_rows: list[SeasonScheduleRound],
+) -> list[dict[str, object]]:
+    user_by_id = {user.id: user for _participant, user in participant_rows}
+    result_by_match_id = {result.match_id: result for result in result_rows}
+    round_by_id = {round_row.id: round_row for round_row in round_rows}
+    snapshots: list[dict[str, object]] = []
+    for match in matches:
+        player_one = user_by_id.get(match.player_one_user_id) if match.player_one_user_id else None
+        player_two = user_by_id.get(match.player_two_user_id) if match.player_two_user_id else None
+        bye_user = user_by_id.get(match.bye_user_id) if match.bye_user_id else None
+        result = result_by_match_id.get(match.id)
+        winner = user_by_id.get(result.winner_user_id) if result and result.winner_user_id else None
+        round_row = round_by_id.get(match.round_id) if match.round_id is not None else None
+        snapshots.append(
+            {
+                "id": str(match.id),
+                "round_number": round_row.round_number if round_row is not None else None,
+                "round_label": round_row.label if round_row is not None else None,
+                "status": match.status.value,
+                "is_bye": match.is_bye,
+                "player_one_user_id": str(match.player_one_user_id) if match.player_one_user_id else None,
+                "player_one_username": player_one.username if player_one is not None else None,
+                "player_two_user_id": str(match.player_two_user_id) if match.player_two_user_id else None,
+                "player_two_username": player_two.username if player_two is not None else None,
+                "bye_user_id": str(match.bye_user_id) if match.bye_user_id else None,
+                "bye_username": bye_user.username if bye_user is not None else None,
+                "agreed_match_time_at": _iso_datetime(match.agreed_match_time_at),
+                "result_activity_started_at": _iso_datetime(match.result_activity_started_at),
+                "result_status": result.status.value if result is not None else None,
+                "winner_user_id": str(result.winner_user_id) if result and result.winner_user_id else None,
+                "winner_username": winner.username if winner is not None else None,
+                "player_one_game_wins": result.player_one_game_wins if result is not None else None,
+                "player_two_game_wins": result.player_two_game_wins if result is not None else None,
+                "resolution_source": result.resolution_source if result is not None else None,
+            }
+        )
+    return snapshots
+
+
+def _build_history_snapshot(rows: list[SeasonHistoryEvent]) -> list[dict[str, object]]:
+    return [
+        {
+            "id": str(row.id),
+            "event_type": row.event_type,
+            "resource_type": row.resource_type,
+            "resource_id": str(row.resource_id) if row.resource_id else None,
+            "summary": row.summary,
+            "occurred_at": _iso_datetime(row.occurred_at),
+        }
+        for row in rows
+    ]
+
+
 async def _build_snapshot_json(db: SnapshotDbSession, *, season: Season) -> dict[str, object]:
     participant_rows = await _load_participant_rows(db, season_id=season.id)
     card_pool_rows = await _load_card_pool_rows(db, season_id=season.id)
+    regular_schedule = await _load_regular_schedule(db, season_id=season.id)
+    round_rows: list[SeasonScheduleRound] = []
+    match_rows: list[SeasonMatch] = []
+    result_rows: list[SeasonMatchResult] = []
+    standings: tuple[StandingRow, ...] = ()
+    if regular_schedule is not None:
+        round_rows = await _load_schedule_round_rows(db, schedule_id=regular_schedule.id)
+        match_rows = await _load_match_rows(db, schedule_id=regular_schedule.id)
+        result_rows = await _load_result_rows(db, schedule_id=regular_schedule.id)
+        standings = build_regular_season_standings(
+            participants=tuple(participant_rows),
+            matches=tuple(match_rows),
+            results=tuple(result_rows),
+        )
+    history_rows = await _load_history_rows(db, season_id=season.id)
     return {
         "season": _build_season_snapshot(season),
         "participants": _build_participants_snapshot(participant_rows),
         "card_pools": _build_card_pools_snapshot(card_pool_rows),
         "decks": [],
-        "matches": [],
-        "standings": [],
-        "leaderboard": [],
-        "history": [],
+        "matches": _build_matches_snapshot(
+            match_rows,
+            participant_rows=participant_rows,
+            result_rows=result_rows,
+            round_rows=round_rows,
+        ),
+        "standings": _build_standings_snapshot(standings),
+        "leaderboard": _build_leaderboard_snapshot(standings, playoff_slots=season.playoff_slots),
+        "history": _build_history_snapshot(history_rows),
     }
 
 
@@ -329,6 +517,7 @@ async def capture_final_snapshot(
     season_id: uuid.UUID,
     captured_by_user_id: uuid.UUID | None = None,
     captured_at: datetime | None = None,
+    commit: bool = True,
 ) -> SeasonFinalSnapshot:
     timestamp = _as_utc(captured_at or utc_now())
     try:
@@ -352,7 +541,8 @@ async def capture_final_snapshot(
         )
         db.add(snapshot)
         await db.flush()
-        await db.commit()
+        if commit:
+            await db.commit()
         return snapshot
     except Exception:
         await db.rollback()

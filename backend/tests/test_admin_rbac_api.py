@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.admin import services as admin_services
-from app.modules.audit.models import AuditLog
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, ModulePermission, Role, RolePermission, UserRole
 from app.modules.auth.services import AuthenticatedSessionContext
@@ -43,6 +43,12 @@ class FakeExecuteResult:
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._values)
 
+    def scalar_one(self) -> object:
+        return self._values[0]
+
+    def all(self) -> list[object]:
+        return self._values
+
 
 class FakeSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
@@ -67,6 +73,15 @@ class FakeSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class CapturingCountSession:
+    def __init__(self) -> None:
+        self.statements: list[object] = []
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        self.statements.append(statement)
+        return FakeExecuteResult([0])
 
 
 @pytest.fixture(autouse=True)
@@ -266,6 +281,220 @@ def test_list_roles_route_returns_role_permission_assignments(
     ]
 
 
+def test_list_admin_members_route_returns_safe_member_summaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    member = make_user()
+
+    async def fake_list_admin_members(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs == {"limit": 25, "offset": 0, "query": "player"}
+        return SimpleNamespace(
+            results=(
+                SimpleNamespace(
+                    user=member,
+                    roles=("member", "scorekeeper"),
+                    effective_permissions=("season_vault.read", "results.write"),
+                ),
+            ),
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(admin_services, "list_admin_members", fake_list_admin_members)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/members?query=player")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "id": str(member.id),
+                "username": "player",
+                "display_name": "Player",
+                "status": "active",
+                "email_verified": True,
+                "last_login_at": None,
+                "created_at": None,
+                "roles": ["member", "scorekeeper"],
+                "effective_permissions": ["season_vault.read", "results.write"],
+            }
+        ],
+        "pagination": {"limit": 25, "offset": 0, "has_more": False},
+    }
+    assert "player@example.com" not in response.text
+    assert "password_hash" not in response.text
+
+
+def test_admin_member_role_assignment_routes_return_updated_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    user_id = uuid.uuid4()
+    calls: list[tuple[str, str]] = []
+
+    async def fake_grant_user_role(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["user_id"] == user_id
+        assert kwargs["role_slug"] == "scorekeeper"
+        assert kwargs["request_id"] == "member-role-request"
+        calls.append(("grant", kwargs["role_slug"]))
+        return SimpleNamespace(user_id=user_id, roles=("member", "scorekeeper"))
+
+    async def fake_revoke_user_role(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["user_id"] == user_id
+        assert kwargs["role_slug"] == "scorekeeper"
+        assert kwargs["request_id"] == "member-role-request"
+        calls.append(("revoke", kwargs["role_slug"]))
+        return SimpleNamespace(user_id=user_id, roles=("member",))
+
+    monkeypatch.setattr(admin_services, "grant_user_role", fake_grant_user_role)
+    monkeypatch.setattr(admin_services, "revoke_user_role", fake_revoke_user_role)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    grant_response = client.post(
+        f"/api/v1/admin/members/{user_id}/roles",
+        headers={"X-Request-ID": "member-role-request"},
+        json={"role_slug": "scorekeeper"},
+    )
+    revoke_response = client.delete(
+        f"/api/v1/admin/members/{user_id}/roles/scorekeeper",
+        headers={"X-Request-ID": "member-role-request"},
+    )
+
+    assert grant_response.status_code == 200
+    assert grant_response.json() == {
+        "user_id": str(user_id),
+        "roles": ["member", "scorekeeper"],
+    }
+    assert revoke_response.status_code == 200
+    assert revoke_response.json() == {"user_id": str(user_id), "roles": ["member"]}
+    assert calls == [("grant", "scorekeeper"), ("revoke", "scorekeeper")]
+
+
+def test_list_admin_audit_logs_route_returns_redacted_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    audit_log = AuditLog(
+        id=uuid.uuid4(),
+        action="role.user_role_grant",
+        outcome="succeeded",
+        actor_user_id=actor.user.id,
+        resource_type="user",
+        resource_id=uuid.uuid4(),
+        request_id="audit-request",
+        metadata_json={"role": "scorekeeper", "token": "[REDACTED]"},
+        created_at=datetime(2026, 7, 4, 12, 0, tzinfo=UTC),
+    )
+
+    async def fake_list_admin_audit_logs(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["limit"] == 25
+        assert kwargs["offset"] == 0
+        assert kwargs["outcome"] == "succeeded"
+        assert kwargs["query"] == "role"
+        return SimpleNamespace(results=(audit_log,), limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(admin_services, "list_admin_audit_logs", fake_list_admin_audit_logs)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/audit-logs?outcome=succeeded&query=role")
+
+    assert response.status_code == 200
+    assert response.json()["items"] == [
+        {
+            "id": str(audit_log.id),
+            "action": "role.user_role_grant",
+            "outcome": "succeeded",
+            "actor_user_id": str(actor.user.id),
+            "resource_type": "user",
+            "resource_id": str(audit_log.resource_id),
+            "season_id": None,
+            "request_id": "audit-request",
+            "metadata": {"role": "scorekeeper", "token": "[REDACTED]"},
+            "created_at": "2026-07-04T12:00:00Z",
+        }
+    ]
+    assert "ip_hash" not in response.text
+    assert "user_agent_hash" not in response.text
+
+
+def test_admin_health_route_returns_safe_operational_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+
+    async def fake_load_admin_health(*args: object) -> object:
+        assert args == (fake_db,)
+        return SimpleNamespace(
+            overall_status="healthy",
+            database_status="healthy",
+            connection_status="connected",
+            recent_error_count=0,
+            recent_warning_count=1,
+            last_checked_at=datetime(2026, 7, 4, 12, 0, tzinfo=UTC),
+            latest_sync_status="succeeded",
+            latest_sync_finished_at=datetime(2026, 7, 4, 11, 0, tzinfo=UTC),
+        )
+
+    monkeypatch.setattr(admin_services, "load_admin_health", fake_load_admin_health)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "overall_status": "healthy",
+        "database_status": "healthy",
+        "connection_status": "connected",
+        "recent_error_count": 0,
+        "recent_warning_count": 1,
+        "last_checked_at": "2026-07-04T12:00:00Z",
+        "latest_sync_status": "succeeded",
+        "latest_sync_finished_at": "2026-07-04T11:00:00Z",
+    }
+    assert "database_url" not in response.text
+    assert "password" not in response.text
+
+
+def test_admin_health_error_count_excludes_failed_login_audit_events() -> None:
+    db = CapturingCountSession()
+
+    count = asyncio.run(
+        admin_services._count_recent_audit_outcomes(
+            cast(AsyncSession, db),
+            outcome=AuditOutcome.FAILED,
+            excluded_actions=("auth.login",),
+            window_start=datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert count == 0
+    assert len(db.statements) == 1
+    compiled = db.statements[0].compile(compile_kwargs={"literal_binds": True})
+    assert "audit_logs.outcome = 'failed'" in str(compiled)
+    assert "audit_logs.action NOT IN ('auth.login')" in str(compiled)
+
+
 def test_create_custom_role_normalizes_slug_and_audits() -> None:
     actor_user_id = uuid.uuid4()
     db = FakeSession(execute_results=[[]])
@@ -404,7 +633,14 @@ def test_grant_role_permission_restores_revoked_assignment_and_audits() -> None:
         revoked_at=datetime(2026, 5, 2, 12, 0, tzinfo=UTC),
         revoked_by_user_id=uuid.uuid4(),
     )
-    db = FakeSession(execute_results=[[role], [permission], [role_permission]])
+    db = FakeSession(
+        execute_results=[
+            [role],
+            [permission],
+            [role_permission],
+            [(role.id, "audit.read"), (role.id, "results.write")],
+        ]
+    )
 
     view = asyncio.run(
         admin_services.grant_role_permission(
@@ -418,7 +654,7 @@ def test_grant_role_permission_restores_revoked_assignment_and_audits() -> None:
 
     audit_log = next(item for item in db.added if isinstance(item, AuditLog))
     assert view.role is role
-    assert view.permissions == ("results.write",)
+    assert view.permissions == ("audit.read", "results.write")
     assert role_permission.revoked_at is None
     assert role_permission.revoked_by_user_id is None
     assert role_permission.granted_by_user_id == actor_user_id
@@ -462,7 +698,14 @@ def test_revoke_role_permission_marks_assignment_revoked_and_audits() -> None:
         permission_id=permission.id,
         granted_at=datetime(2026, 5, 1, 12, 0, tzinfo=UTC),
     )
-    db = FakeSession(execute_results=[[role], [permission], [role_permission]])
+    db = FakeSession(
+        execute_results=[
+            [role],
+            [permission],
+            [role_permission],
+            [(role.id, "audit.read")],
+        ]
+    )
 
     view = asyncio.run(
         admin_services.revoke_role_permission(
@@ -476,7 +719,7 @@ def test_revoke_role_permission_marks_assignment_revoked_and_audits() -> None:
 
     audit_log = next(item for item in db.added if isinstance(item, AuditLog))
     assert view.role is role
-    assert view.permissions == ()
+    assert view.permissions == ("audit.read",)
     assert role_permission.revoked_at is not None
     assert role_permission.revoked_by_user_id == actor_user_id
     assert audit_log.action == "role.permission_revoke"
@@ -514,7 +757,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     actor_user_id = uuid.uuid4()
     user = make_user()
     role = make_role(slug="commissioner")
-    grant_db = FakeSession(execute_results=[[user], [role], []])
+    grant_db = FakeSession(execute_results=[[user], [role], [], ["commissioner", "scorekeeper"]])
 
     granted_view = asyncio.run(
         admin_services.grant_user_role(
@@ -529,7 +772,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     user_role = next(item for item in grant_db.added if isinstance(item, UserRole))
     grant_audit = next(item for item in grant_db.added if isinstance(item, AuditLog))
     assert granted_view.user_id == user.id
-    assert granted_view.roles == ("commissioner",)
+    assert granted_view.roles == ("commissioner", "scorekeeper")
     assert user_role.user_id == user.id
     assert user_role.role_id == role.id
     assert grant_audit.action == "role.user_role_grant"
@@ -540,7 +783,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     }
     assert grant_db.commit_count == 1
 
-    revoke_db = FakeSession(execute_results=[[user], [role], [user_role]])
+    revoke_db = FakeSession(execute_results=[[user], [role], [user_role], ["scorekeeper"]])
     revoked_view = asyncio.run(
         admin_services.revoke_user_role(
             cast(AsyncSession, revoke_db),
@@ -553,7 +796,7 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
 
     revoke_audit = next(item for item in revoke_db.added if isinstance(item, AuditLog))
     assert revoked_view.user_id == user.id
-    assert revoked_view.roles == ()
+    assert revoked_view.roles == ("scorekeeper",)
     assert user_role.revoked_at is not None
     assert user_role.revoked_by_user_id == actor_user_id
     assert revoke_audit.action == "role.user_role_revoke"

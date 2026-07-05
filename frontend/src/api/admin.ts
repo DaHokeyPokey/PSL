@@ -1,6 +1,9 @@
 import { apiFetch } from "./client";
 
 const INVALID_RBAC_RESPONSE = "Invalid Admin RBAC response.";
+const INVALID_ADMIN_AUDIT_RESPONSE = "Invalid Admin audit log response.";
+const INVALID_ADMIN_HEALTH_RESPONSE = "Invalid Admin health response.";
+const INVALID_ADMIN_MEMBER_RESPONSE = "Invalid Admin member response.";
 const INVALID_SCRYFALL_RESPONSE = "Invalid Scryfall sync response.";
 
 export interface AdminRole {
@@ -34,6 +37,84 @@ export interface AdminRbacRolesResponse {
 
 export interface AdminRbacPermissionsResponse {
   permissions: AdminPermission[];
+}
+
+export interface AdminCreateRolePayload {
+  description?: string | null;
+  displayName: string;
+  slug: string;
+}
+
+export interface AdminPagination {
+  hasMore: boolean;
+  limit: number;
+  offset: number;
+}
+
+export interface AdminMemberSummary {
+  id: string;
+  username: string;
+  displayName: string | null;
+  status: string;
+  emailVerified: boolean;
+  lastLoginAt: string | null;
+  createdAt: string | null;
+  roles: string[];
+  effectivePermissions: string[];
+}
+
+export interface AdminMemberListRequest {
+  limit?: number;
+  offset?: number;
+  query?: string;
+}
+
+export interface AdminMemberListResponse {
+  items: AdminMemberSummary[];
+  pagination: AdminPagination;
+}
+
+export interface AdminMemberRolesResponse {
+  userId: string;
+  roles: string[];
+}
+
+export type AdminAuditOutcome = "denied" | "failed" | "succeeded";
+
+export interface AdminAuditLog {
+  id: string;
+  action: string;
+  outcome: AdminAuditOutcome;
+  actorUserId: string | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  seasonId: string | null;
+  requestId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AdminAuditLogListRequest {
+  limit?: number;
+  offset?: number;
+  outcome?: AdminAuditOutcome | "";
+  query?: string;
+}
+
+export interface AdminAuditLogListResponse {
+  items: AdminAuditLog[];
+  pagination: AdminPagination;
+}
+
+export interface AdminHealthSummary {
+  overallStatus: string;
+  databaseStatus: string;
+  connectionStatus: string;
+  recentErrorCount: number;
+  recentWarningCount: number;
+  lastCheckedAt: string;
+  latestSyncStatus: string | null;
+  latestSyncFinishedAt: string | null;
 }
 
 export type ScryfallSyncRunStatus = "failed" | "pending" | "running" | "succeeded";
@@ -80,6 +161,131 @@ export async function loadAdminRbacPermissions(): Promise<AdminRbacPermissionsRe
   };
 }
 
+export async function createAdminRbacRole(payload: AdminCreateRolePayload): Promise<AdminRole> {
+  const response = await apiFetch<unknown>("/admin/rbac/roles", {
+    body: {
+      description: payload.description ?? null,
+      display_name: payload.displayName,
+      slug: payload.slug
+    },
+    method: "POST"
+  });
+  return normalizeRoleEnvelope(response);
+}
+
+export async function deleteAdminRbacRole(roleSlug: string): Promise<void> {
+  await apiFetch<unknown>(`/admin/rbac/roles/${encodeURIComponent(roleSlug)}`, {
+    method: "DELETE"
+  });
+}
+
+export async function grantAdminRbacRolePermission(
+  roleSlug: string,
+  permissionKey: string
+): Promise<AdminRole> {
+  const response = await apiFetch<unknown>(
+    `/admin/rbac/roles/${encodeURIComponent(roleSlug)}/permissions`,
+    {
+      body: { permission_key: permissionKey },
+      method: "POST"
+    }
+  );
+  return normalizeRoleEnvelope(response);
+}
+
+export async function revokeAdminRbacRolePermission(
+  roleSlug: string,
+  permissionKey: string
+): Promise<AdminRole> {
+  const response = await apiFetch<unknown>(
+    `/admin/rbac/roles/${encodeURIComponent(roleSlug)}/permissions/${encodeURIComponent(permissionKey)}`,
+    { method: "DELETE" }
+  );
+  return normalizeRoleEnvelope(response);
+}
+
+export async function listAdminMembers(
+  request: AdminMemberListRequest = {}
+): Promise<AdminMemberListResponse> {
+  const params = new URLSearchParams();
+  params.set("limit", String(request.limit ?? 25));
+  params.set("offset", String(request.offset ?? 0));
+  if (request.query?.trim()) {
+    params.set("query", request.query.trim());
+  }
+  const response = await apiFetch<unknown>(`/admin/members?${params.toString()}`);
+  const body = requireRecord(response, INVALID_ADMIN_MEMBER_RESPONSE);
+  return {
+    items: readArray(
+      body,
+      "items",
+      normalizeAdminMemberSummary,
+      INVALID_ADMIN_MEMBER_RESPONSE
+    ),
+    pagination: normalizePagination(body.pagination, INVALID_ADMIN_MEMBER_RESPONSE)
+  };
+}
+
+export async function grantAdminMemberRole(
+  userId: string,
+  roleSlug: string
+): Promise<AdminMemberRolesResponse> {
+  const response = await apiFetch<unknown>(
+    `/admin/members/${encodeURIComponent(userId)}/roles`,
+    {
+      body: { role_slug: roleSlug },
+      method: "POST"
+    }
+  );
+  return normalizeAdminMemberRoles(response);
+}
+
+export async function revokeAdminMemberRole(
+  userId: string,
+  roleSlug: string
+): Promise<AdminMemberRolesResponse> {
+  const response = await apiFetch<unknown>(
+    `/admin/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleSlug)}`,
+    { method: "DELETE" }
+  );
+  return normalizeAdminMemberRoles(response);
+}
+
+export async function listAdminAuditLogs(
+  request: AdminAuditLogListRequest = {}
+): Promise<AdminAuditLogListResponse> {
+  const params = new URLSearchParams();
+  params.set("limit", String(request.limit ?? 25));
+  params.set("offset", String(request.offset ?? 0));
+  if (request.outcome) {
+    params.set("outcome", request.outcome);
+  }
+  if (request.query?.trim()) {
+    params.set("query", request.query.trim());
+  }
+  const response = await apiFetch<unknown>(`/admin/audit-logs?${params.toString()}`);
+  const body = requireRecord(response, INVALID_ADMIN_AUDIT_RESPONSE);
+  return {
+    items: readArray(body, "items", normalizeAdminAuditLog, INVALID_ADMIN_AUDIT_RESPONSE),
+    pagination: normalizePagination(body.pagination, INVALID_ADMIN_AUDIT_RESPONSE)
+  };
+}
+
+export async function loadAdminHealth(): Promise<AdminHealthSummary> {
+  const response = await apiFetch<unknown>("/admin/health");
+  const body = requireRecord(response, INVALID_ADMIN_HEALTH_RESPONSE);
+  return {
+    overallStatus: readString(body, "overall_status", INVALID_ADMIN_HEALTH_RESPONSE),
+    databaseStatus: readString(body, "database_status", INVALID_ADMIN_HEALTH_RESPONSE),
+    connectionStatus: readString(body, "connection_status", INVALID_ADMIN_HEALTH_RESPONSE),
+    recentErrorCount: readNumber(body, "recent_error_count", INVALID_ADMIN_HEALTH_RESPONSE),
+    recentWarningCount: readNumber(body, "recent_warning_count", INVALID_ADMIN_HEALTH_RESPONSE),
+    lastCheckedAt: readString(body, "last_checked_at", INVALID_ADMIN_HEALTH_RESPONSE),
+    latestSyncStatus: readNullableString(body, "latest_sync_status"),
+    latestSyncFinishedAt: readNullableString(body, "latest_sync_finished_at")
+  };
+}
+
 export async function loadScryfallSyncStatus(): Promise<ScryfallSyncStatus> {
   const response = await apiFetch<unknown>("/admin/scryfall-sync");
   return normalizeScryfallSyncStatus(response);
@@ -96,6 +302,64 @@ function normalizeScryfallSyncStatus(response: unknown): ScryfallSyncStatus {
   return {
     isRunning: body.is_running === true,
     latestRun: body.latest_run === null ? null : normalizeRun(body.latest_run)
+  };
+}
+
+function normalizeRoleEnvelope(response: unknown): AdminRole {
+  const body = requireRecord(response, INVALID_RBAC_RESPONSE);
+  return normalizeAdminRole(body.role);
+}
+
+function normalizeAdminMemberSummary(value: unknown): AdminMemberSummary {
+  const member = requireRecord(value, INVALID_ADMIN_MEMBER_RESPONSE);
+  return {
+    id: readString(member, "id", INVALID_ADMIN_MEMBER_RESPONSE),
+    username: readString(member, "username", INVALID_ADMIN_MEMBER_RESPONSE),
+    displayName: readNullableString(member, "display_name"),
+    status: readString(member, "status", INVALID_ADMIN_MEMBER_RESPONSE),
+    emailVerified: readBoolean(member, "email_verified", INVALID_ADMIN_MEMBER_RESPONSE),
+    lastLoginAt: readNullableString(member, "last_login_at"),
+    createdAt: readNullableString(member, "created_at"),
+    roles: readStringArray(member, "roles", INVALID_ADMIN_MEMBER_RESPONSE),
+    effectivePermissions: readStringArray(
+      member,
+      "effective_permissions",
+      INVALID_ADMIN_MEMBER_RESPONSE
+    )
+  };
+}
+
+function normalizeAdminMemberRoles(response: unknown): AdminMemberRolesResponse {
+  const body = requireRecord(response, INVALID_ADMIN_MEMBER_RESPONSE);
+  return {
+    userId: readString(body, "user_id", INVALID_ADMIN_MEMBER_RESPONSE),
+    roles: readStringArray(body, "roles", INVALID_ADMIN_MEMBER_RESPONSE)
+  };
+}
+
+function normalizeAdminAuditLog(value: unknown): AdminAuditLog {
+  const auditLog = requireRecord(value, INVALID_ADMIN_AUDIT_RESPONSE);
+  const metadata = auditLog.metadata;
+  return {
+    id: readString(auditLog, "id", INVALID_ADMIN_AUDIT_RESPONSE),
+    action: readString(auditLog, "action", INVALID_ADMIN_AUDIT_RESPONSE),
+    outcome: readAuditOutcome(auditLog, "outcome"),
+    actorUserId: readNullableString(auditLog, "actor_user_id"),
+    resourceType: readNullableString(auditLog, "resource_type"),
+    resourceId: readNullableString(auditLog, "resource_id"),
+    seasonId: readNullableString(auditLog, "season_id"),
+    requestId: readNullableString(auditLog, "request_id"),
+    metadata: isRecord(metadata) ? metadata : {},
+    createdAt: readString(auditLog, "created_at", INVALID_ADMIN_AUDIT_RESPONSE)
+  };
+}
+
+function normalizePagination(value: unknown, errorMessage: string): AdminPagination {
+  const pagination = requireRecord(value, errorMessage);
+  return {
+    hasMore: readBoolean(pagination, "has_more", errorMessage),
+    limit: readNumber(pagination, "limit", errorMessage),
+    offset: readNumber(pagination, "offset", errorMessage)
   };
 }
 
@@ -175,18 +439,26 @@ function readNullableString(value: Record<string, unknown>, field: string): stri
   return typeof fieldValue === "string" ? fieldValue : null;
 }
 
-function readNumber(value: Record<string, unknown>, field: string): number {
+function readNumber(
+  value: Record<string, unknown>,
+  field: string,
+  errorMessage = INVALID_SCRYFALL_RESPONSE
+): number {
   const fieldValue = value[field];
   if (typeof fieldValue !== "number") {
-    throw new Error(INVALID_SCRYFALL_RESPONSE);
+    throw new Error(errorMessage);
   }
   return fieldValue;
 }
 
-function readBoolean(value: Record<string, unknown>, field: string): boolean {
+function readBoolean(
+  value: Record<string, unknown>,
+  field: string,
+  errorMessage = INVALID_RBAC_RESPONSE
+): boolean {
   const fieldValue = value[field];
   if (typeof fieldValue !== "boolean") {
-    throw new Error(INVALID_RBAC_RESPONSE);
+    throw new Error(errorMessage);
   }
   return fieldValue;
 }
@@ -227,4 +499,15 @@ function readStatus(value: Record<string, unknown>, field: string): ScryfallSync
     return fieldValue;
   }
   throw new Error(INVALID_SCRYFALL_RESPONSE);
+}
+
+function readAuditOutcome(
+  value: Record<string, unknown>,
+  field: string
+): AdminAuditOutcome {
+  const fieldValue = value[field];
+  if (fieldValue === "denied" || fieldValue === "failed" || fieldValue === "succeeded") {
+    return fieldValue;
+  }
+  throw new Error(INVALID_ADMIN_AUDIT_RESPONSE);
 }

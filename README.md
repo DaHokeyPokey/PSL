@@ -1,54 +1,86 @@
 # Progressive Sealed League
 
-Progressive Sealed League (PSL) is a season-first Magic: The Gathering web app in active development. The current repo contains a FastAPI backend, a React/Vite frontend, PostgreSQL/Alembic schema history, and workflow artifacts for the remaining v2 roadmap.
+Progressive Sealed League (PSL) is a season-first Magic: The Gathering league application for local league members, commissioners, and admins. The app combines a FastAPI backend, React/Vite frontend, PostgreSQL persistence, Alembic migrations, Scryfall-backed card data, and role-gated Commissioner/Admin workflows.
 
-## Current Status
+## Project layout
 
-- Auth, cookie-session, and email-verification foundations are implemented.
-- Scryfall-backed set/card sync, shared card-search APIs, and authenticated card search inside vault and season flows are implemented.
-- Season lifecycle, invite-only participants, commissioner-sent invites, notifications, and selected-set browsing are implemented.
-- Commissioner Create Season and Upcoming Seasons workflows are implemented, with Admin portal shells in place.
-- Schedule, result submission, standings, and playoff backend/frontend foundations are implemented.
-- Profile, saved-vault, and deck foundations are implemented, including `/api/v1/profile/me`, `/api/v1/profile/me/vault`, current-user profile deck APIs, season deck APIs, title selection, avatar upload/remove, season-vault sync rules, explicit `/vault` load/save behavior, and the season-scoped deck workspace route.
-- The authenticated shell now uses `/home` as the landing page, includes an honest `/history` placeholder route, and keeps `Home`, `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, and `History` navigation in the avatar-menu flow.
-- Database migrations currently run through `20260625_0021`.
-- Safe Admin user-list/search, Admin health/audit data feeds, full invite-list endpoints, profile dashboard deck-count summary reconciliation, scheduler startup wiring, and production deployment/runtime configuration are not complete yet.
+```text
+backend/      FastAPI app, SQLAlchemy async models, Alembic migrations, pytest coverage
+frontend/     React 19 + Vite 6 app, route/API tests, PSL UI surfaces
+.lazytrails/  Local-only workflow state and planning artifacts
+docs/         Project documentation
+```
 
-## Project Layout
+Deep-dive docs:
 
-- `backend/` - FastAPI backend, SQLAlchemy models, Alembic migrations, CLI commands, and tests.
-- `frontend/` - React/Vite frontend, typed API clients, feature routes, and tests.
-- `docs/software/README.md` - software architecture, runtime surface, routes, commands, and known gaps.
-- `docs/database/README.md` - implemented schema, migrations, and database notes.
-- `.lazytrails/` - workflow state, plans, sessions, schema, and design artifacts used by the local LazyTrails workflow.
+- [Software documentation](docs/software/README.md)
+- [Database documentation](docs/database/README.md)
 
-## Verified Stack
+## Runtime stack
 
-- Backend: Python 3.14, FastAPI, SQLAlchemy async, Alembic, asyncpg, httpx, APScheduler, `uv`.
-- Frontend: React 19, React Router 7, Vite 6, TypeScript 5, Bulma, Vitest.
-- Database: PostgreSQL, with `.lazytrails/schema/psl.dbml` retained as a planning artifact for not-yet-migrated areas.
+- Backend: Python 3.14, FastAPI, SQLAlchemy async, Alembic, PostgreSQL, `uv`
+- Frontend: React 19, React Router 7, Vite 6, TypeScript 5, Vitest, npm
+- Data: PostgreSQL schema `psl` by default, Scryfall set/card sync, audit logging
 
-## Current App Surface
+## Local commands
 
-- Public/auth routes: `/login`, `/reset-password`, `/signup`, `/verification-required`, `/verify-email`
-- `/signup` remains implemented, but the current login and landing flow does not promote it while account-creation UX is still under review.
-- Protected routes: `/home`, `/history`, `/profile`, `/vault`, `/season-invites`, `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`
-- Shared card search now lives inside `/vault` and season selected-set browsing; the standalone `/cards` page was removed.
-- Elevated routes: `/commissioner/...`, `/admin/...`
-- Compatibility redirects: `/seasons` redirects to `/home`, and `/seasons/:seasonId/playoff` redirects to the main season route
+Run backend commands from `backend/`:
 
-## Documentation
+```text
+uv sync --group dev
+uv run uvicorn app.main:app --reload
+uv run pytest
+uv run ruff check .
+uv run mypy app tests
+```
 
-- Software documentation: `docs/software/README.md`
-- Database documentation: `docs/database/README.md`
-- Backend repo notes: `backend/README.md`
-- Frontend repo notes: `frontend/README.md`
+Run frontend commands from `frontend/`:
 
-## Known Gaps
+```text
+npm.cmd install
+npm.cmd run dev -- --host 127.0.0.1 --port 5173
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run build
+```
 
-- The final password reset workflow is not implemented yet; `/reset-password` is still a placeholder route.
-- Profile-vault persistence, profile-deck persistence, and season-deck persistence are implemented, but the `/api/v1/profile/me` deck-count summary still does not reflect persisted deck rows.
-- `/history`, profile sidebar actions, and deeper `League Insights` and archive workflows remain placeholder-only surfaces.
-- Commissioner Dashboard, Current Season, and Completed Seasons content remain placeholder sidebar surfaces.
-- Admin Users, Health, and Audit remain limited or placeholder surfaces until safer backend read endpoints are added.
-- Production topology, background scheduler wiring, external worker coordination, and deployment config remain future work.
+Dependency installs, lockfile changes, database writes, migrations, deployment changes, and Git operations require explicit approval in the LazyTrails workflow.
+
+## Core application areas
+
+- Auth/session/RBAC: cookie-backed authenticated sessions with backend-authoritative role and permission checks.
+- Profile/home/vault: current-user profile, avatars, titles, vault entries, decks, current-season summaries, and invite notifications.
+- Seasons: invite-only season lifecycle, selected-set browsing, schedules, match results, standings, playoffs, season vaults, and season decks.
+- Commissioner portal: current-season operational dashboard, create season, upcoming seasons management, schedule tools, standings, and card-pool status cues.
+- Admin portal: live member summaries, role assignment/removal, effective-permission display, database health summary, Website Logs/audit feed, and Scryfall sync controls.
+- Scryfall integration: backend-owned sync of allowed set/card data with safe Admin status/control endpoints.
+
+## Local database baseline
+
+Local development uses a user-managed `backend/.env`. The current local baseline carried in LazyTrails handoff notes is:
+
+- Database: `dev_db`
+- Schema/search path: `psl`
+- Alembic revision: `20260625_0021`
+- Local seed users: 12
+- Scryfall sync: run locally
+- Local active test season: `PSL Local Active Test Season` with 9 participants, 45 schedule rows, and 2 confirmed results
+
+Do not commit local credentials, generated artifacts, `.env*`, or database dumps.
+
+## Current known product follow-ups
+
+- Seasons page and season closeout workflow need fresh intake and acceptance criteria before implementation.
+- Completed Seasons/history behavior is still pending product definition.
+- Additional sets currently have a multi-select frontend picker, but backend/API persistence still uses the existing single secondary-set contract.
+- Backend-defined card-pool compliance rules are still pending beyond current frontend count-based cues.
+- Production deployment topology and scheduler startup wiring remain deferred.
+
+## Workflow rules
+
+This repo is maintained with local LazyTrails workflow artifacts. Important standing rules:
+
+- Codex must not run Git commands; the user handles Git.
+- Do not edit source code, tests, migrations, lockfiles, env files, dependencies, deployment config, generated files, or DB state without explicit approved scope.
+- Use focused validation selected from the affected backend/frontend area.
+- Treat auth, permissions, season lifecycle, migrations, secrets, and database writes as protected boundaries.

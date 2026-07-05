@@ -138,7 +138,7 @@ def test_generate_schedule_requires_schedule_write_permission() -> None:
     assert response.json()["error"]["code"] == "permission_required"
 
 
-def test_generate_schedule_returns_draft_response_and_warning(
+def test_generate_schedule_allows_admin_wildcard_permission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_db = FakeDb()
@@ -155,7 +155,7 @@ def test_generate_schedule_returns_draft_response_and_warning(
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,),
-        permissions=("schedule.write",),
+        permissions=("admin.*",),
         user=actor,
     )
     client = TestClient(app)

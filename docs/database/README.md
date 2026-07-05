@@ -1,250 +1,157 @@
-# Database Documentation
+# PSL Database Documentation
 
 ## Overview
 
-PSL uses PostgreSQL as its durable application database. Implemented schema state lives in SQLAlchemy models and Alembic revisions under `backend/app/db/migrations/versions/`. The DBML file at `.lazytrails/schema/psl.dbml` remains useful for planned or not-yet-migrated areas, but it is not the authoritative source for tables that already exist in the repo.
+PSL uses PostgreSQL with SQLAlchemy async ORM models and Alembic migrations. The active local development schema is `psl`, not `public`.
 
-Redis is still planned for future production cache/session/job coordination, but it is not part of the durable schema described here.
+The database stores authentication/session/RBAC data, Scryfall card data, profile/vault/deck data, season lifecycle data, schedules, results, playoffs, notifications, audit logs, and local seed data.
 
-## Primary Schema Sources
+## Schema and search path
 
-Implemented database state is verified from:
+Runtime and Alembic use the configured database schema setting:
 
-- `backend/app/modules/**/models.py`
-- `backend/app/db/migrations/versions/*.py`
+- Setting: `PSL_DATABASE_SCHEMA`
+- Default: `psl`
+- Runtime DB sessions set PostgreSQL `search_path` to the configured schema.
+- Pooled runtime connections reset `search_path` on checkout.
+- Alembic creates/selects the configured schema before running migrations.
 
-Planning-only or partially implemented areas still appear in:
+Local credentials and database URLs are managed in ignored `backend/.env` or process environment variables. Do not document or commit real credential values.
 
-- `.lazytrails/schema/psl.dbml`
+## Configuration
 
-Use the live models and migrations first when they disagree with older planning notes.
+Relevant backend settings use the `PSL_` prefix:
 
-## Implemented Migration History
+- `PSL_DATABASE_URL` - PostgreSQL connection URL for runtime DB sessions and Alembic.
+- `PSL_DATABASE_SCHEMA` - PostgreSQL schema name, defaulting to `psl`.
+- `PSL_ENVIRONMENT` - environment mode; local/development/test may load `backend/.env` automatically.
+- `PSL_SQL_ECHO` - optional SQLAlchemy SQL echo.
 
-Current Alembic revisions in the repo:
+`backend/.env` is local-only and must not be read, printed, committed, or used as documentation content.
 
-- `20260523_0001_auth_audit_schema.py`
-  - creates `users`, `user_sessions`, `account_action_tokens`, and `audit_logs`
-- `20260524_0002_scryfall_card_schema.py`
-  - creates `scryfall_sets`, `card_printings`, and `scryfall_sync_runs`
-- `20260525_0003_league_schema.py`
-  - historical pre-season-first league schema retained for migration-chain continuity
-- `20260525_0004_card_pool_schema.py`
-  - historical pre-season-first card-pool schema retained for migration-chain continuity
-- `20260528_0005_season_foundation.py`
-  - establishes the original season-first tables including `seasons`, `season_participants`, `season_invites`, `season_join_requests`, `notifications`, and `season_card_pool_entries`; `season_join_requests` is removed from the active schema by `20260625_0019`
-- `20260528_0006_snapshot_history_foundation.py`
-  - creates `season_history_events`, `season_weekly_snapshots`, and `season_final_snapshots`
-- `20260530_0007_rbac_roles_permissions.py`
-  - creates `roles`, `module_permissions`, `role_permissions`, and `user_roles`
-- `20260530_0008_season_only_schema_cleanup.py`
-  - removes stale league-shaped runtime names from the active season-first schema
-- `20260531_0009_season_lifecycle_foundation.py`
-  - adds season lifecycle fields such as `join_policy`, `published_at`, `published_by_user_id`, and `archived_by_user_id`, and updates season status handling; `join_policy` is removed from the active schema by `20260625_0019`
-- `20260531_0010_schedule_schema.py`
-  - creates `season_schedules`, `season_schedule_participants`, `season_schedule_rounds`, and `season_matches`
-- `20260531_0011_results_disputes_standings.py`
-  - creates `season_result_submissions` and `season_match_results`
-- `20260531_0012_playoff_brackets.py`
-  - adds playoff finalization fields to `seasons`, adds `kind` to `season_schedules`, and creates `season_playoff_brackets`, `season_playoff_seeds`, and `season_playoff_matches`
-- `20260603_0013_profile_backend_foundation.py`
-  - creates `titles` and `user_titles`, adds `users.selected_title_id`, adds `users.avatar_path`, and adds the case-insensitive `users_username_lower_uq` index
-- `20260604_0014_profile_vault_entries.py`
-  - creates `profile_vault_entries` for saved profile-vault persistence with separate `personal_quantity` and `season_floor_quantity` fields
-- `20260604_0015_profile_decks.py`
-  - creates `profile_decks` for current-user non-season deck metadata and ordering
-- `20260605_0016_profile_deck_cards.py`
-  - creates `profile_deck_cards` for exact profile-deck card-printing persistence
-- `20260605_0017_season_decks.py`
-  - creates `season_decks` and `season_deck_cards` for season-scoped deck persistence and ordering
-- `20260624_0018_season_pack_settings.py`
-  - adds `initial_pack_count` and `season_pack_count` to `seasons`
-- `20260625_0019_invite_only_seasons.py`
-  - removes active season descriptions, visibility, join policy, join requests, and join-request notification enum values so seasons are invite-only through commissioner-sent invites
-  - intentionally drops `season_join_requests` and removes join-request notification values from the active schema
-- `20260625_0020_season_secondary_set_pack_settings.py`
-  - adds optional secondary deck set selection and secondary season pack count settings to `seasons`
-- `20260625_0021_season_commissioner_member_flag.py`
-  - adds `include_commissioner_as_member` to `seasons` so Create Season drafts can choose whether active commissioners count toward member totals and participant-limit capacity
+## Migrations
 
-## Implemented Tables and Entities
+Alembic configuration:
 
-### Auth and audit
+- `backend/alembic.ini`
+- Migration environment: `backend/app/db/migrations/env.py`
+- Migration revisions: `backend/app/db/migrations/versions/`
 
-- `users`
-- `user_sessions`
-- `account_action_tokens`
-- `audit_logs`
+The current local handoff baseline records Alembic revision `20260625_0021`.
 
-`users` now also carries profile-related fields such as `selected_title_id` and `avatar_path`.
+Recent active migration topics include:
 
-### RBAC
+- season pack settings
+- invite-only seasons
+- secondary deck set/pack settings
+- commissioner-member counting flag
 
-- `roles`
-- `module_permissions`
-- `role_permissions`
-- `user_roles`
+Do not edit migration revisions or run migration commands without explicit approval.
 
-These tables back the current Admin/Commissioner/member permission model.
+## Model/entity groups
 
-### Card data
+Current SQLAlchemy model groups include:
 
-- `scryfall_sets`
-- `card_printings`
-- `scryfall_sync_runs`
+- Audit: `AuditLog`
+- Auth/RBAC/session: `User`, `Role`, `ModulePermission`, `RolePermission`, `UserRole`, `UserSession`, `AccountActionToken`
+- Scryfall/card data: `ScryfallSet`, `CardPrinting`, `ScryfallSyncRun`
+- Profile/title data: `Title`, `UserTitle`
+- Profile decks: `ProfileDeck`, `ProfileDeckCard`
+- Season decks: `SeasonDeck`, `SeasonDeckCard`
+- Profile vault: `ProfileVaultEntry`
+- Season card pools: `SeasonCardPoolEntry`
+- Seasons: `Season`, `SeasonParticipant`, `SeasonInvite`
+- Schedules/results: `SeasonSchedule`, `SeasonScheduleParticipant`, `SeasonScheduleRound`, `SeasonMatch`, `SeasonResultSubmission`, `SeasonMatchResult`
+- Playoffs: `SeasonPlayoffBracket`, `SeasonPlayoffSeed`, `SeasonPlayoffMatch`
+- Notifications/history/snapshots: `Notification`, `SeasonHistoryEvent`, `SeasonWeeklySnapshot`, `SeasonFinalSnapshot`
 
-These tables store the local searchable card catalog and sync-run metadata.
+## Seed and local data commands
 
-### Seasons and participation
+Local seed commands are operator-only, DB-writing commands and require explicit approval before Codex runs them.
 
-- `seasons`
-- `season_participants`
-- `season_invites`
-- `notifications`
-- `season_card_pool_entries`
-- `season_history_events`
-- `season_weekly_snapshots`
-- `season_final_snapshots`
+Known local seed commands:
 
-The active product model is season-first. Historical league-shaped tables remain only as prior migrations, not as the current target model.
+```text
+uv run python -m app.cli.admin seed-local-users --confirm-local-seed
+uv run python -m app.cli.admin seed-local-active-season --confirm-local-seed
+```
 
-### Scheduling, results, standings, and playoffs
+`seed-local-users` creates/reconciles deterministic local accounts such as `psl_admin`, `psl_commissioner`, and member users. It prompts for a shared local password at runtime; do not put seed passwords in command arguments, `.env*`, docs, logs, migrations, tests, or committed files.
 
-- `season_schedules`
-- `season_schedule_participants`
-- `season_schedule_rounds`
-- `season_matches`
-- `season_result_submissions`
-- `season_match_results`
-- `season_playoff_brackets`
-- `season_playoff_seeds`
-- `season_playoff_matches`
+The current local handoff baseline records:
 
-Important notes:
+- Database: `dev_db`
+- Schema/search path: `psl`
+- Alembic revision: `20260625_0021`
+- Seeded users: 12
+- Scryfall sync: run locally
+- Local active test season: `PSL Local Active Test Season`
+- Local active season participants: 9
+- Local active season schedule rows: 45 total, including 36 pairings and 9 byes
+- Confirmed results: 2
+- Fallback set: not created
 
-- There is no separate `match_disputes` table in the implemented schema.
-- Dispute state currently lives on `season_match_results.status` plus the related submission history, notifications, and audit trail.
-- There is no persisted standings table yet; standings are derived from schedule/result state.
+## Scryfall persistence
 
-### Profile, saved-vault, and deck foundation
+Scryfall data is stored locally in PostgreSQL. The backend sync path stores set/card metadata and records sync-run status/count/error summaries. Admin-only sync APIs expose safe summaries only.
 
-- `titles`
-- `user_titles`
-- `profile_vault_entries`
-- `profile_decks`
-- `profile_deck_cards`
-- `season_decks`
-- `season_deck_cards`
+Scryfall persistence should not expose:
 
-Profile foundation keeps titles, avatar metadata, and selected-title linkage on `users` rather than a separate profile table. Saved-vault persistence now lives in `profile_vault_entries`, keyed by user and exact card printing with separate personal and season-floor quantities. Deck persistence now lives in `profile_decks` / `profile_deck_cards` for current-user non-season decks and `season_decks` / `season_deck_cards` for season-scoped decks.
+- raw provider payloads
+- credentials
+- internal error details
+- unrelated account data
+- invite tokens
+- session data
 
-## Key Relationships
+## Audit and security-sensitive data
 
-Verified live relationships include:
+PSL stores audit events for security and operational flows. Audit behavior is security-sensitive. Failed login events remain visible in Website Logs but do not count toward Admin Database health recent-error/degraded status.
 
-- `card_printings.set_id -> scryfall_sets.id`
-- `season_participants.season_id -> seasons.id`
-- `season_invites.season_id -> seasons.id`
-- `season_card_pool_entries` link a season, a user, and a card printing
-- `season_schedules.season_id -> seasons.id`
-- `season_schedule_participants.schedule_id -> season_schedules.id`
-- `season_schedule_rounds.schedule_id -> season_schedules.id`
-- `season_matches.schedule_id -> season_schedules.id`
-- `season_result_submissions.match_id -> season_matches.id`
-- `season_match_results.match_id -> season_matches.id`
-- `season_playoff_brackets.schedule_id -> season_schedules.id`
-- `season_playoff_seeds.bracket_id -> season_playoff_brackets.id`
-- `season_playoff_matches.bracket_id -> season_playoff_brackets.id`
-- `user_titles.user_id -> users.id`
-- `user_titles.title_id -> titles.id`
-- `users.selected_title_id -> titles.id`
-- `profile_vault_entries.user_id -> users.id`
-- `profile_vault_entries.card_printing_id -> card_printings.id`
-- `profile_decks.user_id -> users.id`
-- `profile_deck_cards.profile_deck_id -> profile_decks.id`
-- `profile_deck_cards.card_printing_id -> card_printings.id`
-- `season_decks.season_id -> seasons.id`
-- `season_decks.user_id -> users.id`
-- `season_deck_cards.season_deck_id -> season_decks.id`
-- `season_deck_cards.card_printing_id -> card_printings.id`
+Sensitive boundaries include:
 
-## Constraints and Enum Notes
+- auth/session/token tables
+- role and permission assignments
+- season lifecycle writes
+- card-pool/deck ownership writes
+- Scryfall sync status/error recording
+- local seed commands
+- DB schema and migration changes
 
-The implemented schema includes important database-level checks and enums, including:
+Do not weaken backend authorization, tenant/owner checks, validation, audit logging, or safe error shaping.
 
-- `user_status`
-- `season_schedule_status`
-- `season_schedule_kind`
-- `season_match_status`
-- `season_match_result_status`
-- `season_playoff_bracket_status`
-- non-negative card-pool quantities
-- non-negative profile-vault personal and season-floor quantities
-- unique `(user_id, card_printing_id)` enforcement on `profile_vault_entries`
-- unique `(user_id, name)` enforcement on `profile_decks`
-- unique `(season_id, user_id, name)` enforcement on `season_decks`
-- positive `minimum_legal_card_count` enforcement on `profile_decks`
-- non-negative deck sort-order checks on `profile_decks` and `season_decks`
-- schedule version, round-number, and participant ordering checks
-- schedule pair-or-bye shape enforcement
-- playoff size enforcement
-- match-result score and resolution consistency checks
+## Season and closeout data notes
 
-`20260603_0013` adds a case-insensitive unique index on `lower(username)`, `20260604_0014` adds the saved-vault persistence table plus its supporting indexes, and `20260604_0015` through `20260605_0017` add the live deck tables plus their supporting uniqueness/order indexes.
+Season persistence currently covers invite-only seasons, schedules, results, standings, playoffs, history events, weekly snapshots, and final snapshots. The next product area is Seasons page / season closeout workflow, but exact closeout rules are not yet defined.
 
-## Seed and Reference Data
+Before documenting or implementing closeout as current behavior, define:
 
-Verified reference-data behavior:
+- required completed matches/results
+- standings lock behavior
+- playoff handling
+- status transitions
+- completed-season/history behavior
+- notifications
+- permissions
+- reversibility
+- validation expectations
 
-- RBAC catalog rows are synchronized by application code, not by standalone seed files.
-- Local demo accounts are created through the backend CLI command `python -m app.cli.admin seed-local-users --confirm-local-seed`.
-- Scryfall remains the external source for set and card data.
-- Current sync filtering excludes at least `promo`, `draft_innovation`, and `duel_deck` set types in the implemented sync path.
+## Known pending schema/product decisions
 
-## Imports, Exports, and Derived Data
+- Additional sets persistence: frontend UI can select multiple Additional sets, but backend/API/schema still persists the existing single `secondary_selected_set_id` contract. A future schema design must define association tables, migration/backfill/deprecation behavior, ordering, duplicate prevention, pack-count modeling, API request/response contracts, and downstream deck/card-pool/search legality.
+- Backend-defined card-pool compliance data: current UI cues are based on existing counts; explicit compliance rules/data still need design.
+- Completed Seasons and season closeout behavior: pending product definition.
+- Production deployment and scheduler topology: deferred.
 
-Implemented data movement:
+## Validation guidance
 
-- Scryfall sync populates `scryfall_sets` and `card_printings`.
-- Admin-triggered sync status is recorded in `scryfall_sync_runs`.
-- Standings are derived from match/result state instead of stored in a dedicated standings table.
-- Season history is captured through history/snapshot tables plus audit/notification side effects.
+Database-affecting work should use focused, explicitly approved validation. Possible checks include:
 
-Not implemented yet:
+```text
+uv run alembic current
+uv run alembic check
+uv run pytest tests/test_db_session.py
+uv run pytest tests/test_local_seed_users.py
+```
 
-- dedicated export jobs
-- reporting/replication pipelines
-- persisted standings summary tables
-- production scheduler/worker orchestration
-
-## Security and Sensitive Data Notes
-
-Sensitive database data includes:
-
-- emails
-- usernames
-- password hashes
-- session token hashes
-- email verification and reset token hashes
-- invite token hashes
-- audit metadata
-- notification metadata
-- avatar path metadata
-
-Current verified posture:
-
-- raw passwords and raw session/token values are not meant to be stored
-- invite and account-action token flows are hash-based
-- audit metadata is intended to be redacted/safe
-- Scryfall sync-run records store operational metadata, not external-service secrets
-- permissions and role mutations are database-backed and audited through application logic
-
-## Planned or Not Yet Migrated Areas
-
-The planning artifact still covers areas that are not fully migrated into the live schema, including:
-
-- possible long-term record-summary tables
-- future vault/deck summary or reporting tables beyond the current `profile_vault_entries`, `profile_decks`, and `season_decks` foundations
-- any future reporting or archival summary tables beyond the current snapshot/history set
-
-When documenting those areas, treat `.lazytrails/schema/psl.dbml` as planning context rather than live schema.
+Run DB-writing seed commands, migrations, network syncs, or destructive lifecycle commands only after explicit approval.

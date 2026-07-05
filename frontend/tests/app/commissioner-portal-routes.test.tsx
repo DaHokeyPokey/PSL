@@ -106,6 +106,29 @@ function commissionerDashboardResponse(
   });
 }
 
+function standingsResponse(): Response {
+  return jsonResponse({
+    standings: [
+      {
+        rank: 1,
+        member: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        match_record: "2-0",
+        game_wins: 4,
+        total_points: 10,
+        power_ranking: "-"
+      },
+      {
+        rank: 2,
+        member: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+        match_record: "1-1",
+        game_wins: 3,
+        total_points: 5,
+        power_ranking: "-"
+      }
+    ]
+  });
+}
+
 function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
   return jsonResponse({
     schedule: {
@@ -142,6 +165,105 @@ function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
       },
       warnings: [],
       ...overrides
+    }
+  });
+}
+
+function participantsResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "participant-1",
+        user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        role: "commissioner",
+        status: "active",
+        joined_via: "commissioner_action",
+        joined_at: "2026-05-25T12:00:00Z",
+        removed_at: null,
+        available_actions: []
+      },
+      {
+        id: "participant-2",
+        user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+        role: "member",
+        status: "active",
+        joined_via: "invite_acceptance",
+        joined_at: "2026-05-25T12:00:00Z",
+        removed_at: null,
+        available_actions: []
+      }
+    ],
+    pending_invites: [],
+    capabilities: {
+      can_invite_users: true,
+      can_remove_participants: true
+    },
+    pagination: { limit: 50, offset: 0, has_more: false }
+  });
+}
+
+function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "draft"): Response {
+  const draft = status === "draft";
+  return jsonResponse({
+    playoff_bracket: {
+      id: "bracket-1",
+      season_id: "season-1",
+      status,
+      size: 4,
+      schedule: {
+        id: "playoff-schedule-1",
+        season_id: "season-1",
+        kind: "playoff",
+        status: draft ? "draft" : "published",
+        version: 1,
+        published_at: draft ? null : "2026-09-05T12:00:00Z"
+      },
+      generated_at: "2026-09-01T12:00:00Z",
+      generated_by_user_id: "user-1",
+      published_at: draft ? null : "2026-09-05T12:00:00Z",
+      published_by_user_id: draft ? null : "user-1",
+      finalized_at: status === "finalized" ? "2026-09-20T12:00:00Z" : null,
+      finalized_by_user_id: status === "finalized" ? "user-1" : null,
+      reopened_at: null,
+      reopened_by_user_id: null,
+      champion_user_id: status === "finalized" ? "user-1" : null,
+      seeds: [
+        {
+          id: "seed-1",
+          seed_number: 1,
+          user_id: "user-1",
+          season_participant_id: "participant-1",
+          final_place: null,
+          final_label: null
+        },
+        {
+          id: "seed-2",
+          seed_number: 2,
+          user_id: "user-2",
+          season_participant_id: "participant-2",
+          final_place: null,
+          final_label: null
+        }
+      ],
+      matches: [
+        {
+          id: "playoff-match-1",
+          round_number: 1,
+          match_number: 1,
+          label: "Semifinal",
+          bracket_stage: "semifinal",
+          match_id: "match-5",
+          player_one_seed_number: 1,
+          player_one_user_id: "user-1",
+          player_two_seed_number: 2,
+          player_two_user_id: "user-2",
+          winner_user_id: null,
+          loser_user_id: null,
+          winner_place: 1,
+          loser_place: 2
+        }
+      ],
+      warnings: []
     }
   });
 }
@@ -257,6 +379,41 @@ function inviteSearchResponse(): Response {
   });
 }
 
+function setSearchResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "set-fdn",
+        code: "fdn",
+        name: "Foundations",
+        set_type: "expansion",
+        released_at: "2024-11-15",
+        card_count: 730,
+        icon_svg_uri: null
+      },
+      {
+        id: "set-fdc",
+        code: "fdc",
+        name: "Foundations Commander",
+        set_type: "commander",
+        released_at: "2024-11-15",
+        card_count: 185,
+        icon_svg_uri: null
+      },
+      {
+        id: "set-dft",
+        code: "dft",
+        name: "Aetherdrift",
+        set_type: "expansion",
+        released_at: "2025-02-14",
+        card_count: 397,
+        icon_svg_uri: null
+      }
+    ],
+    pagination: { limit: 50, offset: 0, has_more: false, total_count: 3 }
+  });
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -272,7 +429,7 @@ afterEach(() => {
 });
 
 describe("Commissioner portal routes", () => {
-  it("blocks users without Commissioner permissions before loading portal content", async () => {
+  it("blocks users without Commissioner or Admin permissions before loading portal content", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -280,6 +437,32 @@ describe("Commissioner portal routes", () => {
 
     expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks users with only narrow Admin portal permissions before loading portal content", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse(["audit.read"]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows Admin users to access the Commissioner dashboard without effective permissions", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse([], ["admin"]))
+      .mockResolvedValueOnce(commissionerDashboardResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
@@ -315,15 +498,14 @@ describe("Commissioner portal routes", () => {
         "false"
       );
     }
-    expect(screen.getByRole("heading", { name: "No Upcoming/Current/Completed Seasons" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "No active season" })).toBeTruthy();
     expect(screen.queryByText("Season setup pending")).toBeNull();
     expect(screen.queryByRole("tablist", { name: "Commissioner sections" })).toBeNull();
     expect(screen.queryByText("Loading Commissioner portal...")).toBeNull();
-    expect(screen.queryByText("No current season")).toBeNull();
     expect(screen.queryByText("Friday Sealed")).toBeNull();
   });
 
-  it("renders the current season Dashboard summary and member cards", async () => {
+  it("renders the current season Dashboard control panel and highlights standings rows for card-pool follow-up", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
@@ -348,35 +530,214 @@ describe("Commissioner portal routes", () => {
               user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               position: 2,
               match_record: "1-1",
-              total_card_pool_count: 48
+              total_card_pool_count: 0
             }
           ]
         })
       )
-      .mockResolvedValueOnce(scheduleEnvelope());
+      .mockResolvedValueOnce(scheduleEnvelope())
+      .mockResolvedValueOnce(standingsResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
 
     expect(await screen.findByRole("heading", { name: "Current Season" })).toBeTruthy();
-    expect(screen.getByText("League")).toBeTruthy();
-    expect(screen.getAllByText("Current Season").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Current week")).toBeTruthy();
-    expect(screen.getByText("Week 3")).toBeTruthy();
-    expect(screen.getByText("Regular season ends")).toBeTruthy();
+    expect(screen.getAllByText("Current Season").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Regular Season / Active")).toBeTruthy();
+    expect(screen.getByText("Stage")).toBeTruthy();
+    expect(screen.getAllByText("Week 3").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Season starts")).toBeTruthy();
+    expect(screen.getByText("Season ends")).toBeTruthy();
     expect(screen.getByText("2026-08-29")).toBeTruthy();
     expect(screen.getByText("Playoffs start")).toBeTruthy();
     expect(screen.getByText("2026-09-05")).toBeTruthy();
-    const memberCards = screen.getByLabelText("Current season members");
-    expect(within(memberCards).getByText("commish")).toBeTruthy();
-    expect(within(memberCards).getByText("Position 1")).toBeTruthy();
-    expect(within(memberCards).getByText("W/L 2-0")).toBeTruthy();
-    expect(within(memberCards).getByText("52 cards")).toBeTruthy();
-    expect(within(memberCards).getByText("embermage")).toBeTruthy();
-    expect(within(memberCards).getByText("Position 2")).toBeTruthy();
-    expect(within(memberCards).getByText("W/L 1-1")).toBeTruthy();
-    expect(within(memberCards).getByText("48 cards")).toBeTruthy();
-    expect(screen.queryByText("Compliance")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Message center" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Disputes 0" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Ask a commissioner 0" })).toBeTruthy();
+    expect(screen.getByText("No dispute messages are connected to this dashboard yet.")).toBeTruthy();
+    expect(screen.getByLabelText("Selected message")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Mark addressed" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Open season" })).toBeTruthy();
+    const standings = await screen.findByLabelText("Current season standings");
+    expect(within(standings).getByRole("heading", { name: "Standings" })).toBeTruthy();
+    expect(within(standings).getByText("Highlighted rows need card-pool follow-up.")).toBeTruthy();
+    expect(within(standings).getByText("#1")).toBeTruthy();
+    expect(within(standings).getByText("10")).toBeTruthy();
+    expect(within(standings).getByText("Card pool")).toBeTruthy();
+    expect(within(standings).getByText("Follow-up")).toBeTruthy();
+    expect(within(standings).getByText("52")).toBeTruthy();
+    expect(within(standings).getByText("Submitted")).toBeTruthy();
+    expect(within(standings).getByText("Needs card pool")).toBeTruthy();
+    expect(screen.queryByLabelText("Current season members")).toBeNull();
+    const emberStanding = within(standings).getByRole("row", { name: /#2 embermage/i });
+    expect(emberStanding.className).toContain("is-out-of-compliance");
+  });
+
+  it("renders a closeout and playoff-prep panel for the current season dashboard", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 8",
+          members: [
+            {
+              user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              position: 1,
+              match_record: "2-0",
+              total_card_pool_count: 52
+            },
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 2,
+              match_record: "1-1",
+              total_card_pool_count: 0
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            {
+              id: "match-1",
+              round_number: 3,
+              round_label: "Week 3",
+              round_start_date: "2026-07-18",
+              status: "scheduled",
+              is_bye: false,
+              player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(within(panel).getByRole("heading", { name: "Closeout & playoff prep" })).toBeTruthy();
+    expect(within(panel).getByText("Seed preview")).toBeTruthy();
+    expect(within(panel).getByText("Needs match cleanup")).toBeTruthy();
+    expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Open match commish vs embermage" })).toBeTruthy();
+  });
+
+  it("generates a playoff bracket from the closeout panel and opens the draft playoff route", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 8",
+          members: [
+            {
+              user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              position: 1,
+              match_record: "2-0",
+              total_card_pool_count: 52
+            },
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 2,
+              match_record: "1-1",
+              total_card_pool_count: 48
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            {
+              id: "match-1",
+              round_number: 3,
+              round_label: "Week 3",
+              round_start_date: "2026-07-18",
+              status: "completed",
+              is_bye: false,
+              player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft"))
+      .mockResolvedValueOnce(seasonEnvelope({
+        active_participant_count: 2,
+        current_user_role: "commissioner",
+        lifecycle_phase: "regular_season",
+        status: "active"
+      }))
+      .mockResolvedValueOnce(participantsResponse())
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    await waitFor(() => {
+      expect(within(panel).getByText("Ready for approval review")).toBeTruthy();
+      expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Generate playoff bracket" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/playoffs/generate",
+        expect.objectContaining({
+          body: JSON.stringify({}),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Draft review" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        9,
+        "/api/v1/seasons/season-1/playoffs/bracket-1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
   });
 
   it("cancels the current Dashboard season after two confirmations", async () => {
@@ -397,6 +758,10 @@ describe("Commissioner portal routes", () => {
         })
       )
       .mockResolvedValueOnce(scheduleEnvelope({ matches: [] }))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -404,7 +769,7 @@ describe("Commissioner portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Current Season" })).toBeTruthy();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel season" }));
@@ -419,16 +784,16 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        4,
+        6,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
     });
     expect(await screen.findByText("Current season canceled.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "No Upcoming/Current/Completed Seasons" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "No active season" })).toBeTruthy();
   });
 
-  it("renders a current-season schedule below member cards and edits an upcoming match", async () => {
+  it("renders a current-season schedule as a weekly table and edits an upcoming match", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
@@ -459,6 +824,10 @@ describe("Commissioner portal routes", () => {
         })
       )
       .mockResolvedValueOnce(scheduleEnvelope())
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
       .mockResolvedValueOnce(
         jsonResponse({
           match: {
@@ -480,10 +849,13 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner");
 
-    const memberCards = await screen.findByLabelText("Current season members");
+    const standings = await screen.findByLabelText("Current season standings");
     const schedule = await screen.findByLabelText("Current season schedule");
-    expect(memberCards.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(standings.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(schedule).getByRole("heading", { name: "Schedule" })).toBeTruthy();
+    expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
+    expect(within(schedule).getByText("No matches this week.")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 2")).toBeTruthy();
     expect(within(schedule).getByText("commish vs embermage")).toBeTruthy();
 
@@ -495,7 +867,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        4,
+        6,
         "/api/v1/seasons/season-1/schedule/matches/match-1",
         expect.objectContaining({
           body: JSON.stringify({
@@ -508,6 +880,8 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await within(schedule).findByText("Match updated.")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
     expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
   });
@@ -572,8 +946,6 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(
         seasonEnvelope({
           active_participant_count: 1,
@@ -587,7 +959,7 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    expect((await screen.findAllByText("Upcoming Seasons")).length).toBeGreaterThanOrEqual(1);
     const portalSections = screen.getByLabelText("Commissioner portal sections");
     expect(
       within(portalSections).getByRole("button", { name: "Upcoming Seasons" }).getAttribute("aria-pressed")
@@ -597,23 +969,24 @@ describe("Commissioner portal routes", () => {
       "false"
     );
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getByText("Next start")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
     expect(screen.getByRole("button", { name: "Collapse upcoming season" }).getAttribute("aria-expanded")).toBe(
       "true"
     );
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("Foundations (FDN)").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Season Info")).toBeTruthy();
+    expect(screen.getByText("Season dossier")).toBeTruthy();
     expect(screen.queryByText("Required fields")).toBeNull();
-    expect(screen.queryByText("Season name")).toBeNull();
+    expect(screen.getByText("Season name")).toBeTruthy();
     expect(screen.queryByText("Edit section")).toBeNull();
     expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026 - Aug 29, 2026")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026 - Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Week starts on")).toBeTruthy();
     expect(screen.getByText("Playoff dates")).toBeTruthy();
     expect(screen.getByText("Sep 5, 2026 - Sep 12, 2026")).toBeTruthy();
@@ -634,13 +1007,13 @@ describe("Commissioner portal routes", () => {
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(collapseButton);
     expect(screen.getByRole("button", { name: "Expand upcoming season" }).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
-    expect(screen.getByText("Upcoming Season")).toBeTruthy();
+    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
+    expect(screen.getAllByText("Upcoming Season").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getByText("Jun 6, 2026")).toBeTruthy();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
-    expect(await screen.findByText("Foundations (FDN)")).toBeTruthy();
+    expect((await screen.findAllByText("Foundations (FDN)")).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
 
     const editButton = screen.getByRole("button", { name: "Edit upcoming season settings" });
@@ -681,12 +1054,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("autogenerates an upcoming round-robin schedule and confirms shuffle changes", async () => {
+  it("shows no schedule message without autogenerating when draft schedule is missing", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"])
-      )
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(
@@ -694,7 +1065,36 @@ describe("Commissioner portal routes", () => {
           { error: { code: "schedule_not_found", message: "Schedule was not found." } },
           { status: 404 }
         )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findAllByText("Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
+    expect(within(schedule).queryByText("No schedule available.")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+    expect(await within(schedule).findByText("No schedule available.")).toBeTruthy();
+    expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/schedule/draft/generate",
+      expect.anything()
+    );
+  });
+
+  it("loads an upcoming draft schedule and confirms shuffle changes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"])
       )
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(
         upcomingDraftScheduleResponse({
@@ -719,13 +1119,17 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     const members = screen.getByLabelText("Member invite search");
     const schedule = screen.getByLabelText("Upcoming season schedule");
     expect(members.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
+    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
     expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(schedule).getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
     expect(within(schedule).queryByText("embermage vs sentmage")).toBeNull();
     await waitFor(() => {
@@ -733,14 +1137,6 @@ describe("Commissioner portal routes", () => {
         4,
         "/api/v1/seasons/season-1/schedule?view=draft",
         expect.objectContaining({ credentials: "include" })
-      );
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
-        "/api/v1/seasons/season-1/schedule/draft/generate",
-        expect.objectContaining({
-          body: JSON.stringify({ replace_existing: false }),
-          method: "POST"
-        })
       );
     });
 
@@ -764,7 +1160,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        5,
         "/api/v1/seasons/season-1/schedule/draft/shuffle",
         expect.objectContaining({
           body: JSON.stringify({ replace_existing: true }),
@@ -803,17 +1199,17 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("July League")).toBeTruthy();
-    expect(screen.getByText("August League")).toBeTruthy();
-    expect(screen.getByText("Jul 4, 2026")).toBeTruthy();
+    expect((await screen.findAllByText("July League")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("August League").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Jul 4, 2026").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Aug 1, 2026")).toBeTruthy();
-    expect(screen.getByText("1/8")).toBeTruthy();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("2/10")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(2);
-    expect(screen.queryByText("Foundations (FDN)")).toBeNull();
+    expect(screen.getAllByText("Foundations (FDN)").length).toBeGreaterThanOrEqual(2);
 
-    const julyRowName = screen.getByText("July League");
-    const augustRowName = screen.getByText("August League");
+    const julyRowName = screen.getAllByText("July League").at(-1)!;
+    const augustRowName = screen.getAllByText("August League").at(-1)!;
     expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -825,16 +1221,15 @@ describe("Commissioner portal routes", () => {
       )
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
 
@@ -852,7 +1247,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        4,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -868,7 +1263,6 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(upcomingDraftScheduleResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(jsonResponse({
         invite: {
@@ -923,7 +1317,7 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/upcoming-seasons");
 
-    await screen.findByText("Commissioner Upcoming Seasons");
+    await screen.findAllByText("Upcoming Seasons");
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
     expect(await screen.findByText("embermage")).toBeTruthy();
@@ -954,7 +1348,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(pendingInvite);
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        5,
         "/api/v1/seasons/season-1/invites/invite-sent/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -965,7 +1359,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        6,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-2" }),
@@ -981,7 +1375,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        8,
+        7,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-5" }),
@@ -989,7 +1383,7 @@ describe("Commissioner portal routes", () => {
         })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
-        9,
+        8,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-6" }),
@@ -1131,7 +1525,7 @@ describe("Commissioner portal routes", () => {
       "/api/v1/seasons/season-1/publish",
       expect.objectContaining({ method: "POST" })
     );
-    expect(await screen.findByText("Commissioner Upcoming Seasons")).toBeTruthy();
+    expect((await screen.findAllByText("Upcoming Seasons")).length).toBeGreaterThanOrEqual(1);
     expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("Saved drafts")).toBeNull();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
@@ -1301,8 +1695,8 @@ describe("Commissioner portal routes", () => {
     )).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
 
     expect(screen.getByLabelText("Primary deck set")).toBeTruthy();
-    expect(screen.getByLabelText("Secondary deck set")).toBeTruthy();
-    expect((screen.getByLabelText("Secondary season packs") as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getByLabelText("Additional sets")).toBeTruthy();
+    expect((screen.getByLabelText("Additional set packs") as HTMLSelectElement).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
@@ -1319,7 +1713,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Editing draft: Saturday Sealed")).toBeNull();
   });
 
-  it("uses site-style Create a Season action buttons, left-aligned draft controls, set dropdowns, and shared row-grid alignment", async () => {
+  it("uses a Create a Season command band, draft rail, set dropdowns, and shared row-grid alignment", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
@@ -1342,14 +1736,23 @@ describe("Commissioner portal routes", () => {
     ).toBeNull();
     expect(savedDrafts.closest(".psl-create-season-heading")).not.toBeNull();
     expect(savedDrafts.closest(".psl-create-season-draft-controls")).not.toBeNull();
+    expect(
+      within(createSeasonForm as HTMLElement).getByRole("button", { name: "Save draft" }).closest(
+        ".psl-create-season-command-actions"
+      )
+    ).not.toBeNull();
     const createSeasonHeadingStyles =
       normalizedAppStyles.match(/\.psl-create-season-heading \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ?? "";
     const draftControlStyles =
       normalizedAppStyles.match(/\.psl-create-season-draft-controls \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ??
       "";
-    expect(createSeasonHeadingStyles).toContain("display: flex;");
-    expect(createSeasonHeadingStyles).toContain("justify-content: flex-start;");
-    expect(draftControlStyles).toContain("justify-content: start;");
+    const commandBarStyles =
+      normalizedAppStyles.match(/\.psl-create-season-command-bar \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ??
+      "";
+    expect(commandBarStyles).toContain("grid-template-columns: minmax(14rem, 0.7fr) minmax(18rem, 1fr) auto;");
+    expect(createSeasonHeadingStyles).toContain("display: grid;");
+    expect(createSeasonHeadingStyles).toContain("background: var(--psl-surface-soft);");
+    expect(draftControlStyles).toContain("grid-template-columns: 1fr;");
 
     expect(screen.getByRole("button", { name: "Save draft" }).className).toContain(
       "psl-vault-action-button"
@@ -1374,7 +1777,7 @@ describe("Commissioner portal routes", () => {
     );
 
     const primarySetPicker = screen.getByLabelText("Primary deck set");
-    const secondarySetPicker = screen.getByLabelText("Secondary deck set");
+    const secondarySetPicker = screen.getByLabelText("Additional sets");
     expect(primarySetPicker.tagName).toBe("BUTTON");
     expect(secondarySetPicker.tagName).toBe("BUTTON");
     expect(primarySetPicker.textContent).toContain("Select set");
@@ -1388,7 +1791,7 @@ describe("Commissioner portal routes", () => {
     const weekStartsOn = screen.getByLabelText("Week starts on");
     const deckMinimumSize = screen.getByLabelText("Deck minimum size");
     const seasonPacks = screen.getByLabelText("Season packs");
-    const secondarySeasonPacks = screen.getByLabelText("Secondary season packs");
+    const secondarySeasonPacks = screen.getByLabelText("Additional set packs");
     const playoffStartDate = screen.getByLabelText("Playoff start date");
     const playoffSlots = screen.getByLabelText("Playoff slots");
 
@@ -1415,6 +1818,51 @@ describe("Commissioner portal routes", () => {
     expect(normalizedAppStyles).toContain(".psl-create-season-span-6 {");
     expect(normalizedAppStyles).toContain(".psl-create-season-toggle-control {");
     expect(normalizedAppStyles).toContain(".button.psl-create-season-draft-action-button {");
+  });
+
+  it("uses vault-style grouped set dropdowns for single and additional set selection", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(setSearchResponse())
+      .mockResolvedValueOnce(setSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const primarySetPicker = await screen.findByLabelText("Primary deck set");
+    fireEvent.click(primarySetPicker);
+
+    await screen.findByRole("button", { name: "Expand Foundations sets" });
+    expect(screen.queryByLabelText("Foundations")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Foundations sets" }));
+    const foundationsPrimary = screen.getByLabelText("Foundations (FDN)") as HTMLInputElement;
+    fireEvent.click(foundationsPrimary);
+
+    expect(screen.getByLabelText("Primary deck set").textContent).toContain("Foundations (FDN)");
+
+    fireEvent.click(screen.getByLabelText("Primary deck set"));
+    await screen.findByRole("button", { name: "Collapse Foundations sets" });
+    expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Foundations Commander (FDC)") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Aetherdrift (DFT)") as HTMLInputElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText("Additional sets"));
+    await screen.findByRole("button", { name: "Expand Foundations sets" });
+    const additionalGroup = screen.getByLabelText("Foundations") as HTMLInputElement;
+    expect(additionalGroup.type).toBe("checkbox");
+    fireEvent.click(additionalGroup);
+    expect(screen.getByLabelText("Additional sets").textContent).toContain("2 sets selected");
+    fireEvent.click(screen.getByRole("button", { name: "Expand Foundations sets" }));
+    expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Foundations Commander (FDC)") as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(screen.getByLabelText("Aetherdrift (DFT)"));
+    expect(screen.getByLabelText("Additional sets").textContent).toContain("3 sets selected");
+    expect((screen.getByLabelText("Additional set packs") as HTMLSelectElement).disabled).toBe(false);
   });
 
   it("defaults Create a Season dates from backend availability and regular season end", async () => {

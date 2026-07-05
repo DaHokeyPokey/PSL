@@ -12,6 +12,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
@@ -46,11 +47,13 @@ def make_context(
     user: User | None = None,
     *,
     permissions: tuple[str, ...] = ("profile_vault.read", "profile_vault.write"),
+    roles: tuple[GlobalRole, ...] = (),
 ) -> AuthenticatedSessionContext:
     active_user = user or make_user()
     return AuthenticatedSessionContext(
         user=active_user,
-        roles=("member",),
+        global_roles=roles,
+        roles=("member",) if not roles else tuple(role.value for role in roles),
         permissions=permissions,
     )
 
@@ -129,6 +132,7 @@ def test_get_profile_returns_current_user_profile(monkeypatch: pytest.MonkeyPatc
     async def fake_get_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
         assert args == (fake_db,)
         assert kwargs["user_id"] == user.id
+        assert kwargs["actor_global_roles"] == ()
         return make_profile_view(user)
 
     monkeypatch.setattr(profile_services, "get_profile", fake_get_profile)
@@ -142,6 +146,33 @@ def test_get_profile_returns_current_user_profile(monkeypatch: pytest.MonkeyPatc
     assert response.status_code == 200
     assert response.json()["profile"]["username"] == "PlayerOne"
     assert response.json()["profile"]["current_season"]["state"] == "none"
+
+
+def test_get_profile_passes_admin_roles_to_profile_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    seen: dict[str, object] = {}
+
+    async def fake_get_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "get_profile", fake_get_profile)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        user,
+        permissions=("admin.*",),
+        roles=(GlobalRole.ADMIN,),
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me")
+
+    assert response.status_code == 200
+    assert seen["user_id"] == user.id
+    assert seen["actor_global_roles"] == (GlobalRole.ADMIN,)
 
 
 def test_update_profile_tracks_field_presence(monkeypatch: pytest.MonkeyPatch) -> None:

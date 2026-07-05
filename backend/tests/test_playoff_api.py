@@ -14,6 +14,7 @@ from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons.models import (
+    SeasonFinalSnapshot,
     SeasonPlayoffBracket,
     SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
@@ -276,6 +277,93 @@ def test_get_published_playoff_bracket_returns_bracket(monkeypatch: pytest.Monke
     assert calls[0]["season_id"] == season_id
     assert calls[0]["actor_user_id"] == actor.id
     assert response.json()["playoff_bracket"]["status"] == "published"
+
+
+def test_get_playoff_bracket_by_id_returns_bracket(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="commissioner")
+    season_id = uuid.uuid4()
+    playoff_id = uuid.uuid4()
+    result = _playoff_result(season_id)
+    result.bracket.id = playoff_id
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_playoff_bracket_by_id(*args: object, **kwargs: object) -> PlayoffBracketResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(playoff_services, "get_playoff_bracket_by_id", fake_get_playoff_bracket_by_id)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/playoffs/{playoff_id}")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["playoff_id"] == playoff_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert response.json()["playoff_bracket"]["id"] == str(playoff_id)
+
+
+def test_get_regular_season_snapshot_for_playoff_returns_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="member")
+    season_id = uuid.uuid4()
+    playoff_id = uuid.uuid4()
+    captured_at = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
+    snapshot = SeasonFinalSnapshot(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        regular_season_finalized_at=datetime(2099, 9, 2, 10, 0, tzinfo=UTC),
+        playoffs_finalized_at=None,
+        captured_at=captured_at,
+        captured_by_user_id=uuid.uuid4(),
+        boundary_timezone="America/New_York",
+        snapshot_json={
+            "season": {"id": str(season_id), "name": "Friday Sealed"},
+            "standings": [{"rank": 1, "username": "player"}],
+            "leaderboard": [{"seed_number": 1, "username": "player"}],
+            "matches": [{"id": "match-1", "status": "completed"}],
+        },
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_regular_season_snapshot_for_playoff(
+        *args: object,
+        **kwargs: object,
+    ) -> SeasonFinalSnapshot:
+        calls.append({"args": args, **kwargs})
+        return snapshot
+
+    monkeypatch.setattr(
+        playoff_services,
+        "get_regular_season_snapshot_for_playoff",
+        fake_get_regular_season_snapshot_for_playoff,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/playoffs/{playoff_id}/regular-season")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["playoff_id"] == playoff_id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert response.json()["captured_at"] == captured_at.isoformat().replace("+00:00", "Z")
+    assert response.json()["regular_season_snapshot"]["season"]["name"] == "Friday Sealed"
+    assert response.json()["regular_season_snapshot"]["leaderboard"][0]["seed_number"] == 1
 
 
 def test_finalize_playoff_bracket_requires_lifecycle_write_permission() -> None:
