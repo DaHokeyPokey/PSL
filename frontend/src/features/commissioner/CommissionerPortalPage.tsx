@@ -970,6 +970,7 @@ function DashboardPlayoffPrepSection({
   const submittedPoolCount = members.filter((member) => member.totalCardPoolCount > 0).length;
   const seedPreview = standings.slice(0, season.playoffSlots);
   const allScheduledMatchesClosed = schedule !== null && unresolvedMatches.length === 0;
+  const canGeneratePlayoffBracket = allScheduledMatchesClosed && seedPreview.length > 0 && !isLoadingBracket;
 
   return (
     <section className="psl-commissioner-panel" aria-label="Playoff closeout and prep">
@@ -1072,8 +1073,9 @@ function DashboardPlayoffPrepSection({
         ) : (
           <button
             className="button psl-commissioner-action-primary"
-            disabled={isGenerating}
+            disabled={isGenerating || !canGeneratePlayoffBracket}
             onClick={onGenerate}
+            title={canGeneratePlayoffBracket ? undefined : "Complete match closeout and standings readiness before generating playoffs."}
             type="button"
           >
             <span>{isGenerating ? "Generating" : "Generate playoff bracket"}</span>

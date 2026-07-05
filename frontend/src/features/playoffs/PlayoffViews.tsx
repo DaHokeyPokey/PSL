@@ -340,6 +340,30 @@ export function PlayoffBracketPage() {
   const canSaveSeedOrder = hasValidSeedOrder(seedOrder, bracket);
   const canFinalize = bracket.status === "published" && placementMatchesResolved(bracket);
 
+  if (!canManage && bracket.status === "draft") {
+    return (
+      <section className="section psl-page-section">
+        <div className="psl-season-playoff-page">
+          <PlayoffSidebar activeView="bracket" allowRegularSeason={false} playoffId={bracket.id} season={season} />
+
+          <div className="psl-playoff-main-column">
+            <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h1 className="title is-4" id="playoff-page-heading">
+                    Playoffs
+                  </h1>
+                  <p className="subtitle is-6">Published playoff bracket and final placements.</p>
+                </div>
+              </div>
+              <p>Playoff bracket is not published yet.</p>
+            </section>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   async function mutateBracket(action: () => Promise<PlayoffBracket>, message: string) {
     setError(null);
     setSuccess(null);
@@ -353,7 +377,7 @@ export function PlayoffBracketPage() {
         replace: true
       });
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not update this playoff page."));
+      setError(safePlayoffMutationError(caught, "We could not update this playoff page."));
     } finally {
       setIsMutating(false);
     }
@@ -508,12 +532,21 @@ export function PlayoffBracketPage() {
         title="Approve Playoffs & Complete Regular Season"
       >
         <p>
-          This publishes the playoff bracket, freezes the regular-season standings snapshot, and
-          moves members onto the dedicated playoff page.
+          This publishes the playoff bracket, freezes the regular-season snapshot, and moves
+          members onto the dedicated playoff page. You can reopen playoff approval only before
+          playoff results or submissions are recorded.
         </p>
       </ConfirmationDialog>
     </section>
   );
+}
+
+function safePlayoffMutationError(error: unknown, fallback: string): string {
+  if (error instanceof ApiClientError && error.code === "playoff_result_activity_started") {
+    return "Playoff approval cannot be reopened after playoff results or submissions are recorded.";
+  }
+
+  return safeSeasonError(error, fallback);
 }
 
 export function RegularSeasonSnapshotPage() {

@@ -169,6 +169,105 @@ function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
   });
 }
 
+function participantsResponse(): Response {
+  return jsonResponse({
+    items: [
+      {
+        id: "participant-1",
+        user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        role: "commissioner",
+        status: "active",
+        joined_via: "commissioner_action",
+        joined_at: "2026-05-25T12:00:00Z",
+        removed_at: null,
+        available_actions: []
+      },
+      {
+        id: "participant-2",
+        user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+        role: "member",
+        status: "active",
+        joined_via: "invite_acceptance",
+        joined_at: "2026-05-25T12:00:00Z",
+        removed_at: null,
+        available_actions: []
+      }
+    ],
+    pending_invites: [],
+    capabilities: {
+      can_invite_users: true,
+      can_remove_participants: true
+    },
+    pagination: { limit: 50, offset: 0, has_more: false }
+  });
+}
+
+function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "draft"): Response {
+  const draft = status === "draft";
+  return jsonResponse({
+    playoff_bracket: {
+      id: "bracket-1",
+      season_id: "season-1",
+      status,
+      size: 4,
+      schedule: {
+        id: "playoff-schedule-1",
+        season_id: "season-1",
+        kind: "playoff",
+        status: draft ? "draft" : "published",
+        version: 1,
+        published_at: draft ? null : "2026-09-05T12:00:00Z"
+      },
+      generated_at: "2026-09-01T12:00:00Z",
+      generated_by_user_id: "user-1",
+      published_at: draft ? null : "2026-09-05T12:00:00Z",
+      published_by_user_id: draft ? null : "user-1",
+      finalized_at: status === "finalized" ? "2026-09-20T12:00:00Z" : null,
+      finalized_by_user_id: status === "finalized" ? "user-1" : null,
+      reopened_at: null,
+      reopened_by_user_id: null,
+      champion_user_id: status === "finalized" ? "user-1" : null,
+      seeds: [
+        {
+          id: "seed-1",
+          seed_number: 1,
+          user_id: "user-1",
+          season_participant_id: "participant-1",
+          final_place: null,
+          final_label: null
+        },
+        {
+          id: "seed-2",
+          seed_number: 2,
+          user_id: "user-2",
+          season_participant_id: "participant-2",
+          final_place: null,
+          final_label: null
+        }
+      ],
+      matches: [
+        {
+          id: "playoff-match-1",
+          round_number: 1,
+          match_number: 1,
+          label: "Semifinal",
+          bracket_stage: "semifinal",
+          match_id: "match-5",
+          player_one_seed_number: 1,
+          player_one_user_id: "user-1",
+          player_two_seed_number: 2,
+          player_two_user_id: "user-2",
+          winner_user_id: null,
+          loser_user_id: null,
+          winner_place: 1,
+          loser_place: 2
+        }
+      ],
+      warnings: []
+    }
+  });
+}
+
 function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}): Response {
   return scheduleEnvelope({
     status: "draft",
@@ -525,7 +624,8 @@ describe("Commissioner portal routes", () => {
     const panel = await screen.findByLabelText("Playoff closeout and prep");
     expect(within(panel).getByRole("heading", { name: "Closeout & playoff prep" })).toBeTruthy();
     expect(within(panel).getByText("Seed preview")).toBeTruthy();
-    expect(within(panel).getByRole("button", { name: "Generate playoff bracket" })).toBeTruthy();
+    expect(within(panel).getByText("Needs match cleanup")).toBeTruthy();
+    expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
 
     const schedule = await screen.findByLabelText("Current season schedule");
@@ -533,6 +633,101 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Open match commish vs embermage" })).toBeTruthy();
+  });
+
+  it("generates a playoff bracket from the closeout panel and opens the draft playoff route", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 8",
+          members: [
+            {
+              user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              position: 1,
+              match_record: "2-0",
+              total_card_pool_count: 52
+            },
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 2,
+              match_record: "1-1",
+              total_card_pool_count: 48
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            {
+              id: "match-1",
+              round_number: 3,
+              round_label: "Week 3",
+              round_start_date: "2026-07-18",
+              status: "completed",
+              is_bye: false,
+              player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft"))
+      .mockResolvedValueOnce(seasonEnvelope({
+        active_participant_count: 2,
+        current_user_role: "commissioner",
+        lifecycle_phase: "regular_season",
+        status: "active"
+      }))
+      .mockResolvedValueOnce(participantsResponse())
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    await waitFor(() => {
+      expect(within(panel).getByText("Ready for approval review")).toBeTruthy();
+      expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Generate playoff bracket" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/playoffs/generate",
+        expect.objectContaining({
+          body: JSON.stringify({}),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Draft review" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        9,
+        "/api/v1/seasons/season-1/playoffs/bracket-1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
   });
 
   it("cancels the current Dashboard season after two confirmations", async () => {

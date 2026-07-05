@@ -728,6 +728,88 @@ describe("season routes", () => {
     expect(screen.queryByRole("button", { name: "Regular Season" })).toBeNull();
   });
 
+  it("confirms playoff approval, redirects to the published playoff route, and explains reopen limits", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    );
+
+    expect(screen.getByRole("dialog", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
+    expect(screen.getByText(/publishes the playoff bracket/i)).toBeTruthy();
+    expect(screen.getByText(/freezes the regular-season snapshot/i)).toBeTruthy();
+    expect(screen.getByText(/reopen playoff approval only before playoff results or submissions/i)).toBeTruthy();
+
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Approve Playoffs & Complete Regular Season"
+      })
+    );
+
+    expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-1");
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/playoffs/publish",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+  });
+
+  it("shows a safe reopen blocker when playoff activity already started", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_lifecycle.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(
+        jsonResponse({ code: "playoff_result_activity_started" }, { status: 409 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reopen playoff approval" }));
+
+    expect(
+      await screen.findByText(
+        "Playoff approval cannot be reopened after playoff results or submissions are recorded."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("playoff_result_activity_started")).toBeNull();
+  });
+
+  it("keeps draft playoff routes private for non-managers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    expect(await screen.findByText("Playoff bracket is not published yet.")).toBeTruthy();
+    expect(screen.queryByText("Draft review")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    ).toBeNull();
+  });
+
   it("renders the frozen regular-season summary route for approved playoffs", async () => {
     const fetchMock = vi
       .fn()
