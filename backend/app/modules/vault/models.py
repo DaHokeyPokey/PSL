@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     UniqueConstraint,
     func,
     text,
@@ -82,6 +83,67 @@ class SeasonCardPoolEntry(Base):
     )
 
 
+class SeasonCardPoolWeeklyIntakeEntry(Base):
+    __tablename__ = "season_card_pool_weekly_intake_entries"
+    __table_args__ = (
+        CheckConstraint("week_number >= 1", name="season_card_pool_weekly_intake_entries_week_ck"),
+        CheckConstraint(
+            "quantity_delta <> 0",
+            name="season_card_pool_weekly_intake_entries_quantity_delta_ck",
+        ),
+        CheckConstraint(
+            "entry_type in ('player_add', 'commissioner_adjustment')",
+            name="season_card_pool_weekly_intake_entries_type_ck",
+        ),
+        Index(
+            "season_card_pool_weekly_intake_entries_season_user_week_idx",
+            "season_id",
+            "user_id",
+            "week_number",
+        ),
+        Index(
+            "season_card_pool_weekly_intake_entries_card_printing_id_idx",
+            "card_printing_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    week_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    card_printing_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("card_printings.id"),
+        nullable=False,
+    )
+    finish: Mapped[CardFinish] = mapped_column(
+        SqlEnum(CardFinish, name="card_finish", values_callable=_enum_values),
+        nullable=False,
+        default=CardFinish.NONFOIL,
+        server_default=CardFinish.NONFOIL.value,
+    )
+    quantity_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(length=32), nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class ProfileVaultEntry(Base):
     __tablename__ = "profile_vault_entries"
     __table_args__ = (
@@ -135,4 +197,8 @@ class ProfileVaultEntry(Base):
     )
 
 
-__all__ = ["ProfileVaultEntry", "SeasonCardPoolEntry"]
+__all__ = [
+    "ProfileVaultEntry",
+    "SeasonCardPoolEntry",
+    "SeasonCardPoolWeeklyIntakeEntry",
+]

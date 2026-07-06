@@ -596,6 +596,24 @@ function selectedSetCardsResponse(): unknown {
   };
 }
 
+function weeklyIntakeEnvelope(quantity = 6): unknown {
+  const pool = cardPoolEnvelope("user-1", "Planeswalker", quantity) as {
+    pool: {
+      items: unknown[];
+    };
+  };
+  return {
+    intake: {
+      id: "intake-1",
+      week_number: 1,
+      quantity_delta: 3,
+      entry_type: "player_add",
+      created_at: "2026-06-08T12:00:00Z"
+    },
+    entry: pool.pool.items[0]
+  };
+}
+
 function cardPoolEnvelope(ownerId = "user-1", ownerName = "Planeswalker", quantity = 3): unknown {
   return {
     pool: {
@@ -768,6 +786,54 @@ describe("season routes", () => {
     });
     expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
     expect(within(leagueTableRegion).getByText("10")).toBeTruthy();
+  });
+
+  it("submits Weekly Add from the Card Pool panel and refreshes totals", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(weeklyIntakeEnvelope(6)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 6)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const cardPoolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    await user.click(within(cardPoolRegion).getByRole("button", { name: "Weekly Add" }));
+    await user.selectOptions(within(cardPoolRegion).getByLabelText("Card to add"), "card-1|foil");
+    await user.clear(within(cardPoolRegion).getByLabelText("Quantity to add"));
+    await user.type(within(cardPoolRegion).getByLabelText("Quantity to add"), "3");
+    await user.click(within(cardPoolRegion).getByRole("button", { name: "Submit weekly add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-intake",
+        expect.objectContaining({
+          body: JSON.stringify({
+            card_printing_id: "card-1",
+            finish: "foil",
+            quantity_delta: 3,
+            week_number: 1
+          }),
+          credentials: "include",
+          method: "POST"
+        })
+      );
+    });
+    expect(await within(cardPoolRegion).findByText("Weekly add recorded." )).toBeTruthy();
+    const poolBreakdown = screen.getByRole("table", { name: "Pool rarity breakdown" });
+    await waitFor(() => {
+      expect(within(poolBreakdown).getAllByText("6").length).toBeGreaterThan(0);
+    });
   });
 
   it("redirects the legacy season playoff route to the season page", async () => {

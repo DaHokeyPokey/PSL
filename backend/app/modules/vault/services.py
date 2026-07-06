@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
 
 from sqlalchemy import delete, func, select
@@ -19,7 +19,11 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
 )
 from app.modules.users.models import User
-from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+)
 
 
 class CardPoolDbSession(Protocol):
@@ -54,6 +58,14 @@ class CardPoolPage:
     limit: int
     offset: int
     has_more: bool
+
+
+@dataclass(frozen=True)
+class WeeklyIntakeResult:
+    intake_entry: SeasonCardPoolWeeklyIntakeEntry
+    pool_entry: SeasonCardPoolEntry
+    card: CardPrinting
+    set_record: ScryfallSet
 
 
 class CardPoolServiceError(Exception):
@@ -193,6 +205,22 @@ def _validate_quantity(quantity: int) -> None:
         )
 
 
+def _validate_week_number(week_number: int) -> None:
+    if week_number < 1:
+        raise CardPoolValidationError(
+            code="invalid_week_number",
+            message="Week number must be at least 1.",
+        )
+
+
+def _validate_quantity_delta(quantity_delta: int) -> None:
+    if quantity_delta == 0:
+        raise CardPoolValidationError(
+            code="invalid_quantity_delta",
+            message="Quantity delta must be nonzero.",
+        )
+
+
 async def _require_member_or_admin(
     db: CardPoolDbSession,
     *,
@@ -208,6 +236,28 @@ async def _require_member_or_admin(
     if actor_participant is None and not _is_admin(actor_global_roles):
         raise CardPoolNotFoundError()
     return actor_participant
+
+
+def _week_end_date(*, season: Season, week_number: int) -> date:
+    if season.season_start_date is None:
+        raise CardPoolValidationError(
+            code="season_week_schedule_unavailable",
+            message="Season week schedule is unavailable.",
+        )
+    return season.season_start_date + timedelta(days=week_number * 7)
+
+
+def _ensure_player_weekly_intake_window_open(
+    *,
+    season: Season,
+    week_number: int,
+    timestamp: datetime,
+) -> None:
+    if timestamp.date() >= _week_end_date(season=season, week_number=week_number):
+        raise CardPoolValidationError(
+            code="weekly_intake_window_closed",
+            message="Weekly intake edits are closed for this week.",
+        )
 
 
 def _validate_card_for_season(
@@ -393,6 +443,274 @@ async def update_card_pool_entry(
         raise
 
 
+async def _record_weekly_intake_for_owner(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    quantity_delta: int,
+    entry_type: str,
+    request_id: str | None,
+    timestamp: datetime,
+) -> WeeklyIntakeResult:
+    card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
+    if card_pair is None:
+        raise CardPoolValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+    card, set_record = card_pair
+    _validate_card_for_season(
+        season=season,
+        card=card,
+        set_record=set_record,
+        finish=finish,
+    )
+
+    entry = await _load_pool_entry(
+        db,
+        season_id=season.id,
+        owner_user_id=owner_user_id,
+        card_printing_id=card.id,
+        finish=finish,
+    )
+    if entry is None:
+        if quantity_delta < 0:
+            raise CardPoolValidationError(
+                code="invalid_quantity_delta",
+                message="Quantity delta cannot reduce below zero.",
+            )
+        entry = SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=owner_user_id,
+            card_printing_id=card.id,
+            finish=finish,
+            quantity=quantity_delta,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        db.add(entry)
+    else:
+        new_quantity = entry.quantity + quantity_delta
+        if new_quantity < 0:
+            raise CardPoolValidationError(
+                code="invalid_quantity_delta",
+                message="Quantity delta cannot reduce below zero.",
+            )
+        entry.quantity = new_quantity
+        entry.updated_at = timestamp
+
+    intake_entry = SeasonCardPoolWeeklyIntakeEntry(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=owner_user_id,
+        week_number=week_number,
+        card_printing_id=card.id,
+        finish=finish,
+        quantity_delta=quantity_delta,
+        entry_type=entry_type,
+        created_by_user_id=actor_user_id,
+        created_at=timestamp,
+    )
+    db.add(intake_entry)
+    await db.flush()
+
+    season_floor_quantity = await _load_total_season_floor_quantity(
+        db,
+        owner_user_id=owner_user_id,
+        card_printing_id=card.id,
+    )
+    profile_entry = await _load_profile_vault_entry(
+        db,
+        owner_user_id=owner_user_id,
+        card_printing_id=card.id,
+    )
+    profile_sync_action = "noop"
+    profile_personal_quantity = 0
+    profile_total_quantity = 0
+    if season_floor_quantity <= 0:
+        if profile_entry is not None:
+            if profile_entry.personal_quantity > 0:
+                profile_entry.season_floor_quantity = 0
+                profile_entry.updated_at = timestamp
+                profile_sync_action = "updated"
+                profile_personal_quantity = profile_entry.personal_quantity
+                profile_total_quantity = profile_entry.personal_quantity
+            else:
+                await db.execute(
+                    delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
+                )
+                profile_sync_action = "deleted"
+    elif profile_entry is None:
+        db.add(
+            ProfileVaultEntry(
+                id=uuid.uuid4(),
+                user_id=owner_user_id,
+                card_printing_id=card.id,
+                personal_quantity=0,
+                season_floor_quantity=season_floor_quantity,
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+        )
+        profile_sync_action = "created"
+        profile_total_quantity = season_floor_quantity
+    else:
+        profile_entry.season_floor_quantity = season_floor_quantity
+        profile_entry.updated_at = timestamp
+        profile_sync_action = "updated"
+        profile_personal_quantity = profile_entry.personal_quantity
+        profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
+
+    await write_audit_event(
+        db,
+        action="card_pool.weekly_intake",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="season_card_pool_weekly_intake_entry",
+        resource_id=intake_entry.id,
+        season_id=season.id,
+        request_id=request_id,
+        metadata={
+            "owner_user_id": str(owner_user_id),
+            "card_printing_id": str(card.id),
+            "finish": finish.value,
+            "week_number": week_number,
+            "quantity_delta": quantity_delta,
+            "new_quantity": entry.quantity,
+            "season_floor_quantity": season_floor_quantity,
+            "entry_type": entry_type,
+            "profile_sync_action": profile_sync_action,
+            "profile_personal_quantity": profile_personal_quantity,
+            "profile_total_quantity": profile_total_quantity,
+        },
+    )
+    return WeeklyIntakeResult(
+        intake_entry=intake_entry,
+        pool_entry=entry,
+        card=card,
+        set_record=set_record,
+    )
+
+
+async def record_weekly_intake(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    week_number: int,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    quantity_delta: int,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> WeeklyIntakeResult:
+    timestamp = now or utc_now()
+    try:
+        _validate_week_number(week_number)
+        _validate_quantity_delta(quantity_delta)
+        season = await _load_season(db, season_id=season_id)
+        if season is None:
+            raise CardPoolNotFoundError()
+        await _require_member_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        _ensure_player_weekly_intake_window_open(
+            season=season,
+            week_number=week_number,
+            timestamp=timestamp,
+        )
+        result = await _record_weekly_intake_for_owner(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            owner_user_id=actor_user_id,
+            week_number=week_number,
+            card_printing_id=card_printing_id,
+            finish=finish,
+            quantity_delta=quantity_delta,
+            entry_type="player_add",
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def record_commissioner_weekly_adjustment(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    owner_user_id: uuid.UUID,
+    week_number: int,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    quantity_delta: int,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> WeeklyIntakeResult:
+    timestamp = now or utc_now()
+    try:
+        _validate_week_number(week_number)
+        _validate_quantity_delta(quantity_delta)
+        season = await _load_season(db, season_id=season_id)
+        if season is None:
+            raise CardPoolNotFoundError()
+        actor_membership = await _require_member_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        owner_membership = await _load_active_membership(
+            db,
+            season_id=season.id,
+            user_id=owner_user_id,
+        )
+        if owner_membership is None:
+            raise CardPoolNotFoundError()
+        if not _is_admin(actor_global_roles):
+            if (
+                actor_membership is None
+                or actor_membership.role is not SeasonParticipantRole.COMMISSIONER
+            ):
+                raise CardPoolForbiddenError()
+            if owner_membership.role is SeasonParticipantRole.COMMISSIONER:
+                raise CardPoolForbiddenError()
+        result = await _record_weekly_intake_for_owner(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+            card_printing_id=card_printing_id,
+            finish=finish,
+            quantity_delta=quantity_delta,
+            entry_type="commissioner_adjustment",
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def list_card_pool(
     db: CardPoolDbSession,
     *,
@@ -460,6 +778,9 @@ __all__ = [
     "CardPoolPage",
     "CardPoolServiceError",
     "CardPoolValidationError",
+    "WeeklyIntakeResult",
     "list_card_pool",
+    "record_commissioner_weekly_adjustment",
+    "record_weekly_intake",
     "update_card_pool_entry",
 ]

@@ -59,6 +59,27 @@ export interface UpdateCardPoolEntryRequest {
   quantity: number;
 }
 
+export interface RecordWeeklyIntakeRequest {
+  seasonId: string;
+  weekNumber: number;
+  cardPrintingId: string;
+  finish: CardFinish;
+  quantityDelta: number;
+}
+
+export interface WeeklyIntakeRecord {
+  id: string;
+  weekNumber: number;
+  quantityDelta: number;
+  entryType: string;
+  createdAt: string;
+}
+
+export interface WeeklyIntakeResult {
+  intake: WeeklyIntakeRecord;
+  entry: CardPoolEntry;
+}
+
 export async function loadCardPool({
   ownerUserId,
   seasonId,
@@ -96,6 +117,28 @@ export async function updateCardPoolEntry({
   return normalizeCardPoolEntryEnvelope(response);
 }
 
+export async function recordWeeklyIntake({
+  cardPrintingId,
+  finish,
+  quantityDelta,
+  seasonId,
+  weekNumber
+}: RecordWeeklyIntakeRequest): Promise<WeeklyIntakeResult> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-intake`,
+    {
+      body: {
+        card_printing_id: cardPrintingId,
+        finish,
+        quantity_delta: quantityDelta,
+        week_number: weekNumber
+      },
+      method: "POST"
+    }
+  );
+  return normalizeWeeklyIntakeEnvelope(response);
+}
+
 function normalizeCardPoolEnvelope(response: unknown): CardPoolDetail {
   const body = requireRecord(response, "Invalid card pool response.");
   return normalizeCardPoolDetail(body.pool);
@@ -120,6 +163,21 @@ function normalizeCardPoolDetail(value: unknown): CardPoolDetail {
 function normalizeCardPoolEntryEnvelope(response: unknown): CardPoolEntry {
   const body = requireRecord(response, "Invalid card pool entry response.");
   return normalizeCardPoolEntry(body.entry);
+}
+
+function normalizeWeeklyIntakeEnvelope(response: unknown): WeeklyIntakeResult {
+  const body = requireRecord(response, "Invalid weekly intake response.");
+  const intake = requireRecord(body.intake, "Invalid weekly intake response.");
+  return {
+    intake: {
+      id: readString(intake, "id", "Invalid weekly intake response."),
+      weekNumber: readNumber(intake, "week_number", "Invalid weekly intake response."),
+      quantityDelta: readNumber(intake, "quantity_delta", "Invalid weekly intake response."),
+      entryType: readString(intake, "entry_type", "Invalid weekly intake response."),
+      createdAt: readString(intake, "created_at", "Invalid weekly intake response.")
+    },
+    entry: normalizeCardPoolEntry(body.entry)
+  };
 }
 
 function normalizeCardPoolEntry(value: unknown): CardPoolEntry {
