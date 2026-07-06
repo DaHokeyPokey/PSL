@@ -48,11 +48,11 @@ Dependency installs, lockfile changes, database writes, migrations, deployment c
 
 ## Core application areas
 
-- Auth/session/RBAC: cookie-backed authenticated sessions with backend-authoritative role and permission checks.
+- Auth/session/RBAC: cookie-backed authenticated sessions with backend-authoritative role and permission checks; the protected Admin role acts as the backend superuser path for permission dependencies.
 - Profile/home/vault: current-user profile, avatars, titles, vault entries, decks, current-season summaries, and invite notifications.
 - Seasons: invite-only season lifecycle, selected-set browsing, schedules, match results, standings, playoffs, season vaults, and season decks.
-- Commissioner portal: current-season operational dashboard, create season, upcoming seasons management, schedule tools, standings, and card-pool status cues.
-- Admin portal: live member summaries, role assignment/removal, effective-permission display, database health summary, Website Logs/audit feed, and Scryfall sync controls.
+- Commissioner portal: current-season operational dashboard, create season, upcoming seasons management, schedule tools, standings, and card-pool status cues; routes accept season-management permissions or the Admin role.
+- Admin portal: live member summaries, role assignment/removal with refreshed backend state, effective-permission display, database health summary, Website Logs/audit feed, and Scryfall sync controls.
 - Scryfall integration: backend-owned sync of allowed set/card data with safe Admin status/control endpoints.
 
 ## Local database baseline

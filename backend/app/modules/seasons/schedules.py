@@ -18,6 +18,8 @@ from app.modules.seasons.models import (
     NotificationType,
     Season,
     SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
@@ -86,12 +88,22 @@ class GeneratedScheduleDraft:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ScheduleResultSummary:
+    status: str
+    winner_user_id: uuid.UUID | None
+    player_one_game_wins: int | None
+    player_two_game_wins: int | None
+    display_text: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class ScheduleMatchResult:
     match: SeasonMatch
     round: SeasonScheduleRound
     player_one: User | None
     player_two: User | None
     bye_player: User | None
+    result_summary: ScheduleResultSummary | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -595,6 +607,77 @@ def _sorted_matches(
     return tuple(sorted(matches, key=sort_key))
 
 
+async def _load_match_results_by_match_id(
+    db: ScheduleDbSession,
+    *,
+    match_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, SeasonMatchResult]:
+    if not match_ids:
+        return {}
+    result = await db.execute(
+        select(SeasonMatchResult).where(SeasonMatchResult.match_id.in_(match_ids))
+    )
+    return {match_result.match_id: match_result for match_result in result.scalars().all()}
+
+
+def _display_name(user: User | None) -> str:
+    if user is None:
+        return "Player"
+    return user.display_name or user.username
+
+
+def _result_summary_for_match(
+    *,
+    match_result: SeasonMatchResult | None,
+    player_one: User | None,
+    player_two: User | None,
+) -> ScheduleResultSummary:
+    if match_result is None or match_result.status is SeasonMatchResultStatus.PENDING:
+        return ScheduleResultSummary(
+            status="tbd",
+            winner_user_id=None,
+            player_one_game_wins=None,
+            player_two_game_wins=None,
+            display_text="TBD",
+        )
+    if match_result.status is SeasonMatchResultStatus.DISPUTED:
+        return ScheduleResultSummary(
+            status="dispute",
+            winner_user_id=None,
+            player_one_game_wins=None,
+            player_two_game_wins=None,
+            display_text="Dispute",
+        )
+    if (
+        match_result.status is SeasonMatchResultStatus.CONFIRMED
+        and match_result.winner_user_id is not None
+        and match_result.player_one_game_wins is not None
+        and match_result.player_two_game_wins is not None
+    ):
+        winner = (
+            player_one
+            if match_result.winner_user_id == getattr(player_one, "id", None)
+            else player_two
+        )
+        return ScheduleResultSummary(
+            status="confirmed",
+            winner_user_id=match_result.winner_user_id,
+            player_one_game_wins=match_result.player_one_game_wins,
+            player_two_game_wins=match_result.player_two_game_wins,
+            display_text=(
+                f"{_display_name(winner)} wins "
+                f"{match_result.player_one_game_wins}-{match_result.player_two_game_wins}"
+            ),
+        )
+    return ScheduleResultSummary(
+        status=match_result.status.value,
+        winner_user_id=match_result.winner_user_id,
+        player_one_game_wins=match_result.player_one_game_wins,
+        player_two_game_wins=match_result.player_two_game_wins,
+        display_text="TBD",
+    )
+
+
 async def _build_schedule_result(
     db: ScheduleDbSession,
     *,
@@ -615,32 +698,50 @@ async def _build_schedule_result(
         if user_id is not None
     }
     users_by_id = await _load_users_by_ids(db, user_ids=user_ids)
+    match_results_by_match_id = await _load_match_results_by_match_id(
+        db,
+        match_ids={match.id for match in matches if not match.is_bye},
+    )
     rounds_by_id = {round_record.id: round_record for round_record in rounds}
     validation = _validation_from_records(
         participant_user_ids=tuple(participant.user_id for participant in participants),
         rounds_by_id=rounds_by_id,
         matches=matches,
     )
-    match_results = tuple(
-        ScheduleMatchResult(
-            match=match,
-            round=rounds_by_id[match.round_id],
-            player_one=(
-                users_by_id.get(match.player_one_user_id)
-                if match.player_one_user_id is not None
-                else None
-            ),
-            player_two=(
-                users_by_id.get(match.player_two_user_id)
-                if match.player_two_user_id is not None
-                else None
-            ),
-            bye_player=(
-                users_by_id.get(match.bye_user_id) if match.bye_user_id is not None else None
-            ),
+    sorted_matches = _sorted_matches(rounds_by_id=rounds_by_id, matches=matches)
+    built_match_results: list[ScheduleMatchResult] = []
+    for match in sorted_matches:
+        player_one = (
+            users_by_id.get(match.player_one_user_id)
+            if match.player_one_user_id is not None
+            else None
         )
-        for match in _sorted_matches(rounds_by_id=rounds_by_id, matches=matches)
-    )
+        player_two = (
+            users_by_id.get(match.player_two_user_id)
+            if match.player_two_user_id is not None
+            else None
+        )
+        built_match_results.append(
+            ScheduleMatchResult(
+                match=match,
+                round=rounds_by_id[match.round_id],
+                player_one=player_one,
+                player_two=player_two,
+                bye_player=(
+                    users_by_id.get(match.bye_user_id) if match.bye_user_id is not None else None
+                ),
+                result_summary=(
+                    None
+                    if match.is_bye
+                    else _result_summary_for_match(
+                        match_result=match_results_by_match_id.get(match.id),
+                        player_one=player_one,
+                        player_two=player_two,
+                    )
+                ),
+            )
+        )
+    match_results = tuple(built_match_results)
     return ScheduleResult(
         schedule=schedule,
         rounds=rounds,
@@ -1494,6 +1595,7 @@ __all__ = [
     "ScheduleMatchDraft",
     "ScheduleNotFoundError",
     "ScheduleResult",
+    "ScheduleResultSummary",
     "ScheduleServiceError",
     "ScheduleValidationError",
     "ScheduleValidationResult",

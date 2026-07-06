@@ -206,7 +206,7 @@ Story V2-001 replaced the old global-role persistence table with DB-backed RBAC:
 
 Verified active users receive the protected `member` role after email verification. Login can repair missing `member` assignments for active verified legacy users with audit. Admin bootstrap runs catalog sync before granting protected `admin`.
 
-`backend/app/modules/auth/dependencies.py` exposes `require_permission("<permission>")` for module routes such as season lifecycle actions. RBAC grants action capability only; ownership, season participation, season status, and explicit Admin override behavior remain service-level checks.
+`backend/app/modules/auth/dependencies.py` exposes `require_permission("<permission>")` for module routes such as season lifecycle actions. The protected `admin` role satisfies these permission dependencies even when the current session has no flat effective-permission entries, matching Admin as the backend superuser path. RBAC grants action capability only; ownership, season participation, season status, and explicit Admin override behavior remain service-level checks.
 
 ## Admin RBAC API
 
@@ -222,7 +222,7 @@ Story V2-001 added Admin-only routes under `/api/v1/admin/rbac`:
 - `POST /api/v1/admin/rbac/users/{user_id}/roles`
 - `DELETE /api/v1/admin/rbac/users/{user_id}/roles/{role_slug}`
 
-These routes require the protected `admin` role. They can create custom roles, soft-delete non-protected roles, grant/revoke assignable non-wildcard permissions, and grant/revoke non-protected user roles. They block protected `admin`/`member` user-role mutation, protected `admin` permission removal, wildcard grants, and admin-only/non-assignable permission grants. Mutations write `role.*` audit events with safe metadata.
+These routes require the protected `admin` role. They can create custom roles, soft-delete non-protected roles, grant/revoke assignable non-wildcard permissions, and grant/revoke non-protected user roles. They block protected `admin`/`member` user-role mutation, protected `admin` permission removal, wildcard grants, and admin-only/non-assignable permission grants. Mutations write `role.*` audit events with safe metadata and return refreshed post-mutation role/user-role state so callers do not rely on partial changed-only responses.
 
 ## Scryfall Persistence and Sync
 

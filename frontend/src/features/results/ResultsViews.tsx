@@ -11,6 +11,7 @@ import {
 import { FormEvent, useEffect, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
+import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
 import {
   MatchResult,
   ResolveMatchResultPayload,
@@ -35,7 +36,9 @@ import { safeSeasonError } from "../seasons/seasonErrors";
 type ScoreChoice = "2-0" | "2-1";
 
 interface MatchResultPanelProps {
+  allowManagerControls?: boolean;
   currentUserId: string | null;
+  isResultEntryLocked?: boolean;
   match: ScheduleMatch;
   season: SeasonDetail;
 }
@@ -45,13 +48,21 @@ interface DisputeItem {
   result: MatchResult;
 }
 
-export function MatchResultPanel({ currentUserId, match, season }: MatchResultPanelProps) {
+export function MatchResultPanel({
+  allowManagerControls = true,
+  currentUserId,
+  isResultEntryLocked = false,
+  match,
+  season
+}: MatchResultPanelProps) {
   const session = useAuthSession();
   const [result, setResult] = useState<MatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(!match.isBye);
   const [isMutating, setIsMutating] = useState(false);
+  const [seasonDecks, setSeasonDecks] = useState<SeasonDeckSummary[]>([]);
+  const [deckLoadError, setDeckLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (match.isBye) {
@@ -85,7 +96,33 @@ export function MatchResultPanel({ currentUserId, match, season }: MatchResultPa
     };
   }, [match.id, match.isBye, season.id]);
 
-  const canManageResults = canManageSeasonResults(session, season);
+  useEffect(() => {
+    if (!currentUserId || isResultEntryLocked || match.isBye) {
+      setSeasonDecks([]);
+      setDeckLoadError(null);
+      return;
+    }
+
+    let isMounted = true;
+    setDeckLoadError(null);
+    void loadSeasonDecks(season.id, currentUserId)
+      .then((loadedDecks) => {
+        if (isMounted) {
+          setSeasonDecks(loadedDecks);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setDeckLoadError(safeSeasonError(caught, "We could not load your season decks."));
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentUserId, isResultEntryLocked, match.isBye, season.id]);
+
+  const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
   async function mutateResult(action: () => Promise<MatchResult>, message: string) {
     setError(null);
@@ -135,7 +172,9 @@ export function MatchResultPanel({ currentUserId, match, season }: MatchResultPa
       {!isLoading ? (
         <ResultBody
           currentUserId={currentUserId}
+          deckLoadError={deckLoadError}
           isMutating={isMutating}
+          isResultEntryLocked={isResultEntryLocked}
           match={match}
           onCancel={() =>
             mutateResult(() => cancelMatch(season.id, match.id), "Match cancelled.")
@@ -162,6 +201,7 @@ export function MatchResultPanel({ currentUserId, match, season }: MatchResultPa
             )
           }
           result={result}
+          seasonDecks={seasonDecks}
           showManagerControls={canManageResults}
         />
       ) : null}
@@ -342,7 +382,9 @@ export function CommissionerDisputesSection({ season }: { season: SeasonDetail }
 
 function ResultBody({
   currentUserId,
+  deckLoadError,
   isMutating,
+  isResultEntryLocked,
   match,
   onCancel,
   onForfeit,
@@ -350,10 +392,13 @@ function ResultBody({
   onResolve,
   onSubmit,
   result,
+  seasonDecks,
   showManagerControls
 }: {
   currentUserId: string | null;
+  deckLoadError: string | null;
   isMutating: boolean;
+  isResultEntryLocked: boolean;
   match: ScheduleMatch;
   onCancel: () => void;
   onForfeit: (winnerUserId: string) => void;
@@ -363,13 +408,16 @@ function ResultBody({
     note: string | null;
     playerOneGameWins: number;
     playerTwoGameWins: number;
+    seasonDeckId: string | null;
     winnerUserId: string;
   }) => void;
   result: MatchResult | null;
+  seasonDecks: SeasonDeckSummary[];
   showManagerControls: boolean;
 }) {
   const ownSubmission = result?.submissions.find((submission) => submission.userId === currentUserId);
   const canSubmit =
+    !isResultEntryLocked &&
     Boolean(currentUserId) &&
     match.status === "scheduled" &&
     !ownSubmission &&
@@ -382,8 +430,17 @@ function ResultBody({
       {ownSubmission ? (
         <div className="notification is-info is-light">Your submitted result is locked.</div>
       ) : null}
+      {isResultEntryLocked && !isFinalResult(result) ? (
+        <div className="notification is-light">Results unlock after the scheduled match time.</div>
+      ) : null}
+      {deckLoadError && canSubmit ? <div className="notification is-warning is-light">{deckLoadError}</div> : null}
       {canSubmit ? (
-        <ResultSubmissionForm isSaving={isMutating} match={match} onSubmit={onSubmit} />
+        <ResultSubmissionForm
+          isSaving={isMutating}
+          match={match}
+          onSubmit={onSubmit}
+          seasonDecks={seasonDecks}
+        />
       ) : null}
       {!canSubmit && !ownSubmission && match.status === "scheduled" && !showManagerControls ? (
         <p>Only match participants can submit results.</p>
@@ -473,7 +530,8 @@ function ResultSummary({
 function ResultSubmissionForm({
   isSaving,
   match,
-  onSubmit
+  onSubmit,
+  seasonDecks
 }: {
   isSaving: boolean;
   match: ScheduleMatch;
@@ -481,17 +539,20 @@ function ResultSubmissionForm({
     note: string | null;
     playerOneGameWins: number;
     playerTwoGameWins: number;
+    seasonDeckId: string | null;
     winnerUserId: string;
   }) => void;
+  seasonDecks: SeasonDeckSummary[];
 }) {
   const defaultWinner = match.playerOne?.id ?? "";
   const [winnerUserId, setWinnerUserId] = useState(defaultWinner);
   const [score, setScore] = useState<ScoreChoice>("2-0");
   const [note, setNote] = useState("");
+  const [seasonDeckId, setSeasonDeckId] = useState("");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!winnerUserId) {
+    if (!winnerUserId || !seasonDeckId) {
       return;
     }
     const scoreValues = scoreForWinner(match, winnerUserId, score);
@@ -502,12 +563,36 @@ function ResultSubmissionForm({
       note: note.trim() || null,
       playerOneGameWins: scoreValues.playerOneGameWins,
       playerTwoGameWins: scoreValues.playerTwoGameWins,
+      seasonDeckId,
       winnerUserId
     });
   }
 
   return (
     <form className="psl-result-form" onSubmit={handleSubmit}>
+      <div className="field">
+        <label className="label" htmlFor={`result-deck-${match.id}`}>
+          Submitted deck
+        </label>
+        <div className="select is-fullwidth">
+          <select
+            id={`result-deck-${match.id}`}
+            onChange={(event) => setSeasonDeckId(event.target.value)}
+            required
+            value={seasonDeckId}
+          >
+            <option value="">Select a season deck</option>
+            {seasonDecks.map((deck) => (
+              <option key={deck.id} value={deck.id}>
+                {deck.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {seasonDecks.length === 0 ? (
+          <p className="help">Create a season deck before submitting a match result.</p>
+        ) : null}
+      </div>
       <div className="field">
         <label className="label" htmlFor={`result-winner-${match.id}`}>
           Winner

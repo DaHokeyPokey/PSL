@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 from app.modules.audit.models import AuditLog
+from app.modules.decks.models import SeasonDeck
 from app.modules.seasons.models import (
     Notification,
     NotificationType,
@@ -17,6 +19,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
+    SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleStatus,
     SeasonStatus,
@@ -223,6 +226,79 @@ def test_first_result_submission_stays_private_and_does_not_complete_match() -> 
     assert db.commit_count == 1
 
 
+def test_result_submission_snapshots_selected_season_deck_cards() -> None:
+    actor = _user(username="player-one")
+    opponent = _user(username="player-two")
+    season = _season(actor.id)
+    schedule = _published_schedule(season.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=actor_participant,
+        player_two=opponent_participant,
+    )
+    deck = SeasonDeck(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        name="Week One Tempo",
+        sort_order=0,
+    )
+    card_printing_id = uuid.uuid4()
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [actor_participant],
+            [],
+            [],
+            [],
+            [deck],
+            [
+                SimpleNamespace(
+                    card_printing_id=card_printing_id,
+                    card_name="Lightning Bolt",
+                    set_code="clu",
+                    collector_number="141",
+                )
+            ],
+        ]
+    )
+
+    result = asyncio.run(
+        submit_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=actor.id,
+                player_one_game_wins=2,
+                player_two_game_wins=1,
+            ),
+            season_deck_id=deck.id,
+            request_id="request-deck",
+            now=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    submission = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    snapshot = next(item for item in db.added if isinstance(item, SeasonResultSubmissionDeckCard))
+    assert submission.season_deck_id == deck.id
+    assert submission.season_deck_name == "Week One Tempo"
+    assert snapshot.submission_id == submission.id
+    assert snapshot.season_deck_id == deck.id
+    assert snapshot.card_printing_id == card_printing_id
+    assert snapshot.card_name == "Lightning Bolt"
+    assert snapshot.set_code == "clu"
+    assert snapshot.collector_number == "141"
+    assert result.submitted_deck_cards[submission.id] == (snapshot,)
+
+
 def test_matching_second_submission_auto_confirms_and_notifies() -> None:
     actor = _user(username="player-two")
     opponent = _user(username="player-one")
@@ -271,6 +347,7 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
             [first_submission],
             [actor_participant, opponent_participant, commissioner_participant],
             [admin],
+            [],
         ]
     )
 

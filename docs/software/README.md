@@ -96,7 +96,7 @@ Live backend API areas under `/api/v1` include:
 
 PSL uses cookie-backed authenticated sessions. The default cookie name is `psl_session`; it is HttpOnly, SameSite=Lax, and Secure outside local/development/test environments.
 
-RBAC is backend-authoritative. The frontend uses effective permissions to show/hide navigation and controls, but protected actions must still be enforced by backend dependencies and services. The Admin wildcard permission `admin.*` acts as every permission; admins remain non-participants but can access active/upcoming season surfaces through current-season profile summaries. Commissioner portal routes accept season-management permissions or the Admin role; narrow Admin portal permissions alone do not grant Commissioner route access.
+RBAC is backend-authoritative. The frontend uses effective permissions to show/hide navigation and controls, but protected actions must still be enforced by backend dependencies and services. The protected Admin role satisfies backend permission dependencies even without flat effective-permission entries, and the Admin wildcard permission `admin.*` acts as every permission. Admins remain non-participants but can access active/upcoming season surfaces through current-season profile summaries. Commissioner portal routes accept season-management permissions or the Admin role; narrow Admin portal permissions alone do not grant Commissioner route access.
 
 ## Commissioner portal
 
@@ -113,7 +113,7 @@ The Commissioner portal uses existing PSL styling and is organized as an operati
 The Admin portal currently includes:
 
 - Members table with 10-per-page pagination.
-- Role assignment/removal with confirmation-gated assignment.
+- Role assignment/removal with confirmation-gated assignment and refreshed backend member state after mutations.
 - Role/status chips and a display-only effective-permission tree using the backend-provided effective permission summary.
 - Database health summary.
 - Website Logs audit feed.

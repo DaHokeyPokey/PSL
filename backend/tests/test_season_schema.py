@@ -418,10 +418,23 @@ def test_result_tables_capture_private_submissions_and_match_resolution() -> Non
     assert result_submissions.c.player_one_game_wins.nullable is False
     assert result_submissions.c.player_two_game_wins.nullable is False
     assert result_submissions.c.note.nullable is True
+    assert result_submissions.c.season_deck_id.nullable is True
+    assert result_submissions.c.season_deck_name.nullable is True
     assert result_submissions.c.submitted_at.nullable is False
     assert "season_result_submissions_match_user_attempt_uq" in _constraint_names(
         "season_result_submissions"
     )
+
+    submitted_deck_cards = Base.metadata.tables["season_result_submission_deck_cards"]
+    assert submitted_deck_cards.c.season_id.nullable is False
+    assert submitted_deck_cards.c.schedule_id.nullable is False
+    assert submitted_deck_cards.c.match_id.nullable is False
+    assert submitted_deck_cards.c.submission_id.nullable is False
+    assert submitted_deck_cards.c.season_deck_id.nullable is False
+    assert submitted_deck_cards.c.card_printing_id.nullable is False
+    assert submitted_deck_cards.c.card_name.nullable is False
+    assert submitted_deck_cards.c.set_code.nullable is False
+    assert submitted_deck_cards.c.collector_number.nullable is False
 
     submission_index_names = {index.name for index in result_submissions.indexes}
     assert {

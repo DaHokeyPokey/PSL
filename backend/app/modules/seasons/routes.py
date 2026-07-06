@@ -33,6 +33,7 @@ from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
+from app.modules.seasons import snapshots as snapshot_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
     CommissionerDashboardResponse,
@@ -91,6 +92,10 @@ def _raise_schedule_api_error(exc: schedule_services.ScheduleServiceError) -> No
 
 
 def _raise_result_api_error(exc: result_services.ResultServiceError) -> NoReturn:
+    raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+def _raise_snapshot_api_error(exc: snapshot_services.SnapshotServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
@@ -894,6 +899,7 @@ async def submit_match_result(
             actor_global_roles=context.global_roles,
             score=payload.to_score(),
             note=payload.note,
+            season_deck_id=payload.season_deck_id,
             request_id=request_context.request_id,
         )
     except result_services.ResultServiceError as exc:
@@ -1036,9 +1042,20 @@ async def cancel_match(
 @router.get("/{season_id}/standings", response_model=StandingsResponse)
 async def list_standings(
     season_id: uuid.UUID,
+    week: Annotated[int | None, Query(ge=1)] = None,
     context: AuthenticatedSessionContext = Depends(require_permission("standings.read")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> StandingsResponse:
+    if week is not None:
+        try:
+            snapshot_rows = await snapshot_services.get_weekly_snapshot_standings(
+                db,
+                season_id=season_id,
+                week_number=week,
+            )
+        except snapshot_services.SnapshotServiceError as exc:
+            _raise_snapshot_api_error(exc)
+        return StandingsResponse.from_snapshot_rows(snapshot_rows)
     try:
         rows = await result_services.get_regular_season_standings(
             db,
