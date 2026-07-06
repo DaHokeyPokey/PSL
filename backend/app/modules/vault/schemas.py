@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.cards.models import CardFinish
 from app.modules.cards.schemas import CardSetSummary, SearchPagination
-from app.modules.vault.services import CardPoolEntryResult, CardPoolPage
+from app.modules.vault.services import CardPoolEntryResult, CardPoolPage, WeeklyIntakeResult
 
 
 class CardPoolEntryUpdateRequest(BaseModel):
@@ -19,6 +19,19 @@ class CardPoolEntryUpdateRequest(BaseModel):
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
     quantity: int = Field(ge=0)
+
+
+class WeeklyIntakeRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=False)
+
+    week_number: int = Field(ge=1)
+    card_printing_id: uuid.UUID
+    finish: CardFinish = CardFinish.NONFOIL
+    quantity_delta: int
+
+
+class CommissionerWeeklyAdjustmentRequest(WeeklyIntakeRequest):
+    owner_user_id: uuid.UUID
 
 
 class CardPoolCardSummary(BaseModel):
@@ -113,6 +126,39 @@ class CardPoolEntryEnvelope(BaseModel):
         return cls(entry=CardPoolEntryResponse.from_result(result))
 
 
+class WeeklyIntakeResponse(BaseModel):
+    id: uuid.UUID
+    week_number: int
+    quantity_delta: int
+    entry_type: str
+    created_at: datetime
+
+
+class WeeklyIntakeEnvelope(BaseModel):
+    intake: WeeklyIntakeResponse
+    entry: CardPoolEntryResponse
+
+    @classmethod
+    def from_result(cls, result: WeeklyIntakeResult) -> Self:
+        intake = result.intake_entry
+        return cls(
+            intake=WeeklyIntakeResponse(
+                id=intake.id,
+                week_number=intake.week_number,
+                quantity_delta=intake.quantity_delta,
+                entry_type=intake.entry_type,
+                created_at=intake.created_at,
+            ),
+            entry=CardPoolEntryResponse.from_result(
+                CardPoolEntryResult(
+                    entry=result.pool_entry,
+                    card=result.card,
+                    set_record=result.set_record,
+                )
+            ),
+        )
+
+
 class CardPoolResponse(BaseModel):
     pool: CardPoolDetailResponse
 
@@ -129,4 +175,8 @@ __all__ = [
     "CardPoolEntryUpdateRequest",
     "CardPoolOwnerResponse",
     "CardPoolResponse",
+    "CommissionerWeeklyAdjustmentRequest",
+    "WeeklyIntakeEnvelope",
+    "WeeklyIntakeRequest",
+    "WeeklyIntakeResponse",
 ]

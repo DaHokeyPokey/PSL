@@ -17,6 +17,9 @@ from app.modules.vault.schemas import (
     CardPoolEntryEnvelope,
     CardPoolEntryUpdateRequest,
     CardPoolResponse,
+    CommissionerWeeklyAdjustmentRequest,
+    WeeklyIntakeEnvelope,
+    WeeklyIntakeRequest,
 )
 
 router = APIRouter(prefix="/seasons", tags=["card-pools"])
@@ -54,6 +57,59 @@ async def update_card_pool_entry(
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
     return CardPoolEntryEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/card-pool/weekly-intake", response_model=WeeklyIntakeEnvelope)
+async def record_weekly_intake(
+    season_id: uuid.UUID,
+    payload: WeeklyIntakeRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyIntakeEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.record_weekly_intake(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            week_number=payload.week_number,
+            card_printing_id=payload.card_printing_id,
+            finish=payload.finish,
+            quantity_delta=payload.quantity_delta,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyIntakeEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/card-pool/weekly-adjustments", response_model=WeeklyIntakeEnvelope)
+async def record_commissioner_weekly_adjustment(
+    season_id: uuid.UUID,
+    payload: CommissionerWeeklyAdjustmentRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyIntakeEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.record_commissioner_weekly_adjustment(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            owner_user_id=payload.owner_user_id,
+            week_number=payload.week_number,
+            card_printing_id=payload.card_printing_id,
+            finish=payload.finish,
+            quantity_delta=payload.quantity_delta,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyIntakeEnvelope.from_result(result)
 
 
 @router.get("/{season_id}/card-pools/{owner_user_id}", response_model=CardPoolResponse)
