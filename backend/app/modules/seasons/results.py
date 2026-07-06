@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, cast
 
@@ -11,6 +11,8 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole, Role, UserRole
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -24,6 +26,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
+    SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleStatus,
@@ -61,6 +64,9 @@ class MatchResultContext:
     result: SeasonMatchResult
     all_submissions: tuple[SeasonResultSubmission, ...]
     visible_submissions: tuple[SeasonResultSubmission, ...]
+    submitted_deck_cards: dict[
+        uuid.UUID, tuple[SeasonResultSubmissionDeckCard, ...]
+    ] = field(default_factory=dict)
 
 
 class ResultServiceError(Exception):
@@ -200,6 +206,63 @@ async def _load_match(
         statement = statement.with_for_update()
     result = await db.execute(statement)
     return cast(SeasonMatch | None, result.scalars().first())
+
+
+async def _load_season_deck(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    season_deck_id: uuid.UUID,
+) -> SeasonDeck | None:
+    result = await db.execute(
+        select(SeasonDeck).where(
+            SeasonDeck.id == season_deck_id,
+            SeasonDeck.season_id == season_id,
+            SeasonDeck.user_id == user_id,
+        )
+    )
+    return cast(SeasonDeck | None, result.scalars().first())
+
+
+async def _load_deck_card_snapshot_rows(
+    db: ResultDbSession,
+    *,
+    season_deck_id: uuid.UUID,
+) -> tuple[Any, ...]:
+    result = await db.execute(
+        select(
+            SeasonDeckCard.card_printing_id.label("card_printing_id"),
+            CardPrinting.name.label("card_name"),
+            ScryfallSet.code.label("set_code"),
+            CardPrinting.collector_number.label("collector_number"),
+        )
+        .join(CardPrinting, CardPrinting.id == SeasonDeckCard.card_printing_id)
+        .join(ScryfallSet, ScryfallSet.id == CardPrinting.set_id)
+        .where(SeasonDeckCard.season_deck_id == season_deck_id)
+    )
+    return tuple(result.all())
+
+
+async def _load_submission_deck_cards(
+    db: ResultDbSession,
+    *,
+    submission_ids: tuple[uuid.UUID, ...],
+) -> dict[uuid.UUID, tuple[SeasonResultSubmissionDeckCard, ...]]:
+    if not submission_ids:
+        return {}
+    result = await db.execute(
+        select(SeasonResultSubmissionDeckCard).where(
+            SeasonResultSubmissionDeckCard.submission_id.in_(submission_ids)
+        )
+    )
+    cards_by_submission: dict[uuid.UUID, list[SeasonResultSubmissionDeckCard]] = {}
+    for card in result.scalars().all():
+        cards_by_submission.setdefault(card.submission_id, []).append(card)
+    return {
+        submission_id: tuple(cards)
+        for submission_id, cards in cards_by_submission.items()
+    }
 
 
 async def _load_active_participant(
@@ -507,6 +570,7 @@ async def submit_match_result(
     actor_global_roles: tuple[GlobalRole, ...],
     score: MatchResultScore,
     note: str | None = None,
+    season_deck_id: uuid.UUID | None = None,
     request_id: str | None = None,
     now: Any | None = None,
 ) -> MatchResultContext:
@@ -556,6 +620,22 @@ async def submit_match_result(
             match_id=match.id,
             attempt_number=result.attempt_number,
         )
+        selected_deck: SeasonDeck | None = None
+        deck_snapshot_rows: tuple[Any, ...] = ()
+        if season_deck_id is not None:
+            selected_deck = await _load_season_deck(
+                db,
+                season_id=season.id,
+                user_id=actor_user_id,
+                season_deck_id=season_deck_id,
+            )
+            if selected_deck is None:
+                raise ResultValidationError(("season_deck_not_found",))
+            deck_snapshot_rows = await _load_deck_card_snapshot_rows(
+                db,
+                season_deck_id=selected_deck.id,
+            )
+
         submission = SeasonResultSubmission(
             id=uuid.uuid4(),
             season_id=season.id,
@@ -567,9 +647,27 @@ async def submit_match_result(
             player_one_game_wins=score.player_one_game_wins,
             player_two_game_wins=score.player_two_game_wins,
             note=note,
+            season_deck_id=selected_deck.id if selected_deck is not None else None,
+            season_deck_name=selected_deck.name if selected_deck is not None else None,
             submitted_at=timestamp,
         )
         db.add(submission)
+        submitted_deck_cards: list[SeasonResultSubmissionDeckCard] = []
+        for row in deck_snapshot_rows:
+            snapshot_card = SeasonResultSubmissionDeckCard(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                schedule_id=schedule.id,
+                match_id=match.id,
+                submission_id=submission.id,
+                season_deck_id=selected_deck.id if selected_deck is not None else season_deck_id,
+                card_printing_id=row.card_printing_id,
+                card_name=row.card_name,
+                set_code=row.set_code,
+                collector_number=row.collector_number,
+            )
+            db.add(snapshot_card)
+            submitted_deck_cards.append(snapshot_card)
         match.result_activity_started_at = match.result_activity_started_at or timestamp
         all_submissions = tuple((*existing_submissions, submission))
         await db.flush()
@@ -655,6 +753,15 @@ async def submit_match_result(
                     metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
                 )
 
+        submitted_deck_cards_by_submission = {submission.id: tuple(submitted_deck_cards)}
+        if result.status is SeasonMatchResultStatus.CONFIRMED:
+            submitted_deck_cards_by_submission.update(
+                await _load_submission_deck_cards(
+                    db,
+                    submission_ids=tuple(item.id for item in existing_submissions),
+                )
+            )
+
         await db.commit()
         actor_is_manager = False
         return MatchResultContext(
@@ -666,6 +773,7 @@ async def submit_match_result(
                 actor_user_id=actor_user_id,
                 actor_is_manager=actor_is_manager,
             ),
+            submitted_deck_cards=submitted_deck_cards_by_submission,
         )
     except Exception:
         await db.rollback()
@@ -707,15 +815,21 @@ async def get_match_result_context(
         actor_participant is not None
         and actor_participant.role is SeasonParticipantRole.COMMISSIONER
     )
+    visible_submissions = _visible_submissions(
+        result=result,
+        submissions=submissions,
+        actor_user_id=actor_user_id,
+        actor_is_manager=actor_is_manager,
+    )
+    submitted_deck_cards = await _load_submission_deck_cards(
+        db,
+        submission_ids=tuple(submission.id for submission in visible_submissions),
+    )
     return MatchResultContext(
         result=result,
         all_submissions=submissions,
-        visible_submissions=_visible_submissions(
-            result=result,
-            submissions=submissions,
-            actor_user_id=actor_user_id,
-            actor_is_manager=actor_is_manager,
-        ),
+        visible_submissions=visible_submissions,
+        submitted_deck_cards=submitted_deck_cards,
     )
 
 

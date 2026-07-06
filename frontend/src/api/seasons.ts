@@ -224,6 +224,14 @@ export interface SchedulePlayer {
   displayName: string | null;
 }
 
+export interface ScheduleResultSummary {
+  status: "tbd" | "dispute" | "confirmed" | string;
+  winnerUserId: string | null;
+  playerOneGameWins: number | null;
+  playerTwoGameWins: number | null;
+  displayText: string;
+}
+
 export interface ScheduleMatch {
   id: string;
   roundNumber: number;
@@ -236,6 +244,7 @@ export interface ScheduleMatch {
   byePlayer: SchedulePlayer | null;
   agreedMatchTimeAt: string | null;
   agreedMatchTimeSetByUserId: string | null;
+  resultSummary: ScheduleResultSummary | null;
 }
 
 export interface SeasonSchedule {
@@ -250,6 +259,19 @@ export interface SeasonSchedule {
   warnings: string[];
 }
 
+export interface SubmittedDeckCard {
+  cardPrintingId: string;
+  cardName: string;
+  setCode: string;
+  collectorNumber: string;
+}
+
+export interface SubmittedDeck {
+  seasonDeckId: string;
+  seasonDeckName: string;
+  cards: SubmittedDeckCard[];
+}
+
 export interface ResultSubmission {
   id: string;
   userId: string;
@@ -257,6 +279,9 @@ export interface ResultSubmission {
   playerOneGameWins: number;
   playerTwoGameWins: number;
   note: string | null;
+  seasonDeckId: string | null;
+  seasonDeckName: string | null;
+  submittedDeck: SubmittedDeck | null;
   submittedAt: string;
 }
 
@@ -276,6 +301,7 @@ export interface SubmitMatchResultPayload {
   playerOneGameWins: number;
   playerTwoGameWins: number;
   note?: string | null;
+  seasonDeckId?: string | null;
 }
 
 export interface ResolveMatchResultPayload {
@@ -781,6 +807,17 @@ export async function loadSeasonStandings(seasonId: string): Promise<StandingRow
   return readArray(body, "standings").map(normalizeStandingRow);
 }
 
+export async function loadWeeklySeasonStandings(
+  seasonId: string,
+  weekNumber: number
+): Promise<StandingRow[]> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/standings?week=${encodeURIComponent(String(weekNumber))}`
+  );
+  const body = requireRecord(response, "Invalid standings response.");
+  return readArray(body, "standings").map(normalizeStandingRow);
+}
+
 export async function loadPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
   const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/playoffs`);
   return normalizePlayoffBracketEnvelope(response);
@@ -1202,7 +1239,8 @@ function resultScoreRequestBody(payload: SubmitMatchResultPayload): Record<strin
     winner_user_id: payload.winnerUserId,
     player_one_game_wins: payload.playerOneGameWins,
     player_two_game_wins: payload.playerTwoGameWins,
-    note: payload.note
+    note: payload.note,
+    season_deck_id: payload.seasonDeckId
   };
 }
 
@@ -1249,7 +1287,22 @@ function normalizeScheduleMatch(value: unknown): ScheduleMatch {
     playerTwo: normalizeNullableSchedulePlayer(match.player_two),
     byePlayer: normalizeNullableSchedulePlayer(match.bye_player),
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
-    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id")
+    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),
+    resultSummary: normalizeNullableScheduleResultSummary(match.result_summary)
+  };
+}
+
+function normalizeNullableScheduleResultSummary(value: unknown): ScheduleResultSummary | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const summary = requireRecord(value, "Invalid schedule response.");
+  return {
+    status: readString(summary, "status", "Invalid schedule response."),
+    winnerUserId: readNullableString(summary, "winner_user_id"),
+    playerOneGameWins: readNullableNumber(summary, "player_one_game_wins"),
+    playerTwoGameWins: readNullableNumber(summary, "player_two_game_wins"),
+    displayText: readString(summary, "display_text", "Invalid schedule response.")
   };
 }
 
@@ -1289,7 +1342,30 @@ function normalizeResultSubmission(value: unknown): ResultSubmission {
       "Invalid match result response."
     ),
     note: readNullableString(submission, "note"),
+    seasonDeckId: readNullableString(submission, "season_deck_id"),
+    seasonDeckName: readNullableString(submission, "season_deck_name"),
+    submittedDeck: normalizeNullableSubmittedDeck(submission.submitted_deck),
     submittedAt: readString(submission, "submitted_at", "Invalid match result response.")
+  };
+}
+
+function normalizeNullableSubmittedDeck(value: unknown): SubmittedDeck | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const deck = requireRecord(value, "Invalid match result response.");
+  return {
+    seasonDeckId: readString(deck, "season_deck_id", "Invalid match result response."),
+    seasonDeckName: readString(deck, "season_deck_name", "Invalid match result response."),
+    cards: readArray(deck, "cards").map((cardValue) => {
+      const card = requireRecord(cardValue, "Invalid match result response.");
+      return {
+        cardPrintingId: readString(card, "card_printing_id", "Invalid match result response."),
+        cardName: readString(card, "card_name", "Invalid match result response."),
+        setCode: readString(card, "set_code", "Invalid match result response."),
+        collectorNumber: readString(card, "collector_number", "Invalid match result response.")
+      };
+    })
   };
 }
 

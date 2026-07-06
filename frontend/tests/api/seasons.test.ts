@@ -28,6 +28,7 @@ import {
   listCommissionerDraftSeasons,
   loadSeasonParticipants,
   loadSeasonStandings,
+  loadWeeklySeasonStandings,
   markNotificationRead,
   archiveSeason,
   cancelMatch,
@@ -164,7 +165,14 @@ function scheduleEnvelope(status = "draft"): unknown {
           player_two: { id: "user-2", username: "member", display_name: "Member" },
           bye_player: null,
           agreed_match_time_at: null,
-          agreed_match_time_set_by_user_id: null
+          agreed_match_time_set_by_user_id: null,
+          result_summary: {
+            status: "confirmed",
+            winner_user_id: "user-1",
+            player_one_game_wins: 2,
+            player_two_game_wins: 1,
+            display_text: "Commissioner wins 2-1"
+          }
         }
       ],
       validation: {
@@ -196,6 +204,23 @@ function matchResultEnvelope(status = "pending"): unknown {
           player_one_game_wins: 2,
           player_two_game_wins: 1,
           note: "Close games.",
+          season_deck_id: "deck-1",
+          season_deck_name: "Week One Tempo",
+          submitted_deck:
+            status === "confirmed"
+              ? {
+                  season_deck_id: "deck-1",
+                  season_deck_name: "Week One Tempo",
+                  cards: [
+                    {
+                      card_printing_id: "card-1",
+                      card_name: "Lightning Bolt",
+                      set_code: "clu",
+                      collector_number: "141"
+                    }
+                  ]
+                }
+              : null,
           submitted_at: "2026-06-07T20:30:00Z"
         }
       ]
@@ -1012,6 +1037,23 @@ describe("season API", () => {
     );
   });
 
+  it("loads selected weekly standings snapshot", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const standings = await loadWeeklySeasonStandings("season-1", 2);
+
+    expect(standings[0]).toMatchObject({
+      gameWins: 2,
+      matchRecord: "1-0",
+      totalPoints: 5
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/standings?week=2",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
   it("loads and mutates result and standings endpoints", async () => {
     const fetchMock = vi
       .fn()
@@ -1029,9 +1071,10 @@ describe("season API", () => {
       winnerUserId: "user-1",
       playerOneGameWins: 2,
       playerTwoGameWins: 1,
-      note: "Close games."
+      note: "Close games.",
+      seasonDeckId: "deck-1"
     });
-    await resolveMatchResult("season-1", "match-1", { submissionId: "submission-1" });
+    const resolved = await resolveMatchResult("season-1", "match-1", { submissionId: "submission-1" });
     await resetMatchResult("season-1", "match-1");
     await forfeitMatch("season-1", "match-1", { winnerUserId: "user-1" });
     const cancelled = await cancelMatch("season-1", "match-1");
@@ -1039,9 +1082,15 @@ describe("season API", () => {
 
     expect(loadedResult.submissions[0]).toMatchObject({
       note: "Close games.",
+      seasonDeckId: "deck-1",
+      submittedDeck: null,
       userId: "user-1"
     });
     expect(submitted.status).toBe("pending");
+    expect(resolved.submissions[0].submittedDeck?.cards[0]).toMatchObject({
+      cardName: "Lightning Bolt",
+      setCode: "clu"
+    });
     expect(cancelled.status).toBe("cancelled");
     expect(standings[0]).toMatchObject({
       gameWins: 2,
@@ -1062,7 +1111,8 @@ describe("season API", () => {
           winner_user_id: "user-1",
           player_one_game_wins: 2,
           player_two_game_wins: 1,
-          note: "Close games."
+          note: "Close games.",
+          season_deck_id: "deck-1"
         }),
         method: "POST"
       })

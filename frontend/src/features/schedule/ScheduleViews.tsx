@@ -542,6 +542,7 @@ export function SeasonMatchPage() {
   const backToCommissioner = new URLSearchParams(location.search).get("from") === "commissioner";
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
+  const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
   const canEditAgreedTime =
     !match.isBye &&
     Boolean(
@@ -583,7 +584,7 @@ export function SeasonMatchPage() {
 
         <section className="box psl-tool-panel" aria-labelledby="agreed-time-heading">
           <h2 className="title is-5" id="agreed-time-heading">
-            Match time
+            Match date and time
           </h2>
           {canEditAgreedTime ? (
             <form className="psl-inline-search" onSubmit={handleSaveAgreedTime}>
@@ -611,7 +612,15 @@ export function SeasonMatchPage() {
           )}
         </section>
 
-        <MatchResultPanel currentUserId={currentUserId} match={match} season={season} />
+        <MatchDeckUsedPanel matchHasStarted={matchHasStarted} />
+
+        <MatchResultPanel
+          allowManagerControls={backToCommissioner}
+          currentUserId={currentUserId}
+          isResultEntryLocked={!matchHasStarted}
+          match={match}
+          season={season}
+        />
       </div>
     </section>
   );
@@ -837,6 +846,23 @@ function ScheduleDetail({ label, value }: { label: string; value: string }) {
   );
 }
 
+function MatchDeckUsedPanel({ matchHasStarted }: { matchHasStarted: boolean }) {
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="match-deck-used-heading">
+      <h2 className="title is-5" id="match-deck-used-heading">
+        Deck used
+      </h2>
+      {matchHasStarted ? (
+        <div className="notification is-light">
+          Choose the season deck you used when you submit your match result.
+        </div>
+      ) : (
+        <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>
+      )}
+    </section>
+  );
+}
+
 async function loadOptionalSchedule(
   seasonId: string,
   view: "draft" | "published"
@@ -882,6 +908,7 @@ function scheduleMatchFromPlayoffMatch(
     isBye: false,
     playerOne: playerFromUserId(match.playerOneUserId, participants),
     playerTwo: playerFromUserId(match.playerTwoUserId, participants),
+    resultSummary: null,
     roundLabel: match.label,
     roundNumber: match.roundNumber,
     roundStartDate: null,
@@ -1126,4 +1153,12 @@ function toApiDatetime(value: string): string | null {
     return null;
   }
   return parsed.toISOString();
+}
+
+function hasMatchStarted(value: string | null): boolean {
+  if (!value) {
+    return false;
+  }
+  const parsed = new Date(value);
+  return !Number.isNaN(parsed.getTime()) && parsed.getTime() <= Date.now();
 }

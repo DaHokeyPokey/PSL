@@ -23,6 +23,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.schedules import (
     ScheduleMatchResult,
     ScheduleResult,
+    ScheduleResultSummary,
     ScheduleValidationResult,
 )
 from app.modules.users.models import User, UserStatus
@@ -110,6 +111,13 @@ def _schedule_result(season_id: uuid.UUID) -> ScheduleResult:
                 player_one=player_one,
                 player_two=player_two,
                 bye_player=None,
+                result_summary=ScheduleResultSummary(
+                    status="confirmed",
+                    winner_user_id=player_one.id,
+                    player_one_game_wins=2,
+                    player_two_game_wins=1,
+                    display_text="Player One wins 2-1",
+                ),
             ),
         ),
         validation=ScheduleValidationResult(
@@ -211,6 +219,13 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                     "bye_player": None,
                     "agreed_match_time_at": None,
                     "agreed_match_time_set_by_user_id": None,
+                    "result_summary": {
+                        "status": "confirmed",
+                        "winner_user_id": str(player_one.id),
+                        "player_one_game_wins": 2,
+                        "player_two_game_wins": 1,
+                        "display_text": "Player One wins 2-1",
+                    },
                 }
             ],
             "validation": {

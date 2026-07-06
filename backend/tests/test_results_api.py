@@ -13,6 +13,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.seasons import results as result_services
+from app.modules.seasons import snapshots as snapshot_services
 from app.modules.seasons.models import (
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -153,6 +154,7 @@ def test_submit_result_returns_privacy_filtered_submission(
             "player_one_game_wins": 2,
             "player_two_game_wins": 1,
             "note": "Close match.",
+            "season_deck_id": str(uuid.UUID("00000000-0000-0000-0000-000000000123")),
         },
     )
 
@@ -167,6 +169,7 @@ def test_submit_result_returns_privacy_filtered_submission(
         player_one_game_wins=2,
         player_two_game_wins=1,
     )
+    assert calls[0]["season_deck_id"] == uuid.UUID("00000000-0000-0000-0000-000000000123")
     assert response.json() == {
         "result": {
             "id": str(context.result.id),
@@ -184,6 +187,9 @@ def test_submit_result_returns_privacy_filtered_submission(
                     "player_one_game_wins": 2,
                     "player_two_game_wins": 1,
                     "note": "Close match.",
+                    "season_deck_id": None,
+                    "season_deck_name": None,
+                    "submitted_deck": None,
                     "submitted_at": "2099-06-02T12:00:00Z",
                 }
             ],
@@ -202,6 +208,60 @@ def test_list_standings_requires_standings_read_permission() -> None:
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_list_weekly_standings_returns_stored_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="viewer")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+    snapshot_user_id = uuid.uuid4()
+
+    async def fake_get_weekly_standings(*args: object, **kwargs: object) -> list[dict[str, object]]:
+        calls.append({"args": args, **kwargs})
+        return [
+            {
+                "rank": 1,
+                "user_id": str(snapshot_user_id),
+                "username": "alice",
+                "display_name": "Alice",
+                "match_record": "2-0",
+                "game_wins": 4,
+                "total_points": 10,
+                "power_ranking": "-",
+            }
+        ]
+
+    monkeypatch.setattr(
+        snapshot_services,
+        "get_weekly_snapshot_standings",
+        fake_get_weekly_standings,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("standings.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/standings?week=2")
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["week_number"] == 2
+    assert response.json()["standings"][0] == {
+        "rank": 1,
+        "member": {
+            "id": str(snapshot_user_id),
+            "username": "alice",
+            "display_name": "Alice",
+        },
+        "match_record": "2-0",
+        "game_wins": 4,
+        "total_points": 10,
+        "power_ranking": "-",
+    }
 
 
 def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) -> None:

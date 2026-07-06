@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
@@ -324,6 +325,228 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
     assert "owner@example.com" not in str(snapshot.snapshot_json)
     assert "password" not in str(snapshot.snapshot_json).lower()
     assert db.added == [snapshot]
+    assert db.commit_count == 1
+
+
+def test_weekly_snapshot_standings_only_include_results_through_week_window() -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    challenger = _user(username="challenger", display_name="Challenger")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    challenger_participant = _participant(season_id=season.id, user_id=challenger.id)
+    regular_schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+        published_at=datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
+    )
+    week_one = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=regular_schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 3, 7),
+    )
+    week_two = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=regular_schedule.id,
+        round_number=2,
+        label="Week 2",
+        round_start_date=date(2026, 3, 14),
+    )
+    week_one_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=week_one.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=owner_participant.id,
+        player_two_participant_id=challenger_participant.id,
+        player_one_user_id=owner.id,
+        player_two_user_id=challenger.id,
+    )
+    week_two_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=week_two.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=owner_participant.id,
+        player_two_participant_id=challenger_participant.id,
+        player_one_user_id=owner.id,
+        player_two_user_id=challenger.id,
+    )
+    week_one_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=week_one_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=owner.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+        resolved_at=datetime(2026, 3, 13, 22, 0, tzinfo=UTC),
+        resolution_source="automatic_confirmation",
+    )
+    week_two_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=week_two_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=challenger.id,
+        player_one_game_wins=0,
+        player_two_game_wins=2,
+        resolved_at=datetime(2026, 3, 20, 22, 0, tzinfo=UTC),
+        resolution_source="automatic_confirmation",
+    )
+    db = FakeSnapshotSession(
+        execute_results=[
+            [season],
+            [],
+            [(challenger_participant, challenger), (owner_participant, owner)],
+            [],
+            [regular_schedule],
+            [week_one, week_two],
+            [week_one_match, week_two_match],
+            [week_one_result, week_two_result],
+            [],
+        ]
+    )
+
+    snapshot = asyncio.run(
+        capture_weekly_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor.id,
+            captured_at=datetime(2026, 3, 14, 4, 5, tzinfo=UTC),
+        )
+    )
+
+    assert snapshot.week_number == 1
+    assert snapshot.snapshot_json["standings"] == [
+        {
+            "rank": 1,
+            "user_id": str(owner.id),
+            "username": "owner",
+            "display_name": "Pool Owner",
+            "match_record": "1-0",
+            "game_wins": 2,
+            "total_points": 5,
+            "power_ranking": "-",
+        },
+        {
+            "rank": 2,
+            "user_id": str(challenger.id),
+            "username": "challenger",
+            "display_name": "Challenger",
+            "match_record": "0-1",
+            "game_wins": 1,
+            "total_points": 1,
+            "power_ranking": "-",
+        },
+    ]
+
+
+def test_weekly_snapshot_can_recalculate_existing_week_after_late_result() -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    challenger = _user(username="challenger", display_name="Challenger")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    challenger_participant = _participant(season_id=season.id, user_id=challenger.id)
+    existing = SeasonWeeklySnapshot(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        week_number=1,
+        window_start_at=datetime(2026, 3, 7, 5, 0, tzinfo=UTC),
+        window_end_at=datetime(2026, 3, 14, 4, 0, tzinfo=UTC),
+        boundary_timezone="America/New_York",
+        boundary_week_start_day=WeekDay.SATURDAY,
+        captured_at=datetime(2026, 3, 14, 4, 5, tzinfo=UTC),
+        captured_by_user_id=actor.id,
+        snapshot_json={"standings": []},
+    )
+    regular_schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    week_one = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=regular_schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 3, 7),
+    )
+    week_one_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=week_one.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=owner_participant.id,
+        player_two_participant_id=challenger_participant.id,
+        player_one_user_id=owner.id,
+        player_two_user_id=challenger.id,
+    )
+    late_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=week_one_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=owner.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+        resolved_at=datetime(2026, 3, 16, 22, 0, tzinfo=UTC),
+        resolution_source="manager_resolution",
+    )
+    db = FakeSnapshotSession(
+        execute_results=[
+            [season],
+            [existing],
+            [(challenger_participant, challenger), (owner_participant, owner)],
+            [],
+            [regular_schedule],
+            [week_one],
+            [week_one_match],
+            [late_result],
+            [],
+        ]
+    )
+
+    snapshot = asyncio.run(
+        capture_weekly_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor.id,
+            captured_at=datetime(2026, 3, 20, 16, 0, tzinfo=UTC),
+            week_number=1,
+            recalculate=True,
+        )
+    )
+
+    standings = cast(list[dict[str, Any]], snapshot.snapshot_json["standings"])
+
+    assert snapshot is existing
+    assert standings[0]["username"] == "owner"
+    assert standings[0]["match_record"] == "1-0"
+    assert snapshot.captured_at == datetime(2026, 3, 20, 16, 0, tzinfo=UTC)
+    assert db.flush_count == 1
     assert db.commit_count == 1
 
 

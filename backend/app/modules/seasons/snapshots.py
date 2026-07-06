@@ -71,6 +71,15 @@ class SnapshotNotFoundError(SnapshotServiceError):
         )
 
 
+class WeeklySnapshotNotFoundError(SnapshotServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="weekly_snapshot_not_found",
+            message="Weekly standings snapshot not found.",
+        )
+
+
 class SnapshotValidationError(SnapshotServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(status_code=422, code=code, message=message)
@@ -101,6 +110,56 @@ def _local_midnight(value: date, timezone: ZoneInfo) -> datetime:
     return datetime.combine(value, time.min, tzinfo=timezone)
 
 
+def _business_timezone(value: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(value)
+    except ZoneInfoNotFoundError as exc:
+        raise SnapshotValidationError(
+            code="invalid_business_timezone",
+            message="Business timezone is not available.",
+        ) from exc
+
+
+def _first_week_boundary(
+    *,
+    season_start_date: date,
+    week_start_day: WeekDay,
+    timezone: ZoneInfo,
+) -> datetime:
+    target_weekday = _week_day_index(week_start_day)
+    first_boundary_date = season_start_date + timedelta(
+        days=(target_weekday - season_start_date.weekday()) % 7
+    )
+    return _local_midnight(first_boundary_date, timezone)
+
+
+def calculate_week_window(
+    *,
+    season_start_date: date,
+    week_start_day: WeekDay,
+    business_timezone: str,
+    week_number: int,
+) -> WeeklySnapshotWindow:
+    if week_number < 1:
+        raise SnapshotValidationError(
+            code="invalid_snapshot_week",
+            message="Snapshot week number must be positive.",
+        )
+    timezone = _business_timezone(business_timezone)
+    first_boundary = _first_week_boundary(
+        season_start_date=season_start_date,
+        week_start_day=week_start_day,
+        timezone=timezone,
+    )
+    window_start = first_boundary + timedelta(days=7 * (week_number - 1))
+    window_end = window_start + timedelta(days=7)
+    return WeeklySnapshotWindow(
+        week_number=week_number,
+        window_start_at=window_start.astimezone(UTC),
+        window_end_at=window_end.astimezone(UTC),
+    )
+
+
 def calculate_completed_week_window(
     *,
     season_start_date: date,
@@ -109,13 +168,7 @@ def calculate_completed_week_window(
     captured_at: datetime,
 ) -> WeeklySnapshotWindow:
     captured_utc = _as_utc(captured_at)
-    try:
-        timezone = ZoneInfo(business_timezone)
-    except ZoneInfoNotFoundError as exc:
-        raise SnapshotValidationError(
-            code="invalid_business_timezone",
-            message="Business timezone is not available.",
-        ) from exc
+    timezone = _business_timezone(business_timezone)
 
     captured_local = captured_utc.astimezone(timezone)
     target_weekday = _week_day_index(week_start_day)
@@ -126,10 +179,11 @@ def calculate_completed_week_window(
         current_boundary -= timedelta(days=7)
 
     window_start = current_boundary - timedelta(days=7)
-    first_boundary_date = season_start_date + timedelta(
-        days=(target_weekday - season_start_date.weekday()) % 7
+    first_boundary = _first_week_boundary(
+        season_start_date=season_start_date,
+        week_start_day=week_start_day,
+        timezone=timezone,
     )
-    first_boundary = _local_midnight(first_boundary_date, timezone)
     if window_start < first_boundary:
         raise SnapshotValidationError(
             code="snapshot_window_before_season",
@@ -390,16 +444,22 @@ def _build_matches_snapshot(
                 "round_label": round_row.label if round_row is not None else None,
                 "status": match.status.value,
                 "is_bye": match.is_bye,
-                "player_one_user_id": str(match.player_one_user_id) if match.player_one_user_id else None,
+                "player_one_user_id": (
+                    str(match.player_one_user_id) if match.player_one_user_id else None
+                ),
                 "player_one_username": player_one.username if player_one is not None else None,
-                "player_two_user_id": str(match.player_two_user_id) if match.player_two_user_id else None,
+                "player_two_user_id": (
+                    str(match.player_two_user_id) if match.player_two_user_id else None
+                ),
                 "player_two_username": player_two.username if player_two is not None else None,
                 "bye_user_id": str(match.bye_user_id) if match.bye_user_id else None,
                 "bye_username": bye_user.username if bye_user is not None else None,
                 "agreed_match_time_at": _iso_datetime(match.agreed_match_time_at),
                 "result_activity_started_at": _iso_datetime(match.result_activity_started_at),
                 "result_status": result.status.value if result is not None else None,
-                "winner_user_id": str(result.winner_user_id) if result and result.winner_user_id else None,
+                "winner_user_id": (
+                    str(result.winner_user_id) if result and result.winner_user_id else None
+                ),
                 "winner_username": winner.username if winner is not None else None,
                 "player_one_game_wins": result.player_one_game_wins if result is not None else None,
                 "player_two_game_wins": result.player_two_game_wins if result is not None else None,
@@ -423,7 +483,12 @@ def _build_history_snapshot(rows: list[SeasonHistoryEvent]) -> list[dict[str, ob
     ]
 
 
-async def _build_snapshot_json(db: SnapshotDbSession, *, season: Season) -> dict[str, object]:
+async def _build_snapshot_json(
+    db: SnapshotDbSession,
+    *,
+    season: Season,
+    through_week_number: int | None = None,
+) -> dict[str, object]:
     participant_rows = await _load_participant_rows(db, season_id=season.id)
     card_pool_rows = await _load_card_pool_rows(db, season_id=season.id)
     regular_schedule = await _load_regular_schedule(db, season_id=season.id)
@@ -435,6 +500,17 @@ async def _build_snapshot_json(db: SnapshotDbSession, *, season: Season) -> dict
         round_rows = await _load_schedule_round_rows(db, schedule_id=regular_schedule.id)
         match_rows = await _load_match_rows(db, schedule_id=regular_schedule.id)
         result_rows = await _load_result_rows(db, schedule_id=regular_schedule.id)
+        if through_week_number is not None:
+            round_by_id = {round_row.id: round_row for round_row in round_rows}
+            match_rows = [
+                match
+                for match in match_rows
+                if match.round_id is not None
+                and round_by_id.get(match.round_id) is not None
+                and round_by_id[match.round_id].round_number <= through_week_number
+            ]
+            match_ids = {match.id for match in match_rows}
+            result_rows = [result for result in result_rows if result.match_id in match_ids]
         standings = build_regular_season_standings(
             participants=tuple(participant_rows),
             matches=tuple(match_rows),
@@ -464,6 +540,8 @@ async def capture_weekly_snapshot(
     season_id: uuid.UUID,
     captured_by_user_id: uuid.UUID | None = None,
     captured_at: datetime | None = None,
+    week_number: int | None = None,
+    recalculate: bool = False,
 ) -> SeasonWeeklySnapshot:
     timestamp = _as_utc(captured_at or utc_now())
     try:
@@ -476,11 +554,20 @@ async def capture_weekly_snapshot(
                 message="Season start date is required for snapshot.",
             )
 
-        window = calculate_completed_week_window(
-            season_start_date=season.season_start_date,
-            week_start_day=season.week_start_day,
-            business_timezone=season.business_timezone,
-            captured_at=timestamp,
+        window = (
+            calculate_week_window(
+                season_start_date=season.season_start_date,
+                week_start_day=season.week_start_day,
+                business_timezone=season.business_timezone,
+                week_number=week_number,
+            )
+            if week_number is not None
+            else calculate_completed_week_window(
+                season_start_date=season.season_start_date,
+                week_start_day=season.week_start_day,
+                business_timezone=season.business_timezone,
+                captured_at=timestamp,
+            )
         )
         existing = await _load_weekly_snapshot(
             db,
@@ -488,6 +575,21 @@ async def capture_weekly_snapshot(
             week_number=window.week_number,
         )
         if existing is not None:
+            if not recalculate:
+                return existing
+            existing.window_start_at = window.window_start_at
+            existing.window_end_at = window.window_end_at
+            existing.boundary_timezone = season.business_timezone
+            existing.boundary_week_start_day = season.week_start_day
+            existing.captured_at = timestamp
+            existing.captured_by_user_id = captured_by_user_id
+            existing.snapshot_json = await _build_snapshot_json(
+                db,
+                season=season,
+                through_week_number=window.week_number,
+            )
+            await db.flush()
+            await db.commit()
             return existing
 
         snapshot = SeasonWeeklySnapshot(
@@ -500,7 +602,11 @@ async def capture_weekly_snapshot(
             boundary_week_start_day=season.week_start_day,
             captured_at=timestamp,
             captured_by_user_id=captured_by_user_id,
-            snapshot_json=await _build_snapshot_json(db, season=season),
+            snapshot_json=await _build_snapshot_json(
+                db,
+                season=season,
+                through_week_number=window.week_number,
+            ),
         )
         db.add(snapshot)
         await db.flush()
@@ -509,6 +615,24 @@ async def capture_weekly_snapshot(
     except Exception:
         await db.rollback()
         raise
+
+
+async def get_weekly_snapshot_standings(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+    week_number: int,
+) -> list[dict[str, object]]:
+    snapshot = await _load_weekly_snapshot(db, season_id=season_id, week_number=week_number)
+    if snapshot is None:
+        raise WeeklySnapshotNotFoundError()
+    standings = snapshot.snapshot_json.get("standings")
+    if not isinstance(standings, list):
+        raise SnapshotValidationError(
+            code="invalid_weekly_snapshot",
+            message="Weekly standings snapshot is invalid.",
+        )
+    return [cast(dict[str, object], row) for row in standings if isinstance(row, dict)]
 
 
 async def capture_final_snapshot(
@@ -554,8 +678,11 @@ __all__ = [
     "SnapshotNotFoundError",
     "SnapshotServiceError",
     "SnapshotValidationError",
+    "WeeklySnapshotNotFoundError",
     "WeeklySnapshotWindow",
     "calculate_completed_week_window",
+    "calculate_week_window",
     "capture_final_snapshot",
     "capture_weekly_snapshot",
+    "get_weekly_snapshot_standings",
 ]

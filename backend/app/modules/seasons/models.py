@@ -734,7 +734,63 @@ class SeasonResultSubmission(Base):
     player_one_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
     player_two_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_decks.id"),
+        nullable=True,
+    )
+    season_deck_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class SeasonResultSubmissionDeckCard(Base):
+    __tablename__ = "season_result_submission_deck_cards"
+    __table_args__ = (
+        Index("season_result_submission_deck_cards_submission_idx", "submission_id"),
+        Index("season_result_submission_deck_cards_match_idx", "match_id"),
+        Index("season_result_submission_deck_cards_deck_idx", "season_deck_id"),
+        Index("season_result_submission_deck_cards_card_idx", "card_printing_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_schedules.id"),
+        nullable=False,
+    )
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_matches.id"),
+        nullable=False,
+    )
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_result_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    season_deck_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_decks.id"),
+        nullable=False,
+    )
+    card_printing_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("card_printings.id"),
+        nullable=False,
+    )
+    card_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    set_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    collector_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
@@ -1266,6 +1322,7 @@ __all__ = [
     "SeasonPlayoffMatch",
     "SeasonPlayoffSeed",
     "SeasonResultSubmission",
+    "SeasonResultSubmissionDeckCard",
     "SeasonSchedule",
     "SeasonScheduleKind",
     "SeasonScheduleParticipant",

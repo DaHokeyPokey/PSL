@@ -31,6 +31,7 @@ from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
     ScheduleMatchResult,
     ScheduleResult,
+    ScheduleResultSummary,
     ScheduleValidationResult,
 )
 from app.modules.seasons.services import (
@@ -672,6 +673,24 @@ class SchedulePlayerResponse(BaseModel):
     display_name: str | None
 
 
+class ScheduleResultSummaryResponse(BaseModel):
+    status: str
+    winner_user_id: uuid.UUID | None
+    player_one_game_wins: int | None
+    player_two_game_wins: int | None
+    display_text: str
+
+    @classmethod
+    def from_result(cls, result: ScheduleResultSummary) -> Self:
+        return cls(
+            status=result.status,
+            winner_user_id=result.winner_user_id,
+            player_one_game_wins=result.player_one_game_wins,
+            player_two_game_wins=result.player_two_game_wins,
+            display_text=result.display_text,
+        )
+
+
 class ScheduleMatchResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -686,6 +705,7 @@ class ScheduleMatchResponse(BaseModel):
     bye_player: SchedulePlayerResponse | None
     agreed_match_time_at: datetime | None
     agreed_match_time_set_by_user_id: uuid.UUID | None
+    result_summary: ScheduleResultSummaryResponse | None
 
     @classmethod
     def from_result(cls, result: ScheduleMatchResult) -> Self:
@@ -725,6 +745,11 @@ class ScheduleMatchResponse(BaseModel):
             ),
             agreed_match_time_at=result.match.agreed_match_time_at,
             agreed_match_time_set_by_user_id=result.match.agreed_match_time_set_by_user_id,
+            result_summary=(
+                ScheduleResultSummaryResponse.from_result(result.result_summary)
+                if result.result_summary is not None
+                else None
+            ),
         )
 
 
@@ -785,6 +810,7 @@ class ResultSubmissionRequest(BaseModel):
     player_one_game_wins: int = Field(ge=0, le=2)
     player_two_game_wins: int = Field(ge=0, le=2)
     note: str | None = Field(default=None, max_length=5000)
+    season_deck_id: uuid.UUID | None = None
 
     @field_validator("note")
     @classmethod
@@ -826,6 +852,19 @@ class ResultForfeitRequest(BaseModel):
     winner_user_id: uuid.UUID
 
 
+class SubmittedDeckCardResponse(BaseModel):
+    card_printing_id: uuid.UUID
+    card_name: str
+    set_code: str
+    collector_number: str
+
+
+class SubmittedDeckResponse(BaseModel):
+    season_deck_id: uuid.UUID
+    season_deck_name: str
+    cards: list[SubmittedDeckCardResponse]
+
+
 class ResultSubmissionResponse(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
@@ -833,6 +872,9 @@ class ResultSubmissionResponse(BaseModel):
     player_one_game_wins: int
     player_two_game_wins: int
     note: str | None
+    season_deck_id: uuid.UUID | None
+    season_deck_name: str | None
+    submitted_deck: SubmittedDeckResponse | None
     submitted_at: datetime
 
 
@@ -867,6 +909,27 @@ class MatchResultResponse(BaseModel):
                     player_one_game_wins=submission.player_one_game_wins,
                     player_two_game_wins=submission.player_two_game_wins,
                     note=submission.note,
+                    season_deck_id=submission.season_deck_id,
+                    season_deck_name=submission.season_deck_name,
+                    submitted_deck=(
+                        SubmittedDeckResponse(
+                            season_deck_id=submission.season_deck_id,
+                            season_deck_name=submission.season_deck_name,
+                            cards=[
+                                SubmittedDeckCardResponse(
+                                    card_printing_id=card.card_printing_id,
+                                    card_name=card.card_name,
+                                    set_code=card.set_code,
+                                    collector_number=card.collector_number,
+                                )
+                                for card in context.submitted_deck_cards.get(submission.id, ())
+                            ],
+                        )
+                        if result.status is SeasonMatchResultStatus.CONFIRMED
+                        and submission.season_deck_id is not None
+                        and submission.season_deck_name is not None
+                        else None
+                    ),
                     submitted_at=submission.submitted_at,
                 )
                 for submission in context.visible_submissions
@@ -911,6 +974,23 @@ class StandingRowResponse(BaseModel):
             power_ranking=row.power_ranking,
         )
 
+    @classmethod
+    def from_snapshot(cls, row: dict[str, object]) -> Self:
+        return cls(
+            rank=int(str(row["rank"])),
+            member=StandingsMemberResponse(
+                id=uuid.UUID(str(row["user_id"])),
+                username=str(row["username"]),
+                display_name=(
+                    str(row["display_name"]) if row.get("display_name") is not None else None
+                ),
+            ),
+            match_record=str(row["match_record"]),
+            game_wins=int(str(row["game_wins"])),
+            total_points=int(str(row["total_points"])),
+            power_ranking=str(row["power_ranking"]),
+        )
+
 
 class StandingsResponse(BaseModel):
     standings: list[StandingRowResponse]
@@ -918,6 +998,10 @@ class StandingsResponse(BaseModel):
     @classmethod
     def from_rows(cls, rows: tuple[StandingRow, ...]) -> Self:
         return cls(standings=[StandingRowResponse.from_row(row) for row in rows])
+
+    @classmethod
+    def from_snapshot_rows(cls, rows: list[dict[str, object]]) -> Self:
+        return cls(standings=[StandingRowResponse.from_snapshot(row) for row in rows])
 
 
 class PlayoffGenerateRequest(BaseModel):

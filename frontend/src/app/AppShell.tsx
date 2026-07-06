@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
@@ -17,6 +17,8 @@ type NavbarPageConfig = {
   title: string;
 };
 
+export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
+
 export function AppShell() {
   const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -24,6 +26,10 @@ export function AppShell() {
   const [menuProfile, setMenuProfile] = useState<{
     avatarUrl: string | null;
     currentSeason: ProfileCurrentSeason;
+  } | null>(null);
+  const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
+    pathname: string;
+    title: string;
   } | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -110,6 +116,16 @@ export function AppShell() {
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
+  const navbarTitle =
+    navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
+      ? navbarTitleOverride.title
+      : navbarPage?.title;
+  const setNavbarTitle = useCallback(
+    (title: string | null) => {
+      setNavbarTitleOverride(title ? { pathname: location.pathname, title } : null);
+    },
+    [location.pathname]
+  );
   const mainClassName = [
     "psl-main",
     isHomePage ? "psl-main-home" : null,
@@ -190,8 +206,8 @@ export function AppShell() {
               </Link>
             </div>
 
-            {navbarPage ? (
-              <h1 className="psl-navbar-page-title league-title">{navbarPage.title}</h1>
+            {navbarTitle ? (
+              <h1 className="psl-navbar-page-title league-title">{navbarTitle}</h1>
             ) : null}
 
             <div className="navbar-menu is-active">
@@ -256,7 +272,9 @@ export function AppShell() {
         ) : null}
         <main className={mainClassName}>
           <div className="container">
-            <Outlet />
+            <NavbarTitleContext.Provider value={setNavbarTitle}>
+              <Outlet />
+            </NavbarTitleContext.Provider>
           </div>
         </main>
       </div>
