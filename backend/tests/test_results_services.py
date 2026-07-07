@@ -544,7 +544,7 @@ def test_regular_season_standings_use_confirmed_results_only_and_points_formula(
         for row in rows
     ]
     assert standings_summary == [
-        (1, "alice", "1-0", 2, 5),
+        (1, "alice", "1-0", 2, 3),
         (2, "bob", "0-1", 1, 1),
         (3, "carol", "0-0", 0, 0),
     ]

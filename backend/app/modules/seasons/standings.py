@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 from typing import cast
 
+from app.modules.seasons.formulas import calculate_match_total_points
 from app.modules.seasons.models import (
     SeasonMatch,
     SeasonMatchResult,
@@ -39,7 +40,8 @@ class _StandingAccumulator:
 
     @property
     def total_points(self) -> int:
-        return (self.match_wins * 3) + self.game_wins
+        match_win_points = calculate_match_total_points(match_won=True, games_won=0)
+        return (self.match_wins * match_win_points) + self.game_wins
 
 
 def build_regular_season_standings(

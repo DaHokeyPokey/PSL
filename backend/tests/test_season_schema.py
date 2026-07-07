@@ -7,6 +7,7 @@ from app.db.base import Base
 from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
+    SeasonFormulaKey,
     SeasonInviteStatus,
     SeasonMatchResultStatus,
     SeasonMatchStatus,
@@ -34,6 +35,7 @@ def test_season_tables_are_registered_without_league_tables() -> None:
         "notifications",
         "season_invites",
         "season_participants",
+        "season_metric_formulas",
         "season_final_snapshots",
         "season_history_events",
         "season_weekly_snapshots",
@@ -130,6 +132,11 @@ def test_season_enums_match_approved_beta_states() -> None:
         "draft",
         "published",
         "finalized",
+    }
+    assert {key.value for key in SeasonFormulaKey} == {
+        "total_points",
+        "card_compliance",
+        "packs",
     }
 
 
@@ -244,6 +251,23 @@ def test_notifications_and_audit_logs_use_season_scope() -> None:
     assert "audit_logs_season_id_idx" in {index.name for index in audit_logs.indexes}
 
 
+def test_formula_registry_tracks_named_versioned_metric_formulas() -> None:
+    formulas = Base.metadata.tables["season_metric_formulas"]
+
+    assert formulas.c.formula_key.nullable is False
+    assert formulas.c.version.nullable is False
+    assert formulas.c.name.nullable is False
+    assert formulas.c.description.nullable is True
+    assert formulas.c.definition_json.nullable is False
+    assert formulas.c.is_active.nullable is False
+    assert formulas.c.created_at.nullable is False
+    assert "season_metric_formulas_key_version_uq" in _constraint_names(
+        "season_metric_formulas"
+    )
+    assert "season_metric_formulas_version_ck" in _constraint_names("season_metric_formulas")
+    assert "season_metric_formulas_key_active_idx" in {index.name for index in formulas.indexes}
+
+
 def test_history_and_snapshot_tables_preserve_season_scope_and_safe_json() -> None:
     history_events = Base.metadata.tables["season_history_events"]
     weekly_snapshots = Base.metadata.tables["season_weekly_snapshots"]
@@ -268,6 +292,9 @@ def test_history_and_snapshot_tables_preserve_season_scope_and_safe_json() -> No
     assert weekly_snapshots.c.boundary_week_start_day.nullable is False
     assert weekly_snapshots.c.captured_at.nullable is False
     assert weekly_snapshots.c.captured_by_user_id.nullable is True
+    assert weekly_snapshots.c.total_points_formula_id.nullable is True
+    assert weekly_snapshots.c.card_compliance_formula_id.nullable is True
+    assert weekly_snapshots.c.packs_formula_id.nullable is True
     assert weekly_snapshots.c.snapshot_json.nullable is False
     assert "season_weekly_snapshots_season_week_uq" in _constraint_names(
         "season_weekly_snapshots"
@@ -282,6 +309,9 @@ def test_history_and_snapshot_tables_preserve_season_scope_and_safe_json() -> No
     assert final_snapshots.c.captured_at.nullable is False
     assert final_snapshots.c.captured_by_user_id.nullable is True
     assert final_snapshots.c.boundary_timezone.nullable is False
+    assert final_snapshots.c.total_points_formula_id.nullable is True
+    assert final_snapshots.c.card_compliance_formula_id.nullable is True
+    assert final_snapshots.c.packs_formula_id.nullable is True
     assert final_snapshots.c.snapshot_json.nullable is False
     assert "season_final_snapshots_season_uq" in _constraint_names("season_final_snapshots")
     assert "season_final_snapshots_captured_idx" in {

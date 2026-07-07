@@ -440,7 +440,7 @@ def test_weekly_snapshot_standings_only_include_results_through_week_window() ->
             "display_name": "Pool Owner",
             "match_record": "1-0",
             "game_wins": 2,
-            "total_points": 5,
+            "total_points": 3,
             "power_ranking": "-",
         },
         {
@@ -669,7 +669,7 @@ def test_final_snapshot_captures_regular_season_matches_standings_and_seed_previ
             "display_name": "Pool Owner",
             "match_record": "1-0",
             "game_wins": 2,
-            "total_points": 5,
+            "total_points": 3,
             "power_ranking": "-",
         },
         {
@@ -690,7 +690,7 @@ def test_final_snapshot_captures_regular_season_matches_standings_and_seed_previ
             "username": "owner",
             "display_name": "Pool Owner",
             "match_record": "1-0",
-            "total_points": 5,
+            "total_points": 3,
             "power_ranking": "-",
         },
         {
