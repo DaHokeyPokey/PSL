@@ -109,6 +109,12 @@ class NotificationStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+class SeasonFormulaKey(StrEnum):
+    TOTAL_POINTS = "total_points"
+    CARD_COMPLIANCE = "card_compliance"
+    PACKS = "packs"
+
+
 def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_cls]
 
@@ -1198,6 +1204,44 @@ class SeasonHistoryEvent(Base):
     )
 
 
+class SeasonMetricFormula(Base):
+    __tablename__ = "season_metric_formulas"
+    __table_args__ = (
+        UniqueConstraint(
+            "formula_key",
+            "version",
+            name="season_metric_formulas_key_version_uq",
+        ),
+        CheckConstraint("version > 0", name="season_metric_formulas_version_ck"),
+        Index("season_metric_formulas_key_active_idx", "formula_key", "is_active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    formula_key: Mapped[SeasonFormulaKey] = mapped_column(
+        SqlEnum(SeasonFormulaKey, name="season_formula_key", values_callable=_enum_values),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    definition_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class SeasonWeeklySnapshot(Base):
     __tablename__ = "season_weekly_snapshots"
     __table_args__ = (
@@ -1238,6 +1282,21 @@ class SeasonWeeklySnapshot(Base):
     captured_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),
+        nullable=True,
+    )
+    total_points_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
+        nullable=True,
+    )
+    card_compliance_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
+        nullable=True,
+    )
+    packs_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
         nullable=True,
     )
     snapshot_json: Mapped[dict[str, object]] = mapped_column(
@@ -1289,6 +1348,21 @@ class SeasonFinalSnapshot(Base):
         default="America/New_York",
         server_default="America/New_York",
     )
+    total_points_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
+        nullable=True,
+    )
+    card_compliance_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
+        nullable=True,
+    )
+    packs_formula_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_metric_formulas.id"),
+        nullable=True,
+    )
     snapshot_json: Mapped[dict[str, object]] = mapped_column(
         JSONB,
         nullable=False,
@@ -1308,12 +1382,14 @@ __all__ = [
     "Season",
     "SeasonFinalSnapshot",
     "SeasonHistoryEvent",
+    "SeasonFormulaKey",
     "SeasonInvite",
     "SeasonInviteStatus",
     "SeasonMatch",
     "SeasonMatchResult",
     "SeasonMatchResultStatus",
     "SeasonMatchStatus",
+    "SeasonMetricFormula",
     "SeasonParticipant",
     "SeasonParticipantRole",
     "SeasonParticipantStatus",
