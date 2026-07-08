@@ -595,6 +595,14 @@ class SeasonMatch(Base):
         Index("season_matches_player_one_idx", "player_one_user_id"),
         Index("season_matches_player_two_idx", "player_two_user_id"),
         Index("season_matches_bye_user_idx", "bye_user_id"),
+        Index(
+            "season_matches_main_table_round_uq",
+            "season_id",
+            "schedule_id",
+            "round_id",
+            unique=True,
+            postgresql_where=text("is_main_table = true"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -620,6 +628,12 @@ class SeasonMatch(Base):
         server_default=SeasonMatchStatus.SCHEDULED.value,
     )
     is_bye: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    is_main_table: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
         default=False,

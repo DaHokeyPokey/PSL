@@ -67,7 +67,11 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     setError(null);
     try {
       const result = await triggerScryfallSync();
-      setStatus({ isRunning: false, latestRun: result.run });
+      setStatus((currentStatus) => ({
+        isRunning: false,
+        syncMode: currentStatus?.syncMode ?? "manual",
+        latestRun: result.run
+      }));
     } catch (caught) {
       setError(safeAdminError(caught));
     } finally {
@@ -102,6 +106,9 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
               </p>
               <p className="psl-admin-sync-help">
                 Manual runs are disabled while a sync is already running.
+              </p>
+              <p className="psl-admin-sync-help">
+                Mode: {formatSyncMode(status?.syncMode ?? "manual")}
               </p>
             </div>
           </div>
@@ -171,6 +178,13 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
       </div>
     </article>
   );
+}
+
+function formatSyncMode(mode: string): string {
+  return mode
+    .split("_")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
 }
 
 function latestRunFailed(status: ScryfallSyncStatus | null): boolean {

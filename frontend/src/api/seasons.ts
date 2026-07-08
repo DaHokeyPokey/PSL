@@ -239,6 +239,7 @@ export interface ScheduleMatch {
   roundStartDate: string | null;
   status: SeasonMatchStatus;
   isBye: boolean;
+  isMainTable?: boolean;
   playerOne: SchedulePlayer | null;
   playerTwo: SchedulePlayer | null;
   byePlayer: SchedulePlayer | null;
@@ -682,6 +683,24 @@ export async function publishSeasonSchedule(seasonId: string): Promise<SeasonSch
     method: "POST"
   });
   return normalizeScheduleEnvelope(response);
+}
+
+export async function setScheduleMainTable(
+  seasonId: string,
+  matchId: string,
+  isMainTable: boolean
+): Promise<ScheduleMatch> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(
+      matchId
+    )}/main-table`,
+    {
+      body: { is_main_table: isMainTable },
+      method: "PUT"
+    }
+  );
+  const body = requireRecord(response, "Invalid schedule match response.");
+  return normalizeScheduleMatch(body.match);
 }
 
 export async function setScheduleAgreedTime(
@@ -1283,6 +1302,7 @@ function normalizeScheduleMatch(value: unknown): ScheduleMatch {
     roundStartDate: readNullableString(match, "round_start_date"),
     status: readString(match, "status", "Invalid schedule response.") as SeasonMatchStatus,
     isBye: readBoolean(match, "is_bye"),
+    isMainTable: readBoolean(match, "is_main_table"),
     playerOne: normalizeNullableSchedulePlayer(match.player_one),
     playerTwo: normalizeNullableSchedulePlayer(match.player_two),
     byePlayer: normalizeNullableSchedulePlayer(match.bye_player),

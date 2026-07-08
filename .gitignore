@@ -55,6 +55,7 @@ AGENTS.md
 .lazytrails/*
 .agents/*
 skills-lock.json
+.pi-subagents/*
 
 # Local Codex agent generated output
 .lazytrails/output/

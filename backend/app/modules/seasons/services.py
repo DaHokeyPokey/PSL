@@ -2619,6 +2619,7 @@ async def send_season_invite(
     invite_base_url: str,
     request_id: str | None = None,
     now: datetime | None = None,
+    commit: bool = True,
 ) -> SeasonInviteMutationResult:
     timestamp = now or utc_now()
     try:
@@ -2701,7 +2702,8 @@ async def send_season_invite(
             request_id=request_id,
             metadata={"invitee_user_id": str(invitee.id)},
         )
-        await db.commit()
+        if commit:
+            await db.commit()
         return SeasonInviteMutationResult(
             invite=invite,
             season=season,

@@ -61,6 +61,11 @@ PUBLIC_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 PUBLIC_USERNAME_MIN_LENGTH = 3
 PUBLIC_USERNAME_MAX_LENGTH = 20
 RESERVED_USERNAME_SUBSTRINGS = ("admin", "commissioner")
+INVITE_PLACEHOLDER_USERNAME_PREFIX = "invite_"
+
+
+def is_invite_placeholder_username(username: str) -> bool:
+    return username.startswith(INVITE_PLACEHOLDER_USERNAME_PREFIX)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -99,7 +104,7 @@ class AuthenticatedSessionContext(AuthenticatedUserContext):
 
 @dataclass(frozen=True, kw_only=True)
 class RegistrationResult(AuthenticatedUserContext):
-    email_preview: EmailPreview
+    email_preview: EmailPreview | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -219,6 +224,10 @@ def _verification_action_url(*, base_url: str, raw_token: str) -> str:
     return f"{base_url.rstrip('/')}/verify-email?token={quote(raw_token, safe='')}"
 
 
+def _password_reset_action_url(*, base_url: str, raw_token: str) -> str:
+    return f"{base_url.rstrip('/')}/reset-password?token={quote(raw_token, safe='')}"
+
+
 async def _load_rbac_state(
     db: AsyncSession,
     *,
@@ -255,6 +264,21 @@ async def _registration_conflicts(
     result = await db.execute(
         select(User.id).where(
             or_(User.email == email, func.lower(User.username) == canonical_username)
+        )
+    )
+    return result.scalars().first() is not None
+
+
+async def _username_conflicts(
+    db: AsyncSession,
+    *,
+    canonical_username: str,
+    exclude_user_id: uuid.UUID,
+) -> bool:
+    result = await db.execute(
+        select(User.id).where(
+            func.lower(User.username) == canonical_username,
+            User.id != exclude_user_id,
         )
     )
     return result.scalars().first() is not None
@@ -371,15 +395,58 @@ async def register_user(
     username: str,
     display_name: str | None,
     password: str,
+    invite_token: str,
     verification_base_url: str,
     request_context: AuthRequestContext | None = None,
 ) -> RegistrationResult:
+    del verification_base_url
     normalized_email = normalize_email(email)
     normalized_username = validate_public_username(username)
     canonical_username = canonicalize_username(normalized_username)
     normalized_display_name = normalize_display_name(display_name)
 
     try:
+        token = await find_active_account_action_token(
+            db,
+            raw_token=invite_token,
+            token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        )
+        if token is None:
+            await _write_auth_audit(
+                db,
+                action="auth.register",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "invalid_or_expired_invite"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
+        user = await _load_user_by_id(db, user_id=token.user_id)
+        if user is None or user.email != normalized_email or user.email_verified_at is not None:
+            await _write_auth_audit(
+                db,
+                action="auth.register",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "invalid_invite_user"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
+        if user.status is UserStatus.DISABLED:
+            await _write_auth_audit(
+                db,
+                action="auth.register",
+                outcome=AuditOutcome.DENIED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={"reason": "account_disabled"},
+            )
+            await db.commit()
+            raise AccountDisabledError()
+
         try:
             validate_password(
                 password,
@@ -401,10 +468,10 @@ async def register_user(
             await db.commit()
             raise PasswordPolicyFailedError(exc.errors) from exc
 
-        if await _registration_conflicts(
+        if await _username_conflicts(
             db,
-            email=normalized_email,
             canonical_username=canonical_username,
+            exclude_user_id=user.id,
         ):
             await _write_auth_audit(
                 db,
@@ -416,38 +483,25 @@ async def register_user(
             await db.commit()
             raise RegistrationFailedError()
 
-        password_hash = hash_password(
+        timestamp = utc_now()
+        user.username = normalized_username
+        user.display_name = normalized_display_name
+        user.password_hash = hash_password(
             password,
             email=normalized_email,
             username=normalized_username,
             display_name=normalized_display_name,
         )
-
-        user = User(
-            id=uuid.uuid4(),
-            email=normalized_email,
-            username=normalized_username,
-            display_name=normalized_display_name,
-            password_hash=password_hash,
-            status=UserStatus.PENDING_VERIFICATION,
-        )
-        db.add(user)
-        await db.flush()
-
-        created_token = await create_account_action_token(
+        user.status = UserStatus.ACTIVE
+        user.email_verified_at = timestamp
+        await mark_account_action_token_used(db, token, now=timestamp)
+        await rbac.ensure_member_role_for_verified_user(
             db,
-            user_id=user.id,
-            token_type=AccountActionTokenType.EMAIL_VERIFICATION,
-            sent_to_email=user.email,
+            user=user,
+            reason="account_invite_signup",
+            audit=True,
         )
-        email_preview = build_email_verification_preview(
-            recipient_email=user.email,
-            action_url=_verification_action_url(
-                base_url=verification_base_url,
-                raw_token=created_token.raw_token,
-            ),
-            expires_at=created_token.token.expires_at,
-        )
+        rbac_state = await _load_rbac_state(db, user_id=user.id)
 
         await _write_auth_audit(
             db,
@@ -456,13 +510,14 @@ async def register_user(
             context=request_context,
             actor_user_id=user.id,
             resource_id=user.id,
+            metadata={"signup_mode": "invite"},
         )
         await db.commit()
         return RegistrationResult(
             user=user,
-            roles=(),
-            permissions=(),
-            email_preview=email_preview,
+            roles=rbac_state.roles,
+            permissions=rbac_state.permissions,
+            email_preview=None,
         )
     except IntegrityError as exc:
         await db.rollback()
@@ -531,6 +586,19 @@ async def verify_email(
             await db.commit()
             raise AccountDisabledError()
 
+        if is_invite_placeholder_username(user.username):
+            await _write_auth_audit(
+                db,
+                action="auth.email_verification",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={"reason": "signup_invite_requires_registration"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
         timestamp = utc_now()
         user.email_verified_at = timestamp
         user.status = UserStatus.ACTIVE
@@ -556,6 +624,240 @@ async def verify_email(
             roles=rbac_state.roles,
             permissions=rbac_state.permissions,
         )
+    except AuthServiceError:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def request_password_reset(
+    db: AsyncSession,
+    *,
+    email: str,
+    reset_base_url: str,
+    request_context: AuthRequestContext | None = None,
+    commit: bool = True,
+) -> EmailPreview | None:
+    normalized_email = normalize_email(email)
+    try:
+        user = await _load_user_by_identifier(db, identifier=normalized_email)
+        if user is None or user.status is UserStatus.DISABLED:
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset_request",
+                outcome=AuditOutcome.SUCCEEDED,
+                context=request_context,
+                metadata={"account_matched": False},
+            )
+            if commit:
+                await db.commit()
+            return None
+
+        created_token = await create_account_action_token(
+            db,
+            user_id=user.id,
+            token_type=AccountActionTokenType.PASSWORD_RESET,
+            sent_to_email=normalized_email,
+        )
+        preview = build_password_reset_preview(
+            recipient_email=normalized_email,
+            action_url=_password_reset_action_url(
+                base_url=reset_base_url,
+                raw_token=created_token.raw_token,
+            ),
+            expires_at=created_token.token.expires_at,
+        )
+        await _write_auth_audit(
+            db,
+            action="auth.password_reset_request",
+            outcome=AuditOutcome.SUCCEEDED,
+            context=request_context,
+            actor_user_id=user.id,
+            resource_id=user.id,
+            metadata={"account_matched": True},
+        )
+        if commit:
+            await db.commit()
+        return preview
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def reset_password_with_token(
+    db: AsyncSession,
+    *,
+    raw_token: str,
+    password: str,
+    request_context: AuthRequestContext | None = None,
+) -> None:
+    try:
+        token = await find_active_account_action_token(
+            db,
+            raw_token=raw_token,
+            token_type=AccountActionTokenType.PASSWORD_RESET,
+        )
+        if token is None:
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "invalid_or_expired"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
+        user = await _load_user_by_id(db, user_id=token.user_id)
+        if user is None:
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                metadata={"reason": "missing_user"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
+        if user.status is UserStatus.DISABLED:
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset",
+                outcome=AuditOutcome.DENIED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={"reason": "account_disabled"},
+            )
+            await db.commit()
+            raise AccountDisabledError()
+
+        try:
+            validate_password(
+                password,
+                email=user.email,
+                username=user.username,
+                display_name=user.display_name,
+            )
+        except PasswordValidationError as exc:
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={
+                    "reason": "policy_failed",
+                    "policy_error_codes": list(exc.errors),
+                },
+            )
+            await db.commit()
+            raise PasswordPolicyFailedError(exc.errors) from exc
+
+        timestamp = utc_now()
+        user.password_hash = hash_password(
+            password,
+            email=user.email,
+            username=user.username,
+            display_name=user.display_name,
+        )
+        await mark_account_action_token_used(db, token, now=timestamp)
+        await revoke_all_user_sessions(db, user_id=user.id, now=timestamp)
+        await _write_auth_audit(
+            db,
+            action="auth.password_reset",
+            outcome=AuditOutcome.SUCCEEDED,
+            context=request_context,
+            actor_user_id=user.id,
+            resource_id=user.id,
+        )
+        await db.commit()
+    except AuthServiceError:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def change_password(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    current_password: str,
+    new_password: str,
+    request_context: AuthRequestContext | None = None,
+) -> None:
+    try:
+        user = await _load_user_by_id(db, user_id=user_id)
+        if user is None or not verify_password(user.password_hash, current_password):
+            await _write_auth_audit(
+                db,
+                action="auth.password_change",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                actor_user_id=user_id,
+                resource_id=user_id,
+                metadata={"reason": "invalid_credentials"},
+            )
+            await db.commit()
+            raise InvalidCredentialsError()
+
+        if user.status is UserStatus.DISABLED:
+            await _write_auth_audit(
+                db,
+                action="auth.password_change",
+                outcome=AuditOutcome.DENIED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={"reason": "account_disabled"},
+            )
+            await db.commit()
+            raise AccountDisabledError()
+
+        try:
+            validate_password(
+                new_password,
+                email=user.email,
+                username=user.username,
+                display_name=user.display_name,
+            )
+        except PasswordValidationError as exc:
+            await _write_auth_audit(
+                db,
+                action="auth.password_change",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                actor_user_id=user.id,
+                resource_id=user.id,
+                metadata={
+                    "reason": "policy_failed",
+                    "policy_error_codes": list(exc.errors),
+                },
+            )
+            await db.commit()
+            raise PasswordPolicyFailedError(exc.errors) from exc
+
+        user.password_hash = hash_password(
+            new_password,
+            email=user.email,
+            username=user.username,
+            display_name=user.display_name,
+        )
+        await _write_auth_audit(
+            db,
+            action="auth.password_change",
+            outcome=AuditOutcome.SUCCEEDED,
+            context=request_context,
+            actor_user_id=user.id,
+            resource_id=user.id,
+        )
+        await db.commit()
     except AuthServiceError:
         await db.rollback()
         raise
@@ -749,6 +1051,9 @@ __all__ = [
     "get_authenticated_user_for_session",
     "grant_admin_role_by_identifier",
     "hash_password",
+    "request_password_reset",
+    "reset_password_with_token",
+    "change_password",
     "login_user",
     "mark_account_action_token_used",
     "normalize_display_name",

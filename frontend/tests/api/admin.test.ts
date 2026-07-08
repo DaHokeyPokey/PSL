@@ -13,6 +13,7 @@ import {
   loadScryfallSyncStatus,
   revokeAdminRbacRolePermission,
   revokeAdminMemberRole,
+  sendAdminAccountInvite,
   triggerScryfallSync
 } from "../../src/api/admin";
 
@@ -193,6 +194,36 @@ describe("Admin API", () => {
     );
   });
 
+  it("sends account invites through the Admin endpoint", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          email: "new-player@example.test",
+          expires_at: "2026-05-30T13:00:00Z",
+          message: "Signup invite sent."
+        },
+        { status: 202 }
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const response = await sendAdminAccountInvite("New-Player@Example.Test");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites",
+      expect.objectContaining({
+        body: JSON.stringify({ email: "New-Player@Example.Test" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(response).toEqual({
+      email: "new-player@example.test",
+      expiresAt: "2026-05-30T13:00:00Z",
+      message: "Signup invite sent."
+    });
+  });
+
   it("loads safe Admin member summaries", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
@@ -319,6 +350,7 @@ describe("Admin API", () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         is_running: false,
+        sync_mode: "manual",
         latest_run: {
           id: "run-1",
           status: "succeeded",
@@ -342,6 +374,7 @@ describe("Admin API", () => {
       "/api/v1/admin/scryfall-sync",
       expect.objectContaining({ credentials: "include" })
     );
+    expect(status.syncMode).toBe("manual");
     expect(status.latestRun?.status).toBe("succeeded");
     expect(status.latestRun?.cardsSeenCount).toBe(5);
   });

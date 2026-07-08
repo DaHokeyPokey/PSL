@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.admin import routes as admin_routes
@@ -164,6 +165,31 @@ def test_admin_scryfall_sync_status_returns_latest_safe_run(
     )
     assert "unsafe_provider_payload" not in response.text
     assert "metadata_json" not in response.text
+
+
+def test_admin_scryfall_sync_status_includes_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_load_latest_scryfall_sync_run(db: object) -> None:
+        return None
+
+    monkeypatch.setattr(
+        admin_services,
+        "load_latest_scryfall_sync_run",
+        fake_load_latest_scryfall_sync_run,
+    )
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", lambda: False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: Settings(scryfall_sync_mode="manual")
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 200
+    assert response.json()["sync_mode"] == "manual"
 
 
 def test_admin_scryfall_sync_manual_trigger_returns_safe_run(

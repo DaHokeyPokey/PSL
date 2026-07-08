@@ -15,13 +15,18 @@ from app.modules.auth.dependencies import (
     get_email_sender,
     get_optional_session_token,
     request_context_from_request,
+    require_verified_user,
     set_session_cookie,
 )
-from app.modules.auth.email import EmailSender
+from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.schemas import (
     AuthUserEnvelope,
     AuthUserResponse,
     LoginRequest,
+    MessageResponse,
+    PasswordChangeRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
     RegisterRequest,
     RegisterResponse,
     VerifyEmailRequest,
@@ -52,6 +57,17 @@ def _raise_api_error(exc: auth_services.AuthServiceError) -> NoReturn:
     ) from exc
 
 
+async def _send_account_email(email_sender: EmailSender, preview: EmailPreview) -> None:
+    try:
+        await email_sender.send_account_action_email(preview)
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="email_send_failed",
+            message="Email delivery failed.",
+        ) from exc
+
+
 @router.post(
     "/register",
     response_model=RegisterResponse,
@@ -62,7 +78,6 @@ async def register(
     request: Request,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
-    email_sender: EmailSender = Depends(get_email_sender),
 ) -> RegisterResponse:
     try:
         result = await auth_services.register_user(
@@ -71,13 +86,13 @@ async def register(
             username=payload.username,
             display_name=payload.display_name,
             password=payload.password,
+            invite_token=payload.invite_token,
             verification_base_url=settings.frontend_base_url,
-            request_context=request_context_from_request(request),
+            request_context=request_context_from_request(request, settings=settings),
         )
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
 
-    await email_sender.send_account_action_email(result.email_preview)
     return RegisterResponse(
         user=AuthUserResponse.from_user(
             user=result.user,
@@ -93,17 +108,94 @@ async def verify_email(
     payload: VerifyEmailRequest,
     request: Request,
     db: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
 ) -> AuthUserEnvelope:
     try:
         result = await auth_services.verify_email(
             db,
             raw_token=payload.token,
-            request_context=request_context_from_request(request),
+            request_context=request_context_from_request(request, settings=settings),
         )
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
 
     return _user_envelope(result)
+
+
+@router.post(
+    "/password-reset/request",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    email_sender: EmailSender = Depends(get_email_sender),
+) -> MessageResponse:
+    try:
+        preview = await auth_services.request_password_reset(
+            db,
+            email=payload.email,
+            reset_base_url=settings.frontend_base_url,
+            request_context=request_context_from_request(request, settings=settings),
+            commit=False,
+        )
+    except auth_services.AuthServiceError as exc:
+        _raise_api_error(exc)
+
+    try:
+        if preview is not None:
+            await _send_account_email(email_sender, preview)
+    except ApiError:
+        await db.rollback()
+        raise
+    await db.commit()
+
+    return MessageResponse(message="If an account exists, reset instructions were sent.")
+
+
+@router.post("/password-reset/confirm", response_model=MessageResponse)
+async def confirm_password_reset(
+    payload: PasswordResetConfirmRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> MessageResponse:
+    try:
+        await auth_services.reset_password_with_token(
+            db,
+            raw_token=payload.token,
+            password=payload.password,
+            request_context=request_context_from_request(request, settings=settings),
+        )
+    except auth_services.AuthServiceError as exc:
+        _raise_api_error(exc)
+
+    return MessageResponse(message="Password reset.")
+
+
+@router.post("/password-change", response_model=MessageResponse)
+async def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
+) -> MessageResponse:
+    try:
+        await auth_services.change_password(
+            db,
+            user_id=context.user.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            request_context=request_context_from_request(request, settings=settings),
+        )
+    except auth_services.AuthServiceError as exc:
+        _raise_api_error(exc)
+
+    return MessageResponse(message="Password changed.")
 
 
 @router.post("/login", response_model=AuthUserEnvelope)
@@ -119,7 +211,7 @@ async def login(
             db,
             identifier=payload.identifier,
             password=payload.password,
-            request_context=request_context_from_request(request),
+            request_context=request_context_from_request(request, settings=settings),
         )
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
@@ -144,7 +236,7 @@ async def logout(
         await auth_services.logout_user_session(
             db,
             raw_session_token=raw_session_token,
-            request_context=request_context_from_request(request),
+            request_context=request_context_from_request(request, settings=settings),
         )
     delete_session_cookie(response, settings=settings)
 

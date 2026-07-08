@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,14 +15,31 @@ from app.db.session import get_db_session
 from app.main import app
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
-from app.modules.auth.dependencies import require_verified_user
-from app.modules.auth.models import GlobalRole, ModulePermission, Role, RolePermission, UserRole
-from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.auth.dependencies import get_email_sender, require_verified_user
+from app.modules.auth.email import EmailPreview
+from app.modules.auth.models import AccountActionTokenType, GlobalRole, ModulePermission, Role, RolePermission, UserRole
+from app.modules.auth.services import AuthRequestContext, AuthenticatedSessionContext
 from app.modules.users.models import User, UserStatus
 
 
 class FakeDb:
-    pass
+    def __init__(self) -> None:
+        self.commit_count = 0
+        self.rollback_count = 0
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
+
+
+class CapturingEmailSender:
+    def __init__(self) -> None:
+        self.sent: list[EmailPreview] = []
+
+    async def send_account_action_email(self, preview: EmailPreview) -> None:
+        self.sent.append(preview)
 
 
 class FakeScalarResult:
@@ -160,6 +177,76 @@ def test_admin_rbac_roles_requires_admin_role() -> None:
             "message": "Admin access required.",
         }
     }
+
+
+def test_admin_account_invite_sends_signup_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    sender = CapturingEmailSender()
+    preview = EmailPreview(
+        recipient_email="new-player@example.test",
+        purpose=AccountActionTokenType.EMAIL_VERIFICATION,
+        subject="Join PSL",
+        action_url="http://localhost:5173/signup?token=signup-invite-token",
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+
+    async def fake_create_account_invite(*args: object, **kwargs: object) -> EmailPreview:
+        assert args == (fake_db,)
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["email"] == "New-Player@Example.Test"
+        assert kwargs["invitation_base_url"] == "http://localhost:5173"
+        assert kwargs["commit"] is False
+        request_context = cast(AuthRequestContext, kwargs["request_context"])
+        assert request_context.request_id == "invite-request"
+        return preview
+
+    monkeypatch.setattr(admin_services, "create_account_invite", fake_create_account_invite)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/admin/account-invites",
+        headers={"X-Request-ID": "invite-request"},
+        json={"email": "New-Player@Example.Test"},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "email": "new-player@example.test",
+        "expires_at": "2026-05-30T13:00:00Z",
+        "message": "Signup invite sent.",
+    }
+    assert sender.sent == [preview]
+    assert "signup-invite-token" not in response.text
+
+
+def test_create_account_invite_commit_false_does_not_commit_existing_verified_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user(verified=True)
+    session = FakeSession([[user]])
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(admin_services, "_write_account_invite_audit", fake_audit)
+
+    with pytest.raises(admin_services.AccountInviteUnavailableError):
+        asyncio.run(
+            admin_services.create_account_invite(
+                cast(admin_services.AdminDbSession, session),
+                actor_user_id=uuid.uuid4(),
+                email=user.email,
+                invitation_base_url="http://localhost:5173",
+                commit=False,
+            )
+        )
+
+    assert session.commit_count == 0
+    assert session.rollback_count == 1
 
 
 def test_create_custom_role_route_returns_safe_role(
@@ -490,7 +577,8 @@ def test_admin_health_error_count_excludes_failed_login_audit_events() -> None:
 
     assert count == 0
     assert len(db.statements) == 1
-    compiled = db.statements[0].compile(compile_kwargs={"literal_binds": True})
+    statement = cast(Any, db.statements[0])
+    compiled = statement.compile(compile_kwargs={"literal_binds": True})
     assert "audit_logs.outcome = 'failed'" in str(compiled)
     assert "audit_logs.action NOT IN ('auth.login')" in str(compiled)
 

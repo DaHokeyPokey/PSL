@@ -13,7 +13,7 @@ from app.core.security import hash_correlation_value
 from app.db.session import get_db_session
 from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
-from app.modules.auth.email import EmailSender, LocalEmailPreviewSender
+from app.modules.auth.email import EmailSender, LocalEmailPreviewSender, ResendEmailSender
 from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
 
@@ -27,17 +27,27 @@ _AUTH_RATE_LIMIT_SCOPES = {
     "/auth/login": "auth.login",
     "/auth/register": "auth.register",
     "/auth/verify-email": "auth.email_verification",
+    "/auth/password-reset/request": "auth.password_reset_request",
+    "/auth/password-reset/confirm": "auth.password_reset_confirm",
+    "/auth/password-change": "auth.password_change",
 }
 
 
 def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
-    if settings.environment.casefold() not in LOCAL_COOKIE_ENVIRONMENTS:
-        raise ApiError(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            code="email_sender_unavailable",
-            message="Email delivery is not configured.",
+    provider = settings.email_provider.strip().casefold()
+    if provider == "local" and settings.environment.casefold() in LOCAL_COOKIE_ENVIRONMENTS:
+        return LocalEmailPreviewSender()
+    if provider == "resend" and settings.resend_api_key and settings.email_from:
+        return ResendEmailSender(
+            api_key=settings.resend_api_key,
+            from_email=settings.email_from,
+            reply_to=settings.email_reply_to,
         )
-    return LocalEmailPreviewSender()
+    raise ApiError(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        code="email_sender_unavailable",
+        message="Email delivery is not configured.",
+    )
 
 
 def _rate_limit_scope(path: str) -> str | None:
@@ -65,18 +75,28 @@ def _prune_stale_auth_rate_limit_attempts(*, cutoff: float) -> None:
             del _AUTH_RATE_LIMIT_ATTEMPTS[key]
 
 
-def _enforce_auth_rate_limit(request: Request) -> None:
+def _enforce_auth_rate_limit(request: Request, settings: Settings | None = None) -> None:
     scope = _rate_limit_scope(request.url.path)
     if scope is None:
         return
 
+    settings = settings or get_settings()
     now = time.monotonic()
-    cutoff = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
+    cutoff = now - settings.auth_rate_limit_window_seconds
     key = _auth_rate_limit_key(request, scope=scope)
 
     with _AUTH_RATE_LIMIT_LOCK:
-        if len(_AUTH_RATE_LIMIT_ATTEMPTS) >= AUTH_RATE_LIMIT_MAX_KEYS:
+        if len(_AUTH_RATE_LIMIT_ATTEMPTS) >= settings.auth_rate_limit_max_keys:
             _prune_stale_auth_rate_limit_attempts(cutoff=cutoff)
+            if (
+                key not in _AUTH_RATE_LIMIT_ATTEMPTS
+                and len(_AUTH_RATE_LIMIT_ATTEMPTS) >= settings.auth_rate_limit_max_keys
+            ):
+                raise ApiError(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    code="rate_limit_exceeded",
+                    message="Too many requests. Please try again later.",
+                )
 
         attempts = [
             attempt
@@ -84,7 +104,7 @@ def _enforce_auth_rate_limit(request: Request) -> None:
             if attempt >= cutoff
         ]
 
-        if len(attempts) < AUTH_RATE_LIMIT_MAX_ATTEMPTS:
+        if len(attempts) < settings.auth_rate_limit_max_attempts:
             attempts.append(now)
             _AUTH_RATE_LIMIT_ATTEMPTS[key] = attempts
             return
@@ -98,8 +118,12 @@ def _enforce_auth_rate_limit(request: Request) -> None:
     )
 
 
-def request_context_from_request(request: Request) -> auth_services.AuthRequestContext:
-    _enforce_auth_rate_limit(request)
+def request_context_from_request(
+    request: Request,
+    *,
+    settings: Settings | None = None,
+) -> auth_services.AuthRequestContext:
+    _enforce_auth_rate_limit(request, settings=settings)
     return auth_services.AuthRequestContext(
         request_id=request_id_from_request(request),
         ip_address=request.client.host if request.client else None,
@@ -175,7 +199,7 @@ async def get_current_auth_context(
         await auth_services.logout_user_session(
             db,
             raw_session_token=raw_session_token,
-            request_context=request_context_from_request(request),
+            request_context=request_context_from_request(request, settings=settings),
         )
         delete_session_cookie(response, settings=settings)
         raise ApiError(

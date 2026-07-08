@@ -230,6 +230,7 @@ function twoWeekScheduleEnvelope(): unknown {
           round_start_date: "2026-06-13",
           status: "scheduled",
           is_bye: false,
+          is_main_table: false,
           player_one: {
             id: "user-1",
             username: "planeswalker",
@@ -252,6 +253,44 @@ function twoWeekScheduleEnvelope(): unknown {
 
 function draftScheduleEnvelope(playerOneName = "Planeswalker", playerTwoName = "Member"): unknown {
   return buildScheduleEnvelope("draft", playerOneName, playerTwoName);
+}
+
+function backendSelectedMainTableScheduleEnvelope(): unknown {
+  const envelope = buildScheduleEnvelope("published") as { schedule: Record<string, unknown> };
+  return {
+    schedule: {
+      ...envelope.schedule,
+      matches: [
+        {
+          ...((envelope.schedule.matches as Array<Record<string, unknown>>)[0] ?? {}),
+          is_main_table: false
+        },
+        {
+          id: "match-2",
+          round_number: 1,
+          round_label: "Week 1",
+          round_start_date: "2026-06-06",
+          status: "scheduled",
+          is_bye: false,
+          is_main_table: true,
+          player_one: {
+            id: "user-3",
+            username: "draft-fan",
+            display_name: "Draft Fan"
+          },
+          player_two: {
+            id: "user-4",
+            username: "control-mage",
+            display_name: "Control Mage"
+          },
+          bye_player: null,
+          agreed_match_time_at: "2026-06-07T21:00:00Z",
+          agreed_match_time_set_by_user_id: "user-3",
+          result_summary: null
+        }
+      ]
+    }
+  };
 }
 
 function buildScheduleEnvelope(
@@ -284,6 +323,7 @@ function buildScheduleEnvelope(
           round_start_date: "2026-06-06",
           status: matchStatus,
           is_bye: false,
+          is_main_table: true,
           player_one: {
             id: "user-1",
             username: playerOneName.toLowerCase().replace(/\s+/g, "-"),
@@ -786,6 +826,35 @@ describe("season routes", () => {
     });
     expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
     expect(within(leagueTableRegion).getByText("10")).toBeTruthy();
+  });
+
+  it("uses backend-selected main table match on the season page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(backendSelectedMainTableScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const matchTableRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    const firstMatch = within(matchTableRegion).getByRole("article", {
+      name: "Match 1: Planeswalker vs Member"
+    });
+    const selectedMatch = within(matchTableRegion).getByRole("article", {
+      name: "Match 2: Draft Fan vs Control Mage"
+    });
+
+    expect(within(firstMatch).queryByText("Main table")).toBeNull();
+    expect(within(firstMatch).getByText("Table 1")).toBeTruthy();
+    expect(within(selectedMatch).getByText("Main table")).toBeTruthy();
+    expect(within(selectedMatch).queryByText("Table 2")).toBeNull();
   });
 
   it("submits Weekly Add from the Card Pool panel and refreshes totals", async () => {

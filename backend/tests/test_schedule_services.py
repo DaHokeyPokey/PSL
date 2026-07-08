@@ -22,12 +22,14 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.schedules import (
     ScheduleByeDraft,
+    ScheduleForbiddenError,
     ScheduleMatchDraft,
     create_or_replace_draft_schedule,
     generate_round_robin_draft,
     get_schedule,
     published_match_edit_blockers,
     set_agreed_match_time,
+    set_main_table_match,
     validate_round_robin_schedule,
 )
 from app.modules.users.models import User, UserStatus
@@ -394,6 +396,7 @@ def test_get_draft_schedule_allows_active_member_for_scheduled_season() -> None:
             [match],
             participant_snapshots,
             [commissioner, member],
+            [],
         ]
     )
 
@@ -411,6 +414,118 @@ def test_get_draft_schedule_allows_active_member_for_scheduled_season() -> None:
     assert result.matches[0].player_one == commissioner
     assert result.matches[0].player_two == member
     assert result.validation.is_valid is True
+
+
+def test_set_main_table_match_replaces_round_selection_and_audits() -> None:
+    actor = _user(username="commish", display_name="Commissioner")
+    player_one = _user(username="player-one", display_name="Player One")
+    player_two = _user(username="player-two", display_name="Player Two")
+    player_three = _user(username="player-three", display_name="Player Three")
+    player_four = _user(username="player-four", display_name="Player Four")
+    season = _season(actor.id, status=SeasonStatus.SCHEDULED)
+    commissioner_participant = _participant(season.id, actor.id, 0)
+    player_one_participant = _participant(season.id, player_one.id, 1)
+    player_two_participant = _participant(season.id, player_two.id, 2)
+    player_three_participant = _participant(season.id, player_three.id, 3)
+    player_four_participant = _participant(season.id, player_four.id, 4)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    previous_main_table_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        is_main_table=True,
+        player_one_participant_id=player_one_participant.id,
+        player_two_participant_id=player_two_participant.id,
+        player_one_user_id=player_one.id,
+        player_two_user_id=player_two.id,
+    )
+    selected_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        is_main_table=False,
+        player_one_participant_id=player_three_participant.id,
+        player_two_participant_id=player_four_participant.id,
+        player_one_user_id=player_three.id,
+        player_two_user_id=player_four.id,
+    )
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [commissioner_participant],
+            [schedule],
+            [selected_match],
+            [previous_main_table_match, selected_match],
+            [round_record],
+            [player_three, player_four],
+        ]
+    )
+
+    result = asyncio.run(
+        set_main_table_match(
+            db,
+            season_id=season.id,
+            match_id=selected_match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            is_main_table=True,
+            request_id="request-789",
+        )
+    )
+
+    assert result.match == selected_match
+    assert selected_match.is_main_table is True
+    assert previous_main_table_match.is_main_table is False
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_logs[0].action == "schedule.main_table_change"
+    assert audit_logs[0].season_id == season.id
+    assert audit_logs[0].request_id == "request-789"
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+
+
+def test_set_main_table_match_rejects_non_commissioner() -> None:
+    actor = _user(username="member")
+    season = _season(uuid.uuid4(), status=SeasonStatus.SCHEDULED)
+    member_participant = _participant(season.id, actor.id, 1)
+    db = FakeScheduleQuerySession(execute_results=[[season], [member_participant]])
+
+    try:
+        asyncio.run(
+            set_main_table_match(
+                db,
+                season_id=season.id,
+                match_id=uuid.uuid4(),
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                is_main_table=True,
+            )
+        )
+    except ScheduleForbiddenError:
+        pass
+    else:
+        raise AssertionError("Expected non-commissioner main table selection to be rejected.")
+
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
 
 
 def test_published_match_edit_blockers_reject_result_activity_and_resolved_state() -> None:

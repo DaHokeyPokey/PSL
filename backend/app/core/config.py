@@ -2,7 +2,7 @@ from functools import lru_cache
 from os import environ
 from pathlib import Path
 import re
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     frontend_base_url: str = "http://localhost:5173"
     session_cookie_name: str = "psl_session"
+    auth_rate_limit_max_attempts: int = Field(default=10, ge=1)
+    auth_rate_limit_window_seconds: float = Field(default=60.0, gt=0)
+    auth_rate_limit_max_keys: int = Field(default=2048, ge=1)
     profile_avatar_storage_dir: Path = _LOCAL_ENV_FILE.parent / "profile-uploads" / "avatars"
     database_url: str | None = Field(
         default=None,
@@ -32,6 +35,26 @@ class Settings(BaseSettings):
         pattern=_POSTGRES_IDENTIFIER_PATTERN.pattern,
     )
     sql_echo: bool = False
+    scryfall_sync_mode: Literal["manual", "worker"] = Field(
+        default="manual",
+        description="Scryfall sync execution mode. MVP beta uses manual; worker is reserved for later cron/worker deployment.",
+    )
+    email_provider: str = Field(
+        default="local",
+        description="Email delivery provider. Use 'local' for previews or 'resend' for beta delivery.",
+    )
+    email_from: str | None = Field(
+        default=None,
+        description="Sender address for production-like email delivery.",
+    )
+    email_reply_to: str | None = Field(
+        default=None,
+        description="Optional reply-to address for production-like email delivery.",
+    )
+    resend_api_key: str | None = Field(
+        default=None,
+        description="Resend API key. Must be provided by environment/secret manager, never committed.",
+    )
 
 
 def _should_load_local_env_file() -> bool:

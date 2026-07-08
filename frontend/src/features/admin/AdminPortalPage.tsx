@@ -30,7 +30,8 @@ import {
   loadAdminRbacPermissions,
   loadAdminRbacRoles,
   revokeAdminMemberRole,
-  revokeAdminRbacRolePermission
+  revokeAdminRbacRolePermission,
+  sendAdminAccountInvite
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -242,6 +243,7 @@ function AdminSectionContent({ sectionId }: { sectionId: AdminSectionId }) {
 function UsersSection() {
   const [members, setMembers] = useState<AdminMemberSummary[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoleByUserId, setSelectedRoleByUserId] = useState<Record<string, string>>({});
   const [openPermissionTreeByUserId, setOpenPermissionTreeByUserId] = useState<Record<string, boolean>>({});
@@ -291,6 +293,27 @@ function UsersSection() {
   useEffect(() => {
     setCurrentMemberPage((current) => Math.min(current, totalMemberPages));
   }, [totalMemberPages]);
+
+  async function sendInvite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalizedEmail = inviteEmail.trim();
+    if (!normalizedEmail) {
+      setError("Enter an email address before sending an invite.");
+      return;
+    }
+    setIsMutating(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const response = await sendAdminAccountInvite(normalizedEmail);
+      setInviteEmail("");
+      setNotice(`Signup invite sent to ${response.email}.`);
+    } catch (caught) {
+      setError(safeAdminPortalError(caught));
+    } finally {
+      setIsMutating(false);
+    }
+  }
 
   async function searchMembers(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -378,6 +401,33 @@ function UsersSection() {
         </ToastNotification>
       ) : null}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+
+      <article className="psl-admin-panel">
+        <div className="psl-admin-panel-header">
+          <div>
+            <h3 className="title is-5">Invite beta member</h3>
+            <p className="subtitle is-6">Send an invite-only signup link that verifies the member email.</p>
+          </div>
+          <Plus aria-hidden="true" size={22} />
+        </div>
+        <form className="psl-admin-member-toolbar" onSubmit={sendInvite}>
+          <label className="field">
+            <span className="label">Invite email</span>
+            <span className="control">
+              <input
+                autoComplete="email"
+                className="input"
+                onChange={(event) => setInviteEmail(event.target.value)}
+                type="email"
+                value={inviteEmail}
+              />
+            </span>
+          </label>
+          <button className="button psl-vault-action-button" disabled={isMutating} type="submit">
+            Send signup invite
+          </button>
+        </form>
+      </article>
 
       <article className="psl-admin-panel">
         <div className="psl-admin-panel-header">

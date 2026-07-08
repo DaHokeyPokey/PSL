@@ -1505,6 +1505,80 @@ async def _notify_agreed_time_recipients(
         )
 
 
+async def set_main_table_match(
+    db: ScheduleDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    is_main_table: bool,
+    request_id: str | None = None,
+) -> ScheduleMatchResult:
+    try:
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ScheduleNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        schedule = await _load_schedule_by_status(
+            db,
+            season_id=season.id,
+            status=SeasonScheduleStatus.PUBLISHED,
+            for_update=True,
+        )
+        if schedule is None:
+            raise ScheduleNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            schedule_id=schedule.id,
+            match_id=match_id,
+            for_update=True,
+        )
+        if match is None:
+            raise ScheduleNotFoundError()
+        if match.is_bye and is_main_table:
+            raise ScheduleValidationError(
+                ("bye_not_selectable_as_main_table",),
+                code="main_table_selection_blocked",
+                message="Bye rows cannot be selected as the main table match.",
+            )
+        if is_main_table:
+            matches = await _load_schedule_matches(db, schedule_id=schedule.id)
+            for schedule_match in matches:
+                if schedule_match.round_id == match.round_id:
+                    schedule_match.is_main_table = schedule_match.id == match.id
+        else:
+            match.is_main_table = False
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="schedule.main_table_change",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_match",
+            resource_id=match.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "schedule_id": str(schedule.id),
+                "match_id": str(match.id),
+                "round_id": str(match.round_id),
+                "is_main_table": is_main_table,
+            },
+        )
+        await db.commit()
+        return await _build_match_result(db, match=match)
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def set_agreed_match_time(
     db: ScheduleDbSession,
     *,
@@ -1608,6 +1682,7 @@ __all__ = [
     "publish_schedule",
     "replace_manual_draft_schedule",
     "set_agreed_match_time",
+    "set_main_table_match",
     "shuffle_draft_schedule",
     "validate_draft_schedule",
     "validate_round_robin_schedule",

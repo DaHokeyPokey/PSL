@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
+from urllib.parse import quote
 
 from fastapi import status
 from sqlalchemy import func, or_, select, text
@@ -12,10 +13,18 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
-from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
+from app.modules.auth.email import EmailPreview, build_email_verification_preview
+from app.modules.auth.models import AccountActionTokenType, ModulePermission, Role, RolePermission, UserRole
+from app.modules.auth.passwords import hash_password
+from app.modules.auth.services import (
+    INVITE_PLACEHOLDER_USERNAME_PREFIX,
+    AuthRequestContext,
+    normalize_email,
+)
+from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.models import ScryfallSyncRun
 from app.modules.cards.scryfall_sync import scryfall_sync_is_running
-from app.modules.users.models import User
+from app.modules.users.models import User, UserStatus
 
 
 class AdminReadDbSession(Protocol):
@@ -164,6 +173,15 @@ class UserNotFoundError(AdminRbacServiceError):
         )
 
 
+class AccountInviteUnavailableError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="account_invite_unavailable",
+            message="An account already exists for that email address.",
+        )
+
+
 class AdminRbacValidationError(AdminRbacServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(
@@ -218,6 +236,45 @@ def _normalize_optional_description(value: str | None) -> str | None:
         return None
     normalized = value.strip()
     return normalized or None
+
+
+def _signup_invite_action_url(*, base_url: str, raw_token: str) -> str:
+    return f"{base_url.rstrip('/')}/signup?token={quote(raw_token, safe='')}"
+
+
+def _placeholder_invite_username() -> str:
+    return f"{INVITE_PLACEHOLDER_USERNAME_PREFIX}{uuid.uuid4().hex[:12]}"
+
+
+async def _load_user_by_email(db: AdminDbSession, *, email: str) -> User | None:
+    result = await db.execute(select(User).where(User.email == email))
+    return cast(User | None, result.scalars().first())
+
+
+async def _write_account_invite_audit(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    outcome: AuditOutcome,
+    request_context: AuthRequestContext | None,
+    resource_id: uuid.UUID | None = None,
+    reason: str | None = None,
+) -> None:
+    metadata: dict[str, object] = {}
+    if reason is not None:
+        metadata["reason"] = reason
+    await write_audit_event(
+        db,
+        action="admin.account_invite",
+        outcome=outcome,
+        actor_user_id=actor_user_id,
+        resource_type="user" if resource_id is not None else None,
+        resource_id=resource_id,
+        request_id=request_context.request_id if request_context else None,
+        ip_address=request_context.ip_address if request_context else None,
+        user_agent=request_context.user_agent if request_context else None,
+        metadata=metadata,
+    )
 
 
 async def _load_role_by_slug(
@@ -300,6 +357,76 @@ def _permission_is_assignable(permission: ModulePermission) -> bool:
         and not permission.is_wildcard
         and not permission.is_admin_only
     )
+
+
+async def create_account_invite(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    email: str,
+    invitation_base_url: str,
+    request_context: AuthRequestContext | None = None,
+    commit: bool = True,
+) -> EmailPreview:
+    normalized_email = normalize_email(email)
+    try:
+        user = await _load_user_by_email(db, email=normalized_email)
+        if user is not None and user.email_verified_at is not None:
+            await _write_account_invite_audit(
+                db,
+                actor_user_id=actor_user_id,
+                outcome=AuditOutcome.FAILED,
+                request_context=request_context,
+                resource_id=user.id,
+                reason="existing_verified_account",
+            )
+            if commit:
+                await db.commit()
+            raise AccountInviteUnavailableError()
+
+        if user is None:
+            placeholder_username = _placeholder_invite_username()
+            user = User(
+                id=uuid.uuid4(),
+                email=normalized_email,
+                username=placeholder_username,
+                display_name=None,
+                password_hash=hash_password(uuid.uuid4().hex),
+                status=UserStatus.PENDING_VERIFICATION,
+            )
+            db.add(user)
+            await db.flush()
+
+        created_token = await create_account_action_token(
+            db,
+            user_id=user.id,
+            token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+            sent_to_email=normalized_email,
+        )
+        preview = build_email_verification_preview(
+            recipient_email=normalized_email,
+            action_url=_signup_invite_action_url(
+                base_url=invitation_base_url,
+                raw_token=created_token.raw_token,
+            ),
+            expires_at=created_token.token.expires_at,
+        )
+        await _write_account_invite_audit(
+            db,
+            actor_user_id=actor_user_id,
+            outcome=AuditOutcome.SUCCEEDED,
+            request_context=request_context,
+            resource_id=user.id,
+        )
+        if commit:
+            await db.commit()
+        return preview
+    except AdminRbacServiceError:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
 
 async def list_permissions(db: AdminDbSession) -> tuple[ModulePermission, ...]:

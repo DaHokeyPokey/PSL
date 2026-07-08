@@ -18,6 +18,7 @@ class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=20)
     display_name: str | None = Field(default=None, max_length=120)
     password: str = Field(min_length=1, max_length=128)
+    invite_token: str = Field(min_length=16, max_length=512)
 
     @field_validator("email")
     @classmethod
@@ -51,6 +52,40 @@ class VerifyEmailRequest(BaseModel):
         if not normalized:
             raise ValueError("Token is required.")
         return normalized
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.strip().casefold()
+        if not EMAIL_PATTERN.fullmatch(normalized):
+            raise ValueError("Enter a valid email address.")
+        return normalized
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=512)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("token")
+    @classmethod
+    def normalize_token(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Token is required.")
+        return normalized
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+class MessageResponse(BaseModel):
+    message: str
 
 
 class LoginRequest(BaseModel):
@@ -107,4 +142,4 @@ class AuthUserEnvelope(BaseModel):
 
 
 class RegisterResponse(AuthUserEnvelope):
-    verification_required: bool = True
+    verification_required: bool = False

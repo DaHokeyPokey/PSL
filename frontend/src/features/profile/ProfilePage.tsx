@@ -7,6 +7,7 @@ import {
   useState
 } from "react";
 
+import { changePassword } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import {
   acceptSeasonInviteById,
@@ -28,10 +29,10 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { MagicSymbol } from "../../components/MagicSymbol";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
-const PROFILE_SIDEBAR_PLACEHOLDERS = ["Site Settings", "Request a Feature", "Report a Bug"] as const;
+const PROFILE_SIDEBAR_PLACEHOLDERS = ["Request a Feature", "Report a Bug"] as const;
 // Deferred until season settings exposes a real pack-limit contract.
 const UPCOMING_PACK_LIMIT_PLACEHOLDER = "15";
-type ProfileView = "dashboard" | "notifications";
+type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
 
@@ -60,6 +61,11 @@ export function ProfilePage() {
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordChangeMessage, setPasswordChangeMessage] = useState<string | null>(null);
+  const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -147,6 +153,12 @@ export function ProfilePage() {
     setNotificationError(null);
   }
 
+  function showSettings() {
+    setActiveView("settings");
+    setPasswordChangeError(null);
+    setPasswordChangeMessage(null);
+  }
+
   async function selectNotification(notification: SeasonNotification) {
     setSelectedNotification(notification);
     setSelectedInviteActionStatus(null);
@@ -166,6 +178,29 @@ export function ProfilePage() {
       });
     } catch (caught) {
       setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+    }
+  }
+
+  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordChangeError(null);
+    setPasswordChangeMessage(null);
+
+    if (!currentPassword || !newPassword) {
+      setPasswordChangeError("Enter your current password and a new password.");
+      return;
+    }
+
+    setIsChangingPassword(true);
+    try {
+      const message = await changePassword({ currentPassword, newPassword });
+      setPasswordChangeMessage(message);
+      setCurrentPassword("");
+      setNewPassword("");
+    } catch (caught) {
+      setPasswordChangeError(safeProfileError(caught, "We could not change your password."));
+    } finally {
+      setIsChangingPassword(false);
     }
   }
 
@@ -442,6 +477,18 @@ export function ProfilePage() {
                 >
                   Notifications
                 </button>
+                <button
+                  aria-pressed={activeView === "settings"}
+                  className={
+                    activeView === "settings"
+                      ? "psl-profile-sidebar-item is-active"
+                      : "psl-profile-sidebar-item"
+                  }
+                  onClick={showSettings}
+                  type="button"
+                >
+                  Site Settings
+                </button>
                 {PROFILE_SIDEBAR_PLACEHOLDERS.map((label) => (
                   <button className="psl-profile-sidebar-item" disabled key={label} type="button">
                     {label}
@@ -464,6 +511,18 @@ export function ProfilePage() {
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
               selectedInviteActionStatus={selectedInviteActionStatus}
+            />
+          ) : activeView === "settings" ? (
+            <AccountSettingsPanel
+              currentPassword={currentPassword}
+              error={passwordChangeError}
+              isSubmitting={isChangingPassword}
+              message={passwordChangeMessage}
+              newPassword={newPassword}
+              onBack={showDashboard}
+              onCurrentPasswordChange={setCurrentPassword}
+              onNewPasswordChange={setNewPassword}
+              onSubmit={(event) => void handlePasswordChange(event)}
             />
           ) : (
             <>
@@ -577,6 +636,79 @@ function ProfilePictureContent({
   }
 
   return <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />;
+}
+
+function AccountSettingsPanel({
+  currentPassword,
+  error,
+  isSubmitting,
+  message,
+  newPassword,
+  onBack,
+  onCurrentPasswordChange,
+  onNewPasswordChange,
+  onSubmit
+}: {
+  currentPassword: string;
+  error: string | null;
+  isSubmitting: boolean;
+  message: string | null;
+  newPassword: string;
+  onBack: () => void;
+  onCurrentPasswordChange: (value: string) => void;
+  onNewPasswordChange: (value: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <section aria-labelledby="account-settings-heading" className="psl-profile-section-page">
+      <div className="psl-profile-notifications-header">
+        <div className="psl-profile-notifications-title">
+          <h2 id="account-settings-heading">Account settings</h2>
+        </div>
+        <button className="button psl-vault-action-button" onClick={onBack} type="button">
+          Dashboard
+        </button>
+      </div>
+      <form className="box psl-auth-form" onSubmit={onSubmit}>
+        <div className="field">
+          <label className="label" htmlFor="profile-current-password">
+            Current password
+          </label>
+          <div className="control">
+            <input
+              autoComplete="current-password"
+              className="input"
+              id="profile-current-password"
+              onChange={(event) => onCurrentPasswordChange(event.target.value)}
+              type="password"
+              value={currentPassword}
+            />
+          </div>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="profile-new-password">
+            New password
+          </label>
+          <div className="control">
+            <input
+              autoComplete="new-password"
+              className="input"
+              id="profile-new-password"
+              onChange={(event) => onNewPasswordChange(event.target.value)}
+              type="password"
+              value={newPassword}
+            />
+          </div>
+          <p className="help">Use 12 to 128 characters.</p>
+        </div>
+        {error ? <p className="help is-danger">{error}</p> : null}
+        {message ? <p className="help is-success">{message}</p> : null}
+        <button className="button is-primary" disabled={isSubmitting} type="submit">
+          {isSubmitting ? "Changing password" : "Change password"}
+        </button>
+      </form>
+    </section>
+  );
 }
 
 function ProfileNotificationsPanel({

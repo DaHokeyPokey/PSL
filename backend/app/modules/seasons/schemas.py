@@ -632,6 +632,10 @@ class SchedulePublishedMatchEditRequest(BaseModel):
     player_two_user_id: uuid.UUID
 
 
+class ScheduleMainTableRequest(BaseModel):
+    is_main_table: bool
+
+
 class ScheduleAgreedMatchTimeRequest(BaseModel):
     agreed_match_time_at: datetime | None = None
 
@@ -700,6 +704,7 @@ class ScheduleMatchResponse(BaseModel):
     round_start_date: date | None
     status: SeasonMatchStatus
     is_bye: bool
+    is_main_table: bool
     player_one: SchedulePlayerResponse | None
     player_two: SchedulePlayerResponse | None
     bye_player: SchedulePlayerResponse | None
@@ -716,6 +721,7 @@ class ScheduleMatchResponse(BaseModel):
             round_start_date=result.round.round_start_date,
             status=result.match.status,
             is_bye=result.match.is_bye,
+            is_main_table=bool(result.match.is_main_table),
             player_one=(
                 SchedulePlayerResponse(
                     id=result.player_one.id,
@@ -1167,6 +1173,7 @@ __all__ = [
     "ScheduleDraftMatchRequest",
     "ScheduleDraftReplaceRequest",
     "ScheduleEnvelope",
+    "ScheduleMainTableRequest",
     "ScheduleMatchEnvelope",
     "SchedulePublishedMatchEditRequest",
     "ScheduleValidationEnvelope",

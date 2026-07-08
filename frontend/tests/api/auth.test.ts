@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  changePassword,
   loadCurrentUser,
   loginUser,
   logoutUser,
   registerUser,
+  requestPasswordReset,
+  resetPasswordWithToken,
   verifyEmailToken
 } from "../../src/api/auth";
 
@@ -200,7 +203,7 @@ describe("auth mutations", () => {
     );
   });
 
-  it("submits signup values using the backend register contract", async () => {
+  it("submits invite signup values using the backend register contract", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(
         {
@@ -209,7 +212,7 @@ describe("auth mutations", () => {
             email: "new@example.test",
             username: "new_player",
             display_name: "New Player",
-            email_verified: false,
+            email_verified: true,
             disabled: false,
             global_roles: []
           },
@@ -224,11 +227,12 @@ describe("auth mutations", () => {
       registerUser({
         displayName: "New Player",
         email: "new@example.test",
+        inviteToken: "signup-invite-token",
         password: "correct stable passphrase",
         username: "new_player"
       })
     ).resolves.toMatchObject({
-      status: "unverified",
+      status: "authenticated",
       user: { email: "new@example.test", username: "new_player" }
     });
 
@@ -238,6 +242,7 @@ describe("auth mutations", () => {
         body: JSON.stringify({
           display_name: "New Player",
           email: "new@example.test",
+          invite_token: "signup-invite-token",
           password: "correct stable passphrase",
           username: "new_player"
         }),
@@ -274,6 +279,68 @@ describe("auth mutations", () => {
       "/api/v1/auth/verify-email",
       expect.objectContaining({
         body: JSON.stringify({ token: "verification-token-value" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("requests password reset with a generic response", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ message: "If an account exists, reset instructions were sent." }, { status: 202 })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(requestPasswordReset("Player@Example.com")).resolves.toEqual(
+      "If an account exists, reset instructions were sent."
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/password-reset/request",
+      expect.objectContaining({
+        body: JSON.stringify({ email: "Player@Example.com" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("submits password reset tokens and new passwords", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ message: "Password reset." }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      resetPasswordWithToken({ password: "correct stable passphrase", token: "raw-reset-token" })
+    ).resolves.toEqual("Password reset.");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/password-reset/confirm",
+      expect.objectContaining({
+        body: JSON.stringify({ password: "correct stable passphrase", token: "raw-reset-token" }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+  });
+
+  it("submits authenticated password changes", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ message: "Password changed." }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      changePassword({
+        currentPassword: "current stable passphrase",
+        newPassword: "correct stable passphrase"
+      })
+    ).resolves.toEqual("Password changed.");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/password-change",
+      expect.objectContaining({
+        body: JSON.stringify({
+          current_password: "current stable passphrase",
+          new_password: "correct stable passphrase"
+        }),
         credentials: "include",
         method: "POST"
       })

@@ -206,6 +206,7 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                     "round_start_date": "2099-06-01",
                     "status": "scheduled",
                     "is_bye": False,
+                    "is_main_table": False,
                     "player_one": {
                         "id": str(player_one.id),
                         "username": "player-one",
@@ -237,6 +238,48 @@ def test_generate_schedule_allows_admin_wildcard_permission(
             "warnings": ["existing_draft_replaced"],
         }
     }
+
+
+def test_commissioner_can_set_match_as_main_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="commish")
+    season_id = uuid.uuid4()
+    result = _schedule_result(season_id).matches[0]
+    setattr(result.match, "is_main_table", True)
+    calls: list[dict[str, object]] = []
+
+    async def fake_set_main_table_match(*args: object, **kwargs: object) -> ScheduleMatchResult:
+        calls.append({"args": args, **kwargs})
+        return result
+
+    monkeypatch.setattr(
+        schedule_services,
+        "set_main_table_match",
+        fake_set_main_table_match,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season_id}/schedule/matches/{result.match.id}/main-table",
+        json={"is_main_table": True},
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["args"] == (fake_db,)
+    assert calls[0]["season_id"] == season_id
+    assert calls[0]["match_id"] == result.match.id
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
+    assert calls[0]["is_main_table"] is True
+    assert response.json()["match"]["is_main_table"] is True
 
 
 def test_member_can_set_agreed_match_time_with_schedule_read_permission(

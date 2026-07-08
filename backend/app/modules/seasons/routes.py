@@ -14,7 +14,7 @@ from app.modules.auth.dependencies import (
     require_permission,
     require_verified_user,
 )
-from app.modules.auth.email import EmailSender
+from app.modules.auth.email import EmailDeliveryError, EmailSender, SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
@@ -52,6 +52,7 @@ from app.modules.seasons.schemas import (
     ScheduleDraftGenerationRequest,
     ScheduleDraftReplaceRequest,
     ScheduleEnvelope,
+    ScheduleMainTableRequest,
     ScheduleMatchEnvelope,
     SchedulePublishedMatchEditRequest,
     ScheduleValidationEnvelope,
@@ -81,6 +82,20 @@ def _normalize_optional_query(query: str | None) -> str | None:
 
 def _raise_api_error(exc: season_services.SeasonServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+async def _send_season_invite_email(
+    email_sender: EmailSender,
+    preview: SeasonInviteEmailPreview,
+) -> None:
+    try:
+        await email_sender.send_season_invite_email(preview)
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="email_send_failed",
+            message="Email delivery failed.",
+        ) from exc
 
 
 def _raise_card_api_error(exc: card_services.SelectedSetBrowseServiceError) -> NoReturn:
@@ -849,6 +864,34 @@ async def edit_published_match(
 
 
 @router.put(
+    "/{season_id}/schedule/matches/{match_id}/main-table",
+    response_model=ScheduleMatchEnvelope,
+)
+async def set_main_table_match(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ScheduleMainTableRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("schedule.write")),
+    db: schedule_services.ScheduleDbSession = Depends(get_db_session),
+) -> ScheduleMatchEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await schedule_services.set_main_table_match(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            is_main_table=payload.is_main_table,
+            request_id=request_context.request_id,
+        )
+    except schedule_services.ScheduleServiceError as exc:
+        _raise_schedule_api_error(exc)
+    return ScheduleMatchEnvelope.from_result(result)
+
+
+@router.put(
     "/{season_id}/schedule/matches/{match_id}/agreed-time",
     response_model=ScheduleMatchEnvelope,
 )
@@ -1387,11 +1430,17 @@ async def send_season_invite(
             invitee_user_id=payload.invitee_user_id,
             invite_base_url=_invite_base_url(settings),
             request_id=request_context.request_id,
+            commit=False,
         )
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
-    if result.email_preview is not None:
-        await email_sender.send_season_invite_email(result.email_preview)
+    try:
+        if result.email_preview is not None:
+            await _send_season_invite_email(email_sender, result.email_preview)
+    except ApiError:
+        await db.rollback()
+        raise
+    await db.commit()
     return SeasonInviteEnvelope.from_result(result)
 
 

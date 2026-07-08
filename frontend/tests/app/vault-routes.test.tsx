@@ -1766,6 +1766,7 @@ describe("Vault / Deck Builder route", () => {
     });
     expect((within(avatarTile).getByRole("checkbox", { name: `Select ${AVATAR_AANG_CARD.name}` }) as HTMLInputElement).checked).toBe(false);
 
+
     await user.click(screen.getByRole("button", { name: "Right home" }));
     await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
@@ -1986,6 +1987,7 @@ describe("Vault / Deck Builder route", () => {
     });
   });
 
+
   it("loads saved profile decks and explicitly saves deck changes", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
@@ -2147,6 +2149,43 @@ describe("Vault / Deck Builder route", () => {
     };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1") && !url.pathname.includes("/decks") && !url.pathname.includes("/card-pools")) {
+        return jsonResponse({
+          season: {
+            id: "season-1",
+            name: "Copy Limit Season",
+            status: "active",
+            selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
+            selected_set_id: "set-1",
+            secondary_selected_set: null,
+            secondary_selected_set_id: null,
+            season_start_date: "2026-06-06",
+            week_start_day: "saturday",
+            business_timezone: "America/New_York",
+            season_end_date: "2026-08-29",
+            playoff_start_date: "2026-09-05",
+            playoff_end_date: "2026-09-12",
+            playoff_slots: 4,
+            participant_limit: 8,
+            deck_minimum_size: 40,
+            initial_pack_count: 6,
+            season_pack_count: 15,
+            secondary_season_pack_count: 0,
+            include_commissioner_as_member: true,
+            max_copies_per_card: 2,
+            active_participant_count: 2,
+            pending_invite_count: 0,
+            current_user_role: "member",
+            user_is_participant: true,
+            user_has_pending_invite: false,
+            lifecycle_phase: "regular_season",
+            can_publish: false,
+            publish_blockers: [],
+            can_archive: false,
+            auto_archive_due_at: null
+          }
+        });
+      }
       if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
         return jsonResponse({
           pool: {
@@ -2248,8 +2287,12 @@ describe("Vault / Deck Builder route", () => {
     renderSeasonVaultRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByRole("heading", { name: "Season Vault / Deck Builder" })).toHaveLength(2);
+      expect(screen.getByRole("heading", { name: "Season Vault" })).toBeTruthy();
     });
+    expect(screen.getByRole("heading", { name: "Weekly Add" })).toBeTruthy();
+    expect(screen.getByLabelText("Card")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Season Vault / Deck Builder" })).toBeNull();
+    expect(screen.queryByText("Build season decks from your saved season card pool and export snapshots to your profile decks.")).toBeNull();
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(

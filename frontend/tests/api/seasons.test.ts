@@ -44,6 +44,7 @@ import {
   sendSeasonInvite,
   searchSeasonInviteCandidates,
   setScheduleAgreedTime,
+  setScheduleMainTable,
   shuffleDraftSchedule,
   submitMatchResult,
   updateSeasonDraft,
@@ -161,6 +162,7 @@ function scheduleEnvelope(status = "draft"): unknown {
           round_start_date: "2026-06-06",
           status: "scheduled",
           is_bye: false,
+          is_main_table: false,
           player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
           player_two: { id: "user-2", username: "member", display_name: "Member" },
           bye_player: null,
@@ -899,6 +901,25 @@ describe("season API", () => {
             round_start_date: "2026-06-06",
             status: "scheduled",
             is_bye: false,
+            is_main_table: false,
+            player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            player_two: { id: "user-2", username: "member", display_name: "Member" },
+            bye_player: null,
+            agreed_match_time_at: "2026-06-07T20:00:00Z",
+            agreed_match_time_set_by_user_id: "user-1"
+          }
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            id: "match-1",
+            round_number: 1,
+            round_label: "Week 1",
+            round_start_date: "2026-06-06",
+            status: "scheduled",
+            is_bye: false,
+            is_main_table: true,
             player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
             player_two: { id: "user-2", username: "member", display_name: "Member" },
             bye_player: null,
@@ -916,6 +937,7 @@ describe("season API", () => {
             round_start_date: "2026-06-13",
             status: "scheduled",
             is_bye: false,
+            is_main_table: true,
             player_one: { id: "user-2", username: "member", display_name: "Member" },
             player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
             bye_player: null,
@@ -947,6 +969,7 @@ describe("season API", () => {
       "match-1",
       "2026-06-07T20:00:00Z"
     );
+    const mainTableMatch = await setScheduleMainTable("season-1", "match-1", true);
     const editedMatch = await editPublishedMatch("season-1", "match-1", {
       playerOneUserId: "user-2",
       playerTwoUserId: "user-1",
@@ -956,10 +979,12 @@ describe("season API", () => {
     expect(published.matches[0]).toMatchObject({
       playerOne: { displayName: "Commissioner" },
       roundLabel: "Week 1",
+      isMainTable: false,
       status: "scheduled"
     });
     expect(validation.isValid).toBe(true);
     expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
+    expect(mainTableMatch.isMainTable).toBe(true);
     expect(editedMatch).toMatchObject({
       playerOne: { username: "member" },
       playerTwo: { username: "commish" },
@@ -1025,6 +1050,14 @@ describe("season API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       8,
+      "/api/v1/seasons/season-1/schedule/matches/match-1/main-table",
+      expect.objectContaining({
+        body: JSON.stringify({ is_main_table: true }),
+        method: "PUT"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      9,
       "/api/v1/seasons/season-1/schedule/matches/match-1",
       expect.objectContaining({
         body: JSON.stringify({

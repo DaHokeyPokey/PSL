@@ -680,6 +680,7 @@ export function SeasonPage() {
               </label>
             ) : null}
           </div>
+
           <div className="psl-season-card-pool-actions">
             <button
               className="button is-small psl-playoff-action-button"
@@ -856,7 +857,7 @@ function WeeklyMatchRow({
   return (
     <article aria-label={label} className="psl-season-week-match-row">
       <div className="psl-season-week-table-cell">
-        <span>{tableLabel(matchNumber)}</span>
+        <span>{tableLabel(match, matchNumber)}</span>
         <div className="psl-season-week-match-meta">
           <div>
             <span>Time</span>
@@ -1382,9 +1383,8 @@ function weekLabel(week: MatchWeekView): string {
   return `Week ${week.roundNumber}`;
 }
 
-function tableLabel(matchNumber: number): string {
-  // Temporary frontend label: backend table assignment logic will later decide which match is the main table.
-  return matchNumber === 1 ? "Main table" : `Table ${matchNumber}`;
+function tableLabel(match: ScheduleMatch, matchNumber: number): string {
+  return match.isMainTable ? "Main table" : `Table ${matchNumber}`;
 }
 
 function renderMatchResult(match: ScheduleMatch) {

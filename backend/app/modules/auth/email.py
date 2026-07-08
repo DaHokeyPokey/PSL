@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import html
 import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+import httpx
+
 from app.modules.auth.models import AccountActionTokenType
 
 logger = logging.getLogger("app.auth.email")
+
+
+class EmailDeliveryError(Exception):
+    def __init__(self) -> None:
+        super().__init__("Email delivery failed.")
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,77 @@ class EmailSender(Protocol):
         raise NotImplementedError
 
 
+class ResendEmailSender:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        from_email: str,
+        reply_to: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._from_email = from_email
+        self._reply_to = reply_to
+        self._http_client = http_client
+
+    async def send_account_action_email(self, preview: EmailPreview) -> None:
+        await self._send_email(
+            to_email=preview.recipient_email,
+            subject=preview.subject,
+            html_body=_account_action_html(preview),
+            text_body=_account_action_text(preview),
+        )
+
+    async def send_season_invite_email(self, preview: SeasonInviteEmailPreview) -> None:
+        await self._send_email(
+            to_email=preview.recipient_email,
+            subject=preview.subject,
+            html_body=_season_invite_html(preview),
+            text_body=_season_invite_text(preview),
+        )
+
+    async def _send_email(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        html_body: str,
+        text_body: str,
+    ) -> None:
+        payload: dict[str, object] = {
+            "from": self._from_email,
+            "to": [to_email],
+            "subject": subject,
+            "html": html_body,
+            "text": text_body,
+        }
+        if self._reply_to:
+            payload["reply_to"] = self._reply_to
+
+        try:
+            if self._http_client is not None:
+                response = await self._http_client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                    json=payload,
+                )
+            else:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    response = await client.post(
+                        "https://api.resend.com/emails",
+                        headers={"Authorization": f"Bearer {self._api_key}"},
+                        json=payload,
+                    )
+        except httpx.HTTPError as exc:
+            logger.warning("Resend email delivery failed: %s", exc.__class__.__name__)
+            raise EmailDeliveryError() from exc
+
+        if response.status_code < 200 or response.status_code >= 300:
+            logger.warning("Resend email delivery failed with status=%s", response.status_code)
+            raise EmailDeliveryError()
+
+
 class LocalEmailPreviewSender:
     async def send_account_action_email(self, preview: EmailPreview) -> None:
         logger.info(
@@ -65,6 +144,36 @@ class LocalEmailPreviewSender:
 
 def _redact_token_query_value(action_url: str) -> str:
     return re.sub(r"([?&]token=)[^&]+", r"\1[REDACTED]", action_url)
+
+
+def _account_action_html(preview: EmailPreview) -> str:
+    action_url = html.escape(preview.action_url, quote=True)
+    return (
+        f"<p>{html.escape(preview.subject)}</p>"
+        f'<p><a href="{action_url}">Continue in PSL</a></p>'
+        f"<p>This link expires at {html.escape(preview.expires_at.isoformat())}.</p>"
+    )
+
+
+def _account_action_text(preview: EmailPreview) -> str:
+    return f"{preview.subject}\n\n{preview.action_url}\n\nExpires at {preview.expires_at.isoformat()}."
+
+
+def _season_invite_html(preview: SeasonInviteEmailPreview) -> str:
+    action_url = html.escape(preview.action_url, quote=True)
+    return (
+        f"<p>You were invited to {html.escape(preview.season_name)} by "
+        f"{html.escape(preview.invited_by_username)}.</p>"
+        f'<p><a href="{action_url}">View season invite</a></p>'
+        f"<p>This invite expires at {html.escape(preview.expires_at.isoformat())}.</p>"
+    )
+
+
+def _season_invite_text(preview: SeasonInviteEmailPreview) -> str:
+    return (
+        f"You were invited to {preview.season_name} by {preview.invited_by_username}.\n\n"
+        f"{preview.action_url}\n\nExpires at {preview.expires_at.isoformat()}."
+    )
 
 
 def build_email_verification_preview(

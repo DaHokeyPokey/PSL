@@ -273,7 +273,7 @@ describe("AppShell", () => {
     expect(screen.queryByText("Best Playoff Finish")).toBeNull();
     expect(screen.getByText("League Insights")).toBeTruthy();
     expect(screen.getByText("Insights coming soon.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "Request a Feature" }).hasAttribute("disabled")).toBe(
       true
     );
@@ -388,6 +388,52 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
+  });
+
+  it("changes password from the profile sidebar", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (url === "/api/v1/auth/password-change" && method === "POST") {
+        return jsonResponse({ message: "Password changed." });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    expect(screen.getByRole("heading", { name: "Account settings" })).toBeTruthy();
+    await user.type(screen.getByLabelText("Current password"), "current stable passphrase");
+    await user.type(screen.getByLabelText("New password"), "correct stable passphrase");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(await screen.findByText("Password changed.")).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/auth/password-change",
+        expect.objectContaining({
+          body: JSON.stringify({
+            current_password: "current stable passphrase",
+            new_password: "correct stable passphrase"
+          }),
+          method: "POST"
+        })
+      );
+    });
   });
 
   it("shows invite notifications from the profile sidebar and keeps selected read details open", async () => {
