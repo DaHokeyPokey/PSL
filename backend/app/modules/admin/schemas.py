@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from typing import Self
@@ -10,6 +11,26 @@ from app.modules.auth.models import ModulePermission, Role
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
 from app.modules.users.models import User
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class AdminAccountInviteRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def strip_email(cls, value: str) -> str:
+        normalized = value.strip()
+        if not EMAIL_PATTERN.fullmatch(normalized.casefold()):
+            raise ValueError("Enter a valid email address.")
+        return normalized
+
+
+class AdminAccountInviteResponse(BaseModel):
+    email: str
+    expires_at: datetime
+    message: str = "Signup invite sent."
 
 
 class AdminPermissionResponse(BaseModel):
@@ -256,6 +277,7 @@ class AdminScryfallSyncRunResponse(BaseModel):
 
 class AdminScryfallSyncStatusResponse(BaseModel):
     is_running: bool
+    sync_mode: str
     latest_run: AdminScryfallSyncRunResponse | None
 
 

@@ -6,11 +6,14 @@ from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
+from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.jobs.scryfall_sync import run_scryfall_sync_job
 from app.modules.admin import services as admin_services
 from app.modules.admin.schemas import (
+    AdminAccountInviteRequest,
+    AdminAccountInviteResponse,
     AdminAuditLogListResponse,
     AdminAuditLogResponse,
     AdminCreateRoleRequest,
@@ -30,7 +33,8 @@ from app.modules.admin.schemas import (
     AdminUserRoleRequest,
     AdminUserRolesResponse,
 )
-from app.modules.auth.dependencies import request_context_from_request, require_admin_user
+from app.modules.auth.dependencies import get_email_sender, request_context_from_request, require_admin_user
+from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError
 
@@ -39,6 +43,17 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 def _raise_rbac_api_error(exc: admin_services.AdminRbacServiceError) -> NoReturn:
     raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+
+
+async def _send_account_email(email_sender: EmailSender, preview: EmailPreview) -> None:
+    try:
+        await email_sender.send_account_action_email(preview)
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="email_send_failed",
+            message="Email delivery failed.",
+        ) from exc
 
 
 def _normalized_query(value: str | None) -> str | None:
@@ -225,6 +240,36 @@ async def revoke_rbac_user_role(
     return AdminUserRolesResponse(user_id=view.user_id, roles=list(view.roles))
 
 
+@router.post("/account-invites", status_code=status.HTTP_202_ACCEPTED)
+async def create_admin_account_invite(
+    payload: AdminAccountInviteRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: admin_services.AdminDbSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    email_sender: EmailSender = Depends(get_email_sender),
+) -> AdminAccountInviteResponse:
+    request_context = request_context_from_request(request)
+    try:
+        preview = await admin_services.create_account_invite(
+            db,
+            actor_user_id=context.user.id,
+            email=payload.email,
+            invitation_base_url=settings.frontend_base_url,
+            request_context=request_context,
+            commit=False,
+        )
+    except admin_services.AdminRbacServiceError as exc:
+        _raise_rbac_api_error(exc)
+    try:
+        await _send_account_email(email_sender, preview)
+    except ApiError:
+        await db.rollback()
+        raise
+    await db.commit()
+    return AdminAccountInviteResponse(email=preview.recipient_email, expires_at=preview.expires_at)
+
+
 @router.get("/members")
 async def list_admin_members(
     query: Annotated[str | None, Query(max_length=120)] = None,
@@ -351,10 +396,12 @@ async def load_admin_health(
 async def get_scryfall_sync_status(
     _context: AuthenticatedSessionContext = Depends(require_admin_user),
     db: admin_services.AdminDbSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
 ) -> AdminScryfallSyncStatusResponse:
     latest_run = await admin_services.load_latest_scryfall_sync_run(db)
     return AdminScryfallSyncStatusResponse(
         is_running=admin_services.scryfall_sync_is_running(),
+        sync_mode=settings.scryfall_sync_mode,
         latest_run=(
             AdminScryfallSyncRunResponse.from_run(latest_run)
             if latest_run is not None

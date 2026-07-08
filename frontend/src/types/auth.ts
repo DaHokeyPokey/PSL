@@ -27,6 +27,17 @@ export interface LoginPayload {
 export interface RegisterPayload {
   displayName: string;
   email: string;
+  inviteToken: string;
   password: string;
   username: string;
+}
+
+export interface ResetPasswordPayload {
+  password: string;
+  token: string;
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
 }

@@ -21,7 +21,8 @@ import {
   loadCommissionerDashboard,
   loadPlayoffBracket,
   loadSeasonSchedule,
-  loadSeasonStandings
+  loadSeasonStandings,
+  setScheduleMainTable
 } from "../../api/seasons";
 import type {
   CommissionerDashboardResponse,
@@ -356,6 +357,39 @@ function CommissionerDashboard() {
     setEditForm((current) => ({ ...current, [field]: value }));
   }
 
+  async function setMainTableMatch(match: ScheduleMatch, isMainTable: boolean) {
+    if (!currentSeasonId) {
+      return;
+    }
+    setIsSavingMatch(true);
+    setScheduleError(null);
+    setScheduleNotice(null);
+    try {
+      const updatedMatch = await setScheduleMainTable(currentSeasonId, match.id, isMainTable);
+      setSchedule((current) =>
+        current
+          ? {
+              ...current,
+              matches: current.matches.map((currentMatch) => {
+                if (currentMatch.id === updatedMatch.id) {
+                  return updatedMatch;
+                }
+                if (isMainTable && currentMatch.roundNumber === updatedMatch.roundNumber) {
+                  return { ...currentMatch, isMainTable: false };
+                }
+                return currentMatch;
+              })
+            }
+          : current
+      );
+      setScheduleNotice(isMainTable ? "Main table updated." : "Main table cleared.");
+    } catch (caught) {
+      setScheduleError(safeSeasonError(caught, "Main table selection could not be updated."));
+    } finally {
+      setIsSavingMatch(false);
+    }
+  }
+
   async function saveEditedMatch() {
     if (!currentSeasonId || !editingMatchId) {
       return;
@@ -605,6 +639,7 @@ function CommissionerDashboard() {
               `/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`
             )
           }
+          onMainTableChange={(match, isMainTable) => void setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
           onSave={() => void saveEditedMatch()}
           onUpdateEditField={updateEditField}
@@ -723,6 +758,7 @@ function DashboardScheduleSection({
   onCancelEdit,
   onEdit,
   onOpenMatch,
+  onMainTableChange,
   onPageChange,
   onSave,
   onUpdateEditField,
@@ -740,6 +776,7 @@ function DashboardScheduleSection({
   onCancelEdit: () => void;
   onEdit: (match: ScheduleMatch) => void;
   onOpenMatch: (matchId: string) => void;
+  onMainTableChange: (match: ScheduleMatch, isMainTable: boolean) => void;
   onPageChange: (pageIndex: number) => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
@@ -812,6 +849,7 @@ function DashboardScheduleSection({
                 <th>Week</th>
                 <th>Match</th>
                 <th>Date</th>
+                <th>Main table</th>
                 <th>Closeout</th>
                 <th>Action</th>
               </tr>
@@ -820,7 +858,7 @@ function DashboardScheduleSection({
               {visibleWeek.matches.length === 0 ? (
                 <tr>
                   <td>{formatScheduleWeekLabel(visibleWeek.label)}</td>
-                  <td colSpan={4}>No matches this week.</td>
+                  <td colSpan={5}>No matches this week.</td>
                 </tr>
               ) : null}
               {visibleWeek.matches.map((match) => {
@@ -836,37 +874,50 @@ function DashboardScheduleSection({
                   <th scope="row">{matchLabel}</th>
                   <td>{formatDateValue(match.roundStartDate)}</td>
                   <td>
+                    {match.isBye ? (
+                      <span className="psl-commissioner-schedule-locked">Bye</span>
+                    ) : (
+                      <label className="checkbox psl-commissioner-main-table-checkbox">
+                        <input
+                          aria-label={`Main table ${matchLabel}`}
+                          checked={Boolean(match.isMainTable)}
+                          disabled={isSaving}
+                          onChange={(event) => onMainTableChange(match, event.target.checked)}
+                          type="checkbox"
+                        />
+                      </label>
+                    )}
+                  </td>
+                  <td>
                     <span className={`tag ${closeout.tone}`}>{closeout.label}</span>
-                    {closeout.needsAction ? (
+                  </td>
+                  <td>
+                    <div className="buttons are-small">
                       <button
                         aria-label={`Open match ${matchLabel}`}
-                        className="button is-small is-light ml-2"
+                        className="button is-light"
                         onClick={() => onOpenMatch(match.id)}
                         type="button"
                       >
                         Open match
                       </button>
-                    ) : null}
-                  </td>
-                  <td>
-                    {canEdit ? (
-                      <button
-                        aria-label={`Edit match ${matchLabel}`}
-                        className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
-                        onClick={() => onEdit(match)}
-                        type="button"
-                      >
-                        <Pencil aria-hidden="true" size={16} />
-                        <span>Edit match</span>
-                      </button>
-                    ) : (
-                      <span className="psl-commissioner-schedule-locked">Locked</span>
-                    )}
+                      {canEdit ? (
+                        <button
+                          aria-label={`Edit match ${matchLabel}`}
+                          className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
+                          onClick={() => onEdit(match)}
+                          type="button"
+                        >
+                          <Pencil aria-hidden="true" size={16} />
+                          <span>Edit match</span>
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
                 {isEditing ? (
                   <tr className="psl-commissioner-schedule-edit-row">
-                    <td colSpan={5}>
+                    <td colSpan={6}>
                       <form
                         className="psl-commissioner-dashboard-match-edit"
                         onSubmit={(event) => {

@@ -74,6 +74,12 @@ export interface AdminMemberListResponse {
   pagination: AdminPagination;
 }
 
+export interface AdminAccountInviteResponse {
+  email: string;
+  expiresAt: string;
+  message: string;
+}
+
 export interface AdminMemberRolesResponse {
   userId: string;
   roles: string[];
@@ -135,6 +141,7 @@ export interface ScryfallSyncRunSummary {
 
 export interface ScryfallSyncStatus {
   isRunning: boolean;
+  syncMode: string;
   latestRun: ScryfallSyncRunSummary | null;
 }
 
@@ -226,6 +233,19 @@ export async function listAdminMembers(
   };
 }
 
+export async function sendAdminAccountInvite(email: string): Promise<AdminAccountInviteResponse> {
+  const response = await apiFetch<unknown>("/admin/account-invites", {
+    body: { email },
+    method: "POST"
+  });
+  const body = requireRecord(response, INVALID_ADMIN_MEMBER_RESPONSE);
+  return {
+    email: readString(body, "email", INVALID_ADMIN_MEMBER_RESPONSE),
+    expiresAt: readString(body, "expires_at", INVALID_ADMIN_MEMBER_RESPONSE),
+    message: readString(body, "message", INVALID_ADMIN_MEMBER_RESPONSE)
+  };
+}
+
 export async function grantAdminMemberRole(
   userId: string,
   roleSlug: string
@@ -301,6 +321,7 @@ function normalizeScryfallSyncStatus(response: unknown): ScryfallSyncStatus {
   const body = requireRecord(response, INVALID_SCRYFALL_RESPONSE);
   return {
     isRunning: body.is_running === true,
+    syncMode: readString(body, "sync_mode", INVALID_SCRYFALL_RESPONSE),
     latestRun: body.latest_run === null ? null : normalizeRun(body.latest_run)
   };
 }

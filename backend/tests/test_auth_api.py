@@ -4,9 +4,9 @@ import asyncio
 import threading
 import time
 import uuid
-from collections.abc import Generator
+from collections.abc import Coroutine, Generator
 from datetime import UTC, datetime
-from typing import Any, TypeVar, cast, overload
+from typing import Any, Never, TypeVar, cast, overload
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +22,7 @@ from app.modules.auth.dependencies import (
     get_email_sender,
     require_verified_user,
 )
-from app.modules.auth.email import EmailPreview
+from app.modules.auth.email import EmailDeliveryError, EmailPreview, LocalEmailPreviewSender, ResendEmailSender
 from app.modules.auth.models import AccountActionTokenType, GlobalRole, UserSession
 from app.modules.auth.services import (
     AuthenticatedSessionContext,
@@ -37,7 +37,15 @@ _T = TypeVar("_T")
 
 
 class FakeDb:
-    pass
+    def __init__(self) -> None:
+        self.commit_count = 0
+        self.rollback_count = 0
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        self.rollback_count += 1
 
 
 class CapturingEmailSender:
@@ -95,26 +103,38 @@ def make_session(user_id: uuid.UUID) -> UserSession:
     )
 
 
-def test_register_returns_user_and_sends_preview_without_returning_token(
+def test_register_requires_invite_token() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "Player@Example.com",
+            "username": "Player",
+            "display_name": " Player ",
+            "password": "correct stable passphrase",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "invite_token" in response.text
+
+
+def test_register_with_invite_token_returns_verified_user_without_returning_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_db = FakeDb()
     sender = CapturingEmailSender()
-    user = make_user(status=UserStatus.PENDING_VERIFICATION, verified=False)
+    user = make_user(status=UserStatus.ACTIVE, verified=True)
     user.username = "Player"
-    preview = EmailPreview(
-        recipient_email=user.email,
-        purpose=AccountActionTokenType.EMAIL_VERIFICATION,
-        subject="Verify your PSL account",
-        action_url="http://localhost:5173/verify-email?token=raw-token",
-        expires_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
-    )
 
     async def fake_register_user(*args: object, **kwargs: object) -> RegistrationResult:
         assert args == (fake_db,)
         assert kwargs["email"] == "player@example.com"
         assert kwargs["username"] == "Player"
-        return RegistrationResult(user=user, global_roles=(), email_preview=preview)
+        assert kwargs["invite_token"] == "signup-invite-token"
+        return RegistrationResult(user=user, global_roles=(), email_preview=None)
 
     monkeypatch.setattr(auth_services, "register_user", fake_register_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
@@ -128,6 +148,7 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
             "username": "Player",
             "display_name": " Player ",
             "password": "correct stable passphrase",
+            "invite_token": "signup-invite-token",
         },
     )
 
@@ -138,21 +159,40 @@ def test_register_returns_user_and_sends_preview_without_returning_token(
             "email": "player@example.com",
             "username": "Player",
             "display_name": "Player",
-            "status": "pending_verification",
-            "email_verified": False,
+            "status": "active",
+            "email_verified": True,
             "roles": [],
             "permissions": [],
             "global_roles": [],
         },
-        "verification_required": True,
+        "verification_required": False,
     }
-    assert sender.sent == [preview]
-    assert "raw-token" not in response.text
+    assert sender.sent == []
+    assert "signup-invite-token" not in response.text
 
 
-def test_local_email_sender_dependency_rejects_production_environment() -> None:
+def test_email_sender_dependency_uses_local_preview_by_default() -> None:
+    sender = get_email_sender(Settings(environment="local"))
+
+    assert isinstance(sender, LocalEmailPreviewSender)
+
+
+def test_email_sender_dependency_uses_resend_when_configured_for_production() -> None:
+    sender = get_email_sender(
+        Settings(
+            environment="production",
+            email_provider="resend",
+            email_from="PSL <noreply@example.com>",
+            resend_api_key="resend-secret",
+        )
+    )
+
+    assert isinstance(sender, ResendEmailSender)
+
+
+def test_email_sender_dependency_rejects_incomplete_production_config() -> None:
     with pytest.raises(ApiError) as exc_info:
-        get_email_sender(Settings(environment="production"))
+        get_email_sender(Settings(environment="production", email_provider="resend"))
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.code == "email_sender_unavailable"
@@ -180,6 +220,168 @@ def test_verify_email_returns_verified_user(monkeypatch: pytest.MonkeyPatch) -> 
     assert response.json()["user"]["status"] == "active"
     assert response.json()["user"]["email_verified"] is True
     assert "verification-token-value" not in response.text
+
+
+def test_password_reset_request_sends_preview_with_generic_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    sender = CapturingEmailSender()
+    preview = EmailPreview(
+        recipient_email="player@example.com",
+        purpose=AccountActionTokenType.PASSWORD_RESET,
+        subject="Reset your PSL password",
+        action_url="http://localhost:5173/reset-password?token=raw-reset-token-value",
+        expires_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
+    )
+
+    async def fake_request_password_reset(*args: object, **kwargs: object) -> EmailPreview:
+        assert args == (fake_db,)
+        assert kwargs["email"] == "player@example.com"
+        assert kwargs["reset_base_url"] == "http://localhost:5173"
+        assert kwargs["commit"] is False
+        return preview
+
+    monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "Player@Example.com"},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"message": "If an account exists, reset instructions were sent."}
+    assert sender.sent == [preview]
+    assert "raw-reset-token-value" not in response.text
+
+
+def test_password_reset_request_fails_closed_when_email_send_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FailingEmailSender:
+        async def send_account_action_email(self, preview: EmailPreview) -> None:
+            raise EmailDeliveryError()
+
+    fake_db = FakeDb()
+    preview = EmailPreview(
+        recipient_email="player@example.com",
+        purpose=AccountActionTokenType.PASSWORD_RESET,
+        subject="Reset your PSL password",
+        action_url="http://localhost:5173/reset-password?token=raw-reset-token-value",
+        expires_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
+    )
+
+    async def fake_request_password_reset(*args: object, **kwargs: object) -> EmailPreview:
+        assert kwargs["commit"] is False
+        return preview
+
+    monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_email_sender] = lambda: FailingEmailSender()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "player@example.com"},
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "error": {
+            "code": "email_send_failed",
+            "message": "Email delivery failed.",
+        }
+    }
+    assert fake_db.rollback_count == 1
+    assert fake_db.commit_count == 0
+    assert "raw-reset-token-value" not in response.text
+
+
+def test_password_reset_request_unknown_email_keeps_generic_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    sender = CapturingEmailSender()
+
+    async def fake_request_password_reset(*args: object, **kwargs: object) -> None:
+        assert kwargs["email"] == "missing@example.com"
+        assert kwargs["commit"] is False
+        return None
+
+    monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "missing@example.com"},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"message": "If an account exists, reset instructions were sent."}
+    assert sender.sent == []
+
+
+def test_password_reset_confirm_submits_token_without_returning_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    seen: dict[str, object] = {}
+
+    async def fake_reset_password_with_token(*args: object, **kwargs: object) -> None:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+
+    monkeypatch.setattr(auth_services, "reset_password_with_token", fake_reset_password_with_token)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/password-reset/confirm",
+        json={"token": "raw-reset-token-value", "password": "correct stable passphrase"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "Password reset."}
+    assert seen["raw_token"] == "raw-reset-token-value"
+    assert seen["password"] == "correct stable passphrase"
+    assert "raw-reset-token-value" not in response.text
+
+
+def test_password_change_requires_current_password_for_verified_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    context = AuthenticatedSessionContext(user=user, global_roles=(GlobalRole.ADMIN,))
+    seen: dict[str, object] = {}
+
+    async def fake_change_password(*args: object, **kwargs: object) -> None:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+
+    monkeypatch.setattr(auth_services, "change_password", fake_change_password)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: context
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/password-change",
+        json={
+            "current_password": "current stable passphrase",
+            "new_password": "correct stable passphrase",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "Password changed."}
+    assert seen["user_id"] == user.id
+    assert seen["current_password"] == "current stable passphrase"
+    assert seen["new_password"] == "correct stable passphrase"
 
 
 def test_login_sets_httponly_lax_cookie_without_secure_in_local(
@@ -287,7 +489,7 @@ def test_login_failure_is_generic_and_does_not_set_cookie(
     assert "set-cookie" not in response.headers
 
 
-def test_login_rate_limit_blocks_repeated_attempts(
+def test_login_rate_limit_uses_configured_attempt_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_db = FakeDb()
@@ -300,16 +502,15 @@ def test_login_rate_limit_blocks_repeated_attempts(
 
     monkeypatch.setattr(auth_services, "login_user", fake_login_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings(auth_rate_limit_max_attempts=1)
     client = TestClient(app)
-    limit = getattr(auth_dependencies, "AUTH_RATE_LIMIT_MAX_ATTEMPTS", 10)
     payload = {
         "identifier": "missing@example.com",
         "password": "wrong stable passphrase",
     }
 
-    for _ in range(limit):
-        response = client.post("/api/v1/auth/login", json=payload)
-        assert response.status_code == 401
+    response = client.post("/api/v1/auth/login", json=payload)
+    assert response.status_code == 401
 
     response = client.post("/api/v1/auth/login", json=payload)
 
@@ -320,7 +521,7 @@ def test_login_rate_limit_blocks_repeated_attempts(
             "message": "Too many requests. Please try again later.",
         }
     }
-    assert calls == limit
+    assert calls == 1
 
 
 def test_register_rate_limit_blocks_repeated_attempts(
@@ -353,6 +554,7 @@ def test_register_rate_limit_blocks_repeated_attempts(
         "username": "player",
         "display_name": "Player",
         "password": "correct stable passphrase",
+        "invite_token": "signup-invite-token",
     }
 
     for _ in range(limit):
@@ -435,11 +637,11 @@ def test_auth_rate_limit_serializes_same_key_updates(
     errors: list[str] = []
 
     monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
-    monkeypatch.setattr(auth_dependencies, "AUTH_RATE_LIMIT_MAX_ATTEMPTS", 1)
+    settings = Settings(auth_rate_limit_max_attempts=1)
 
     def enforce_limit() -> None:
         try:
-            auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()))
+            auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
         except ApiError as exc:
             errors.append(exc.code)
 
@@ -463,14 +665,30 @@ def test_auth_rate_limit_prunes_stale_keys_when_bounded(
     }
 
     monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
-    monkeypatch.setattr(auth_dependencies, "AUTH_RATE_LIMIT_MAX_KEYS", 2)
     monkeypatch.setattr(time, "monotonic", lambda: 300.0)
+    settings = Settings(auth_rate_limit_max_keys=2)
 
-    auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()))
+    auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
 
     assert stale_key not in attempts
     assert attempts[fresh_key] == [250.0]
     assert len(attempts) == 2
+
+
+def test_auth_rate_limit_rejects_new_keys_when_fresh_key_cap_is_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = {("auth.login", "other-fresh-client"): [300.0]}
+
+    monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
+    monkeypatch.setattr(time, "monotonic", lambda: 300.0)
+    settings = Settings(auth_rate_limit_max_keys=1)
+
+    with pytest.raises(ApiError) as exc_info:
+        auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
+
+    assert exc_info.value.code == "rate_limit_exceeded"
+    assert attempts == {("auth.login", "other-fresh-client"): [300.0]}
 
 
 def test_auth_error_response_uses_same_sanitized_request_id_as_context(
@@ -625,7 +843,7 @@ def test_require_permission_blocks_non_admin_without_effective_permission() -> N
     dependency = auth_dependencies.require_permission("schedule.read")
 
     with pytest.raises(ApiError) as exc_info:
-        asyncio.run(dependency(context))
+        asyncio.run(cast(Coroutine[Any, Any, Never], dependency(context)))
 
     assert exc_info.value.status_code == 403
     assert exc_info.value.code == "permission_required"
@@ -641,6 +859,8 @@ def test_require_permission_allows_admin_role_without_effective_permissions() ->
     )
     dependency = auth_dependencies.require_permission("schedule.read")
 
-    result = asyncio.run(dependency(context))
+    result: AuthenticatedSessionContext = asyncio.run(
+        cast(Coroutine[Any, Any, AuthenticatedSessionContext], dependency(context))
+    )
 
     assert result is context

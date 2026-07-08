@@ -178,10 +178,14 @@ describe("auth route behavior", () => {
     expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(0);
   });
 
-  it("shows the reset-password placeholder from the login page", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
-    ) as unknown as typeof fetch;
+  it("requests password reset from the login page", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ message: "If an account exists, reset instructions were sent." }, { status: 202 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderAt("/login");
@@ -191,8 +195,47 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Reset password" })).toBeTruthy();
     });
-    expect(screen.getByText(/Password reset is not wired yet/i)).toBeTruthy();
+    await user.type(screen.getByLabelText("Email"), "Player@Example.com");
+    await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+
+    expect(await screen.findByText("If an account exists, reset instructions were sent.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/auth/password-reset/request",
+      expect.objectContaining({
+        body: JSON.stringify({ email: "Player@Example.com" }),
+        method: "POST"
+      })
+    );
     expect(screen.getByRole("link", { name: "Back to log in" })).toBeTruthy();
+  });
+
+  it("submits reset tokens and scrubs the reset URL", async () => {
+    const paths: string[] = [];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/reset-password?token=raw-reset-token", (path) => paths.push(path));
+
+    expect(await screen.findByRole("heading", { name: "Set new password" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/reset-password");
+    });
+    await user.type(screen.getByLabelText("New password"), "correct stable passphrase");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+    expect(await screen.findByText("Password reset.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/auth/password-reset/confirm",
+      expect.objectContaining({
+        body: JSON.stringify({ password: "correct stable passphrase", token: "raw-reset-token" }),
+        method: "POST"
+      })
+    );
+    expect(screen.queryByText("raw-reset-token")).toBeNull();
   });
 
   it("redirects unauthenticated users from /profile to the login page", async () => {
@@ -351,15 +394,27 @@ describe("auth route behavior", () => {
     });
   });
 
-  it("submits signup and shows the verification-required page without a token", async () => {
+  it("explains invite-only signup when no token is present", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/signup");
+
+    expect(await screen.findByRole("heading", { name: "Sign up" })).toBeTruthy();
+    expect(screen.getByText(/PSL beta signup is invite-only/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
+  });
+
+  it("submits invite signup and keeps the invite token out of the page", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(unverifiedUserResponse());
+      .mockResolvedValueOnce(verifiedUserResponse("Pending Player"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/signup");
+    renderAt("/signup?token=signup-invite-token");
 
     await user.type(await screen.findByLabelText("Email"), "pending@example.test");
     await user.type(screen.getByLabelText("Username"), "pending_player");
@@ -367,14 +422,36 @@ describe("auth route behavior", () => {
     await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Verification required" })).toBeTruthy();
-    });
-    expect(screen.queryByText("raw-verification-token")).toBeNull();
+    expect(await screen.findByText(/Account created/i)).toBeTruthy();
+    expect(screen.queryByText("signup-invite-token")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/register",
-      expect.objectContaining({ method: "POST" })
+      expect.objectContaining({
+        body: JSON.stringify({
+          display_name: "Pending Player",
+          email: "pending@example.test",
+          invite_token: "signup-invite-token",
+          password: "correct stable passphrase",
+          username: "pending_player"
+        }),
+        method: "POST"
+      })
     );
+  });
+
+  it("scrubs signup token URLs after capturing the token", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderAt("/signup?token=signup-invite-token", (path) => paths.push(path));
+
+    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/signup");
+    });
+    expect(screen.getByRole("button", { name: "Create account" })).toBeTruthy();
   });
 
   it("scrubs verification token URLs after capturing the token", async () => {

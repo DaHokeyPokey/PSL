@@ -20,8 +20,12 @@ from app.modules.audit.service import (
 )
 from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
+import httpx
+
 from app.modules.auth.email import (
+    EmailDeliveryError,
     LocalEmailPreviewSender,
+    ResendEmailSender,
     build_email_verification_preview,
     build_password_reset_preview,
     build_season_invite_preview,
@@ -268,10 +272,29 @@ def test_login_missing_user_runs_password_verification_for_timing(
 def test_register_user_validates_password_policy_before_duplicate_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user = make_user()
+    user.email = "existing@example.com"
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+
+    async def fake_find_token(*args: object, **kwargs: object) -> AccountActionToken:
+        return token
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
     async def fail_if_checked(*args: object, **kwargs: object) -> bool:
         raise AssertionError("duplicate lookup should not run for invalid passwords")
 
-    monkeypatch.setattr(auth_services, "_registration_conflicts", fail_if_checked)
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "_username_conflicts", fail_if_checked)
 
     with pytest.raises(auth_services.PasswordPolicyFailedError):
         asyncio.run(
@@ -281,9 +304,243 @@ def test_register_user_validates_password_policy_before_duplicate_check(
                 username="existing",
                 display_name=None,
                 password="short",
+                invite_token="raw-token",
                 verification_base_url="http://localhost:5173",
             )
         )
+
+
+def test_request_password_reset_creates_reset_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.PASSWORD_RESET,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        seen["identifier"] = kwargs["identifier"]
+        return user
+
+    async def fake_create_token(*args: object, **kwargs: object) -> auth_services.CreatedAccountActionToken:
+        seen["token_type"] = kwargs["token_type"]
+        return auth_services.CreatedAccountActionToken(raw_token="raw-reset-token-value", token=token)
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["audit_outcome"] = kwargs["outcome"]
+
+    monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
+    monkeypatch.setattr(auth_services, "create_account_action_token", fake_create_token)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    session = FakeSession()
+    preview = asyncio.run(
+        auth_services.request_password_reset(
+            cast(AsyncSession, session),
+            email="Player@Example.com",
+            reset_base_url="http://localhost:5173",
+        )
+    )
+
+    assert preview is not None
+    assert preview.purpose is AccountActionTokenType.PASSWORD_RESET
+    assert preview.action_url == "http://localhost:5173/reset-password?token=raw-reset-token-value"
+    assert seen == {
+        "identifier": "player@example.com",
+        "token_type": AccountActionTokenType.PASSWORD_RESET,
+        "audit_action": "auth.password_reset_request",
+        "audit_outcome": AuditOutcome.SUCCEEDED,
+    }
+    assert session.commit_count == 1
+
+
+def test_request_password_reset_unknown_email_returns_no_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> None:
+        return None
+
+    async def fail_create_token(*args: object, **kwargs: object) -> object:
+        raise AssertionError("unknown email should not create a reset token")
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["account_matched"] = kwargs["metadata"]["account_matched"]
+
+    monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
+    monkeypatch.setattr(auth_services, "create_account_action_token", fail_create_token)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    preview = asyncio.run(
+        auth_services.request_password_reset(
+            cast(AsyncSession, FakeSession()),
+            email="missing@example.com",
+            reset_base_url="http://localhost:5173",
+        )
+    )
+
+    assert preview is None
+    assert seen == {"audit_action": "auth.password_reset_request", "account_matched": False}
+
+
+def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.PASSWORD_RESET,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_find_token(*args: object, **kwargs: object) -> AccountActionToken:
+        return token
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fake_mark_used(*args: object, **kwargs: object) -> None:
+        seen["marked_token"] = args[1]
+
+    async def fake_revoke_sessions(*args: object, **kwargs: object) -> int:
+        seen["revoked_user_id"] = kwargs["user_id"]
+        return 2
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["audit_outcome"] = kwargs["outcome"]
+
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "mark_account_action_token_used", fake_mark_used)
+    monkeypatch.setattr(auth_services, "revoke_all_user_sessions", fake_revoke_sessions)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    session = FakeSession()
+    asyncio.run(
+        auth_services.reset_password_with_token(
+            cast(AsyncSession, session),
+            raw_token="raw-reset-token-value",
+            password="correct stable passphrase",
+        )
+    )
+
+    assert verify_password(user.password_hash, "correct stable passphrase")
+    assert seen["marked_token"] is token
+    assert seen["revoked_user_id"] == user.id
+    assert seen["audit_action"] == "auth.password_reset"
+    assert seen["audit_outcome"] is AuditOutcome.SUCCEEDED
+    assert session.commit_count == 1
+
+
+def test_reset_password_with_token_rejects_invalid_or_used_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    async def fake_find_token(*args: object, **kwargs: object) -> None:
+        return None
+
+    async def fail_load_user(*args: object, **kwargs: object) -> object:
+        raise AssertionError("invalid token should not load a user")
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["reason"] = kwargs["metadata"]["reason"]
+
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fail_load_user)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    with pytest.raises(auth_services.InvalidAccountActionTokenError):
+        asyncio.run(
+            auth_services.reset_password_with_token(
+                cast(AsyncSession, FakeSession()),
+                raw_token="used-or-expired-token",
+                password="correct stable passphrase",
+            )
+        )
+
+    assert seen == {"audit_action": "auth.password_reset", "reason": "invalid_or_expired"}
+
+
+def test_change_password_requires_current_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.password_hash = hash_password("current stable passphrase")
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["reason"] = kwargs["metadata"]["reason"]
+
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    with pytest.raises(auth_services.InvalidCredentialsError):
+        asyncio.run(
+            auth_services.change_password(
+                cast(AsyncSession, FakeSession()),
+                user_id=user.id,
+                current_password="wrong stable passphrase",
+                new_password="correct stable passphrase",
+            )
+        )
+
+    assert verify_password(user.password_hash, "current stable passphrase")
+    assert seen == {"audit_action": "auth.password_change", "reason": "invalid_credentials"}
+
+
+def test_change_password_updates_hash_after_current_password_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.password_hash = hash_password("current stable passphrase")
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["audit_outcome"] = kwargs["outcome"]
+
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    session = FakeSession()
+    asyncio.run(
+        auth_services.change_password(
+            cast(AsyncSession, session),
+            user_id=user.id,
+            current_password="current stable passphrase",
+            new_password="correct stable passphrase",
+        )
+    )
+
+    assert verify_password(user.password_hash, "correct stable passphrase")
+    assert seen == {
+        "audit_action": "auth.password_change",
+        "audit_outcome": AuditOutcome.SUCCEEDED,
+    }
+    assert session.commit_count == 1
 
 
 def make_user() -> User:
@@ -295,6 +552,47 @@ def make_user() -> User:
         password_hash="$argon2id$hash",
         status=UserStatus.PENDING_VERIFICATION,
     )
+
+
+def test_verify_email_rejects_invite_placeholder_account_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.username = "invite_abc123def456"
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_find_token(*args: object, **kwargs: object) -> AccountActionToken:
+        return token
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fake_mark_used(*args: object, **kwargs: object) -> None:
+        seen["marked_used"] = True
+
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "mark_account_action_token_used", fake_mark_used)
+
+    with pytest.raises(auth_services.InvalidAccountActionTokenError):
+        asyncio.run(
+            auth_services.verify_email(
+                cast(AsyncSession, FakeSession()),
+                raw_token="raw-token",
+            )
+        )
+
+    assert user.status is UserStatus.PENDING_VERIFICATION
+    assert user.email_verified_at is None
+    assert seen == {}
 
 
 def test_verify_email_grants_member_role_and_returns_rbac_state(
@@ -464,6 +762,102 @@ def test_local_season_invite_preview_redacts_invite_token(
     assert "Local season invite email preview" in caplog.text
     assert "token=[REDACTED]" in caplog.text
     assert "raw-invite-token" not in caplog.text
+
+
+def test_resend_sender_sends_account_action_email() -> None:
+    requests: list[dict[str, object]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append({"headers": request.headers, "json": request.read().decode()})
+        return httpx.Response(200, json={"id": "email-1"})
+
+    preview = build_password_reset_preview(
+        recipient_email="user@example.com",
+        action_url="http://localhost:5173/reset-password?token=raw-reset-token",
+        expires_at=datetime(2026, 5, 23, 13, 0, tzinfo=UTC),
+    )
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            sender = ResendEmailSender(
+                api_key="resend-secret",
+                from_email="PSL <noreply@example.com>",
+                reply_to="support@example.com",
+                http_client=client,
+            )
+            await sender.send_account_action_email(preview)
+
+    asyncio.run(send())
+
+    assert len(requests) == 1
+    assert requests[0]["headers"]["authorization"] == "Bearer resend-secret"
+    payload = requests[0]["json"]
+    assert '"from":"PSL <noreply@example.com>"' in payload
+    assert '"to":["user@example.com"]' in payload
+    assert '"reply_to":"support@example.com"' in payload
+    assert "Reset your PSL password" in payload
+    assert "raw-reset-token" in payload
+
+
+def test_resend_sender_sends_season_invite_email() -> None:
+    requests: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.read().decode())
+        return httpx.Response(200, json={"id": "email-1"})
+
+    preview = build_season_invite_preview(
+        recipient_email="invitee@example.com",
+        action_url="http://localhost:5173/season-invites?token=raw-invite-token",
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+        season_name="Friday Sealed",
+        invited_by_username="commish",
+    )
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            sender = ResendEmailSender(
+                api_key="resend-secret",
+                from_email="PSL <noreply@example.com>",
+                reply_to=None,
+                http_client=client,
+            )
+            await sender.send_season_invite_email(preview)
+
+    asyncio.run(send())
+
+    assert len(requests) == 1
+    assert "invitee@example.com" in requests[0]
+    assert "You were invited to Friday Sealed" in requests[0]
+    assert "raw-invite-token" in requests[0]
+    assert "commish" in requests[0]
+
+
+def test_resend_sender_raises_safe_delivery_error_on_failure() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"message": "invalid api key"})
+
+    preview = build_password_reset_preview(
+        recipient_email="user@example.com",
+        action_url="http://localhost:5173/reset-password?token=raw-reset-token",
+        expires_at=datetime(2026, 5, 23, 13, 0, tzinfo=UTC),
+    )
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            sender = ResendEmailSender(
+                api_key="resend-secret",
+                from_email="PSL <noreply@example.com>",
+                reply_to=None,
+                http_client=client,
+            )
+            await sender.send_account_action_email(preview)
+
+    with pytest.raises(EmailDeliveryError) as exc_info:
+        asyncio.run(send())
+
+    assert "raw-reset-token" not in str(exc_info.value)
+    assert "invalid api key" not in str(exc_info.value)
 
 
 def test_password_reset_preview_uses_reset_purpose() -> None:

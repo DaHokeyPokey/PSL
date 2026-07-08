@@ -113,6 +113,7 @@ function permissionsResponse(): Response {
 function syncStatusResponse(): Response {
   return jsonResponse({
     is_running: false,
+    sync_mode: "manual",
     latest_run: {
       id: "run-1",
       status: "succeeded",
@@ -253,6 +254,53 @@ describe("Admin portal routes", () => {
     expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("sends beta signup invites from the Admin member workbench", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/account-invites") && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              email: "new-player@example.test",
+              expires_at: "2026-05-30T13:00:00Z",
+              message: "Signup invite sent."
+            },
+            { status: 202 }
+          )
+        );
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(membersResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("heading", { name: "Invite beta member" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Invite email"), {
+      target: { value: "new-player@example.test" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send signup invite" }));
+
+    expect(await screen.findByText("Signup invite sent to new-player@example.test.")).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/admin/account-invites",
+        expect.objectContaining({
+          body: JSON.stringify({ email: "new-player@example.test" }),
+          method: "POST"
+        })
+      );
     });
   });
 
@@ -577,6 +625,7 @@ describe("Admin portal routes", () => {
     expect(await screen.findByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Admin portal sections" })).toBeTruthy();
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
+    expect(screen.getByText("Mode: Manual")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
   });
 

@@ -1,0 +1,160 @@
+import { FormEvent, useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { requestPasswordReset, resetPasswordWithToken } from "../../api/auth";
+import { ApiClientError } from "../../api/client";
+
+export function ResetPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [resetToken] = useState(() => searchParams.get("token")?.trim() ?? "");
+
+  useEffect(() => {
+    if (!searchParams.has("token")) {
+      return;
+    }
+
+    const nextSearchParams = new URLSearchParams(searchParams);
+    nextSearchParams.delete("token");
+    setSearchParams(nextSearchParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  async function submitResetRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!email.trim()) {
+      setErrorMessage("Enter your email address.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const message = await requestPasswordReset(email);
+      setSuccessMessage(message);
+    } catch (error) {
+      setErrorMessage(error instanceof ApiClientError ? error.userMessage : safeFormError());
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function submitNewPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!resetToken) {
+      setErrorMessage("Use the reset link from your PSL email.");
+      return;
+    }
+
+    if (!newPassword) {
+      setErrorMessage("Enter a new password.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const message = await resetPasswordWithToken({ password: newPassword, token: resetToken });
+      setSuccessMessage(message);
+      setNewPassword("");
+    } catch (error) {
+      setErrorMessage(error instanceof ApiClientError ? error.userMessage : safeFormError());
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (resetToken) {
+    return (
+      <section className="section psl-page-section psl-auth-page">
+        <div className="content">
+          <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
+          <h1>Set new password</h1>
+          <p>Choose a new PSL password from your reset link.</p>
+        </div>
+
+        <form className="box psl-auth-form" onSubmit={submitNewPassword}>
+          <div className="field">
+            <label className="label" htmlFor="reset-new-password">
+              New password
+            </label>
+            <div className="control">
+              <input
+                autoComplete="new-password"
+                className="input"
+                id="reset-new-password"
+                onChange={(event) => setNewPassword(event.target.value)}
+                type="password"
+                value={newPassword}
+              />
+            </div>
+            <p className="help">Use 12 to 128 characters.</p>
+          </div>
+
+          {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+          {successMessage ? <p className="help is-success">{successMessage}</p> : null}
+
+          <div className="field is-grouped is-align-items-center psl-form-actions">
+            <div className="control">
+              <button className="button is-primary" disabled={isSubmitting} type="submit">
+                {isSubmitting ? "Resetting password" : "Reset password"}
+              </button>
+            </div>
+            <Link to="/login">Back to log in</Link>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
+  return (
+    <section className="section psl-page-section psl-auth-page">
+      <div className="content">
+        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
+        <h1>Reset password</h1>
+        <p>Enter your PSL email and we will send reset instructions if an account exists.</p>
+      </div>
+
+      <form className="box psl-auth-form" onSubmit={submitResetRequest}>
+        <div className="field">
+          <label className="label" htmlFor="reset-email">
+            Email
+          </label>
+          <div className="control">
+            <input
+              autoComplete="email"
+              className="input"
+              id="reset-email"
+              onChange={(event) => setEmail(event.target.value)}
+              type="email"
+              value={email}
+            />
+          </div>
+        </div>
+
+        {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+        {successMessage ? <p className="help is-success">{successMessage}</p> : null}
+
+        <div className="field is-grouped is-align-items-center psl-form-actions">
+          <div className="control">
+            <button className="button is-primary" disabled={isSubmitting} type="submit">
+              {isSubmitting ? "Sending reset instructions" : "Send reset instructions"}
+            </button>
+          </div>
+          <Link to="/login">Back to log in</Link>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function safeFormError(): string {
+  return "We could not complete that request. Please try again.";
+}

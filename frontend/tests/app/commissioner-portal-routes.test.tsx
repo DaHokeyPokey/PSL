@@ -150,6 +150,7 @@ function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
           round_start_date: "2026-07-11",
           status: "scheduled",
           is_bye: false,
+          is_main_table: false,
           player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
           player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
           bye_player: null,
@@ -285,6 +286,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         round_start_date: "2026-06-06",
         status: "scheduled",
         is_bye: false,
+        is_main_table: false,
         player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
         player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
         bye_player: null,
@@ -298,6 +300,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         round_start_date: "2026-06-13",
         status: "scheduled",
         is_bye: false,
+        is_main_table: false,
         player_one: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
         player_two: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
         bye_player: null,
@@ -311,6 +314,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         round_start_date: "2026-06-20",
         status: "scheduled",
         is_bye: false,
+        is_main_table: false,
         player_one: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
         player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
         bye_player: null,
@@ -614,6 +618,7 @@ describe("Commissioner portal routes", () => {
               round_start_date: "2026-07-18",
               status: "scheduled",
               is_bye: false,
+              is_main_table: false,
               player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
               player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               bye_player: null,
@@ -685,6 +690,7 @@ describe("Commissioner portal routes", () => {
               round_start_date: "2026-07-18",
               status: "completed",
               is_bye: false,
+              is_main_table: false,
               player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
               player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               bye_player: null,
@@ -837,6 +843,7 @@ describe("Commissioner portal routes", () => {
             round_start_date: "2026-07-18",
             status: "scheduled",
             is_bye: false,
+            is_main_table: false,
             player_one: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
             player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
             bye_player: null,
@@ -884,6 +891,140 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
     expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
+  });
+
+  it("sets the main table match from the current-season schedule", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 4,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 2",
+          members: [
+            {
+              user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              position: 1,
+              match_record: "2-0",
+              total_card_pool_count: 52
+            },
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 2,
+              match_record: "1-1",
+              total_card_pool_count: 48
+            },
+            {
+              user: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+              position: 3,
+              match_record: "1-1",
+              total_card_pool_count: 46
+            },
+            {
+              user: { id: "user-4", username: "rootbinder", display_name: "Root Binder" },
+              position: 4,
+              match_record: "0-2",
+              total_card_pool_count: 44
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            {
+              id: "match-1",
+              round_number: 2,
+              round_label: "Week 2",
+              round_start_date: "2026-07-11",
+              status: "scheduled",
+              is_bye: false,
+              is_main_table: true,
+              player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null,
+              result_summary: null
+            },
+            {
+              id: "match-2",
+              round_number: 2,
+              round_label: "Week 2",
+              round_start_date: "2026-07-11",
+              status: "scheduled",
+              is_bye: false,
+              is_main_table: false,
+              player_one: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+              player_two: { id: "user-4", username: "rootbinder", display_name: "Root Binder" },
+              bye_player: null,
+              agreed_match_time_at: null,
+              agreed_match_time_set_by_user_id: null,
+              result_summary: null
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            id: "match-2",
+            round_number: 2,
+            round_label: "Week 2",
+            round_start_date: "2026-07-11",
+            status: "scheduled",
+            is_bye: false,
+            is_main_table: true,
+            player_one: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+            player_two: { id: "user-4", username: "rootbinder", display_name: "Root Binder" },
+            bye_player: null,
+            agreed_match_time_at: null,
+            agreed_match_time_set_by_user_id: null,
+            result_summary: null
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    const firstMainTable = within(schedule).getByRole("checkbox", {
+      name: "Main table commish vs embermage"
+    }) as HTMLInputElement;
+    const secondMainTable = within(schedule).getByRole("checkbox", {
+      name: "Main table sentmage vs rootbinder"
+    }) as HTMLInputElement;
+    expect(firstMainTable.checked).toBe(true);
+    expect(secondMainTable.checked).toBe(false);
+
+    fireEvent.click(secondMainTable);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/schedule/matches/match-2/main-table",
+        expect.objectContaining({
+          body: JSON.stringify({ is_main_table: true }),
+          method: "PUT"
+        })
+      );
+    });
+    expect(await within(schedule).findByText("Main table updated.")).toBeTruthy();
+    expect(firstMainTable.checked).toBe(false);
+    expect(secondMainTable.checked).toBe(true);
   });
 
   it("opens Create a Season as its own Commissioner page", async () => {
@@ -1106,6 +1247,7 @@ describe("Commissioner portal routes", () => {
               round_start_date: "2026-06-06",
               status: "scheduled",
               is_bye: false,
+              is_main_table: false,
               player_one: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
               player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
               bye_player: null,

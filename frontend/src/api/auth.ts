@@ -1,5 +1,12 @@
 import { ApiClientError, apiFetch } from "./client";
-import type { CurrentUser, CurrentUserSession, LoginPayload, RegisterPayload } from "../types/auth";
+import type {
+  ChangePasswordPayload,
+  CurrentUser,
+  CurrentUserSession,
+  LoginPayload,
+  RegisterPayload,
+  ResetPasswordPayload
+} from "../types/auth";
 
 const SESSION_ERROR_MESSAGE = "We could not load your session. Please try again.";
 
@@ -32,6 +39,7 @@ export async function registerUser(payload: RegisterPayload): Promise<CurrentUse
     body: {
       display_name: payload.displayName.trim() || null,
       email: payload.email,
+      invite_token: payload.inviteToken,
       password: payload.password,
       username: payload.username
     },
@@ -46,6 +54,36 @@ export async function verifyEmailToken(token: string): Promise<CurrentUser> {
     method: "POST"
   });
   return normalizeCurrentUser(response);
+}
+
+export async function requestPasswordReset(email: string): Promise<string> {
+  const response = await apiFetch<unknown>("/auth/password-reset/request", {
+    body: { email },
+    method: "POST"
+  });
+  return readMessage(response);
+}
+
+export async function resetPasswordWithToken(payload: ResetPasswordPayload): Promise<string> {
+  const response = await apiFetch<unknown>("/auth/password-reset/confirm", {
+    body: {
+      password: payload.password,
+      token: payload.token
+    },
+    method: "POST"
+  });
+  return readMessage(response);
+}
+
+export async function changePassword(payload: ChangePasswordPayload): Promise<string> {
+  const response = await apiFetch<unknown>("/auth/password-change", {
+    body: {
+      current_password: payload.currentPassword,
+      new_password: payload.newPassword
+    },
+    method: "POST"
+  });
+  return readMessage(response);
 }
 
 export async function logoutUser(): Promise<void> {
@@ -99,6 +137,14 @@ function normalizeCurrentUser(response: unknown): CurrentUser {
     permissions: readStringArray(body, "permissions"),
     titles: readStringArray(body, "titles", "profile_titles", "player_titles")
   };
+}
+
+function readMessage(response: unknown): string {
+  if (!isRecord(response) || typeof response.message !== "string" || response.message.trim() === "") {
+    throw new Error("Invalid auth message response.");
+  }
+
+  return response.message;
 }
 
 function unwrapUser(response: unknown): Record<string, unknown> {
