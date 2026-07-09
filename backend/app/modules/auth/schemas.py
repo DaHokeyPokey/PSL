@@ -14,32 +14,20 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class RegisterRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-    username: str = Field(min_length=3, max_length=20)
-    display_name: str | None = Field(default=None, max_length=120)
-    password: str = Field(min_length=1, max_length=128)
+    username: str = Field(min_length=6, max_length=15)
+    password: str = Field(min_length=8, max_length=20)
     invite_token: str = Field(min_length=16, max_length=512)
-
-    @field_validator("email")
-    @classmethod
-    def normalize_email(cls, value: str) -> str:
-        normalized = value.strip().casefold()
-        if not EMAIL_PATTERN.fullmatch(normalized):
-            raise ValueError("Enter a valid email address.")
-        return normalized
 
     @field_validator("username")
     @classmethod
     def normalize_username(cls, value: str) -> str:
         return auth_services.validate_public_username(value)
 
-    @field_validator("display_name")
+    @field_validator("password")
     @classmethod
-    def normalize_display_name(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
+    def validate_password(cls, value: str) -> str:
+        auth_services.validate_password(value)
+        return value
 
 
 class VerifyEmailRequest(BaseModel):

@@ -19,9 +19,14 @@ def test_profile_update_request_requires_at_least_one_field() -> None:
 
 
 def test_profile_update_request_preserves_username_casing() -> None:
-    payload = ProfileUpdateRequest(username="  Player_One  ")
+    payload = ProfileUpdateRequest(username="  PlayerOne  ")
 
-    assert payload.username == "Player_One"
+    assert payload.username == "PlayerOne"
+
+
+def test_profile_update_request_rejects_special_username_characters() -> None:
+    with pytest.raises(ValidationError):
+        ProfileUpdateRequest(username="Player_One")
 
 
 def test_profile_update_request_rejects_reserved_username_terms() -> None:

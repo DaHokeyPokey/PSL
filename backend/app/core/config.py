@@ -55,6 +55,22 @@ class Settings(BaseSettings):
         default=None,
         description="Resend API key. Must be provided by environment/secret manager, never committed.",
     )
+    bootstrap_admin_email: str | None = Field(
+        default=None,
+        description="Initial admin email for Docker/production bootstrap. Use secrets, never commit real values.",
+    )
+    bootstrap_admin_username: str | None = Field(
+        default=None,
+        description="Initial admin username for Docker/production bootstrap.",
+    )
+    bootstrap_admin_password: str | None = Field(
+        default=None,
+        description="Initial admin password for Docker/production bootstrap. Use secrets, never commit real values.",
+    )
+    bootstrap_admin_display_name: str | None = Field(
+        default=None,
+        description="Optional initial admin display name for Docker/production bootstrap.",
+    )
 
 
 def _should_load_local_env_file() -> bool:

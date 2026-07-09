@@ -37,8 +37,6 @@ export async function loginUser(payload: LoginPayload): Promise<CurrentUserSessi
 export async function registerUser(payload: RegisterPayload): Promise<CurrentUserSession> {
   const response = await apiFetch<unknown>("/auth/register", {
     body: {
-      display_name: payload.displayName.trim() || null,
-      email: payload.email,
       invite_token: payload.inviteToken,
       password: payload.password,
       username: payload.username

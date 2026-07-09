@@ -29,9 +29,6 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { MagicSymbol } from "../../components/MagicSymbol";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
-const PROFILE_SIDEBAR_PLACEHOLDERS = ["Request a Feature", "Report a Bug"] as const;
-// Deferred until season settings exposes a real pack-limit contract.
-const UPCOMING_PACK_LIMIT_PLACEHOLDER = "15";
 type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
@@ -481,11 +478,6 @@ export function ProfilePage() {
                 >
                   Site Settings
                 </button>
-                {PROFILE_SIDEBAR_PLACEHOLDERS.map((label) => (
-                  <button className="psl-profile-sidebar-item" disabled key={label} type="button">
-                    {label}
-                  </button>
-                ))}
               </nav>
             </>
           )}
@@ -832,7 +824,6 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
             <LeagueStat label="Start Date" value={formatDate(summary.startDate)} />
             <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
             <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
-            <LeagueStat label="Pack Limit" value={UPCOMING_PACK_LIMIT_PLACEHOLDER} />
           </dl>
         </div>
       </article>

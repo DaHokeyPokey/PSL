@@ -173,7 +173,7 @@ describe("auth mutations", () => {
     await expect(
       loginUser({
         identifier: "player@example.test",
-        password: "correct stable passphrase"
+        password: "Passw0rd!"
       })
     ).resolves.toEqual({
       status: "authenticated",
@@ -195,7 +195,7 @@ describe("auth mutations", () => {
       expect.objectContaining({
         body: JSON.stringify({
           identifier: "player@example.test",
-          password: "correct stable passphrase"
+          password: "Passw0rd!"
         }),
         credentials: "include",
         method: "POST"
@@ -210,8 +210,8 @@ describe("auth mutations", () => {
           user: {
             id: "user-2",
             email: "new@example.test",
-            username: "new_player",
-            display_name: "New Player",
+            username: "NewPlayer",
+            display_name: null,
             email_verified: true,
             disabled: false,
             global_roles: []
@@ -225,26 +225,22 @@ describe("auth mutations", () => {
 
     await expect(
       registerUser({
-        displayName: "New Player",
-        email: "new@example.test",
         inviteToken: "signup-invite-token",
-        password: "correct stable passphrase",
-        username: "new_player"
+        password: "Passw0rd!",
+        username: "NewPlayer"
       })
     ).resolves.toMatchObject({
       status: "authenticated",
-      user: { email: "new@example.test", username: "new_player" }
+      user: { email: "new@example.test", username: "NewPlayer" }
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/register",
       expect.objectContaining({
         body: JSON.stringify({
-          display_name: "New Player",
-          email: "new@example.test",
           invite_token: "signup-invite-token",
-          password: "correct stable passphrase",
-          username: "new_player"
+          password: "Passw0rd!",
+          username: "NewPlayer"
         }),
         credentials: "include",
         method: "POST"
@@ -310,13 +306,13 @@ describe("auth mutations", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(
-      resetPasswordWithToken({ password: "correct stable passphrase", token: "raw-reset-token" })
+      resetPasswordWithToken({ password: "Passw0rd!", token: "raw-reset-token" })
     ).resolves.toEqual("Password reset.");
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
-        body: JSON.stringify({ password: "correct stable passphrase", token: "raw-reset-token" }),
+        body: JSON.stringify({ password: "Passw0rd!", token: "raw-reset-token" }),
         credentials: "include",
         method: "POST"
       })
@@ -329,8 +325,8 @@ describe("auth mutations", () => {
 
     await expect(
       changePassword({
-        currentPassword: "current stable passphrase",
-        newPassword: "correct stable passphrase"
+        currentPassword: "Current1!",
+        newPassword: "Passw0rd!"
       })
     ).resolves.toEqual("Password changed.");
 
@@ -338,8 +334,8 @@ describe("auth mutations", () => {
       "/api/v1/auth/password-change",
       expect.objectContaining({
         body: JSON.stringify({
-          current_password: "current stable passphrase",
-          new_password: "correct stable passphrase"
+          current_password: "Current1!",
+          new_password: "Passw0rd!"
         }),
         credentials: "include",
         method: "POST"

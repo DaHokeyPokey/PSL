@@ -108,13 +108,6 @@ export function HomePage() {
       manaClass: "mana-red",
       path: "/vault",
       title: "Vault / Deck Builder"
-    },
-    {
-      description: "The graveyard is still face down while the archive spell is on the stack.",
-      manaIcon: "ms-g",
-      manaClass: "mana-green",
-      path: "/history",
-      title: "History"
     }
   ];
 

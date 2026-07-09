@@ -44,36 +44,44 @@ def test_audit_log_metadata_is_redaction_friendly_json() -> None:
 def test_register_request_rejects_short_username_after_normalization() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
-            email="user@example.com",
+            invite_token="signup-invite-token",
             username="  a  ",
-            password="correct stable passphrase",
+            password="Passw0rd!",
         )
 
 
 def test_register_request_rejects_long_username() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
-            email="user@example.com",
-            username="a" * 21,
-            password="correct stable passphrase",
+            invite_token="signup-invite-token",
+            username="a" * 16,
+            password="Passw0rd!",
         )
 
 
-def test_register_request_rejects_reserved_usernames() -> None:
+def test_register_request_rejects_special_username_characters() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
-            email="user@example.com",
-            username="leagueAdmin",
-            password="correct stable passphrase",
+            invite_token="signup-invite-token",
+            username="Player_One",
+            password="Passw0rd!",
         )
 
 
 def test_register_request_keeps_valid_cased_username() -> None:
     payload = RegisterRequest(
-        email="USER@Example.com",
-        username="  Player_One  ",
-        password="correct stable passphrase",
+        invite_token="signup-invite-token",
+        username="  PlayerOne  ",
+        password="Passw0rd!",
     )
 
-    assert payload.email == "user@example.com"
-    assert payload.username == "Player_One"
+    assert payload.username == "PlayerOne"
+
+
+def test_register_request_rejects_password_without_number_or_special_character() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            invite_token="signup-invite-token",
+            username="PlayerOne",
+            password="password",
+        )

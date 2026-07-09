@@ -1,4 +1,4 @@
-import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "../app/AppShell";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
@@ -37,7 +37,6 @@ export function AppRoutes() {
         <Route path="verify-email" element={<VerificationRequiredPage />} />
         <Route element={<RequireAuthenticated />}>
           <Route path="home" element={<HomePage />} />
-          <Route path="history" element={<HistoryPlaceholderPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="seasons/:seasonId" element={<SeasonPage />} />
           <Route
@@ -82,22 +81,5 @@ export function AppRoutes() {
         <Route path="*" element={<Navigate replace to="/login" />} />
       </Route>
     </Routes>
-  );
-}
-
-function HistoryPlaceholderPage() {
-  return (
-    <section className="section psl-page-section psl-auth-page">
-      <div className="box psl-auth-form arcane-card has-text-centered">
-        <h1 className="title is-3 login-form-title">History</h1>
-        <p className="subtitle login-slogan">
-          The graveyard is still face down. Season archives, old match slips, and trophy stories
-          will arrive in a later approved slice.
-        </p>
-        <Link className="button is-primary psl-login-button login-button" to="/home">
-          Back to home
-        </Link>
-      </div>
-    </section>
   );
 }
