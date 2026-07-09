@@ -1,0 +1,26 @@
+services:
+  PSL:
+    image: psl:beta
+    container_name: PSL
+    environment:
+      # App URLs / storage
+      - PSL_FRONTEND_BASE_URL=${PSL_FRONTEND_BASE_URL}
+
+      # Database
+      - PSL_DATABASE_URL=${PSL_DATABASE_URL}
+
+      # Email
+      - PSL_EMAIL_PROVIDER=${PSL_EMAIL_PROVIDER}
+      - PSL_EMAIL_FROM=${PSL_EMAIL_FROM}
+      - PSL_RESEND_API_KEY=${PSL_RESEND_API_KEY}
+
+      # Initial admin bootstrap
+      - PSL_BOOTSTRAP_ADMIN_EMAIL=${PSL_BOOTSTRAP_ADMIN_EMAIL}
+      - PSL_BOOTSTRAP_ADMIN_USERNAME=${PSL_BOOTSTRAP_ADMIN_USERNAME}
+      - PSL_BOOTSTRAP_ADMIN_PASSWORD=${PSL_BOOTSTRAP_ADMIN_PASSWORD}
+      - PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=${PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME}
+    volumes:
+      - /app/data/avatars:/app/data/avatars
+    ports:
+      - 8000:8000
+    restart: unless-stopped

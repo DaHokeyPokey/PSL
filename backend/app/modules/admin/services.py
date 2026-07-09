@@ -246,6 +246,10 @@ def _placeholder_invite_username() -> str:
     return f"{INVITE_PLACEHOLDER_USERNAME_PREFIX}{uuid.uuid4().hex[:12]}"
 
 
+def _placeholder_invite_password() -> str:
+    return f"{uuid.uuid4().hex[:12]}!1"
+
+
 async def _load_user_by_email(db: AdminDbSession, *, email: str) -> User | None:
     result = await db.execute(select(User).where(User.email == email))
     return cast(User | None, result.scalars().first())
@@ -391,7 +395,7 @@ async def create_account_invite(
                 email=normalized_email,
                 username=placeholder_username,
                 display_name=None,
-                password_hash=hash_password(uuid.uuid4().hex),
+                password_hash=hash_password(_placeholder_invite_password()),
                 status=UserStatus.PENDING_VERIFICATION,
             )
             db.add(user)

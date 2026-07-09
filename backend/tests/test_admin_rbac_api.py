@@ -223,6 +223,40 @@ def test_admin_account_invite_sends_signup_link(monkeypatch: pytest.MonkeyPatch)
     assert "signup-invite-token" not in response.text
 
 
+def test_create_account_invite_creates_placeholder_with_policy_valid_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = FakeSession([[]])
+
+    async def fake_create_token(*args: object, **kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            raw_token="signup-invite-token",
+            token=SimpleNamespace(expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC)),
+        )
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(admin_services, "create_account_action_token", fake_create_token)
+    monkeypatch.setattr(admin_services, "_write_account_invite_audit", fake_audit)
+
+    preview = asyncio.run(
+        admin_services.create_account_invite(
+            cast(admin_services.AdminDbSession, session),
+            actor_user_id=uuid.uuid4(),
+            email="new-player@example.test",
+            invitation_base_url="http://localhost:5173",
+        )
+    )
+
+    assert preview.action_url == "http://localhost:5173/signup?token=signup-invite-token"
+    assert len(session.added) == 1
+    assert isinstance(session.added[0], User)
+    assert session.added[0].password_hash.startswith("$argon2id$")
+    assert session.commit_count == 1
+    assert session.rollback_count == 0
+
+
 def test_create_account_invite_commit_false_does_not_commit_existing_verified_user(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

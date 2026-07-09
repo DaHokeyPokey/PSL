@@ -429,17 +429,20 @@ function buildUserMenuItems({
   seasonState?: { seasonName: string | null };
 }) {
   const currentSection = currentMenuSection(currentPath);
-  const items = [
+  type UserMenuItem = {
+    label: string;
+    path: string | null;
+    state?: { seasonName: string | null };
+  };
+
+  const items: Array<UserMenuItem | null> = [
     currentSection === "home" ? null : { label: "Home", path: "/home" },
     currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
     currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath, state: seasonState },
     currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
-  ].filter(
-    (item): item is { label: string; path: string | null; state?: { seasonName: string | null } } =>
-      item !== null
-  );
+  ];
 
-  return items;
+  return items.filter((item): item is UserMenuItem => item !== null);
 }
 
 function avatarInitials(value: string): string {
