@@ -46,7 +46,7 @@ Current status:
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - No DBML planning artifact is present in this checkout; current schema documentation is reconciled from SQLAlchemy models, Alembic migrations, and `docs/database/README.md`.
 - The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
-- No production runtime config, scheduler startup wiring, or committed secrets exist yet.
+- A beta Docker/Compose app runtime exists at the repo root. It builds the frontend into the backend image, runs FastAPI on port `8000`, and keeps secrets out of the image. Full production deployment topology and scheduler startup wiring remain deferred.
 
 ## Layout
 
@@ -88,6 +88,14 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_
 ```
 
 Run commands from the `backend/` directory.
+
+## Docker runtime notes
+
+The root `Dockerfile` installs backend dependencies from `pyproject.toml`/`uv.lock`, copies `alembic.ini` and `app/`, and receives the built frontend from the frontend build stage. `app.main:create_app` serves the API under `/api/v1`, `/healthz`, and the built SPA fallback when `/app/frontend/dist/index.html` exists.
+
+The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; bootstrap admin values are only needed when running the bootstrap command. Avatar files persist via `/docker/psl/avatars:/app/data/avatars`.
+
+Use `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for focused static-serving regression coverage. Docker build/run, migrations, bootstrap, Scryfall sync, DB writes, and production-credential checks require explicit approval.
 
 The focused Story 001 regression command above covers the backend app skeleton, auth/audit schema tests, auth service tests, auth API/session tests, and local Admin bootstrap tests. The focused Story 002 backend regression commands add Scryfall card schema, Scryfall sync-service, card search API, and Admin sync API coverage. The current backend season commands cover season schema, season create/settings APIs, draft listing/deletion, publish/archive/cancel lifecycle, invite-only participants, commissioner-sent invites, notifications, selected-set browse, capacity checks, token safety, route exposure, and audit metadata checks. The current card-pool focused command covers season card-pool schema, owner/member authorization, selected-set enforcement, quantity validation, finish availability, and safe response/audit behavior.
 

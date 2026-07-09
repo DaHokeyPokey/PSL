@@ -46,6 +46,33 @@ npm.cmd run build
 
 Dependency installs, lockfile changes, database writes, migrations, deployment changes, and Git operations require explicit approval in the LazyTrails workflow.
 
+## Container / beta Compose runtime
+
+This repo includes a single-container beta runtime:
+
+- `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs `uvicorn app.main:app` on container port `8000`.
+- `compose.yaml` defines service/container `PSL`, image `psl:beta`, host port `8000:8000`, and restart policy `unless-stopped`.
+- FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
+- Avatar uploads persist through the volume `/docker/psl/avatars:/app/data/avatars`.
+- The Compose file is app-only. PostgreSQL, proxy/TLS, and secrets are supplied externally.
+
+Fill the blank Compose environment values before running the container:
+
+```text
+PSL_FRONTEND_BASE_URL=
+PSL_DATABASE_URL=
+PSL_EMAIL_PROVIDER=resend
+PSL_EMAIL_FROM=
+PSL_EMAIL_REPLY_TO=
+PSL_RESEND_API_KEY=
+PSL_BOOTSTRAP_ADMIN_EMAIL=
+PSL_BOOTSTRAP_ADMIN_USERNAME=
+PSL_BOOTSTRAP_ADMIN_PASSWORD=
+PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=
+```
+
+Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets.
+
 ## Core application areas
 
 - Auth/session/RBAC: cookie-backed sessions, invite-token signup, password reset/change, backend-authoritative role and permission checks, and protected Admin superuser permission behavior.
@@ -74,7 +101,7 @@ Do not commit local credentials, generated artifacts, `.env*`, or database dumps
 - Completed Seasons/history behavior is still pending product definition.
 - Additional sets currently have a multi-select frontend picker, but backend/API persistence still uses the existing single secondary-set contract.
 - Backend-defined card-pool compliance rules are still pending beyond current frontend count-based cues.
-- Production deployment topology and scheduler startup wiring remain deferred.
+- Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, and secrets management.
 
 ## Workflow rules
 

@@ -30,7 +30,7 @@ from app.modules.seasons.snapshots import (
     capture_weekly_snapshot,
 )
 from app.modules.users.models import User, UserStatus
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
 
 class FakeScalarResult:
@@ -78,6 +78,19 @@ class FakeSnapshotSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class QueryAwareSnapshotSession(FakeSnapshotSession):
+    def __init__(self, *, query_results: dict[str, list[object]], fallback_results: list[list[object]]) -> None:
+        super().__init__(fallback_results)
+        self.query_results = query_results
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        statement_text = str(statement)
+        for needle, rows in self.query_results.items():
+            if needle in statement_text:
+                return FakeExecuteResult(rows)
+        return await super().execute(statement)
 
 
 def _user(**overrides: object) -> User:
@@ -183,6 +196,7 @@ def _pool_entry(
     season_id: uuid.UUID,
     user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
+    quantity: int = 4,
 ) -> SeasonCardPoolEntry:
     return SeasonCardPoolEntry(
         id=uuid.uuid4(),
@@ -190,9 +204,31 @@ def _pool_entry(
         user_id=user_id,
         card_printing_id=card_printing_id,
         finish=CardFinish.NONFOIL,
-        quantity=4,
+        quantity=quantity,
         created_at=datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
         updated_at=datetime(2026, 3, 8, 15, 0, tzinfo=UTC),
+    )
+
+
+def _weekly_intake_entry(
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    week_number: int,
+    quantity_delta: int,
+) -> SeasonCardPoolWeeklyIntakeEntry:
+    return SeasonCardPoolWeeklyIntakeEntry(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        user_id=user_id,
+        week_number=week_number,
+        card_printing_id=card_printing_id,
+        finish=CardFinish.NONFOIL,
+        quantity_delta=quantity_delta,
+        entry_type="player_add",
+        created_by_user_id=user_id,
+        created_at=datetime(2026, 3, 7 + (week_number - 1) * 7, 15, 0, tzinfo=UTC),
     )
 
 
@@ -262,7 +298,13 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
     season = _season(set_record.id, actor.id)
     participant = _participant(season_id=season.id, user_id=owner.id)
     card = _card_record(set_record.id)
-    entry = _pool_entry(season_id=season.id, user_id=owner.id, card_printing_id=card.id)
+    entry = _weekly_intake_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        week_number=1,
+        quantity_delta=4,
+    )
     db = FakeSnapshotSession(
         execute_results=[
             [season],
@@ -326,6 +368,68 @@ def test_weekly_snapshot_captures_safe_representative_state() -> None:
     assert "password" not in str(snapshot.snapshot_json).lower()
     assert db.added == [snapshot]
     assert db.commit_count == 1
+
+
+def test_weekly_snapshot_card_pools_only_include_intake_through_week() -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=owner.id)
+    card = _card_record(set_record.id)
+    current_entry = _pool_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        quantity=6,
+    )
+    week_one_intake = _weekly_intake_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        week_number=1,
+        quantity_delta=2,
+    )
+    week_two_intake = _weekly_intake_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        week_number=2,
+        quantity_delta=4,
+    )
+    db = QueryAwareSnapshotSession(
+        query_results={
+            "season_card_pool_entries": [(current_entry, card, set_record, owner)],
+            "season_card_pool_weekly_intake_entries": [
+                (week_one_intake, card, set_record, owner),
+                (week_two_intake, card, set_record, owner),
+            ],
+        },
+        fallback_results=[[season], [], [(participant, owner)], [], []],
+    )
+
+    snapshot = asyncio.run(
+        capture_weekly_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor.id,
+            captured_at=datetime(2026, 3, 14, 4, 5, tzinfo=UTC),
+        )
+    )
+
+    assert snapshot.week_number == 1
+    assert snapshot.snapshot_json["card_pools"] == [
+        {
+            "owner_user_id": str(owner.id),
+            "owner_username": "owner",
+            "card_printing_id": str(card.id),
+            "card_name": "Test Card",
+            "set_code": "tst",
+            "collector_number": "42",
+            "finish": "nonfoil",
+            "quantity": 2,
+        }
+    ]
 
 
 def test_weekly_snapshot_standings_only_include_results_through_week_window() -> None:

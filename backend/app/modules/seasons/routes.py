@@ -1095,6 +1095,8 @@ async def list_standings(
                 db,
                 season_id=season_id,
                 week_number=week,
+                actor_user_id=context.user.id,
+                actor_global_roles=context.global_roles,
             )
         except snapshot_services.SnapshotServiceError as exc:
             _raise_snapshot_api_error(exc)

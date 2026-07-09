@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 
 from app.core.security import utc_now
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
+from app.modules.auth.models import GlobalRole
 from app.modules.seasons.models import (
     Season,
     SeasonFinalSnapshot,
@@ -27,7 +28,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
 
 class SnapshotDbSession(Protocol):
@@ -229,6 +230,39 @@ async def _load_final_snapshot(
     return cast(SeasonFinalSnapshot | None, result.scalars().first())
 
 
+async def _load_active_membership(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> SeasonParticipant | None:
+    result = await db.execute(
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+    )
+    return cast(SeasonParticipant | None, result.scalars().first())
+
+
+def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
+    return GlobalRole.ADMIN in global_roles
+
+
+async def _require_member_or_admin(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> None:
+    if _is_admin(actor_global_roles):
+        return
+    if await _load_active_membership(db, season_id=season_id, user_id=actor_user_id) is None:
+        raise SnapshotNotFoundError()
+
+
 async def _load_participant_rows(
     db: SnapshotDbSession,
     *,
@@ -260,6 +294,29 @@ async def _load_card_pool_rows(
         .order_by(User.username.asc(), CardPrinting.search_name.asc())
     )
     return cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet, User]], result.all())
+
+
+async def _load_weekly_card_pool_rows(
+    db: SnapshotDbSession,
+    *,
+    season_id: uuid.UUID,
+    through_week_number: int,
+) -> list[tuple[SeasonCardPoolWeeklyIntakeEntry, CardPrinting, ScryfallSet, User]]:
+    result = await db.execute(
+        select(SeasonCardPoolWeeklyIntakeEntry, CardPrinting, ScryfallSet, User)
+        .join(CardPrinting, SeasonCardPoolWeeklyIntakeEntry.card_printing_id == CardPrinting.id)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .join(User, SeasonCardPoolWeeklyIntakeEntry.user_id == User.id)
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id,
+            SeasonCardPoolWeeklyIntakeEntry.week_number <= through_week_number,
+        )
+        .order_by(User.username.asc(), CardPrinting.search_name.asc())
+    )
+    return cast(
+        list[tuple[SeasonCardPoolWeeklyIntakeEntry, CardPrinting, ScryfallSet, User]],
+        result.all(),
+    )
 
 
 async def _load_regular_schedule(
@@ -384,6 +441,33 @@ def _build_card_pools_snapshot(
     ]
 
 
+def _build_weekly_card_pools_snapshot(
+    rows: list[tuple[SeasonCardPoolWeeklyIntakeEntry, CardPrinting, ScryfallSet, User]],
+    *,
+    through_week_number: int,
+) -> list[dict[str, object]]:
+    grouped: dict[tuple[uuid.UUID, uuid.UUID, CardFinish], dict[str, object]] = {}
+    for entry, card, set_record, owner in rows:
+        if entry.week_number > through_week_number:
+            continue
+        key = (owner.id, card.id, entry.finish)
+        item = grouped.setdefault(
+            key,
+            {
+                "owner_user_id": str(owner.id),
+                "owner_username": owner.username,
+                "card_printing_id": str(card.id),
+                "card_name": card.name,
+                "set_code": set_record.code,
+                "collector_number": card.collector_number,
+                "finish": entry.finish.value,
+                "quantity": 0,
+            },
+        )
+        item["quantity"] = int(item["quantity"]) + entry.quantity_delta
+    return [item for item in grouped.values() if int(item["quantity"]) > 0]
+
+
 def _build_standings_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, object]]:
     return [
         {
@@ -490,7 +574,15 @@ async def _build_snapshot_json(
     through_week_number: int | None = None,
 ) -> dict[str, object]:
     participant_rows = await _load_participant_rows(db, season_id=season.id)
-    card_pool_rows = await _load_card_pool_rows(db, season_id=season.id)
+    card_pool_rows = (
+        await _load_weekly_card_pool_rows(
+            db,
+            season_id=season.id,
+            through_week_number=through_week_number,
+        )
+        if through_week_number is not None
+        else await _load_card_pool_rows(db, season_id=season.id)
+    )
     regular_schedule = await _load_regular_schedule(db, season_id=season.id)
     round_rows: list[SeasonScheduleRound] = []
     match_rows: list[SeasonMatch] = []
@@ -520,7 +612,14 @@ async def _build_snapshot_json(
     return {
         "season": _build_season_snapshot(season),
         "participants": _build_participants_snapshot(participant_rows),
-        "card_pools": _build_card_pools_snapshot(card_pool_rows),
+        "card_pools": (
+            _build_weekly_card_pools_snapshot(
+                card_pool_rows,
+                through_week_number=through_week_number,
+            )
+            if through_week_number is not None
+            else _build_card_pools_snapshot(card_pool_rows)
+        ),
         "decks": [],
         "matches": _build_matches_snapshot(
             match_rows,
@@ -622,8 +721,19 @@ async def get_weekly_snapshot_standings(
     *,
     season_id: uuid.UUID,
     week_number: int,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
 ) -> list[dict[str, object]]:
-    snapshot = await _load_weekly_snapshot(db, season_id=season_id, week_number=week_number)
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SnapshotNotFoundError()
+    await _require_member_or_admin(
+        db,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    snapshot = await _load_weekly_snapshot(db, season_id=season.id, week_number=week_number)
     if snapshot is None:
         raise WeeklySnapshotNotFoundError()
     standings = snapshot.snapshot_json.get("standings")

@@ -250,6 +250,8 @@ def test_list_weekly_standings_returns_stored_snapshot(monkeypatch: pytest.Monke
     assert calls[0]["args"] == (fake_db,)
     assert calls[0]["season_id"] == season_id
     assert calls[0]["week_number"] == 2
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_global_roles"] == ()
     assert response.json()["standings"][0] == {
         "rank": 1,
         "member": {

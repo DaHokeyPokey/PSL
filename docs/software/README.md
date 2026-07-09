@@ -69,6 +69,20 @@ npm.cmd run build
 
 `npm.cmd run build` writes `frontend/dist/`, which is generated output and should not be edited directly.
 
+## Container runtime
+
+The beta Docker runtime is one app container:
+
+- `Dockerfile` uses a Node 22 build stage for `frontend/`, then a Python 3.14/`uv` runtime stage for `backend/`.
+- The frontend build output is copied to `/app/frontend/dist` in the backend image.
+- `backend/app/main.py` serves `/healthz`, mounts `/api/v1/*` API routes first, serves `/assets` when present, and falls back non-API paths to `index.html` for the SPA.
+- `compose.yaml` defines service/container `PSL`, image `psl:beta`, port `8000:8000`, and `/docker/psl/avatars:/app/data/avatars` for avatar persistence.
+- Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
+
+Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`.
+
+The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, LazyTrails workflow artifacts, and docs from the build context.
+
 ## Routes
 
 Implemented frontend routes include:
@@ -133,7 +147,7 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 - Completed Seasons/history: placeholder behavior still needs product definition.
 - Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
 - Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
-- Production deployment and scheduler startup wiring remain deferred.
+- Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide an app-only beta runtime and expect external PostgreSQL, email, proxy/TLS, and secret handling.
 
 ## Validation guidance
 
@@ -142,5 +156,6 @@ Use the smallest safe validation for the changed area. Examples:
 - Backend season work: focused pytest files such as `tests/test_season_api.py`, `tests/test_schedule_api.py`, `tests/test_results_api.py`, or `tests/test_playoff_api.py` as appropriate.
 - Backend Admin/RBAC work: `tests/test_admin_rbac_api.py`, `tests/test_rbac_services.py`, and related auth tests as needed.
 - Frontend route/API work: matching `frontend/tests/api/*` and `frontend/tests/app/*` files plus `npm.cmd run typecheck` when TypeScript contracts or route assembly change.
+- Docker static-serving work: `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for the FastAPI SPA fallback, plus Docker build/run only when explicitly approved.
 
-Do not run dependency installs, networked validation, DB-writing commands, broad builds, or Git commands without explicit approval.
+Do not run dependency installs, networked validation, DB-writing commands, Docker commands, broad builds, or Git commands without explicit approval.

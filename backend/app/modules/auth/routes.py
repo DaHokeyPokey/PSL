@@ -148,7 +148,7 @@ async def request_password_reset(
             await _send_account_email(email_sender, preview)
     except ApiError:
         await db.rollback()
-        raise
+        return MessageResponse(message="If an account exists, reset instructions were sent.")
     await db.commit()
 
     return MessageResponse(message="If an account exists, reset instructions were sent.")
