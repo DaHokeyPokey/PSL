@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.security import utc_now
 from app.db.session import get_sessionmaker
 from app.modules.auth import rbac
+from app.modules.auth.models import Role, UserRole
 from app.modules.auth.services import (
     AdminBootstrapUserNotFoundError,
     PasswordValidationError,
@@ -84,6 +85,7 @@ class LocalSeedActiveSeasonResult:
 class BootstrapAdminResult:
     created: bool
     granted: bool
+    skipped_existing_admin: bool = False
 
 
 class LocalSeedUsersError(Exception):
@@ -224,6 +226,21 @@ async def _load_local_seed_user(
     raise LocalSeedUserConflictError()
 
 
+async def _active_admin_exists(db: AsyncSession) -> bool:
+    result = await db.execute(
+        select(User.id)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            Role.slug == rbac.ADMIN_ROLE_SLUG,
+            UserRole.revoked_at.is_(None),
+            User.status == UserStatus.ACTIVE,
+        )
+        .limit(1)
+    )
+    return result.scalars().first() is not None
+
+
 async def bootstrap_admin_from_env_settings(db: AsyncSession) -> BootstrapAdminResult:
     settings = get_settings()
     if not (
@@ -240,6 +257,14 @@ async def bootstrap_admin_from_env_settings(db: AsyncSession) -> BootstrapAdminR
 
     try:
         await rbac.sync_rbac_catalog(db)
+        if await _active_admin_exists(db):
+            await db.commit()
+            return BootstrapAdminResult(
+                created=False,
+                granted=False,
+                skipped_existing_admin=True,
+            )
+
         user = await _load_local_seed_user(db, email=email, username=username)
         password_hash = hash_password(
             settings.bootstrap_admin_password,
@@ -611,6 +636,10 @@ async def _bootstrap_admin_from_env() -> int:
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as db:
         result = await bootstrap_admin_from_env_settings(db)
+
+    if result.skipped_existing_admin:
+        print("Bootstrap admin skipped. Admin already exists.")
+        return 0
 
     status = "created" if result.created else "updated"
     role_status = "granted" if result.granted else "already present"

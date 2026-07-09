@@ -75,12 +75,14 @@ The beta Docker runtime is one app container:
 
 - `Dockerfile` uses a Node 22 build stage for `frontend/`, then a Python 3.14/`uv` runtime stage for `backend/`.
 - The frontend build output is copied to `/app/frontend/dist` in the backend image.
-- `backend/app/main.py` serves `/healthz`, mounts `/api/v1/*` API routes first, serves `/assets` when present, and falls back non-API paths to `index.html` for the SPA.
+- `backend/app/main.py` serves `/healthz`, mounts `/api/v1/*` API routes first, serves built static files from `frontend/dist` when present, and falls back non-API paths to `index.html` for the SPA. This includes root-level frontend files such as `/psl-symbol.png` and `/favicon-psl.png`.
 - `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera.
 - `compose.yaml` defines service/container `PSL`, image `psl:beta`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
 
 Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
+
+Initial setup remains explicit: run Alembic migrations first, then run `bootstrap-admin-from-env` if an initial Admin is needed. The bootstrap command syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
 
 The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, LazyTrails workflow artifacts, and docs from the build context.
 
