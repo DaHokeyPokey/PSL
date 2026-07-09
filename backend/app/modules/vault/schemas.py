@@ -7,9 +7,16 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.modules.cards.models import CardFinish
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary, SearchPagination
-from app.modules.vault.services import CardPoolEntryResult, CardPoolPage, WeeklyIntakeResult
+from app.modules.vault.services import (
+    CardPoolEntryResult,
+    CardPoolPage,
+    WeeklyIntakeAllowance,
+    WeeklyIntakeResult,
+    WeeklySubmission,
+    WeeklySubmissionItem,
+)
 
 
 class CardPoolEntryUpdateRequest(BaseModel):
@@ -34,6 +41,19 @@ class CommissionerWeeklyAdjustmentRequest(WeeklyIntakeRequest):
     owner_user_id: uuid.UUID
 
 
+class WeeklySubmissionItemRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=False)
+
+    card_printing_id: uuid.UUID
+    finish: CardFinish = CardFinish.NONFOIL
+    quantity: int = Field(ge=0)
+
+
+class WeeklySubmissionRequest(BaseModel):
+    items: list[WeeklySubmissionItemRequest]
+    week_number: int = Field(ge=1)
+
+
 class CardPoolCardSummary(BaseModel):
     id: uuid.UUID
     name: str
@@ -48,11 +68,14 @@ class CardPoolCardSummary(BaseModel):
 
     @classmethod
     def from_result(cls, result: CardPoolEntryResult) -> Self:
-        card = result.card
+        return cls.from_card_set(card=result.card, set_record=result.set_record)
+
+    @classmethod
+    def from_card_set(cls, *, card: CardPrinting, set_record: ScryfallSet) -> Self:
         return cls(
             id=card.id,
             name=card.name,
-            set=CardSetSummary.from_set(result.set_record),
+            set=CardSetSummary.from_set(set_record),
             collector_number=card.collector_number,
             rarity=card.rarity,
             mana_cost=card.mana_cost,
@@ -134,6 +157,79 @@ class WeeklyIntakeResponse(BaseModel):
     created_at: datetime
 
 
+class WeeklyIntakeAllowanceResponse(BaseModel):
+    week_number: int
+    allowance_cards: int
+    submitted_cards: int
+    remaining_cards: int
+    season_card_cap: int
+    season_submitted_cards: int
+    season_remaining_cards: int
+    eligible: bool
+
+    @classmethod
+    def from_result(cls, result: WeeklyIntakeAllowance) -> Self:
+        return cls(
+            week_number=result.week_number,
+            allowance_cards=result.allowance_cards,
+            submitted_cards=result.submitted_cards,
+            remaining_cards=result.remaining_cards,
+            season_card_cap=result.season_card_cap,
+            season_submitted_cards=result.season_submitted_cards,
+            season_remaining_cards=result.season_remaining_cards,
+            eligible=result.eligible,
+        )
+
+
+class WeeklyIntakeAllowanceEnvelope(BaseModel):
+    allowance: WeeklyIntakeAllowanceResponse
+
+    @classmethod
+    def from_result(cls, result: WeeklyIntakeAllowance) -> Self:
+        return cls(allowance=WeeklyIntakeAllowanceResponse.from_result(result))
+
+
+class WeeklySubmissionItemResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    card: CardPoolCardSummary
+    finish: CardFinish
+    quantity: int
+
+    @classmethod
+    def from_result(cls, result: WeeklySubmissionItem) -> Self:
+        return cls(
+            card=CardPoolCardSummary.from_card_set(
+                card=result.card,
+                set_record=result.set_record,
+            ),
+            finish=result.finish,
+            quantity=result.quantity,
+        )
+
+
+class WeeklySubmissionResponse(BaseModel):
+    week_number: int
+    items: list[WeeklySubmissionItemResponse]
+    allowance: WeeklyIntakeAllowanceResponse
+
+    @classmethod
+    def from_result(cls, result: WeeklySubmission) -> Self:
+        return cls(
+            week_number=result.week_number,
+            items=[WeeklySubmissionItemResponse.from_result(item) for item in result.items],
+            allowance=WeeklyIntakeAllowanceResponse.from_result(result.allowance),
+        )
+
+
+class WeeklySubmissionEnvelope(BaseModel):
+    submission: WeeklySubmissionResponse
+
+    @classmethod
+    def from_result(cls, result: WeeklySubmission) -> Self:
+        return cls(submission=WeeklySubmissionResponse.from_result(result))
+
+
 class WeeklyIntakeEnvelope(BaseModel):
     intake: WeeklyIntakeResponse
     entry: CardPoolEntryResponse
@@ -176,7 +272,14 @@ __all__ = [
     "CardPoolOwnerResponse",
     "CardPoolResponse",
     "CommissionerWeeklyAdjustmentRequest",
+    "WeeklyIntakeAllowanceEnvelope",
+    "WeeklyIntakeAllowanceResponse",
     "WeeklyIntakeEnvelope",
     "WeeklyIntakeRequest",
     "WeeklyIntakeResponse",
+    "WeeklySubmissionEnvelope",
+    "WeeklySubmissionItemRequest",
+    "WeeklySubmissionItemResponse",
+    "WeeklySubmissionRequest",
+    "WeeklySubmissionResponse",
 ]

@@ -18,8 +18,11 @@ from app.modules.vault.schemas import (
     CardPoolEntryUpdateRequest,
     CardPoolResponse,
     CommissionerWeeklyAdjustmentRequest,
+    WeeklyIntakeAllowanceEnvelope,
     WeeklyIntakeEnvelope,
     WeeklyIntakeRequest,
+    WeeklySubmissionEnvelope,
+    WeeklySubmissionRequest,
 )
 
 router = APIRouter(prefix="/seasons", tags=["card-pools"])
@@ -57,6 +60,86 @@ async def update_card_pool_entry(
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
     return CardPoolEntryEnvelope.from_result(result)
+
+
+@router.get(
+    "/{season_id}/card-pool/weekly-intake/allowance",
+    response_model=WeeklyIntakeAllowanceEnvelope,
+)
+async def get_weekly_intake_allowance(
+    season_id: uuid.UUID,
+    week_number: Annotated[int, Query(ge=1)],
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyIntakeAllowanceEnvelope:
+    try:
+        result = await card_pool_services.get_weekly_intake_allowance(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            week_number=week_number,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyIntakeAllowanceEnvelope.from_result(result)
+
+
+@router.get(
+    "/{season_id}/card-pool/weekly-submission",
+    response_model=WeeklySubmissionEnvelope,
+)
+async def get_weekly_submission(
+    season_id: uuid.UUID,
+    week_number: Annotated[int, Query(ge=1)],
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklySubmissionEnvelope:
+    try:
+        result = await card_pool_services.get_weekly_submission(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            week_number=week_number,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklySubmissionEnvelope.from_result(result)
+
+
+@router.put(
+    "/{season_id}/card-pool/weekly-submission",
+    response_model=WeeklySubmissionEnvelope,
+)
+async def upsert_weekly_submission(
+    season_id: uuid.UUID,
+    payload: WeeklySubmissionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklySubmissionEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.upsert_weekly_submission(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            week_number=payload.week_number,
+            items=[
+                {
+                    "card_printing_id": item.card_printing_id,
+                    "finish": item.finish,
+                    "quantity": item.quantity,
+                }
+                for item in payload.items
+            ],
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklySubmissionEnvelope.from_result(result)
 
 
 @router.post("/{season_id}/card-pool/weekly-intake", response_model=WeeklyIntakeEnvelope)

@@ -1,6 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -23,7 +22,7 @@ import type {
   SeasonUserSummary,
   StandingRow
 } from "../../api/seasons";
-import { loadCardPool, recordWeeklyIntake } from "../../api/vault";
+import { loadCardPool } from "../../api/vault";
 import type { CardPoolEntry } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -59,8 +58,10 @@ interface PoolBreakdownRow {
 }
 
 export function SeasonPage() {
+  const location = useLocation();
   const navigate = useNavigate();
   const { seasonId } = useParams();
+  const routeSeasonName = routeSeasonNameFromState(location.state);
   const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
   const [data, setData] = useState<SeasonPageData | null>(null);
@@ -72,15 +73,8 @@ export function SeasonPage() {
   const [selectedCardPoolWeekId, setSelectedCardPoolWeekId] = useState("");
   const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
-  const [currentUserPoolEntries, setCurrentUserPoolEntries] = useState<CardPoolEntry[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
-  const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
-  const [weeklyAddCardKey, setWeeklyAddCardKey] = useState("");
-  const [weeklyAddQuantity, setWeeklyAddQuantity] = useState("1");
-  const [weeklyAddStatus, setWeeklyAddStatus] = useState<string | null>(null);
-  const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
-  const [isWeeklyAddSubmitting, setIsWeeklyAddSubmitting] = useState(false);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
   const [leagueTableError, setLeagueTableError] = useState<string | null>(null);
   const [isLeagueTableLoading, setIsLeagueTableLoading] = useState(false);
@@ -100,18 +94,25 @@ export function SeasonPage() {
 
     void loadSeason(seasonId)
       .then(async (season) => {
+        if (!isMounted) {
+          return;
+        }
+
         if (isUpcomingScheduledSeason(season)) {
           const [participantsResponse, schedule] = await Promise.all([
             loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
             loadOptionalDraftSchedule(seasonId)
           ]);
-          return {
-            bracket: null,
-            participants: participantsResponse.items,
-            schedule,
-            season,
-            standings: []
-          } satisfies SeasonPageData;
+          if (isMounted) {
+            setData({
+              bracket: null,
+              participants: participantsResponse.items,
+              schedule,
+              season,
+              standings: []
+            });
+          }
+          return;
         }
 
         const [standings, schedule, participantsResponse, bracket] = await Promise.all([
@@ -120,17 +121,29 @@ export function SeasonPage() {
           loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
           loadOptionalPlayoffBracket(seasonId)
         ]);
-        return {
-          bracket,
-          participants: participantsResponse.items,
-          schedule,
-          season,
-          standings
-        } satisfies SeasonPageData;
-      })
-      .then((loadedData) => {
+        const initialMatchWeek = buildMatchWeeks(schedule)[0] ?? null;
+        const initialPoolResults = await Promise.all(
+          playersForWeek(initialMatchWeek).map(async (player) => {
+            const entries = await loadCompleteCardPool(seasonId, player.id);
+            return {
+              row: {
+                ...poolBreakdownFromEntries(entries),
+                name: displayUserSummary(player),
+                userId: player.id
+              }
+            };
+          })
+        );
         if (isMounted) {
-          setData(loadedData);
+          setLeagueTableStandings(standings);
+          setPoolRows(initialPoolResults.map((result) => result.row));
+          setData({
+            bracket,
+            participants: participantsResponse.items,
+            schedule,
+            season,
+            standings
+          });
         }
       })
       .catch((caught) => {
@@ -214,12 +227,13 @@ export function SeasonPage() {
   }, [data, isUpcomingPage, matchWeeks, seasonId, selectedLeagueTableWeek]);
 
   useEffect(() => {
-    if (data?.season.name) {
-      setNavbarTitle(data.season.name);
+    const title = data?.season.name ?? routeSeasonName;
+    if (title) {
+      setNavbarTitle(title);
     }
 
     return () => setNavbarTitle(null);
-  }, [data?.season.name, setNavbarTitle]);
+  }, [data?.season.name, routeSeasonName, setNavbarTitle]);
 
   useEffect(() => {
     if (matchWeeks.length === 0) {
@@ -290,7 +304,6 @@ export function SeasonPage() {
   useEffect(() => {
     if (!seasonId || selectedMatchPlayers.length === 0) {
       setPoolRows([]);
-      setCurrentUserPoolEntries([]);
       setPoolError(null);
       setIsPoolLoading(false);
       return;
@@ -316,9 +329,6 @@ export function SeasonPage() {
       .then((results) => {
         if (isMounted) {
           setPoolRows(results.map((result) => result.row));
-          setCurrentUserPoolEntries(
-            results.find((result) => result.row.userId === currentUserId)?.entries ?? []
-          );
         }
       })
       .catch((caught) => {
@@ -338,14 +348,8 @@ export function SeasonPage() {
     };
   }, [currentUserId, seasonId, selectedMatchPlayers]);
 
-  if (isLoading) {
-    return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Loading season playoff data...
-        </div>
-      </section>
-    );
+  if (!data && !error) {
+    return null;
   }
 
   if (error || !data) {
@@ -382,7 +386,9 @@ export function SeasonPage() {
                 className="button psl-profile-sidebar-item psl-playoff-action-button"
                 onClick={() => {
                   if (seasonId) {
-                    navigate(`/seasons/${seasonId}/season-vault-deck-builder`);
+                    navigate(`/seasons/${seasonId}/season-vault-deck-builder`, {
+                      state: { seasonName: data.season.name }
+                    });
                   }
                 }}
                 type="button"
@@ -448,65 +454,6 @@ export function SeasonPage() {
   const leader = data.standings[0] ?? null;
   const leaderName = leader ? displayUserSummary(leader.member) : "No standings yet";
   const leaderRecord = leader ? leader.matchRecord : "0-0";
-  const weeklyAddOptions = currentUserPoolEntries.map((entry) => ({
-    entry,
-    label: `${entry.card.name} (${formatCardFinish(entry.finish)})`,
-    value: cardEntryKey(entry)
-  }));
-  const selectedWeeklyAddCardKey = weeklyAddCardKey || weeklyAddOptions[0]?.value || "";
-
-  const handleWeeklyAddSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!seasonId || !selectedCardPoolWeek) {
-      return;
-    }
-    const selectedEntry = weeklyAddOptions.find((option) => option.value === selectedWeeklyAddCardKey)?.entry;
-    if (!selectedEntry) {
-      setWeeklyAddError("Choose a card before submitting weekly intake.");
-      return;
-    }
-    const quantityDelta = Number.parseInt(weeklyAddQuantity, 10);
-    if (!Number.isFinite(quantityDelta) || quantityDelta <= 0) {
-      setWeeklyAddError("Quantity to add must be at least 1.");
-      return;
-    }
-
-    setIsWeeklyAddSubmitting(true);
-    setWeeklyAddError(null);
-    setWeeklyAddStatus(null);
-    try {
-      await recordWeeklyIntake({
-        cardPrintingId: selectedEntry.card.id,
-        finish: selectedEntry.finish,
-        quantityDelta,
-        seasonId,
-        weekNumber: selectedCardPoolWeek.roundNumber
-      });
-      const refreshed = await Promise.all(
-        selectedMatchPlayers.map(async (player) => {
-          const entries = await loadCompleteCardPool(seasonId, player.id);
-          return {
-            entries,
-            row: {
-              ...poolBreakdownFromEntries(entries),
-              name: displayUserSummary(player),
-              userId: player.id
-            }
-          };
-        })
-      );
-      setPoolRows(refreshed.map((result) => result.row));
-      setCurrentUserPoolEntries(
-        refreshed.find((result) => result.row.userId === currentUserId)?.entries ?? []
-      );
-      setWeeklyAddQuantity("1");
-      setWeeklyAddStatus("Weekly add recorded.");
-    } catch (caught) {
-      setWeeklyAddError(safeSeasonError(caught, "We could not record weekly intake."));
-    } finally {
-      setIsWeeklyAddSubmitting(false);
-    }
-  };
 
   return (
     <section className="section psl-page-section">
@@ -528,7 +475,9 @@ export function SeasonPage() {
               className="button psl-profile-sidebar-item psl-playoff-action-button"
               onClick={() => {
                 if (seasonId) {
-                  navigate(`/seasons/${seasonId}/season-vault-deck-builder`);
+                  navigate(`/seasons/${seasonId}/season-vault-deck-builder`, {
+                    state: { seasonName: data.season.name }
+                  });
                 }
               }}
               type="button"
@@ -583,11 +532,6 @@ export function SeasonPage() {
               </label>
             ) : null}
           </div>
-          {isLeagueTableLoading ? (
-            <div className="notification is-info is-light" role="status">
-              Loading standings...
-            </div>
-          ) : null}
           {leagueTableError ? <div className="notification is-warning is-light">{leagueTableError}</div> : null}
           <div className="psl-playoff-standings-table-wrap">
             <StandingsTable ariaLabel="Current standings" entries={leagueTableStandings} />
@@ -681,70 +625,6 @@ export function SeasonPage() {
             ) : null}
           </div>
 
-          <div className="psl-season-card-pool-actions">
-            <button
-              className="button is-small psl-playoff-action-button"
-              onClick={() => {
-                setIsWeeklyAddOpen((isOpen) => !isOpen);
-                setWeeklyAddError(null);
-                setWeeklyAddStatus(null);
-              }}
-              type="button"
-            >
-              Weekly Add
-            </button>
-          </div>
-          {isWeeklyAddOpen ? (
-            <form className="psl-season-weekly-add-form" onSubmit={handleWeeklyAddSubmit}>
-              <label className="label" htmlFor="weekly-add-card">
-                Card to add
-              </label>
-              <div className="select">
-                <select
-                  disabled={weeklyAddOptions.length === 0 || isWeeklyAddSubmitting}
-                  id="weekly-add-card"
-                  onChange={(event) => setWeeklyAddCardKey(event.target.value)}
-                  value={selectedWeeklyAddCardKey}
-                >
-                  {weeklyAddOptions.length > 0 ? (
-                    weeklyAddOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))
-                  ) : (
-                    <option value="">No cards in your current pool</option>
-                  )}
-                </select>
-              </div>
-              <label className="label" htmlFor="weekly-add-quantity">
-                Quantity to add
-              </label>
-              <input
-                className="input"
-                disabled={isWeeklyAddSubmitting}
-                id="weekly-add-quantity"
-                min="1"
-                onChange={(event) => setWeeklyAddQuantity(event.target.value)}
-                type="number"
-                value={weeklyAddQuantity}
-              />
-              <button
-                className="button is-primary"
-                disabled={weeklyAddOptions.length === 0 || isWeeklyAddSubmitting}
-                type="submit"
-              >
-                Submit weekly add
-              </button>
-              {weeklyAddStatus ? <p className="help is-success">{weeklyAddStatus}</p> : null}
-              {weeklyAddError ? <p className="help is-danger">{weeklyAddError}</p> : null}
-            </form>
-          ) : null}
-          {isPoolLoading ? (
-            <div className="notification is-info is-light" role="status">
-              Loading pool breakdown...
-            </div>
-          ) : null}
           {poolError ? <div className="notification is-warning is-light">{poolError}</div> : null}
           {!isPoolLoading && !poolError && selectedMatchPlayers.length === 0 ? (
             <div className="notification is-light">Select a match week to compare season pools.</div>
@@ -810,7 +690,9 @@ function WeeklyMatchBoard({
     return <div className="notification is-light">No published schedule yet.</div>;
   }
 
-  const playableMatches = selectedMatchWeek.matches.filter((match) => !match.isBye);
+  const playableMatches = selectedMatchWeek.matches
+    .filter((match) => !match.isBye)
+    .sort((first, second) => Number(second.isMainTable) - Number(first.isMainTable));
   const matchCount = playableMatches.length;
 
   return (
@@ -1298,14 +1180,6 @@ function matchupLabel(match: ScheduleMatch, matchNumber: number): string {
   )}`;
 }
 
-function cardEntryKey(entry: CardPoolEntry): string {
-  return `${entry.card.id}|${entry.finish}`;
-}
-
-function formatCardFinish(finish: CardPoolEntry["finish"]): string {
-  return finish === "nonfoil" ? "Nonfoil" : formatLifecyclePhase(finish);
-}
-
 function poolBreakdownFromEntries(entries: CardPoolEntry[]): Omit<PoolBreakdownRow, "name" | "userId"> {
   const breakdown = {
     common: 0,
@@ -1384,7 +1258,7 @@ function weekLabel(week: MatchWeekView): string {
 }
 
 function tableLabel(match: ScheduleMatch, matchNumber: number): string {
-  return match.isMainTable ? "Main table" : `Table ${matchNumber}`;
+  return match.isMainTable ? "Main Table" : `Table ${matchNumber}`;
 }
 
 function renderMatchResult(match: ScheduleMatch) {
@@ -1430,6 +1304,15 @@ function formatDisplayWeekRange(value: string): string {
   const startLabel = formatMonthDay(start);
   const endLabel = formatMonthDay(end);
   return `${startLabel} – ${endLabel}`;
+}
+
+function routeSeasonNameFromState(state: unknown): string | null {
+  if (typeof state !== "object" || state === null || !("seasonName" in state)) {
+    return null;
+  }
+
+  const seasonName = (state as { seasonName?: unknown }).seasonName;
+  return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
 }
 
 function formatMonthDay(value: Date): string {

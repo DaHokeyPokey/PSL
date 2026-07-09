@@ -340,7 +340,7 @@ export function VaultDeckBuilderPage({
   const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
   const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
-  const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(60);
+  const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
   const [searchSelectedCardQuantities, setSearchSelectedCardQuantities] = useState<Record<string, number>>({});
@@ -775,14 +775,14 @@ export function VaultDeckBuilderPage({
 
   function openCreateDeckDialog() {
     setDeckNameDraft("");
-    setDeckSizeDraft(60);
+    setDeckSizeDraft(40);
     setIsCreateDeckDialogOpen(true);
   }
 
   function closeCreateDeckDialog() {
     setIsCreateDeckDialogOpen(false);
     setDeckNameDraft("");
-    setDeckSizeDraft(60);
+    setDeckSizeDraft(40);
   }
 
   function openDeleteSelectedDeckCardsDialog() {
@@ -1047,10 +1047,11 @@ export function VaultDeckBuilderPage({
     }));
   }
 
-  function deleteVaultCard(ownershipId: string) {
+  function deleteVaultCards(ownershipIds: string[]) {
+    const ownershipIdSet = new Set(ownershipIds);
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
-        if (ownedCard.ownershipId !== ownershipId) {
+        if (!ownershipIdSet.has(ownedCard.ownershipId)) {
           return [ownedCard];
         }
 
@@ -1069,7 +1070,17 @@ export function VaultDeckBuilderPage({
       })
     );
     setVaultSelectedCardIds((currentSelectionIds) =>
-      currentSelectionIds.filter((selectionId) => selectionId !== `vault:${ownershipId}`)
+      currentSelectionIds.filter((selectionId) => !ownershipIdSet.has(selectionId.replace(/^vault:/, "")))
+    );
+  }
+
+  function deleteVaultCard(ownershipId: string) {
+    deleteVaultCards([ownershipId]);
+  }
+
+  function deleteSelectedVaultCards() {
+    deleteVaultCards(
+      vaultSelectedCardIds.map((selectionId) => selectionId.replace(/^vault:/, ""))
     );
   }
 
@@ -1090,11 +1101,6 @@ export function VaultDeckBuilderPage({
     } finally {
       setIsSavingProfileVault(false);
     }
-  }
-
-  function discardVaultDraft() {
-    setOwnedCards(savedOwnedCards);
-    setVaultSelectedCardIds([]);
   }
 
   function deleteDeckCardStack(deckId: string, stackKey: string, selectionId: string) {
@@ -1186,6 +1192,26 @@ export function VaultDeckBuilderPage({
     return module === "Search" ? searchSelectedCardIds : vaultSelectedCardIds;
   }
 
+  function sourceDragSelectionIdsFor(module: Extract<VaultModule, "Search" | "Vault">, selectionId: string): string[] {
+    const selectedCardIds = selectedCardIdsForModule(module);
+    if (module !== "Search") {
+      return selectedCardIds;
+    }
+
+    const draggedCard = paginatedSearchCards.find((card) => sourceCardSelectionKey(card) === selectionId);
+    if (!draggedCard) {
+      return [selectionId];
+    }
+
+    const hasRelatedSelectedFace = paginatedSearchCards.some(
+      (card) =>
+        card.cardId === draggedCard.cardId &&
+        sourceCardSelectionKey(card) !== selectionId &&
+        selectedCardIds.includes(sourceCardSelectionKey(card))
+    );
+    return hasRelatedSelectedFace ? [selectionId] : selectedCardIds;
+  }
+
   function startSourceCardDrag(
     event: DragEvent<HTMLElement>,
     selectionId: string,
@@ -1201,10 +1227,11 @@ export function VaultDeckBuilderPage({
     event.dataTransfer.effectAllowed = "copy";
     event.dataTransfer.setData("text/plain", "psl-source-card-selection");
     setSourceCardDragImage(event, card);
-    sourceDragSelectionIdsRef.current = selectedCardIds;
+    const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
+    sourceDragSelectionIdsRef.current = dragSelectionIds;
     sourceDragModuleRef.current = module;
     setSourceDragModule(module);
-    setSourceDragSelectionIds(selectedCardIds);
+    setSourceDragSelectionIds(dragSelectionIds);
   }
 
   function startSourceCardPointerDrag(
@@ -1217,16 +1244,17 @@ export function VaultDeckBuilderPage({
       return;
     }
 
+    const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
     sourcePointerDragStartRef.current = {
-      ids: selectedCardIds,
+      ids: dragSelectionIds,
       module,
       x: event.clientX,
       y: event.clientY
     };
-    sourceDragSelectionIdsRef.current = selectedCardIds;
+    sourceDragSelectionIdsRef.current = dragSelectionIds;
     sourceDragModuleRef.current = module;
     setSourceDragModule(module);
-    setSourceDragSelectionIds(selectedCardIds);
+    setSourceDragSelectionIds(dragSelectionIds);
   }
 
   function clearSourceDragState() {
@@ -1781,13 +1809,14 @@ export function VaultDeckBuilderPage({
                     <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
                   </button>
                   <button
+                    aria-label="Bulk delete selected Vault cards"
                     className="button psl-vault-toolbar-button"
-                    disabled={!vaultIsDirty || isSavingProfileVault}
-                    onClick={discardVaultDraft}
+                    disabled={vaultSelectedCardIds.length === 0 || isSavingProfileVault}
+                    onClick={deleteSelectedVaultCards}
                     type="button"
                   >
-                    <RotateCcw aria-hidden="true" size={15} />
-                    <span>Discard Vault</span>
+                    <Trash2 aria-hidden="true" size={15} />
+                    <span>Bulk Delete</span>
                   </button>
                 </>
               ) : null}
@@ -1905,7 +1934,7 @@ export function VaultDeckBuilderPage({
                     card={card}
                     isSelected={selectedCardIds.includes(selectionId)}
                     isDraggable={selectedCardIds.includes(selectionId)}
-                    key={card.cardId}
+                    key={selectionId}
                     onDecreaseQuantity={() => adjustSourceCardQuantity("Search", selectionId, -1)}
                     onDragEnd={endSourceCardDrag}
                     onDragStart={(event) => startSourceCardDrag(event, selectionId, card, "Search")}
@@ -1975,6 +2004,7 @@ export function VaultDeckBuilderPage({
                         : undefined
                     }
                     selectionMode={selectionMode}
+                    stackCount={ownedCard.quantity}
                   />
                 );
               }}
@@ -2559,8 +2589,19 @@ function VaultSearchCardTile({
 }) {
   const [isActionOverlayVisible, setIsActionOverlayVisible] = useState(false);
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
+  const previewImageUrl = vaultCardFaceImageUri(card, 0);
   const canFlip = vaultCardFaceImageUri(card, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
+
+  useEffect(() => {
+    if (!previewImageUrl) {
+      return;
+    }
+
+    const image = new Image();
+    image.src = previewImageUrl;
+  }, [previewImageUrl]);
+
   const tileClassName = [
     "psl-vault-search-card-tile",
     canFlip ? "psl-vault-search-card-tile-flippable" : null,
@@ -3134,40 +3175,51 @@ function setSourceCardDragImage(event: DragEvent<HTMLElement>, card: VaultCardSu
     return;
   }
 
-  const preview = document.createElement("div");
+  const previewWidth = 72;
+  const previewHeight = 101;
+  const dragImageOffsetX = previewWidth / 2;
+  const dragImageOffsetY = Math.round(previewHeight / 2);
+  const renderedImage = event.currentTarget.querySelector<HTMLImageElement>(".psl-vault-search-card-image");
+  const preview = document.createElement("canvas");
   preview.className = "psl-vault-drag-preview-card";
   preview.setAttribute("aria-hidden", "true");
+  preview.width = previewWidth;
+  preview.height = previewHeight;
   Object.assign(preview.style, {
-    aspectRatio: "63 / 88",
-    border: "1px solid rgba(214, 168, 73, 0.82)",
     borderRadius: "6px",
     boxShadow: "0 0.55rem 1rem rgba(0, 0, 0, 0.42)",
-    left: "-9999px",
-    overflow: "hidden",
+    height: `${previewHeight}px`,
+    left: `${Math.max(0, event.clientX - dragImageOffsetX)}px`,
     pointerEvents: "none",
     position: "fixed",
-    top: "-9999px",
-    width: "4.5rem",
-    zIndex: "-1"
+    top: `${Math.max(0, event.clientY - dragImageOffsetY)}px`,
+    width: `${previewWidth}px`,
+    zIndex: "2147483647"
   });
 
-  const image = document.createElement("img");
-  image.alt = "";
-  image.draggable = false;
-  image.src = imageUrl;
-  Object.assign(image.style, {
-    display: "block",
-    height: "100%",
-    objectFit: "cover",
-    width: "100%"
-  });
+  const context = preview.getContext("2d");
+  if (!context) {
+    return;
+  }
 
-  preview.appendChild(image);
+  context.fillStyle = "#111827";
+  context.fillRect(0, 0, previewWidth, previewHeight);
+  if (renderedImage) {
+    try {
+      context.drawImage(renderedImage, 0, 0, previewWidth, previewHeight);
+    } catch {
+      // ponytail: drawn fallback is still better than browser default full-tile ghost if image decode lags.
+    }
+  }
+  context.strokeStyle = "rgba(214, 168, 73, 0.82)";
+  context.lineWidth = 2;
+  context.strokeRect(1, 1, previewWidth - 2, previewHeight - 2);
+
   document.body.appendChild(preview);
-  event.dataTransfer.setDragImage(preview, 36, 50);
+  event.dataTransfer.setDragImage(preview, dragImageOffsetX, dragImageOffsetY);
   window.setTimeout(() => {
     preview.remove();
-  }, 0);
+  }, 250);
 }
 
 function VaultCardDetailModal({
@@ -4512,7 +4564,7 @@ function updateSelectionIds(selectionIds: string[], selectionId: string, isSelec
 }
 
 function sourceCardSelectionKey(card: VaultCardSummary): string {
-  return `source:${card.cardId}`;
+  return `source:${card.cardId}:${card.setCode}:${card.collectorNumber}:${normalizeCardName(card.name)}`;
 }
 
 function vaultCardSelectionKey(card: OwnedVaultCard): string {

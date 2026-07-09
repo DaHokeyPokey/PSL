@@ -116,10 +116,13 @@ export function AppShell() {
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
+  const routeSeasonName = routeSeasonNameFromState(location.state);
+  const seasonVaultTitle = isSeasonVaultPath(location.pathname) ? routeSeasonName : null;
+  const seasonRouteTitle = isSeasonRoutePath(location.pathname) ? routeSeasonName : null;
   const navbarTitle =
     navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
       ? navbarTitleOverride.title
-      : navbarPage?.title;
+      : seasonVaultTitle ?? seasonRouteTitle ?? navbarPage?.title;
   const setNavbarTitle = useCallback(
     (title: string | null) => {
       setNavbarTitleOverride(title ? { pathname: location.pathname, title } : null);
@@ -166,9 +169,9 @@ export function AppShell() {
     setIsUserMenuOpen(false);
   }
 
-  function handleUserMenuNavigation(path: string) {
+  function handleUserMenuNavigation(path: string, state?: { seasonName: string | null }) {
     setIsUserMenuOpen(false);
-    navigate(path);
+    navigate(path, { state });
   }
 
   const avatarLabel =
@@ -178,11 +181,13 @@ export function AppShell() {
         ? session.user.displayName ?? session.user.username
         : "PSL";
   const seasonPath = menuProfile ? currentSeasonPath(menuProfile.currentSeason) : null;
+  const seasonState = menuProfile ? currentSeasonState(menuProfile.currentSeason) : undefined;
   const menuItems =
     session.status === "authenticated"
       ? buildUserMenuItems({
           currentPath: location.pathname,
-          seasonPath
+          seasonPath,
+          seasonState
         })
       : [];
 
@@ -245,7 +250,7 @@ export function AppShell() {
                             className="psl-profile-menu-item"
                             disabled={item.path === null}
                             key={item.label}
-                            onClick={() => item.path && handleUserMenuNavigation(item.path)}
+                            onClick={() => item.path && handleUserMenuNavigation(item.path, item.state)}
                             role="menuitem"
                             type="button"
                           >
@@ -280,6 +285,15 @@ export function AppShell() {
       </div>
     </AuthSessionContext.Provider>
   );
+}
+
+function routeSeasonNameFromState(state: unknown): string | null {
+  if (typeof state !== "object" || state === null || !("seasonName" in state)) {
+    return null;
+  }
+
+  const seasonName = (state as { seasonName?: unknown }).seasonName;
+  return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
 }
 
 function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
@@ -413,21 +427,30 @@ function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
   return null;
 }
 
+function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: string | null } {
+  return { seasonName: currentSeason.seasonName };
+}
+
 function buildUserMenuItems({
   currentPath,
-  seasonPath
+  seasonPath,
+  seasonState
 }: {
   currentPath: string;
   seasonPath: string | null;
+  seasonState?: { seasonName: string | null };
 }) {
   const currentSection = currentMenuSection(currentPath);
   const items = [
     currentSection === "home" ? null : { label: "Home", path: "/home" },
     currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
-    currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath },
+    currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath, state: seasonState },
     currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" },
     currentSection === "history" ? null : { label: "History", path: "/history" }
-  ].filter((item): item is { label: string; path: string | null } => item !== null);
+  ].filter(
+    (item): item is { label: string; path: string | null; state?: { seasonName: string | null } } =>
+      item !== null
+  );
 
   return items;
 }

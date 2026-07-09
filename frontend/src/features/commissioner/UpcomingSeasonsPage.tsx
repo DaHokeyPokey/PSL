@@ -594,7 +594,7 @@ export function UpcomingSeasonsPage() {
       ) : null}
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
-        {isLoading ? <p role="status">Loading upcoming seasons.</p> : null}
+  
         {!isLoading && seasons.length === 0 ? <p>No upcoming seasons.</p> : null}
 
         {seasons.length > 0 ? (
@@ -944,7 +944,7 @@ export function UpcomingSeasonsPage() {
                         </button>
                       </div>
                       <div className="psl-upcoming-candidate-list">
-                        {isSearchingMembers ? <p role="status">Loading members.</p> : null}
+              
                         {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
                           <p>No member results.</p>
                         ) : null}
@@ -1017,7 +1017,7 @@ export function UpcomingSeasonsPage() {
                       className="psl-upcoming-schedule-details"
                       id={`upcoming-schedule-details-${selectedSeason.id}`}
                     >
-                      {isScheduleLoading ? <p role="status">Loading schedule.</p> : null}
+            
                       {!isScheduleLoading && schedule ? (
                         <ScheduleWeekTable
                           disabled={isScheduleMutating}

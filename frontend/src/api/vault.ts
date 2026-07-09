@@ -80,6 +80,46 @@ export interface WeeklyIntakeResult {
   entry: CardPoolEntry;
 }
 
+export interface LoadWeeklySubmissionRequest {
+  seasonId: string;
+  weekNumber: number;
+}
+
+export interface WeeklySubmissionAllowance {
+  weekNumber: number;
+  allowanceCards: number;
+  submittedCards: number;
+  remainingCards: number;
+  seasonCardCap: number;
+  seasonSubmittedCards: number;
+  seasonRemainingCards: number;
+  eligible: boolean;
+}
+
+export interface WeeklySubmissionItem {
+  card: CardPoolCard;
+  finish: CardFinish;
+  quantity: number;
+}
+
+export interface UpsertWeeklySubmissionItem {
+  cardPrintingId: string;
+  finish: CardFinish;
+  quantity: number;
+}
+
+export interface UpsertWeeklySubmissionRequest {
+  seasonId: string;
+  weekNumber: number;
+  items: UpsertWeeklySubmissionItem[];
+}
+
+export interface WeeklySubmission {
+  weekNumber: number;
+  items: WeeklySubmissionItem[];
+  allowance: WeeklySubmissionAllowance;
+}
+
 export async function loadCardPool({
   ownerUserId,
   seasonId,
@@ -139,6 +179,39 @@ export async function recordWeeklyIntake({
   return normalizeWeeklyIntakeEnvelope(response);
 }
 
+export async function loadWeeklySubmission({
+  seasonId,
+  weekNumber
+}: LoadWeeklySubmissionRequest): Promise<WeeklySubmission> {
+  const params = new URLSearchParams({ week_number: String(weekNumber) });
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-submission?${params.toString()}`
+  );
+  return normalizeWeeklySubmissionEnvelope(response);
+}
+
+export async function upsertWeeklySubmission({
+  items,
+  seasonId,
+  weekNumber
+}: UpsertWeeklySubmissionRequest): Promise<WeeklySubmission> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-submission`,
+    {
+      body: {
+        week_number: weekNumber,
+        items: items.map((item) => ({
+          card_printing_id: item.cardPrintingId,
+          finish: item.finish,
+          quantity: item.quantity
+        }))
+      },
+      method: "PUT"
+    }
+  );
+  return normalizeWeeklySubmissionEnvelope(response);
+}
+
 function normalizeCardPoolEnvelope(response: unknown): CardPoolDetail {
   const body = requireRecord(response, "Invalid card pool response.");
   return normalizeCardPoolDetail(body.pool);
@@ -180,35 +253,72 @@ function normalizeWeeklyIntakeEnvelope(response: unknown): WeeklyIntakeResult {
   };
 }
 
+function normalizeWeeklySubmissionEnvelope(response: unknown): WeeklySubmission {
+  const body = requireRecord(response, "Invalid weekly submission response.");
+  const submission = requireRecord(body.submission, "Invalid weekly submission response.");
+  return {
+    weekNumber: readNumber(submission, "week_number", "Invalid weekly submission response."),
+    items: readArray(submission, "items").map(normalizeWeeklySubmissionItem),
+    allowance: normalizeWeeklySubmissionAllowance(submission.allowance)
+  };
+}
+
+function normalizeWeeklySubmissionItem(value: unknown): WeeklySubmissionItem {
+  const item = requireRecord(value, "Invalid weekly submission response.");
+  return {
+    card: normalizeCardPoolCard(item.card, "Invalid weekly submission response."),
+    finish: readCardFinish(item, "finish", "Invalid weekly submission response."),
+    quantity: readNumber(item, "quantity", "Invalid weekly submission response.")
+  };
+}
+
+function normalizeWeeklySubmissionAllowance(value: unknown): WeeklySubmissionAllowance {
+  const allowance = requireRecord(value, "Invalid weekly submission response.");
+  return {
+    weekNumber: readNumber(allowance, "week_number", "Invalid weekly submission response."),
+    allowanceCards: readNumber(allowance, "allowance_cards", "Invalid weekly submission response."),
+    submittedCards: readNumber(allowance, "submitted_cards", "Invalid weekly submission response."),
+    remainingCards: readNumber(allowance, "remaining_cards", "Invalid weekly submission response."),
+    seasonCardCap: readNumber(allowance, "season_card_cap", "Invalid weekly submission response."),
+    seasonSubmittedCards: readNumber(allowance, "season_submitted_cards", "Invalid weekly submission response."),
+    seasonRemainingCards: readNumber(allowance, "season_remaining_cards", "Invalid weekly submission response."),
+    eligible: readBoolean(allowance, "eligible")
+  };
+}
+
 function normalizeCardPoolEntry(value: unknown): CardPoolEntry {
   const entry = requireRecord(value, "Invalid card pool entry response.");
-  const card = requireRecord(entry.card, "Invalid card pool entry response.");
-  const set = requireRecord(card.set, "Invalid card pool entry response.");
   const seasonId = readString(entry, "season_id", "Invalid card pool entry response.");
   return {
     id: readString(entry, "id", "Invalid card pool entry response."),
     seasonId,
     ownerUserId: readString(entry, "owner_user_id", "Invalid card pool entry response."),
-    card: {
-      id: readString(card, "id", "Invalid card pool entry response."),
-      name: readString(card, "name", "Invalid card pool entry response."),
-      set: {
-        id: readString(set, "id", "Invalid card pool entry response."),
-        code: readString(set, "code", "Invalid card pool entry response."),
-        name: readString(set, "name", "Invalid card pool entry response."),
-        releasedAt: readNullableString(set, "released_at")
-      },
-      collectorNumber: readString(card, "collector_number", "Invalid card pool entry response."),
-      rarity: readNullableString(card, "rarity"),
-      manaCost: readNullableString(card, "mana_cost"),
-      cmc: readNullableString(card, "cmc"),
-      typeLine: readNullableString(card, "type_line"),
-      oracleText: readNullableString(card, "oracle_text"),
-      imageUris: readRecord(card, "image_uris")
-    },
+    card: normalizeCardPoolCard(entry.card, "Invalid card pool entry response."),
     finish: readCardFinish(entry, "finish", "Invalid card pool entry response."),
     quantity: readNumber(entry, "quantity", "Invalid card pool entry response."),
     updatedAt: readString(entry, "updated_at", "Invalid card pool entry response.")
+  };
+}
+
+function normalizeCardPoolCard(value: unknown, errorMessage: string): CardPoolCard {
+  const card = requireRecord(value, errorMessage);
+  const set = requireRecord(card.set, errorMessage);
+  return {
+    id: readString(card, "id", errorMessage),
+    name: readString(card, "name", errorMessage),
+    set: {
+      id: readString(set, "id", errorMessage),
+      code: readString(set, "code", errorMessage),
+      name: readString(set, "name", errorMessage),
+      releasedAt: readNullableString(set, "released_at")
+    },
+    collectorNumber: readString(card, "collector_number", errorMessage),
+    rarity: readNullableString(card, "rarity"),
+    manaCost: readNullableString(card, "mana_cost"),
+    cmc: readNullableString(card, "cmc"),
+    typeLine: readNullableString(card, "type_line"),
+    oracleText: readNullableString(card, "oracle_text"),
+    imageUris: readRecord(card, "image_uris")
   };
 }
 

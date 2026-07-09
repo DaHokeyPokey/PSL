@@ -2,7 +2,7 @@
 
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
@@ -214,6 +214,45 @@ describe("AppShell", () => {
     renderProfileShell();
 
     expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
+  });
+
+  it("keeps the profile page blank until profile data can paint", async () => {
+    let resolveProfile: (response: Response) => void = () => {};
+    const profilePromise = new Promise<Response>((resolve) => {
+      resolveProfile = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profilePromise;
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(document.querySelector(".psl-profile-workspace")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+
+    await act(async () => {
+      resolveProfile(profileResponse());
+    });
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
   });
 
   it("shows the demo top navbar for authenticated pages", async () => {

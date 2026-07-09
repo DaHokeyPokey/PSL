@@ -355,16 +355,8 @@ export function ProfilePage() {
     }
   }
 
-  if (isLoading && profile === null) {
-    return (
-      <section className="section psl-page-section psl-profile-page">
-        <div className="psl-profile-workspace">
-          <section className="psl-profile-section-page">
-            <p role="status">Loading your profile.</p>
-          </section>
-        </div>
-      </section>
-    );
+  if (profile === null && !error) {
+    return null;
   }
 
   if (profile === null) {
@@ -748,11 +740,7 @@ function ProfileNotificationsPanel({
       {error ? <p className="psl-profile-notifications-error" role="alert">{error}</p> : null}
       <div className="psl-profile-notifications-layout">
         <div className="psl-profile-notification-list" aria-label="Unread messages">
-          {isLoading ? (
-            <p className="psl-profile-notifications-status" role="status">
-              Loading notifications.
-            </p>
-          ) : notifications.length > 0 ? (
+          {!isLoading && notifications.length > 0 ? (
             notifications.map((notification) => (
               <button
                 className="psl-profile-notification-item"

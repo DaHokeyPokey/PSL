@@ -16,15 +16,17 @@ interface HomeCard {
   manaIcon: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
   path: string | null;
+  state?: { seasonName: string | null };
   title: string;
   unreadCount?: number;
 }
 
 export function HomePage() {
   const session = useAuthSession();
-  const [seasonCard, setSeasonCard] = useState<Pick<HomeCard, "description" | "path">>({
+  const [seasonCard, setSeasonCard] = useState<Pick<HomeCard, "description" | "path" | "state">>({
     description: "Finding your current season entry point.",
-    path: null
+    path: null,
+    state: undefined
   });
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
@@ -43,14 +45,16 @@ export function HomePage() {
 
         setSeasonCard({
           description: seasonCardDescription(profile.currentSeason),
-          path: currentSeasonPath(profile.currentSeason)
+          path: currentSeasonPath(profile.currentSeason),
+          state: { seasonName: profile.currentSeason.seasonName }
         });
       })
       .catch(() => {
         if (isMounted) {
           setSeasonCard({
             description: "Season details are not available right now.",
-            path: null
+            path: null,
+            state: undefined
           });
         }
       });
@@ -95,6 +99,7 @@ export function HomePage() {
       manaIcon: "ms-u",
       manaClass: "mana-blue",
       path: seasonCard.path,
+      state: seasonCard.state,
       title: "Season / Playoffs"
     },
     {
@@ -200,7 +205,7 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
   }
 
   return (
-    <Link className={`psl-home-card ${card.manaClass}`} to={card.path}>
+    <Link className={`psl-home-card ${card.manaClass}`} state={card.state} to={card.path}>
       {content}
     </Link>
   );

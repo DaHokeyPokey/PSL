@@ -1,5 +1,5 @@
 import { Archive, Eye, MailPlus, Rocket, Search, UserMinus } from "lucide-react";
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useContext, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -25,6 +25,7 @@ import {
   updateSeasonSettings
 } from "../../api/seasons";
 import { CardPoolDetail, loadCardPool } from "../../api/vault";
+import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
@@ -51,6 +52,7 @@ interface SeasonSettingsForm {
 
 export function SeasonDetailPage() {
   const { seasonId } = useParams();
+  const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
@@ -115,6 +117,15 @@ export function SeasonDetailPage() {
       isMounted = false;
     };
   }, [seasonId]);
+
+  useEffect(() => {
+    if (!season?.name) {
+      return;
+    }
+
+    setNavbarTitle(season.name);
+    return () => setNavbarTitle(null);
+  }, [season?.name, setNavbarTitle]);
 
   useEffect(() => {
     if (participants === null) {
@@ -333,12 +344,10 @@ export function SeasonDetailPage() {
     }
   }
 
-  if (isLoading) {
+  if (!season && !error) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Loading season...
-        </div>
+      <section aria-busy={isLoading} className="section psl-page-section">
+        <div className="box psl-tool-panel" />
       </section>
     );
   }

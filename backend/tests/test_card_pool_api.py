@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,6 +39,7 @@ from app.modules.vault.services import (
     CardPoolPage,
     CardPoolValidationError,
     WeeklyIntakeResult,
+    get_weekly_intake_allowance,
     list_card_pool,
     record_commissioner_weekly_adjustment,
     record_weekly_intake,
@@ -184,6 +186,8 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
         "playoff_slots": 4,
         "participant_limit": 8,
         "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
         "max_copies_per_card": None,
     }
     values.update(overrides)
@@ -412,6 +416,396 @@ def test_record_weekly_intake_route_uses_current_user_and_returns_safe_entry(
     assert "scryfall_id" not in response.text
 
 
+def test_get_weekly_intake_allowance_route_returns_button_state_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_allowance(*args: object, **kwargs: object) -> SimpleNamespace:
+        calls.append({"args": args, **kwargs})
+        return SimpleNamespace(
+            week_number=1,
+            allowance_cards=84,
+            submitted_cards=12,
+            remaining_cards=72,
+            season_card_cap=210,
+            season_submitted_cards=12,
+            season_remaining_cards=198,
+            eligible=True,
+        )
+
+    monkeypatch.setattr(
+        card_pool_services,
+        "get_weekly_intake_allowance",
+        fake_get_allowance,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/seasons/{season.id}/card-pool/weekly-intake/allowance",
+        params={"week_number": 1},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "actor_global_roles": (),
+            "week_number": 1,
+        }
+    ]
+    assert response.json() == {
+        "allowance": {
+            "week_number": 1,
+            "allowance_cards": 84,
+            "submitted_cards": 12,
+            "remaining_cards": 72,
+            "season_card_cap": 210,
+            "season_submitted_cards": 12,
+            "season_remaining_cards": 198,
+            "eligible": True,
+        }
+    }
+
+
+def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    card = _card_record(set_record.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_upsert_weekly_submission(*args: object, **kwargs: object) -> SimpleNamespace:
+        calls.append({"args": args, **kwargs})
+        return SimpleNamespace(
+            week_number=1,
+            items=[
+                SimpleNamespace(
+                    card=card,
+                    set_record=set_record,
+                    finish=CardFinish.NONFOIL,
+                    quantity=2,
+                )
+            ],
+            allowance=SimpleNamespace(
+                week_number=1,
+                allowance_cards=84,
+                submitted_cards=2,
+                remaining_cards=82,
+                season_card_cap=210,
+                season_submitted_cards=2,
+                season_remaining_cards=208,
+                eligible=True,
+            ),
+        )
+
+    monkeypatch.setattr(
+        card_pool_services,
+        "upsert_weekly_submission",
+        fake_upsert_weekly_submission,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season.id}/card-pool/weekly-submission",
+        json={
+            "week_number": 1,
+            "items": [
+                {
+                    "card_printing_id": str(card.id),
+                    "finish": "nonfoil",
+                    "quantity": 2,
+                }
+            ],
+        },
+        headers={"X-Request-ID": "weekly-submission-1"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "actor_global_roles": (),
+            "week_number": 1,
+            "items": [
+                {
+                    "card_printing_id": card.id,
+                    "finish": CardFinish.NONFOIL,
+                    "quantity": 2,
+                }
+            ],
+            "request_id": "weekly-submission-1",
+        }
+    ]
+    assert response.json()["submission"]["week_number"] == 1
+    assert response.json()["submission"]["items"][0]["card"]["name"] == "Test Card"
+    assert response.json()["submission"]["items"][0]["quantity"] == 2
+    assert response.json()["submission"]["allowance"]["submitted_cards"] == 2
+    assert "email" not in response.text
+    assert "scryfall_id" not in response.text
+
+
+def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    card = _card_record(set_record.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_weekly_submission(*args: object, **kwargs: object) -> SimpleNamespace:
+        calls.append({"args": args, **kwargs})
+        return SimpleNamespace(
+            week_number=1,
+            items=[
+                SimpleNamespace(
+                    card=card,
+                    set_record=set_record,
+                    finish=CardFinish.NONFOIL,
+                    quantity=2,
+                )
+            ],
+            allowance=SimpleNamespace(
+                week_number=1,
+                allowance_cards=84,
+                submitted_cards=2,
+                remaining_cards=82,
+                season_card_cap=210,
+                season_submitted_cards=2,
+                season_remaining_cards=208,
+                eligible=True,
+            ),
+        )
+
+    monkeypatch.setattr(
+        card_pool_services,
+        "get_weekly_submission",
+        fake_get_weekly_submission,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/seasons/{season.id}/card-pool/weekly-submission",
+        params={"week_number": 1},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "actor_global_roles": (),
+            "week_number": 1,
+        }
+    ]
+    assert response.json()["submission"]["items"][0]["quantity"] == 2
+    assert "email" not in response.text
+    assert "scryfall_id" not in response.text
+
+
+def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    pool_entry = _pool_entry(
+        season_id=season.id,
+        user_id=actor.id,
+        card_printing_id=card.id,
+        quantity=2,
+    )
+    profile_entry = _profile_entry(
+        user_id=actor.id,
+        card_printing_id=card.id,
+        season_floor_quantity=2,
+    )
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [participant],
+            [(card.id, CardFinish.NONFOIL, 2)],
+            [(card, set_record)],
+            [pool_entry],
+            [1],
+            [profile_entry],
+            [(card.id, CardFinish.NONFOIL, 1)],
+            [(card, set_record)],
+            [1],
+            [1],
+        ]
+    )
+
+    result = asyncio.run(
+        card_pool_services.upsert_weekly_submission(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            week_number=1,
+            items=[
+                {
+                    "card_printing_id": card.id,
+                    "finish": CardFinish.NONFOIL,
+                    "quantity": 1,
+                }
+            ],
+            request_id="weekly-submission-2",
+            now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    intake_entries = [
+        item for item in db.added if isinstance(item, SeasonCardPoolWeeklyIntakeEntry)
+    ]
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert pool_entry.quantity == 1
+    assert profile_entry.season_floor_quantity == 1
+    assert [entry.quantity_delta for entry in intake_entries] == [-1]
+    assert audit_logs[0].metadata_json["quantity_delta"] == -1
+    assert result.items[0].quantity == 1
+    assert result.allowance.submitted_cards == 1
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+
+
+def test_upsert_weekly_submission_rejects_allowance_overage() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [participant],
+            [],
+            [(card, set_record)],
+            [0],
+            [0],
+        ]
+    )
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                items=[
+                    {
+                        "card_printing_id": card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 85,
+                    }
+                ],
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "weekly_intake_allowance_exceeded"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_upsert_weekly_submission_rejects_season_card_cap_overage() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=6)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [participant],
+            [],
+            [(card, set_record)],
+            [0],
+            [83],
+        ]
+    )
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                items=[
+                    {
+                        "card_printing_id": card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 2,
+                    }
+                ],
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "season_card_limit_exceeded"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_upsert_weekly_submission_rejects_player_edit_after_week_end() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(execute_results=[[season], [participant]])
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                items=[
+                    {
+                        "card_printing_id": card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 1,
+                    }
+                ],
+                now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "weekly_intake_window_closed"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
 def test_commissioner_weekly_adjustment_route_targets_owner_after_week_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -613,7 +1007,17 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [(card, set_record)], [], [3], []]
+        execute_results=[
+            [season],
+            [participant],
+            [(card, set_record)],
+            [(actor.id, actor.id, uuid.uuid4())],
+            [0],
+            [0],
+            [],
+            [3],
+            [],
+        ]
     )
 
     result = asyncio.run(
@@ -666,6 +1070,126 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
     }
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_record_weekly_intake_rejects_weekly_allowance_overage() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(
+        execute_results=[[season], [participant], [(card, set_record)], [], [85], []]
+    )
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            record_weekly_intake(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                card_printing_id=card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=85,
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "weekly_intake_allowance_exceeded"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    opponent_id = uuid.uuid4()
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [participant],
+            [(actor.id, actor.id, opponent_id)],
+            [4],
+            [200],
+        ]
+    )
+
+    winner_allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            week_number=2,
+        )
+    )
+
+    assert winner_allowance.allowance_cards == 14
+    assert winner_allowance.submitted_cards == 4
+    assert winner_allowance.remaining_cards == 10
+    assert winner_allowance.season_card_cap == 210
+    assert winner_allowance.season_submitted_cards == 200
+    assert winner_allowance.season_remaining_cards == 10
+    assert winner_allowance.eligible is True
+
+    loss_db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [participant],
+            [(opponent_id, actor.id, opponent_id)],
+            [5],
+            [209],
+        ]
+    )
+
+    loser_allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            loss_db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            week_number=2,
+        )
+    )
+
+    assert loser_allowance.allowance_cards == 28
+    assert loser_allowance.remaining_cards == 23
+    assert loser_allowance.season_remaining_cards == 1
+    assert loser_allowance.eligible is True
+
+
+def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=6)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(
+        execute_results=[[season], [participant], [(card, set_record)], [0], [83], []]
+    )
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            record_weekly_intake(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                card_printing_id=card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=2,
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "season_card_limit_exceeded"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
 
 
 def test_record_weekly_intake_rejects_card_outside_selected_set() -> None:

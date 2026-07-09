@@ -1,6 +1,6 @@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
@@ -281,39 +281,53 @@ function generatedSearchCards(
   });
 }
 
-const PROFILE_VAULT_LIGHTNING_BOLT_CARD = {
-  id: BASE_SEARCH_CARDS[0]?.id ?? "lightning-bolt-m10-146",
-  collectorNumber: BASE_SEARCH_CARDS[0]?.collector_number ?? "146",
-  name: BASE_SEARCH_CARDS[0]?.name ?? "Lightning Bolt",
-  rarity: BASE_SEARCH_CARDS[0]?.rarity ?? "common",
-  manaCost: BASE_SEARCH_CARDS[0]?.mana_cost ?? "{R}",
-  manaValue: BASE_SEARCH_CARDS[0]?.cmc ?? "1",
-  setCode: BASE_SEARCH_CARDS[0]?.set.code ?? "m10",
-  setName: BASE_SEARCH_CARDS[0]?.set.name ?? "Magic 2010",
-  typeLine: BASE_SEARCH_CARDS[0]?.type_line ?? "Instant",
-  imageSrcIncludes: "lightning-bolt-m10-146"
+type ProfileVaultCardFixture = {
+  id: string;
+  collectorNumber: string;
+  name: string;
+  rarity: string;
+  manaCost: string;
+  manaValue: string;
+  setCode: string;
+  setName: string;
+  typeLine: string;
+  imageSrcIncludes?: string;
 };
+
+function profileVaultCardFixture(card: SearchCardFixture): ProfileVaultCardFixture {
+  return {
+    id: card.id,
+    collectorNumber: card.collector_number,
+    name: card.name,
+    rarity: card.rarity,
+    manaCost: card.mana_cost,
+    manaValue: card.cmc,
+    setCode: card.set.code,
+    setName: card.set.name,
+    typeLine: card.type_line,
+    imageSrcIncludes: card.id
+  };
+}
+
+const PROFILE_VAULT_LIGHTNING_BOLT_CARD = profileVaultCardFixture(BASE_SEARCH_CARDS[0] as SearchCardFixture);
+const PROFILE_VAULT_SERRA_ANGEL_CARD = profileVaultCardFixture(BASE_SEARCH_CARDS[2] as SearchCardFixture);
 
 function profileVaultEnvelope({
   card = PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  items,
   personalQuantity = 2,
   seasonFloorQuantity = 1
 }: {
-  card?: {
-    id: string;
-    collectorNumber: string;
-    name: string;
-    rarity: string;
-    manaCost: string;
-    manaValue: string;
-    setCode: string;
-    setName: string;
-    typeLine: string;
-    imageSrcIncludes?: string;
-  };
+  card?: ProfileVaultCardFixture;
+  items?: Array<{
+    card: ProfileVaultCardFixture;
+    personalQuantity: number;
+    seasonFloorQuantity: number;
+  }>;
   personalQuantity?: number;
   seasonFloorQuantity?: number;
 } = {}): unknown {
+  const vaultItems = items ?? [{ card, personalQuantity, seasonFloorQuantity }];
   return {
     vault: {
       owner: {
@@ -321,36 +335,34 @@ function profileVaultEnvelope({
         username: "planeswalker",
         display_name: "Planeswalker"
       },
-      items: [
-        {
-          id: `profile-entry-${card.id}`,
-          owner_user_id: "user-1",
-          card: {
-            id: card.id,
-            name: card.name,
-            set: {
-              id: `set-${card.setCode.toLowerCase()}`,
-              code: card.setCode.toLowerCase(),
-              name: card.setName,
-              released_at: null
-            },
-            collector_number: card.collectorNumber,
-            rarity: card.rarity,
-            mana_cost: card.manaCost,
-            cmc: card.manaValue,
-            type_line: card.typeLine,
-            oracle_text: null,
-            image_uris: {
-              normal: `https://cards.example.test/${encodeURIComponent(card.id)}.jpg`,
-              small: `https://cards.example.test/${encodeURIComponent(card.id)}-small.jpg`
-            }
+      items: vaultItems.map((item) => ({
+        id: `profile-entry-${item.card.id}`,
+        owner_user_id: "user-1",
+        card: {
+          id: item.card.id,
+          name: item.card.name,
+          set: {
+            id: `set-${item.card.setCode.toLowerCase()}`,
+            code: item.card.setCode.toLowerCase(),
+            name: item.card.setName,
+            released_at: null
           },
-          personal_quantity: personalQuantity,
-          season_floor_quantity: seasonFloorQuantity,
-          total_quantity: personalQuantity + seasonFloorQuantity,
-          updated_at: "2026-06-04T12:00:00Z"
-        }
-      ]
+          collector_number: item.card.collectorNumber,
+          rarity: item.card.rarity,
+          mana_cost: item.card.manaCost,
+          cmc: item.card.manaValue,
+          type_line: item.card.typeLine,
+          oracle_text: null,
+          image_uris: {
+            normal: `https://cards.example.test/${encodeURIComponent(item.card.id)}.jpg`,
+            small: `https://cards.example.test/${encodeURIComponent(item.card.id)}-small.jpg`
+          }
+        },
+        personal_quantity: item.personalQuantity,
+        season_floor_quantity: item.seasonFloorQuantity,
+        total_quantity: item.personalQuantity + item.seasonFloorQuantity,
+        updated_at: "2026-06-04T12:00:00Z"
+      }))
     }
   };
 }
@@ -704,6 +716,14 @@ function renderSeasonVaultRoute(seasonId = "season-1") {
 }
 
 function dragEventInit() {
+  if (!vi.isMockFunction(HTMLCanvasElement.prototype.getContext)) {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn()
+    } as unknown as CanvasRenderingContext2D);
+  }
+
   return {
     dataTransfer: {
       clearData: vi.fn(),
@@ -1211,6 +1231,38 @@ describe("Vault / Deck Builder route", () => {
     expect(screen.getByRole("button", { name: "Open Deck 1 Copy" })).toBeTruthy();
   });
 
+  it("defaults profile deck size to 40", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+
+    const deckSizeSelect = screen.getByLabelText("Deck size") as HTMLSelectElement;
+    expect(deckSizeSelect.value).toBe("40");
+    expect([...deckSizeSelect.options].map((option) => option.value)).toEqual(["40", "60", "100"]);
+
+    await user.type(screen.getByLabelText("Deck name"), "Forty Deck");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/decks",
+        expect.objectContaining({
+          body: JSON.stringify({ minimum_legal_card_count: 40, name: "Forty Deck" }),
+          method: "POST"
+        })
+      );
+    });
+  });
+
   it("renders Vault result tiles and creates decks from the deck home", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1643,6 +1695,42 @@ describe("Vault / Deck Builder route", () => {
     });
   }, 20000);
 
+  it("shows selected Card Search quantity after dropping multiple copies into Vault", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    let lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(lightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+
+    for (let index = 0; index < 2; index += 1) {
+      lightningTile = getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+      await user.hover(lightningTile);
+      await waitFor(() => {
+        expect(within(lightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
+      });
+      fireEvent.click(within(lightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
+
+    lightningTile = getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await waitFor(() => {
+      expect(within(lightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    });
+
+    dragSelectedTileToTarget(lightningTile, vaultHomeCard);
+    const rightVaultPanel = await screen.findByRole("region", { name: "Vault" });
+    const vaultLightningTile = await findNamedCardTile(rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+  }, 10000);
+
   it("clears selected source cards when the search page changes", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1727,6 +1815,149 @@ describe("Vault / Deck Builder route", () => {
     expect(within(deckPanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
   }, 20000);
 
+  it("drags all selected distinct source cards into a deck", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    await searchPaneCards(user, searchPanel);
+    const selectedTiles = within(searchPanel).getAllByRole("article").slice(0, 4);
+    for (const tile of selectedTiles) {
+      await user.click(within(tile).getByRole("checkbox"));
+    }
+
+    dragSelectedTileToTarget(selectedTiles[0] as HTMLElement, deckPanel);
+
+    await waitFor(() => {
+      expect(within(deckPanel).getByText("4 total cards")).toBeTruthy();
+    });
+  }, 10000);
+
+  it("drops only the dragged selected card when related faces share printing details", async () => {
+    const airNomad = {
+      ...searchCardFixture({
+        colors: ["U"],
+        collectorNumber: "1",
+        id: "aang-shared-printing",
+        manaCost: "{1}{U}",
+        manaValue: "2",
+        name: "Aang, Air Nomad",
+        rarity: "rare",
+        setCode: "tla",
+        setName: "Avatar: The Last Airbender",
+        typeLine: "Creature - Avatar"
+      }),
+      image_uris: { normal: "https://cards.example.test/aang-air-nomad-shared.jpg" }
+    };
+    const airbendingMaster = {
+      ...searchCardFixture({
+        colors: ["U"],
+        collectorNumber: "1",
+        id: "aang-shared-printing",
+        manaCost: "{1}{U}",
+        manaValue: "2",
+        name: "Aang, Airbending Master",
+        rarity: "rare",
+        setCode: "tla",
+        setName: "Avatar: The Last Airbender",
+        typeLine: "Creature - Avatar"
+      }),
+      image_uris: { normal: "https://cards.example.test/aang-airbending-master-shared.jpg" }
+    };
+    const duplicateIdCards = [airNomad, airbendingMaster];
+    const airNomadTarget = { imageSrcIncludes: "aang-air-nomad-shared", name: "Aang, Air Nomad", query: "Aang" };
+    const airbendingMasterTarget = { imageSrcIncludes: "aang-airbending-master-shared", name: "Aang, Airbending Master", query: "Aang" };
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fallbackFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/cards/search")) {
+        return jsonResponse({
+          items: duplicateIdCards,
+          pagination: { limit: 25, offset: 0, has_more: false, total_count: duplicateIdCards.length }
+        });
+      }
+
+      return fallbackFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    await searchPaneCards(user, searchPanel, "Aang");
+    const airNomadTile = getNamedCardTile(searchPanel, airNomadTarget);
+    const airbendingMasterTile = getNamedCardTile(searchPanel, airbendingMasterTarget);
+
+    await user.click(within(airNomadTile).getByRole("checkbox", { name: `Select ${airNomadTarget.name}` }));
+    await user.click(within(airbendingMasterTile).getByRole("checkbox", { name: `Select ${airbendingMasterTarget.name}` }));
+    expect((within(airNomadTile).getByRole("checkbox", { name: `Select ${airNomadTarget.name}` }) as HTMLInputElement).checked).toBe(true);
+    expect((within(airbendingMasterTile).getByRole("checkbox", { name: `Select ${airbendingMasterTarget.name}` }) as HTMLInputElement).checked).toBe(true);
+
+    dragSelectedTileToTarget(airNomadTile, deckPanel);
+
+    await waitFor(() => {
+      expect(within(deckPanel).getByRole("article", { name: airNomadTarget.name })).toBeTruthy();
+    });
+    expect(within(deckPanel).getByText("1 total card")).toBeTruthy();
+    expect(within(deckPanel).getByRole("img", { name: airNomadTarget.name }).getAttribute("src")).toContain("aang-air-nomad-shared");
+    expect(within(deckPanel).queryByRole("article", { name: airbendingMasterTarget.name })).toBeNull();
+    expect(consoleErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining("Encountered two children with the same key"), expect.anything());
+  }, 10000);
+
+  it("keeps the drag preview image mounted through the first drag frame", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, AVATAR_AANG_CARD.query ?? "");
+    const avatarTile = await findNamedCardTile(searchPanel, AVATAR_AANG_CARD);
+    await user.click(within(avatarTile).getByRole("checkbox", { name: `Select ${AVATAR_AANG_CARD.name}` }));
+
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      fillRect: vi.fn(),
+      strokeRect: vi.fn()
+    } as unknown as CanvasRenderingContext2D);
+    vi.useFakeTimers();
+    const drag = dragEventInit();
+    const dragStartEvent = createEvent.dragStart(avatarTile, drag);
+    Object.defineProperty(dragStartEvent, "clientX", { value: 120 });
+    Object.defineProperty(dragStartEvent, "clientY", { value: 160 });
+    fireEvent(avatarTile, dragStartEvent);
+    const [dragPreview] = drag.dataTransfer.setDragImage.mock.calls[0];
+    expect(dragPreview).toBeInstanceOf(HTMLCanvasElement);
+    expect(drawImage).toHaveBeenCalledOnce();
+    expect((dragPreview as HTMLElement).style.left).toBe("84px");
+    expect((dragPreview as HTMLElement).style.top).toBe("109px");
+    expect((dragPreview as HTMLElement).style.opacity).toBe("");
+    expect((dragPreview as HTMLElement).style.zIndex).not.toBe("-1");
+
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(document.body.contains(dragPreview as HTMLElement)).toBe(true);
+  }, 10000);
+
   it("adds selected Card Search cards to Vault and decks, and Vault cards to decks through drag and drop targets", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1752,9 +1983,8 @@ describe("Vault / Deck Builder route", () => {
     fireEvent.dragStart(avatarTile, searchToVaultDrag);
     expect(searchToVaultDrag.dataTransfer.setDragImage).toHaveBeenCalledOnce();
     const [dragPreview] = searchToVaultDrag.dataTransfer.setDragImage.mock.calls[0];
-    expect(dragPreview).toBeInstanceOf(HTMLElement);
+    expect(dragPreview).toBeInstanceOf(HTMLCanvasElement);
     expect((dragPreview as HTMLElement).className).toBe("psl-vault-drag-preview-card");
-    expect((dragPreview as HTMLElement).querySelector("img")?.getAttribute("src")).toContain("tla-fixture-001");
     fireEvent.dragEnter(vaultHomeCard, searchToVaultDrag);
     fireEvent.dragOver(vaultHomeCard, searchToVaultDrag);
     fireEvent.drop(vaultHomeCard, searchToVaultDrag);
@@ -1881,7 +2111,8 @@ describe("Vault / Deck Builder route", () => {
     expect(normalizedAppStyles).toContain("pointer-events: none;");
     expect(normalizedAppStyles).not.toContain(".psl-vault-search-card-tile:focus-within .psl-vault-card-quantity-button,");
     expect(normalizedAppStyles).toContain(".psl-vault-search-card-frame > .psl-deck-card-stack-count {");
-    expect(normalizedAppStyles).toContain("transform: translate(-50%, -50%);");
+    expect(normalizedAppStyles).toContain("top: 1.25rem;\n  left: 50%;");
+    expect(normalizedAppStyles).toContain("transform: translate(-50%, -100%);");
     expect(normalizedAppStyles).toContain(".psl-vault-card-delete-button");
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
@@ -1987,6 +2218,82 @@ describe("Vault / Deck Builder route", () => {
     });
   });
 
+
+  it("bulk deletes selected profile Vault cards and keeps season floor copies", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 0, seasonFloorQuantity: 1 }
+            ]
+          })
+        );
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 1 },
+              { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+            ]
+          })
+        );
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    expect(within(vaultPanel).queryByRole("button", { name: "Discard Vault" })).toBeNull();
+    const bulkDeleteButton = within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" });
+    expect((bulkDeleteButton as HTMLButtonElement).disabled).toBe(true);
+    const lightningTile = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+    const serraTile = within(vaultPanel).getByRole("article", { name: "Serra Angel" });
+    await user.click(within(lightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    expect((bulkDeleteButton as HTMLButtonElement).disabled).toBe(false);
+    await user.click(bulkDeleteButton);
+
+    await waitFor(() => {
+      expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+      expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    });
+    await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/vault",
+        expect.objectContaining({
+          body: JSON.stringify({
+            items: [
+              {
+                card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                personal_quantity: 0
+              }
+            ]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
 
   it("loads saved profile decks and explicitly saves deck changes", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2123,6 +2430,212 @@ describe("Vault / Deck Builder route", () => {
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
     expect(screen.queryByText("Ownership warnings match your last saved Vault state.")).toBeNull();
     expect(screen.queryByText("39 more cards needed to reach 40.")).toBeNull();
+  });
+
+  it("resets weekly add state to the current week instead of editing a prior week", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-06-09T12:00:00Z"));
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1") && !url.pathname.includes("/card-pool")) {
+        return jsonResponse({
+          season: {
+            id: "season-1",
+            name: "Week Two Season",
+            status: "active",
+            selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
+            selected_set_id: "set-1",
+            secondary_selected_set: null,
+            secondary_selected_set_id: null,
+            season_start_date: "2026-06-02",
+            week_start_day: "tuesday",
+            business_timezone: "UTC",
+            season_end_date: "2026-08-29",
+            playoff_start_date: "2026-09-05",
+            playoff_end_date: "2026-09-12",
+            playoff_slots: 4,
+            participant_limit: 8,
+            deck_minimum_size: 40,
+            initial_pack_count: 6,
+            season_pack_count: 15,
+            secondary_season_pack_count: 0,
+            include_commissioner_as_member: true,
+            max_copies_per_card: 2,
+            active_participant_count: 2,
+            pending_invite_count: 0,
+            current_user_role: "member",
+            user_is_participant: true,
+            user_has_pending_invite: false,
+            lifecycle_phase: "regular_season",
+            can_publish: false,
+            publish_blockers: [],
+            can_archive: false,
+            auto_archive_due_at: null
+          }
+        });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission") && init?.method === "PUT") {
+        return jsonResponse({
+          submission: {
+            week_number: 2,
+            items: [{ card: selectedCard, finish: "nonfoil", quantity: 1 }],
+            allowance: {
+              week_number: 2,
+              allowance_cards: 2,
+              submitted_cards: 1,
+              remaining_cards: 1,
+              season_card_cap: 84,
+              season_submitted_cards: 1,
+              season_remaining_cards: 83,
+              eligible: true
+            }
+          }
+        });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse({
+          submission: {
+            week_number: 2,
+            items: [],
+            allowance: {
+              week_number: 2,
+              allowance_cards: 2,
+              submitted_cards: 0,
+              remaining_cards: 2,
+              season_card_cap: 84,
+              season_submitted_cards: 0,
+              season_remaining_cards: 84,
+              eligible: true
+            }
+          }
+        });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/selected-set/cards")) {
+        return jsonResponse({
+          items: [selectedCard],
+          pagination: { limit: 25, offset: 0, has_more: false, total_count: 1 }
+        });
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2",
+        expect.anything()
+      );
+    });
+    await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission",
+        expect.objectContaining({
+          body: JSON.stringify({
+            week_number: 2,
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
+  it("opens the weekly add modal, blocks overage, submits quantities, and keeps selections", async () => {
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    let savedQuantity = 0;
+    const weeklySubmission = () => ({
+      submission: {
+        week_number: 1,
+        items: savedQuantity
+          ? [
+              {
+                card: selectedCard,
+                finish: "nonfoil",
+                quantity: savedQuantity
+              }
+            ]
+          : [],
+        allowance: {
+          week_number: 1,
+          allowance_cards: 2,
+          submitted_cards: savedQuantity,
+          remaining_cards: Math.max(0, 2 - savedQuantity),
+          season_card_cap: 84,
+          season_submitted_cards: savedQuantity,
+          season_remaining_cards: Math.max(0, 84 - savedQuantity),
+          eligible: true
+        }
+      }
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission") && init?.method === "PUT") {
+        const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : { items: [] };
+        savedQuantity = Number(requestBody.items?.[0]?.quantity ?? 0);
+        return jsonResponse(weeklySubmission());
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(weeklySubmission());
+      }
+      if (url.pathname.endsWith("/seasons/season-1/selected-set/cards")) {
+        return jsonResponse({
+          items: [selectedCard],
+          pagination: { limit: 25, offset: 0, has_more: false, total_count: 1 }
+        });
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.type(within(dialog).getByLabelText("Card"), "Lightning");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
+
+    const quantityInput = within(dialog).getByLabelText("Lightning Bolt quantity");
+    await user.clear(quantityInput);
+    await user.type(quantityInput, "3");
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(within(dialog).getByText("Weekly Add cannot exceed 2 cards.")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/weekly-submission",
+      expect.objectContaining({ method: "PUT" })
+    );
+
+    await user.clear(quantityInput);
+    await user.type(quantityInput, "2");
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission",
+        expect.objectContaining({
+          body: JSON.stringify({
+            week_number: 1,
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 2 }]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Close Weekly Add" }));
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    expect((screen.getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
   });
 
   it("keeps the season copy-limit warning banner in the active deck workspace", async () => {

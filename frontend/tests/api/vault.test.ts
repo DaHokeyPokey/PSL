@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadCardPool, recordWeeklyIntake, updateCardPoolEntry } from "../../src/api/vault";
+import { loadCardPool, loadWeeklySubmission, recordWeeklyIntake, updateCardPoolEntry, upsertWeeklySubmission } from "../../src/api/vault";
 
 const originalFetch = globalThis.fetch;
 
@@ -73,6 +73,31 @@ function weeklyIntakeEnvelope(quantity = 6): unknown {
       created_at: "2026-06-08T12:00:00Z"
     },
     entry: (cardPoolEntryEnvelope(quantity) as { entry: unknown }).entry
+  };
+}
+
+function weeklySubmissionEnvelope(): unknown {
+  return {
+    submission: {
+      week_number: 1,
+      items: [
+        {
+          card: (cardPoolEntryEnvelope() as { entry: { card: unknown } }).entry.card,
+          finish: "nonfoil",
+          quantity: 2
+        }
+      ],
+      allowance: {
+        week_number: 1,
+        allowance_cards: 2,
+        submitted_cards: 2,
+        remaining_cards: 0,
+        season_card_cap: 84,
+        season_submitted_cards: 84,
+        season_remaining_cards: 0,
+        eligible: false
+      }
+    }
   };
 }
 
@@ -190,6 +215,48 @@ describe("card pool API", () => {
           finish: "foil",
           owner_user_id: "user-2",
           quantity: 4
+        }),
+        credentials: "include",
+        method: "PUT"
+      })
+    );
+  });
+
+  it("loads vault eligibility for the season vault entry point", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(weeklySubmissionEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const submission = await loadWeeklySubmission({ seasonId: "season-1", weekNumber: 1 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=1",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(submission.allowance).toMatchObject({
+      eligible: false,
+      remainingCards: 0,
+      seasonRemainingCards: 0,
+      submittedCards: 2
+    });
+    expect(submission.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
+  });
+
+  it("upserts the current weekly submission", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(weeklySubmissionEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await upsertWeeklySubmission({
+      seasonId: "season-1",
+      weekNumber: 1,
+      items: [{ cardPrintingId: "card-1", finish: "nonfoil", quantity: 2 }]
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/weekly-submission",
+      expect.objectContaining({
+        body: JSON.stringify({
+          week_number: 1,
+          items: [{ card_printing_id: "card-1", finish: "nonfoil", quantity: 2 }]
         }),
         credentials: "include",
         method: "PUT"
