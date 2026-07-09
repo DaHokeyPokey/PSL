@@ -525,8 +525,13 @@ def test_change_password_updates_hash_after_current_password_match(
         seen["audit_action"] = kwargs["action"]
         seen["audit_outcome"] = kwargs["outcome"]
 
+    async def fake_revoke_sessions(*args: object, **kwargs: object) -> int:
+        seen["revoked_user_id"] = kwargs["user_id"]
+        return 2
+
     monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
     monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+    monkeypatch.setattr(auth_services, "revoke_all_user_sessions", fake_revoke_sessions)
 
     session = FakeSession()
     asyncio.run(
@@ -542,6 +547,7 @@ def test_change_password_updates_hash_after_current_password_match(
     assert seen == {
         "audit_action": "auth.password_change",
         "audit_outcome": AuditOutcome.SUCCEEDED,
+        "revoked_user_id": user.id,
     }
     assert session.commit_count == 1
 

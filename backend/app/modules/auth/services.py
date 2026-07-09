@@ -840,12 +840,14 @@ async def change_password(
             await db.commit()
             raise PasswordPolicyFailedError(exc.errors) from exc
 
+        timestamp = utc_now()
         user.password_hash = hash_password(
             new_password,
             email=user.email,
             username=user.username,
             display_name=user.display_name,
         )
+        await revoke_all_user_sessions(db, user_id=user.id, now=timestamp)
         await _write_auth_audit(
             db,
             action="auth.password_change",

@@ -29,6 +29,18 @@ def test_healthz() -> None:
     }
 
 
+def test_security_headers_are_set() -> None:
+    client = TestClient(app)
+
+    response = client.get("/healthz")
+
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["permissions-policy"] == "geolocation=(), microphone=(), camera=()"
+
+
+
 def test_not_found_error_shape() -> None:
     client = TestClient(app)
 
