@@ -1,0 +1,54 @@
+# secrets / local env
+.env
+.env.*
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+
+# VCS / editor
+.git
+.gitignore
+.vscode
+.idea
+
+# dependencies
+node_modules
+frontend/node_modules
+.venv
+venv
+backend/.venv
+backend/venv
+
+# generated / caches
+frontend/dist
+backend/profile-uploads
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.vite
+.cache
+coverage
+htmlcov
+*.pyc
+*.pyo
+*.pyd
+*.log
+
+# local data
+*.sqlite
+*.db
+
+# repo workflow/docs/test files not needed in image
+.lazytrails
+.agents
+prompts
+backend/tests
+frontend/tests
+backend/AGENTS.md
+frontend/AGENTS.md
+AGENTS.md
+backend/README.md
+frontend/README.md
+README.md
