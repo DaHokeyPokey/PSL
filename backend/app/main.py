@@ -52,6 +52,13 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         async def frontend_spa(full_path: str) -> FileResponse:
             if full_path.startswith(settings.api_v1_prefix.strip("/") + "/"):
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            requested_file = (frontend_dist / full_path).resolve()
+            try:
+                requested_file.relative_to(frontend_dist.resolve())
+            except ValueError:
+                requested_file = index_html
+            if requested_file.is_file():
+                return FileResponse(requested_file)
             return FileResponse(index_html)
 
     return app

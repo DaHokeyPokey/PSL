@@ -72,6 +72,7 @@ def test_frontend_static_spa_is_served_when_build_exists(tmp_path: Path) -> None
     frontend_dist = tmp_path / "dist"
     frontend_dist.mkdir()
     (frontend_dist / "index.html").write_text("<main>PSL app shell</main>", encoding="utf-8")
+    (frontend_dist / "psl-symbol.png").write_bytes(b"png-data")
 
     static_app = __import__("app.main", fromlist=["create_app"]).create_app(frontend_dist=frontend_dist)
     client = TestClient(static_app)
@@ -79,6 +80,7 @@ def test_frontend_static_spa_is_served_when_build_exists(tmp_path: Path) -> None
     root_response = client.get("/")
     route_response = client.get("/season-vault")
     api_response = client.get("/api/v1/missing")
+    image_response = client.get("/psl-symbol.png")
 
     assert root_response.status_code == 200
     assert "PSL app shell" in root_response.text
@@ -86,6 +88,9 @@ def test_frontend_static_spa_is_served_when_build_exists(tmp_path: Path) -> None
     assert "PSL app shell" in route_response.text
     assert api_response.status_code == 404
     assert api_response.json()["error"]["code"] == "not_found"
+    assert image_response.status_code == 200
+    assert image_response.content == b"png-data"
+    assert image_response.headers["content-type"] == "image/png"
 
 
 def test_non_auth_api_routes_require_verified_or_admin_user() -> None:

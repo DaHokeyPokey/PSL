@@ -72,7 +72,7 @@ PSL_BOOTSTRAP_ADMIN_PASSWORD=
 PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=
 ```
 
-Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets.
+Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Initial setup is explicit: run Alembic migrations first, then run `python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
 
 ## Core application areas
 

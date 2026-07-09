@@ -253,6 +253,11 @@ def test_bootstrap_admin_from_env_creates_verified_admin_user(
         assert db_arg is db
         calls.append("sync")
 
+    async def fake_active_admin_exists(db_arg: object) -> bool:
+        assert db_arg is db
+        calls.append("admin-check")
+        return False
+
     async def fake_ensure(db_arg: object, **kwargs: object) -> bool:
         assert db_arg is db
         assert kwargs["role_slug"] == "admin"
@@ -261,6 +266,7 @@ def test_bootstrap_admin_from_env_creates_verified_admin_user(
 
     monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
     monkeypatch.setattr(admin_cli.rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(admin_cli, "_active_admin_exists", fake_active_admin_exists)
     monkeypatch.setattr(admin_cli.rbac, "ensure_user_role", fake_ensure)
     monkeypatch.setattr(
         admin_cli,
@@ -284,10 +290,53 @@ def test_bootstrap_admin_from_env_creates_verified_admin_user(
     assert created_users[0].display_name == "League Owner"
     assert created_users[0].email_verified_at is not None
     assert created_users[0].status is UserStatus.ACTIVE
-    assert calls == ["sync", "grant-admin"]
+    assert calls == ["sync", "admin-check", "grant-admin"]
     assert db.commit_count == 1
     assert "Bootstrap admin ready." in captured.out
     assert "owner@example.com" not in captured.out + captured.err
+
+
+def test_bootstrap_admin_from_env_skips_user_when_active_admin_exists(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db = FakeSession(execute_results=[])
+    calls: list[str] = []
+
+    async def fake_sync(db_arg: object) -> None:
+        assert db_arg is db
+        calls.append("sync")
+
+    async def fake_active_admin_exists(db_arg: object) -> bool:
+        assert db_arg is db
+        calls.append("admin-check")
+        return True
+
+    monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
+    monkeypatch.setattr(admin_cli.rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(admin_cli, "_active_admin_exists", fake_active_admin_exists, raising=False)
+    monkeypatch.setattr(
+        admin_cli,
+        "get_settings",
+        lambda: SimpleNamespace(
+            bootstrap_admin_display_name="League Owner",
+            bootstrap_admin_email="owner@example.com",
+            bootstrap_admin_password="Passw0rd!",
+            bootstrap_admin_username="owner",
+        ),
+    )
+
+    exit_code = admin_cli.main(["bootstrap-admin-from-env"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert calls == ["sync", "admin-check"]
+    assert db.added == []
+    assert db.flush_count == 0
+    assert db.commit_count == 1
+    assert "Admin already exists" in captured.out
+    assert "owner@example.com" not in captured.out + captured.err
+
 
 
 def test_bootstrap_admin_from_env_requires_all_env_values(

@@ -33,7 +33,9 @@ Relevant backend settings use the `PSL_` prefix:
 
 `compose.yaml` is app-only and does not start PostgreSQL. The container receives `PSL_DATABASE_URL` through its explicit Compose `environment:` list, and that URL must point at a user-managed PostgreSQL database. The default database schema remains `psl` unless `PSL_DATABASE_SCHEMA` is set outside the Compose template.
 
-The Docker image sets production-mode defaults and does not copy `.env*` files. Run Alembic migrations, admin bootstrap, and Scryfall sync as separate operator actions against the intended database; do not bake credentials, dumps, or seed data into the image.
+The Docker image sets production-mode defaults and does not copy `.env*` files. Run Alembic migrations, admin bootstrap, and Scryfall sync as separate operator actions against the intended database; do not bake credentials, dumps, or seed data into the image. The admin bootstrap command is not a migration runner: run `uv run alembic upgrade head` first, then `uv run python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed.
+
+`bootstrap-admin-from-env` syncs the RBAC catalog and checks for an active Admin role assignment. If an active Admin already exists, it skips user creation/update. If no active Admin exists, it creates or updates the configured env Admin and grants the Admin role.
 
 Avatar image files are not stored in PostgreSQL. The default Dockerfile avatar storage path is `/app/data/avatars`, and the current Compose file maps host `/app/data/avatars` to that container path. Operators may change the host-side path for their deployment.
 
