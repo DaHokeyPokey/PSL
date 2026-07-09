@@ -7326,6 +7326,34 @@ html.psl-document-vault {
   min-height: 0;
 }
 
+.psl-season-vault-back-link,
+.psl-season-vault-weekly-add-button {
+  position: absolute;
+  top: 0.75rem;
+  z-index: 3;
+  background: transparent;
+  border: 1px solid rgba(245, 213, 154, 0.72);
+  box-shadow: none;
+  appearance: none;
+  transition: none;
+}
+
+.psl-season-vault-back-link {
+  right: calc(50% - 50vw + 1rem);
+}
+
+.psl-season-vault-weekly-add-button {
+  left: calc(50% - 50vw + 1rem);
+}
+
+.psl-season-vault-back-link ~ .psl-vault-page {
+  padding-top: 3.75rem;
+}
+
+.psl-season-vault-back-link ~ .psl-vault-page .psl-vault-deck-workspace {
+  height: calc(100dvh - 7.3125rem);
+  min-height: calc(100dvh - 7.3125rem);
+}
 
 .psl-vault-source-pane,
 .psl-deck-builder-pane {
@@ -7860,9 +7888,9 @@ html.psl-document-vault {
 .psl-vault-search-card-frame > .psl-deck-card-stack-count {
   position: absolute;
   z-index: 5;
-  top: 0;
+  top: 1.25rem;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -100%);
 }
 
 .psl-vault-card-quantity-button {

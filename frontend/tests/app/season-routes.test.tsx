@@ -293,6 +293,19 @@ function backendSelectedMainTableScheduleEnvelope(): unknown {
   };
 }
 
+function noMainTableScheduleEnvelope(): unknown {
+  const envelope = buildScheduleEnvelope("published") as { schedule: Record<string, unknown> };
+  return {
+    schedule: {
+      ...envelope.schedule,
+      matches: (envelope.schedule.matches as Array<Record<string, unknown>>).map((match) => ({
+        ...match,
+        is_main_table: false
+      }))
+    }
+  };
+}
+
 function buildScheduleEnvelope(
   status: "draft" | "published",
   playerOneName = "Planeswalker",
@@ -636,21 +649,27 @@ function selectedSetCardsResponse(): unknown {
   };
 }
 
-function weeklyIntakeEnvelope(quantity = 6): unknown {
-  const pool = cardPoolEnvelope("user-1", "Planeswalker", quantity) as {
+function weeklySubmissionEnvelope(eligible = false): unknown {
+  const pool = cardPoolEnvelope("user-1", "Planeswalker", 3) as {
     pool: {
-      items: unknown[];
+      items: Array<{ card: unknown }>;
     };
   };
   return {
-    intake: {
-      id: "intake-1",
+    submission: {
       week_number: 1,
-      quantity_delta: 3,
-      entry_type: "player_add",
-      created_at: "2026-06-08T12:00:00Z"
-    },
-    entry: pool.pool.items[0]
+      items: [{ card: pool.pool.items[0].card, finish: "foil", quantity: eligible ? 0 : 2 }],
+      allowance: {
+        week_number: 1,
+        allowance_cards: 2,
+        submitted_cards: eligible ? 0 : 2,
+        remaining_cards: eligible ? 2 : 0,
+        season_card_cap: 84,
+        season_submitted_cards: eligible ? 20 : 84,
+        season_remaining_cards: eligible ? 64 : 0,
+        eligible
+      }
+    }
   };
 }
 
@@ -775,6 +794,69 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps the season page blank until critical panels can paint together", async () => {
+    let resolveStandings: (response: Response) => void = () => undefined;
+    let resolvePlayerPool: (response: Response) => void = () => undefined;
+    let resolveOpponentPool: (response: Response) => void = () => undefined;
+    const standingsPromise = new Promise<Response>((resolve) => {
+      resolveStandings = resolve;
+    });
+    const playerPoolPromise = new Promise<Response>((resolve) => {
+      resolvePlayerPool = resolve;
+    });
+    const opponentPoolPromise = new Promise<Response>((resolve) => {
+      resolveOpponentPool = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockReturnValueOnce(standingsPromise)
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockReturnValueOnce(playerPoolPromise)
+      .mockReturnValueOnce(opponentPoolPromise);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(document.querySelector(".psl-season-playoff-page")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "League Table" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Weekly Matches" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Card Pool" })).toBeNull();
+
+    await act(async () => {
+      resolveStandings(jsonResponse(standingsEnvelope()));
+    });
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(document.querySelector(".psl-season-playoff-page")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "League Table" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Weekly Matches" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Card Pool" })).toBeNull();
+
+    await act(async () => {
+      resolvePlayerPool(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)));
+      resolveOpponentPool(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    });
+
+    expect(await screen.findByRole("heading", { name: "League Table" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Weekly Matches" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Card Pool" })).toBeTruthy();
+  });
+
   it("keeps the weekly matches panel bordered while flattening the week header row", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const panelRule = css.match(/\.psl-season-active-page \.psl-season-match-table-panel \{[^}]+\}/)?.[0] ?? "";
@@ -828,7 +910,31 @@ describe("season routes", () => {
     expect(within(leagueTableRegion).getByText("10")).toBeTruthy();
   });
 
-  it("uses backend-selected main table match on the season page", async () => {
+  it("keeps Table 1 when the backend does not select a main table", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(noMainTableScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const matchTableRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    const firstMatch = within(matchTableRegion).getByRole("article", {
+      name: "Match 1: Planeswalker vs Member"
+    });
+
+    expect(within(firstMatch).getByText("Table 1")).toBeTruthy();
+    expect(within(firstMatch).queryByText("Main Table")).toBeNull();
+  });
+
+  it("puts the backend-selected main table match first on the season page", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -844,21 +950,22 @@ describe("season routes", () => {
     renderAt("/seasons/season-1");
 
     const matchTableRegion = await screen.findByRole("region", { name: "Weekly Matches" });
-    const firstMatch = within(matchTableRegion).getByRole("article", {
-      name: "Match 1: Planeswalker vs Member"
-    });
+    const matches = within(matchTableRegion).getAllByRole("article");
     const selectedMatch = within(matchTableRegion).getByRole("article", {
-      name: "Match 2: Draft Fan vs Control Mage"
+      name: "Match 1: Draft Fan vs Control Mage"
+    });
+    const otherMatch = within(matchTableRegion).getByRole("article", {
+      name: "Match 2: Planeswalker vs Member"
     });
 
-    expect(within(firstMatch).queryByText("Main table")).toBeNull();
-    expect(within(firstMatch).getByText("Table 1")).toBeTruthy();
-    expect(within(selectedMatch).getByText("Main table")).toBeTruthy();
-    expect(within(selectedMatch).queryByText("Table 2")).toBeNull();
+    expect(matches[0]).toBe(selectedMatch);
+    expect(within(selectedMatch).getByText("Main Table")).toBeTruthy();
+    expect(within(selectedMatch).queryByText("Table 1")).toBeNull();
+    expect(within(otherMatch).queryByText("Main Table")).toBeNull();
+    expect(within(otherMatch).getByText("Table 2")).toBeTruthy();
   });
 
-  it("submits Weekly Add from the Card Pool panel and refreshes totals", async () => {
-    const user = userEvent.setup();
+  it("keeps weekly add out of the Card Pool panel", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -868,41 +975,13 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockResolvedValueOnce(jsonResponse(weeklyIntakeEnvelope(6)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 6)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
 
     const cardPoolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    await user.click(within(cardPoolRegion).getByRole("button", { name: "Weekly Add" }));
-    await user.selectOptions(within(cardPoolRegion).getByLabelText("Card to add"), "card-1|foil");
-    await user.clear(within(cardPoolRegion).getByLabelText("Quantity to add"));
-    await user.type(within(cardPoolRegion).getByLabelText("Quantity to add"), "3");
-    await user.click(within(cardPoolRegion).getByRole("button", { name: "Submit weekly add" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/weekly-intake",
-        expect.objectContaining({
-          body: JSON.stringify({
-            card_printing_id: "card-1",
-            finish: "foil",
-            quantity_delta: 3,
-            week_number: 1
-          }),
-          credentials: "include",
-          method: "POST"
-        })
-      );
-    });
-    expect(await within(cardPoolRegion).findByText("Weekly add recorded." )).toBeTruthy();
-    const poolBreakdown = screen.getByRole("table", { name: "Pool rarity breakdown" });
-    await waitFor(() => {
-      expect(within(poolBreakdown).getAllByText("6").length).toBeGreaterThan(0);
-    });
+    expect(within(cardPoolRegion).queryByRole("button", { name: "Weekly Add" })).toBeNull();
   });
 
   it("redirects the legacy season playoff route to the season page", async () => {
@@ -947,7 +1026,7 @@ describe("season routes", () => {
     expect(document.querySelector(".psl-season-week-board-header")).toBeNull();
     expect(within(matchTableRegion).queryByText("1 match on the board")).toBeNull();
     expect(document.querySelector(".psl-season-week-rail")).toBeNull();
-    expect(within(matchTableRegion).getByText("Main table")).toBeTruthy();
+    expect(within(matchTableRegion).getByText("Main Table")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("Table 1")).toBeNull();
     expect(within(matchTableRegion).queryByText("Pairing")).toBeNull();
     expect(document.querySelector(".psl-season-week-match-action-slot")).toBeTruthy();
@@ -1015,9 +1094,13 @@ describe("season routes", () => {
     });
   });
 
-  it("opens the season-scoped deck workspace from the season page action", async () => {
+  it("opens the season-scoped deck workspace with vault eligibility", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
+    let resolveWeeklySubmission: (response: Response) => void = () => {};
+    const weeklySubmissionResponse = new Promise<Response>((resolve) => {
+      resolveWeeklySubmission = resolve;
+    });
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -1027,7 +1110,9 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockReturnValueOnce(weeklySubmissionResponse);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
@@ -1035,7 +1120,50 @@ describe("season routes", () => {
     await user.click(await screen.findByRole("button", { name: "Season Vault / Decks" }));
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
-    expect(within(mainNavigation).getByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
+    await waitFor(() => {
+      expect(within(mainNavigation).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    });
+    expect(within(mainNavigation).queryByRole("heading", { name: "Season Vault / Deck Builder" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Vault \/ Deck Builder/ })).toBeNull();
+    expect(
+      screen.queryByText("Build season decks from your saved season card pool and export snapshots to your profile decks.")
+    ).toBeNull();
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    expect(weeklyAddButton.tagName).toBe("A");
+    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+    expect(weeklyAddButton.className).toContain("psl-season-vault-weekly-add-button");
+    expect(screen.queryByRole("button", { name: "Loading weekly add..." })).toBeNull();
+    expect(screen.queryByText("Week 1: 0 of 2 cards remaining." )).toBeNull();
+    expect(screen.queryByText("Season cap reached." )).toBeNull();
+    resolveWeeklySubmission(jsonResponse(weeklySubmissionEnvelope(false)));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    const backLink = screen.getByRole("link", { name: "Back to season page" });
+    expect(backLink.getAttribute("href")).toBe("/seasons/season-1");
+    expect(backLink.className).toContain("psl-season-vault-back-link");
+    const css = readFileSync("src/styles/app.css", "utf8");
+    const controlsRule = css.match(/\.psl-season-vault-back-link,\s*\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
+    expect(controlsRule).toContain("position: absolute");
+    expect(controlsRule).toContain("top: 0.75rem");
+    expect(controlsRule).toContain("background: transparent");
+    expect(controlsRule).toContain("border: 1px solid");
+    expect(controlsRule).toContain("transition: none");
+    expect(controlsRule).toContain("appearance: none");
+    const backLinkRule = css.match(/\.psl-season-vault-back-link \{[^}]+\}/)?.[0] ?? "";
+    expect(backLinkRule).toContain("right: calc(50% - 50vw + 1rem)");
+    const weeklyAddRule = css.match(/\}\s*\n\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
+    expect(weeklyAddRule).toContain("left: calc(50% - 50vw + 1rem)");
+    const disabledWeeklyAddRule = css.match(/\.psl-season-vault-weekly-add-button\[aria-disabled="true"\] \{[^}]+\}/)?.[0] ?? "";
+    expect(disabledWeeklyAddRule).toBe("");
+    const seasonVaultPageRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \{[^}]+\}/)?.[0] ?? "";
+    const seasonVaultWorkspaceRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \.psl-vault-deck-workspace \{[^}]+\}/)?.[0] ?? "";
+    expect(seasonVaultPageRule).toContain("padding-top: 3.75rem");
+    expect(seasonVaultWorkspaceRule).toContain("height: calc(100dvh - 7.3125rem)");
+    expect(seasonVaultWorkspaceRule).toContain("min-height: calc(100dvh - 7.3125rem)");
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder");
     });
@@ -1152,6 +1280,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
 
     expect(await screen.findByRole("heading", { name: /regular season/i })).toBeTruthy();
+    await waitFor(() => {
+      expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    });
     expect(screen.getByText("Frozen snapshot captured 2026-09-05T12:05:00Z")).toBeTruthy();
     expect(screen.getByText("Seed #1")).toBeTruthy();
     expect(screen.getByText("commish defeated member 2-1.")).toBeTruthy();
@@ -1383,6 +1514,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    });
     expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
     expect(screen.getByText("Runner-up: Member")).toBeTruthy();
     expect(screen.getByText("Championship")).toBeTruthy();
@@ -1420,6 +1554,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
+    await waitFor(() => {
+      expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    });
     expect(screen.getByText("Week 1")).toBeTruthy();
     expect(await screen.findByText("Final result")).toBeTruthy();
     expect(screen.getAllByText("Planeswalker wins 2-1").length).toBeGreaterThan(0);

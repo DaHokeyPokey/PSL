@@ -48,7 +48,7 @@ Dependency installs, lockfile changes, database writes, migrations, deployment c
 
 ## Core application areas
 
-- Auth/session/RBAC: cookie-backed authenticated sessions with backend-authoritative role and permission checks; the protected Admin role acts as the backend superuser path for permission dependencies.
+- Auth/session/RBAC: cookie-backed sessions, invite-token signup, password reset/change, backend-authoritative role and permission checks, and protected Admin superuser permission behavior.
 - Profile/home/vault: current-user profile, avatars, titles, vault entries, decks, current-season summaries, and invite notifications.
 - Seasons: invite-only season lifecycle, selected-set browsing, schedules, match results, standings, playoffs, season vaults, and season decks.
 - Commissioner portal: current-season operational dashboard, create season, upcoming seasons management, schedule tools, standings, and card-pool status cues; routes accept season-management permissions or the Admin role.
@@ -61,7 +61,7 @@ Local development uses a user-managed `backend/.env`. The current local baseline
 
 - Database: `dev_db`
 - Schema/search path: `psl`
-- Alembic revision: `20260625_0021`
+- Alembic revision: `20260706_0025`
 - Local seed users: 12
 - Scryfall sync: run locally
 - Local active test season: `PSL Local Active Test Season` with 9 participants, 45 schedule rows, and 2 confirmed results

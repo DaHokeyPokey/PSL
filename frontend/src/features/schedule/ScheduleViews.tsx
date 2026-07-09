@@ -10,7 +10,7 @@ import {
   Wand2,
   XCircle
 } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useContext, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -31,6 +31,7 @@ import {
   setScheduleAgreedTime,
   shuffleDraftSchedule
 } from "../../api/seasons";
+import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
@@ -229,11 +230,6 @@ export function CommissionerScheduleSection({
           </span>
         </div>
 
-        {isLoading ? (
-          <div className="notification is-info is-light" role="status">
-            Loading schedules...
-          </div>
-        ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
         {success ? (
           <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
@@ -415,9 +411,7 @@ export function MemberSchedulePanel({
         <h3 className="title is-6" id="member-schedule-heading">
           Schedule
         </h3>
-        {isLoading ? (
-          <p role="status">Loading schedule...</p>
-        ) : error ? (
+        {isLoading ? null : error ? (
           <p>{error}</p>
         ) : schedule ? (
           <ScheduleTable currentUserId={currentUserId} schedule={schedule} />
@@ -434,6 +428,7 @@ export function MemberSchedulePanel({
 export function SeasonMatchPage() {
   const { matchId, seasonId } = useParams();
   const location = useLocation();
+  const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const [season, setSeason] = useState<SeasonDetail | null>(null);
@@ -485,6 +480,15 @@ export function SeasonMatchPage() {
     };
   }, [matchId, seasonId]);
 
+  useEffect(() => {
+    if (!season?.name) {
+      return;
+    }
+
+    setNavbarTitle(season.name);
+    return () => setNavbarTitle(null);
+  }, [season?.name, setNavbarTitle]);
+
   async function handleSaveAgreedTime(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!seasonId || !match) {
@@ -510,11 +514,17 @@ export function SeasonMatchPage() {
     }
   }
 
-  if (isLoading) {
+  if (!season && !error) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Loading match...
+      <section aria-busy={isLoading} className="section psl-page-section">
+        <div className="psl-match-shell">
+          <div className="psl-section-header">
+            <div>
+              <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Match</p>
+              <h1 className="title is-3">Match details</h1>
+            </div>
+          </div>
+          <section className="box psl-tool-panel" />
         </div>
       </section>
     );
@@ -559,7 +569,7 @@ export function SeasonMatchPage() {
             <h1 className="title is-3">{matchTitle}</h1>
             <p className="subtitle is-6">{season.name}</p>
           </div>
-          <Link className="button is-light" to={backLinkTarget}>
+          <Link className="button is-light" state={{ seasonName: season.name }} to={backLinkTarget}>
             {backLinkLabel}
           </Link>
         </div>

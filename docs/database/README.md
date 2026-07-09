@@ -37,7 +37,7 @@ Alembic configuration:
 - Migration environment: `backend/app/db/migrations/env.py`
 - Migration revisions: `backend/app/db/migrations/versions/`
 
-The current local handoff baseline records Alembic revision `20260625_0021`.
+The current local handoff baseline records Alembic revision `20260706_0025`.
 
 Recent active migration topics include:
 
@@ -45,6 +45,10 @@ Recent active migration topics include:
 - invite-only seasons
 - secondary deck set/pack settings
 - commissioner-member counting flag
+- season result deck snapshots
+- season card-pool weekly intake
+- formula registry schema
+- match-of-week selection
 
 Do not edit migration revisions or run migration commands without explicit approval.
 
@@ -82,7 +86,7 @@ The current local handoff baseline records:
 
 - Database: `dev_db`
 - Schema/search path: `psl`
-- Alembic revision: `20260625_0021`
+- Alembic revision: `20260706_0025`
 - Seeded users: 12
 - Scryfall sync: run locally
 - Local active test season: `PSL Local Active Test Season`
@@ -122,7 +126,7 @@ Do not weaken backend authorization, tenant/owner checks, validation, audit logg
 
 ## Season and closeout data notes
 
-Season persistence currently covers invite-only seasons, schedules, results, standings, playoffs, history events, weekly snapshots, and final snapshots. The next product area is Seasons page / season closeout workflow, but exact closeout rules are not yet defined.
+Season persistence currently covers invite-only seasons, schedules, results, standings, playoffs, history events, weekly snapshots, final snapshots, season result deck snapshots, weekly card-pool intake, formula registry data, and match-of-week selection. The next product area is Seasons page / season closeout workflow, but exact closeout rules are not yet defined.
 
 Before documenting or implementing closeout as current behavior, define:
 

@@ -796,7 +796,42 @@ def test_search_cards_applies_requested_order() -> None:
 
     statement_text = str(db.statements[0])
     assert "card_printings.cmc DESC" in statement_text
-    assert "card_printings.search_name ASC" in statement_text
+    assert 'card_printings.name COLLATE "C" ASC' in statement_text
+
+
+def test_search_cards_orders_names_by_display_name() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            db,
+            query=None,
+            limit=25,
+            offset=0,
+            order=card_services.CardSearchOrder.NAME_ASC,
+        )
+    )
+
+    statement_text = str(db.statements[0])
+    assert 'card_printings.name COLLATE "C" ASC' in statement_text
+    assert "card_printings.search_name ASC" not in statement_text
+
+
+def test_search_cards_orders_display_names_with_vault_like_spacing() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(
+        search_cards(
+            db,
+            query=None,
+            limit=25,
+            offset=0,
+            order=card_services.CardSearchOrder.NAME_ASC,
+        )
+    )
+
+    statement_text = str(db.statements[0])
+    assert 'card_printings.name COLLATE "C" ASC' in statement_text
 
 
 def test_search_cards_orders_collector_numbers_by_numeric_prefix() -> None:

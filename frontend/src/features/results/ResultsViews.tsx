@@ -167,7 +167,6 @@ export function MatchResultPanel({
         </ToastNotification>
       ) : null}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      {isLoading ? <p role="status">Loading result...</p> : null}
 
       {!isLoading ? (
         <ResultBody
@@ -252,7 +251,6 @@ export function SeasonStandingsPanel({ season }: { season: SeasonDetail }) {
       <ClipboardList aria-hidden="true" size={22} />
       <div className="psl-season-standings-content">
         <h3 className="title is-6">Standings</h3>
-        {isLoading ? <p role="status">Loading standings...</p> : null}
         {error ? <p>{error}</p> : null}
         {!isLoading && !error && standings.length === 0 ? <p>No standings yet.</p> : null}
         {!isLoading && !error && standings.length > 0 ? (
@@ -333,11 +331,6 @@ export function CommissionerDisputesSection({ season }: { season: SeasonDetail }
           </ToastNotification>
         ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
-        {isLoading ? (
-          <div className="notification is-info is-light" role="status">
-            Loading disputes...
-          </div>
-        ) : null}
         {!isLoading && !error && items.length === 0 ? (
           <div className="notification is-light">No open disputes.</div>
         ) : null}

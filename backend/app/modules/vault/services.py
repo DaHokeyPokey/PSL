@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -14,9 +14,13 @@ from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonScheduleRound,
 )
 from app.modules.users.models import User
 from app.modules.vault.models import (
@@ -66,6 +70,36 @@ class WeeklyIntakeResult:
     pool_entry: SeasonCardPoolEntry
     card: CardPrinting
     set_record: ScryfallSet
+
+
+@dataclass(frozen=True)
+class WeeklyIntakeAllowance:
+    week_number: int
+    allowance_cards: int
+    submitted_cards: int
+    remaining_cards: int
+    season_card_cap: int
+    season_submitted_cards: int
+    season_remaining_cards: int
+    eligible: bool
+
+
+@dataclass(frozen=True)
+class WeeklySubmissionItem:
+    card: CardPrinting
+    set_record: ScryfallSet
+    finish: CardFinish
+    quantity: int
+
+
+@dataclass(frozen=True)
+class WeeklySubmission:
+    week_number: int
+    items: list[WeeklySubmissionItem]
+    allowance: WeeklyIntakeAllowance
+
+
+_PACK_SIZE = 14
 
 
 class CardPoolServiceError(Exception):
@@ -197,6 +231,73 @@ async def _load_total_season_floor_quantity(
     return int(quantity or 0)
 
 
+async def _load_weekly_player_intake_total(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> int:
+    result = await db.execute(
+        select(func.coalesce(func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta), 0)).where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
+            SeasonCardPoolWeeklyIntakeEntry.week_number == week_number,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+        )
+    )
+    quantity = result.scalars().first()
+    return int(quantity or 0)
+
+
+async def _load_weekly_submission_quantities(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> dict[tuple[uuid.UUID, CardFinish], int]:
+    quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
+    result = await db.execute(
+        select(
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+            func.coalesce(quantity_sum, 0),
+        )
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
+            SeasonCardPoolWeeklyIntakeEntry.week_number == week_number,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+        )
+        .group_by(
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+        )
+        .having(quantity_sum > 0)
+    )
+    return {
+        (cast(uuid.UUID, card_printing_id), cast(CardFinish, finish)): int(quantity or 0)
+        for card_printing_id, finish, quantity in result.all()
+    }
+
+
+async def _load_owner_season_pool_total(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+) -> int:
+    result = await db.execute(
+        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0)).where(
+            SeasonCardPoolEntry.season_id == season_id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+        )
+    )
+    quantity = result.scalars().first()
+    return int(quantity or 0)
+
+
 def _validate_quantity(quantity: int) -> None:
     if quantity < 0:
         raise CardPoolValidationError(
@@ -257,6 +358,103 @@ def _ensure_player_weekly_intake_window_open(
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
             message="Weekly intake edits are closed for this week.",
+        )
+
+
+async def _load_post_match_allowance_cards(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> int:
+    if week_number == 1:
+        return 0
+    result = await db.execute(
+        select(
+            SeasonMatchResult.winner_user_id,
+            SeasonMatch.player_one_user_id,
+            SeasonMatch.player_two_user_id,
+        )
+        .join(SeasonMatch, SeasonMatchResult.match_id == SeasonMatch.id)
+        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+        .where(
+            SeasonMatchResult.season_id == season_id,
+            SeasonScheduleRound.round_number == week_number - 1,
+            SeasonMatchResult.status.in_(
+                (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+            ),
+            or_(
+                SeasonMatch.player_one_user_id == owner_user_id,
+                SeasonMatch.player_two_user_id == owner_user_id,
+            ),
+        )
+    )
+    rows = result.all()
+    if not rows:
+        return 0
+    winner_user_id = rows[0][0]
+    return _PACK_SIZE if winner_user_id == owner_user_id else _PACK_SIZE * 2
+
+
+async def _weekly_intake_allowance_for_owner(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> WeeklyIntakeAllowance:
+    if week_number == 1:
+        allowance_cards = season.initial_pack_count * _PACK_SIZE
+    else:
+        allowance_cards = await _load_post_match_allowance_cards(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+        )
+    submitted_cards = await _load_weekly_player_intake_total(
+        db,
+        season_id=season.id,
+        owner_user_id=owner_user_id,
+        week_number=week_number,
+    )
+    season_submitted_cards = await _load_owner_season_pool_total(
+        db,
+        season_id=season.id,
+        owner_user_id=owner_user_id,
+    )
+    season_card_cap = season.season_pack_count * _PACK_SIZE
+    remaining_cards = max(allowance_cards - submitted_cards, 0)
+    season_remaining_cards = max(season_card_cap - season_submitted_cards, 0)
+    return WeeklyIntakeAllowance(
+        week_number=week_number,
+        allowance_cards=allowance_cards,
+        submitted_cards=submitted_cards,
+        remaining_cards=remaining_cards,
+        season_card_cap=season_card_cap,
+        season_submitted_cards=season_submitted_cards,
+        season_remaining_cards=season_remaining_cards,
+        eligible=min(remaining_cards, season_remaining_cards) > 0,
+    )
+
+
+def _validate_allowance_for_delta(
+    *,
+    allowance: WeeklyIntakeAllowance,
+    quantity_delta: int,
+) -> None:
+    if quantity_delta <= 0:
+        return
+    if allowance.submitted_cards + quantity_delta > allowance.allowance_cards:
+        raise CardPoolValidationError(
+            code="weekly_intake_allowance_exceeded",
+            message="Weekly intake allowance exceeded.",
+        )
+    if allowance.season_submitted_cards + quantity_delta > allowance.season_card_cap:
+        raise CardPoolValidationError(
+            code="season_card_limit_exceeded",
+            message="Season card limit exceeded.",
         )
 
 
@@ -470,6 +668,14 @@ async def _record_weekly_intake_for_owner(
         set_record=set_record,
         finish=finish,
     )
+    if entry_type == "player_add" and quantity_delta > 0:
+        allowance = await _weekly_intake_allowance_for_owner(
+            db,
+            season=season,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+        )
+        _validate_allowance_for_delta(allowance=allowance, quantity_delta=quantity_delta)
 
     entry = await _load_pool_entry(
         db,
@@ -595,6 +801,177 @@ async def _record_weekly_intake_for_owner(
         pool_entry=entry,
         card=card,
         set_record=set_record,
+    )
+
+
+async def _weekly_submission_for_owner(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> WeeklySubmission:
+    quantities = await _load_weekly_submission_quantities(
+        db,
+        season_id=season.id,
+        owner_user_id=owner_user_id,
+        week_number=week_number,
+    )
+    items: list[WeeklySubmissionItem] = []
+    for (card_printing_id, finish), quantity in quantities.items():
+        card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
+        if card_pair is None:
+            continue
+        card, set_record = card_pair
+        items.append(
+            WeeklySubmissionItem(
+                card=card,
+                set_record=set_record,
+                finish=finish,
+                quantity=quantity,
+            )
+        )
+    allowance = await _weekly_intake_allowance_for_owner(
+        db,
+        season=season,
+        owner_user_id=owner_user_id,
+        week_number=week_number,
+    )
+    return WeeklySubmission(
+        week_number=week_number,
+        items=items,
+        allowance=allowance,
+    )
+
+
+async def get_weekly_submission(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    week_number: int,
+) -> WeeklySubmission:
+    _validate_week_number(week_number)
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    return await _weekly_submission_for_owner(
+        db,
+        season=season,
+        owner_user_id=actor_user_id,
+        week_number=week_number,
+    )
+
+
+async def upsert_weekly_submission(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    week_number: int,
+    items: list[dict[str, object]],
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> WeeklySubmission:
+    timestamp = now or utc_now()
+    try:
+        _validate_week_number(week_number)
+        season = await _load_season(db, season_id=season_id)
+        if season is None:
+            raise CardPoolNotFoundError()
+        await _require_member_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+        _ensure_player_weekly_intake_window_open(
+            season=season,
+            week_number=week_number,
+            timestamp=timestamp,
+        )
+        desired: dict[tuple[uuid.UUID, CardFinish], int] = {}
+        for item in items:
+            quantity = int(item["quantity"])
+            _validate_quantity(quantity)
+            key = (
+                cast(uuid.UUID, item["card_printing_id"]),
+                cast(CardFinish, item["finish"]),
+            )
+            desired[key] = desired.get(key, 0) + quantity
+        existing = await _load_weekly_submission_quantities(
+            db,
+            season_id=season.id,
+            owner_user_id=actor_user_id,
+            week_number=week_number,
+        )
+        deltas = [
+            (key, desired.get(key, 0) - existing.get(key, 0))
+            for key in set(existing) | set(desired)
+        ]
+        for (card_printing_id, finish), quantity_delta in sorted(
+            deltas,
+            key=lambda value: (value[1] > 0, str(value[0][0]), value[0][1].value),
+        ):
+            if quantity_delta == 0:
+                continue
+            await _record_weekly_intake_for_owner(
+                db,
+                season=season,
+                actor_user_id=actor_user_id,
+                owner_user_id=actor_user_id,
+                week_number=week_number,
+                card_printing_id=card_printing_id,
+                finish=finish,
+                quantity_delta=quantity_delta,
+                entry_type="player_add",
+                request_id=request_id,
+                timestamp=timestamp,
+            )
+        result = await _weekly_submission_for_owner(
+            db,
+            season=season,
+            owner_user_id=actor_user_id,
+            week_number=week_number,
+        )
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def get_weekly_intake_allowance(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    week_number: int,
+) -> WeeklyIntakeAllowance:
+    _validate_week_number(week_number)
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    return await _weekly_intake_allowance_for_owner(
+        db,
+        season=season,
+        owner_user_id=actor_user_id,
+        week_number=week_number,
     )
 
 
@@ -778,7 +1155,9 @@ __all__ = [
     "CardPoolPage",
     "CardPoolServiceError",
     "CardPoolValidationError",
+    "WeeklyIntakeAllowance",
     "WeeklyIntakeResult",
+    "get_weekly_intake_allowance",
     "list_card_pool",
     "record_commissioner_weekly_adjustment",
     "record_weekly_intake",

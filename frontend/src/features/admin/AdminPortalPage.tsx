@@ -458,11 +458,6 @@ function UsersSection() {
           </button>
         </form>
 
-        {isLoading ? (
-          <div className="psl-admin-status" role="status">
-            Loading members...
-          </div>
-        ) : null}
         {!isLoading && members.length === 0 ? (
           <p className="psl-admin-empty">No members match the current filters.</p>
         ) : null}
@@ -753,11 +748,7 @@ function RolesPermissionsSection() {
           {notice}
         </ToastNotification>
       ) : null}
-      {isLoading ? (
-        <div className="psl-admin-status" role="status">
-          Loading RBAC catalog...
-        </div>
-      ) : null}
+
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
       <article className="psl-admin-panel psl-admin-rbac-create-panel">
@@ -1106,11 +1097,7 @@ function HealthSection() {
           </div>
           <Activity aria-hidden="true" size={22} />
         </div>
-        {isLoading ? (
-          <div className="psl-admin-status" role="status">
-            Loading database health...
-          </div>
-        ) : null}
+
         {health ? (
           <div className="psl-admin-health-grid">
             <HealthMetric label="Overall status" value={formatStatusLabel(health.overallStatus)} tone={health.overallStatus} />
@@ -1199,11 +1186,7 @@ function AuditSection() {
             Filter logs
           </button>
         </form>
-        {isLoading ? (
-          <div className="psl-admin-status" role="status">
-            Loading website logs...
-          </div>
-        ) : null}
+
         {!isLoading && auditLogs.length === 0 ? (
           <p className="psl-admin-empty">No log entries match the current filters.</p>
         ) : null}

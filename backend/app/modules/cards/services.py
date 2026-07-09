@@ -103,12 +103,14 @@ def _collector_number_rank() -> Any:
 def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
     release_tiebreaker = ScryfallSet.released_at.desc().nullslast()
     number_tiebreaker = CardPrinting.collector_number.asc()
-    name_tiebreaker = CardPrinting.search_name.asc()
+    display_name_asc = CardPrinting.name.collate("C").asc()
+    display_name_desc = CardPrinting.name.collate("C").desc()
+    name_tiebreaker = display_name_asc
     collector_number_rank = _collector_number_rank()
 
     match order:
         case CardSearchOrder.NAME_DESC:
-            return (CardPrinting.search_name.desc(), release_tiebreaker, number_tiebreaker)
+            return (display_name_desc, release_tiebreaker, number_tiebreaker)
         case CardSearchOrder.COLLECTOR_NUMBER_ASC:
             return (
                 collector_number_rank.asc().nullslast(),
@@ -132,7 +134,7 @@ def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
         case CardSearchOrder.RARITY_DESC:
             return (_rarity_rank().desc().nullslast(), name_tiebreaker, release_tiebreaker)
         case _:
-            return (CardPrinting.search_name.asc(), release_tiebreaker, number_tiebreaker)
+            return (display_name_asc, release_tiebreaker, number_tiebreaker)
 
 
 async def _load_season(db: SearchDbSession, *, season_id: uuid.UUID) -> Season | None:

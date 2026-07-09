@@ -8,7 +8,7 @@ import {
   Trophy,
   Wand2
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -30,6 +30,7 @@ import {
   publishPlayoffBracket,
   reopenPlayoffBracket
 } from "../../api/seasons";
+import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -139,11 +140,6 @@ export function CommissionerPlayoffSection({ participants, season }: PlayoffPane
           {bracket ? <PlayoffStatusTags bracket={bracket} /> : null}
         </div>
 
-        {isLoading ? (
-          <div className="notification is-info is-light" role="status">
-            Loading playoff bracket...
-          </div>
-        ) : null}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
         {success ? (
           <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
@@ -264,6 +260,7 @@ export function CommissionerPlayoffSection({ participants, season }: PlayoffPane
 export function PlayoffBracketPage() {
   const navigate = useNavigate();
   const { playoffId, seasonId } = useParams();
+  const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
   const [bracket, setBracket] = useState<PlayoffBracket | null>(null);
   const [season, setSeason] = useState<SeasonDetail | null>(null);
@@ -316,11 +313,20 @@ export function PlayoffBracketPage() {
     };
   }, [playoffId, seasonId]);
 
-  if (isLoading) {
+  useEffect(() => {
+    if (!season?.name) {
+      return;
+    }
+
+    setNavbarTitle(season.name);
+    return () => setNavbarTitle(null);
+  }, [season?.name, setNavbarTitle]);
+
+  if (!season && !error) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Loading playoffs...
+      <section aria-busy={isLoading} className="section psl-page-section">
+        <div className="psl-playoff-page-shell">
+          <section className="box psl-tool-panel" />
         </div>
       </section>
     );
@@ -551,6 +557,7 @@ function safePlayoffMutationError(error: unknown, fallback: string): string {
 
 export function RegularSeasonSnapshotPage() {
   const { playoffId, seasonId } = useParams();
+  const setNavbarTitle = useContext(NavbarTitleContext);
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [snapshot, setSnapshot] = useState<RegularSeasonSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -591,12 +598,19 @@ export function RegularSeasonSnapshotPage() {
     };
   }, [playoffId, seasonId]);
 
-  if (isLoading) {
+  useEffect(() => {
+    if (!season?.name) {
+      return;
+    }
+
+    setNavbarTitle(season.name);
+    return () => setNavbarTitle(null);
+  }, [season?.name, setNavbarTitle]);
+
+  if (!season && !error) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Loading regular season...
-        </div>
+      <section aria-busy={isLoading} className="section psl-page-section">
+        <div className="box psl-tool-panel" />
       </section>
     );
   }
@@ -770,7 +784,7 @@ export function MemberPlayoffPanel({ participants, season }: PlayoffPanelProps) 
       <Trophy aria-hidden="true" size={22} />
       <div className="psl-season-playoff-content">
         <h3 className="title is-6">Playoffs</h3>
-        {isLoading ? <p role="status">Loading playoffs...</p> : null}
+  
         {error ? <p>{error}</p> : null}
         {!isLoading && !error && !bracket ? <p>No published playoff bracket yet.</p> : null}
         {!isLoading && !error && bracket ? (

@@ -438,9 +438,7 @@ function CommissionerDashboard() {
       <section
         aria-label="Commissioner Dashboard"
         className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
-      >
-        <p role="status">Loading Commissioner Dashboard.</p>
-      </section>
+      />
     );
   }
 
@@ -691,7 +689,7 @@ function DashboardStandingsSection({
           <p className="psl-commissioner-empty-copy">Highlighted rows need card-pool follow-up.</p>
         </div>
       </div>
-      {isLoading ? <p role="status">Loading standings.</p> : null}
+
       {error ? (
         <p className="notification is-danger is-light" role="alert">
           {error}
@@ -815,7 +813,7 @@ function DashboardScheduleSection({
           {error}
         </p>
       ) : null}
-      {isLoading ? <p role="status">Loading schedule.</p> : null}
+
       {!isLoading && !schedule ? <p className="psl-commissioner-empty-copy">Schedule pending.</p> : null}
       {!isLoading && schedule && weeks.length === 0 ? (
         <p className="psl-commissioner-empty-copy">No schedule rounds.</p>

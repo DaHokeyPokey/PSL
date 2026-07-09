@@ -73,7 +73,7 @@ npm.cmd run build
 
 Implemented frontend routes include:
 
-- Public/auth: `/login`, `/signup`, `/verification-required`, `/verify-email`, `/reset-password` placeholder.
+- Public/auth: `/login`, invite-token `/signup`, `/verification-required`, `/verify-email`, and `/reset-password` request/confirm flow.
 - Authenticated app: `/home`, `/profile`, `/vault`, `/history` placeholder.
 - Seasons: `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`, `/season-invites`.
 - Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId`, `/commissioner/seasons/:seasonId/:section`.
@@ -85,7 +85,7 @@ The legacy `/seasons` route redirects to `/home`. `/seasons/:seasonId/playoff` r
 
 Live backend API areas under `/api/v1` include:
 
-- `/auth/*` for auth/session/account actions.
+- `/auth/*` for auth/session/account actions, including invite-token registration, password reset, password change, login, logout, and current-user session reads.
 - `/cards/*` for local card and set search.
 - `/profile/me`, `/profile/me/avatar`, `/profile/me/vault`, and `/profile/me/decks*` for current-user profile/vault/deck surfaces.
 - `/admin/*` for Admin RBAC, members, audit logs, health, and Scryfall sync controls.
@@ -95,6 +95,8 @@ Live backend API areas under `/api/v1` include:
 ## Auth and permissions
 
 PSL uses cookie-backed authenticated sessions. The default cookie name is `psl_session`; it is HttpOnly, SameSite=Lax, and Secure outside local/development/test environments.
+
+Signup is invite-only: `/signup` without a token is an invite-only landing page, while tokenized signup creates the account and completes the beta invite. Password reset uses generic request responses and one-time reset tokens; authenticated users can change passwords from Profile settings.
 
 RBAC is backend-authoritative. The frontend uses effective permissions to show/hide navigation and controls, but protected actions must still be enforced by backend dependencies and services. The protected Admin role satisfies backend permission dependencies even without flat effective-permission entries, and the Admin wildcard permission `admin.*` acts as every permission. Admins remain non-participants but can access active/upcoming season surfaces through current-season profile summaries. Commissioner portal routes accept season-management permissions or the Admin role; narrow Admin portal permissions alone do not grant Commissioner route access.
 
@@ -123,7 +125,7 @@ Failed login audit events remain visible in Website Logs but are excluded from D
 
 ## Scryfall integration
 
-The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, blocks concurrent in-process sync calls, and exposes safe Admin-only status/control endpoints. The browser never receives Scryfall credentials or raw provider payloads.
+The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, blocks concurrent in-process sync calls, exposes configured sync mode in Admin status/control surfaces, and exposes safe Admin-only status/control endpoints. The browser never receives Scryfall credentials or raw provider payloads.
 
 ## Known pending product/API work
 
