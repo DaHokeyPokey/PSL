@@ -57,9 +57,9 @@ from app.modules.users.models import User, UserStatus
 
 type AuthErrorDetails = dict[str, object] | list[dict[str, object]] | None
 
-PUBLIC_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-PUBLIC_USERNAME_MIN_LENGTH = 3
-PUBLIC_USERNAME_MAX_LENGTH = 20
+PUBLIC_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9]+$")
+PUBLIC_USERNAME_MIN_LENGTH = 6
+PUBLIC_USERNAME_MAX_LENGTH = 15
 RESERVED_USERNAME_SUBSTRINGS = ("admin", "commissioner")
 INVITE_PLACEHOLDER_USERNAME_PREFIX = "invite_"
 
@@ -205,9 +205,9 @@ def validate_public_username(value: str) -> str:
         len(normalized) < PUBLIC_USERNAME_MIN_LENGTH
         or len(normalized) > PUBLIC_USERNAME_MAX_LENGTH
     ):
-        raise ValueError("Username must be between 3 and 20 characters.")
+        raise ValueError("Username must be between 6 and 15 characters.")
     if not PUBLIC_USERNAME_PATTERN.fullmatch(normalized):
-        raise ValueError("Use letters, numbers, underscores, and hyphens.")
+        raise ValueError("Username must use letters and numbers only.")
     if any(token in canonical for token in RESERVED_USERNAME_SUBSTRINGS):
         raise ValueError("Username contains a reserved term.")
     return normalized
@@ -391,19 +391,16 @@ async def grant_admin_role_by_identifier(
 async def register_user(
     db: AsyncSession,
     *,
-    email: str,
     username: str,
-    display_name: str | None,
     password: str,
     invite_token: str,
     verification_base_url: str,
     request_context: AuthRequestContext | None = None,
 ) -> RegistrationResult:
     del verification_base_url
-    normalized_email = normalize_email(email)
     normalized_username = validate_public_username(username)
     canonical_username = canonicalize_username(normalized_username)
-    normalized_display_name = normalize_display_name(display_name)
+    normalized_display_name = None
 
     try:
         token = await find_active_account_action_token(
@@ -423,7 +420,7 @@ async def register_user(
             raise InvalidAccountActionTokenError()
 
         user = await _load_user_by_id(db, user_id=token.user_id)
-        if user is None or user.email != normalized_email or user.email_verified_at is not None:
+        if user is None or user.email_verified_at is not None:
             await _write_auth_audit(
                 db,
                 action="auth.register",
@@ -450,7 +447,7 @@ async def register_user(
         try:
             validate_password(
                 password,
-                email=normalized_email,
+                email=user.email,
                 username=normalized_username,
                 display_name=normalized_display_name,
             )
@@ -488,7 +485,7 @@ async def register_user(
         user.display_name = normalized_display_name
         user.password_hash = hash_password(
             password,
-            email=normalized_email,
+            email=user.email,
             username=normalized_username,
             display_name=normalized_display_name,
         )

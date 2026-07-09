@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -22,6 +23,9 @@ from app.modules.users.models import User, UserStatus
 class FakeScalarResult:
     def __init__(self, values: list[object]) -> None:
         self._values = values
+
+    def all(self) -> list[object]:
+        return self._values
 
     def first(self) -> object | None:
         return self._values[0] if self._values else None
@@ -236,3 +240,73 @@ def test_admin_cli_handles_missing_user_without_echoing_identifier(
     assert exit_code == 1
     assert "No user found for that identifier." in captured.err
     assert "missing@example.com" not in captured.out + captured.err
+
+
+def test_bootstrap_admin_from_env_creates_verified_admin_user(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db = FakeSession(execute_results=[[]])
+    calls: list[str] = []
+
+    async def fake_sync(db_arg: object) -> None:
+        assert db_arg is db
+        calls.append("sync")
+
+    async def fake_ensure(db_arg: object, **kwargs: object) -> bool:
+        assert db_arg is db
+        assert kwargs["role_slug"] == "admin"
+        calls.append("grant-admin")
+        return True
+
+    monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
+    monkeypatch.setattr(admin_cli.rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(admin_cli.rbac, "ensure_user_role", fake_ensure)
+    monkeypatch.setattr(
+        admin_cli,
+        "get_settings",
+        lambda: SimpleNamespace(
+            bootstrap_admin_display_name="League Owner",
+            bootstrap_admin_email="owner@example.com",
+            bootstrap_admin_password="Passw0rd!",
+            bootstrap_admin_username="owner",
+        ),
+    )
+
+    exit_code = admin_cli.main(["bootstrap-admin-from-env"])
+
+    captured = capsys.readouterr()
+    created_users = [item for item in db.added if isinstance(item, User)]
+    assert exit_code == 0
+    assert len(created_users) == 1
+    assert created_users[0].email == "owner@example.com"
+    assert created_users[0].username == "owner"
+    assert created_users[0].display_name == "League Owner"
+    assert created_users[0].email_verified_at is not None
+    assert created_users[0].status is UserStatus.ACTIVE
+    assert calls == ["sync", "grant-admin"]
+    assert db.commit_count == 1
+    assert "Bootstrap admin ready." in captured.out
+    assert "owner@example.com" not in captured.out + captured.err
+
+
+def test_bootstrap_admin_from_env_requires_all_env_values(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        admin_cli,
+        "get_settings",
+        lambda: SimpleNamespace(
+            bootstrap_admin_display_name=None,
+            bootstrap_admin_email="owner@example.com",
+            bootstrap_admin_password=None,
+            bootstrap_admin_username="owner",
+        ),
+    )
+
+    exit_code = admin_cli.main(["bootstrap-admin-from-env"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Bootstrap admin environment variables are required." in captured.err

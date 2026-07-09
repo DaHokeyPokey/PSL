@@ -313,12 +313,8 @@ describe("AppShell", () => {
     expect(screen.getByText("League Insights")).toBeTruthy();
     expect(screen.getByText("Insights coming soon.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(false);
-    expect(screen.getByRole("button", { name: "Request a Feature" }).hasAttribute("disabled")).toBe(
-      true
-    );
-    expect(screen.getByRole("button", { name: "Report a Bug" }).hasAttribute("disabled")).toBe(
-      true
-    );
+    expect(screen.queryByRole("button", { name: "Request a Feature" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Report a Bug" })).toBeNull();
     expect(screen.queryByText("Friday Night Sealed")).toBeNull();
     expect(screen.queryByText("Title")).toBeNull();
     expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
@@ -361,7 +357,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "History" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "History" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
 
     await user.click(profileSummaryEditButton);
@@ -456,8 +452,8 @@ describe("AppShell", () => {
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Site Settings" }));
     expect(screen.getByRole("heading", { name: "Account settings" })).toBeTruthy();
-    await user.type(screen.getByLabelText("Current password"), "current stable passphrase");
-    await user.type(screen.getByLabelText("New password"), "correct stable passphrase");
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+    await user.type(screen.getByLabelText("New password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Change password" }));
 
     expect(await screen.findByText("Password changed.")).toBeTruthy();
@@ -466,8 +462,8 @@ describe("AppShell", () => {
         "/api/v1/auth/password-change",
         expect.objectContaining({
           body: JSON.stringify({
-            current_password: "current stable passphrase",
-            new_password: "correct stable passphrase"
+            current_password: "Current1!",
+            new_password: "Passw0rd!"
           }),
           method: "POST"
         })
@@ -637,8 +633,8 @@ describe("AppShell", () => {
     expect(screen.getByText("Upcoming Season")).toBeTruthy();
     expect(screen.getByText("League Season Beta")).toBeTruthy();
     expect(screen.getByText("Pioneer Masters (PIO)")).toBeTruthy();
-    expect(screen.getByText("Pack Limit")).toBeTruthy();
-    expect(screen.getByText("15")).toBeTruthy();
+    expect(screen.queryByText("Pack Limit")).toBeNull();
+    expect(screen.queryByText("15")).toBeNull();
     expect(document.querySelector(".psl-profile-season-panel .psl-profile-league-stat-list")).toBeTruthy();
     expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });

@@ -80,6 +80,12 @@ class LocalSeedActiveSeasonResult:
     completed_result_count: int
 
 
+@dataclass(frozen=True, kw_only=True)
+class BootstrapAdminResult:
+    created: bool
+    granted: bool
+
+
 class LocalSeedUsersError(Exception):
     pass
 
@@ -97,6 +103,10 @@ class LocalSeedUserConflictError(LocalSeedUsersError):
 
 
 class LocalSeedRequiredUsersMissingError(LocalSeedUsersError):
+    pass
+
+
+class BootstrapAdminEnvMissingError(Exception):
     pass
 
 
@@ -162,6 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Required confirmation that local seed data should be written.",
     )
 
+    subparsers.add_parser(
+        "bootstrap-admin-from-env",
+        help="Create or reconcile the initial admin from PSL_BOOTSTRAP_ADMIN_* environment variables.",
+    )
+
     return parser
 
 
@@ -207,6 +222,69 @@ async def _load_local_seed_user(
         return matches[0]
 
     raise LocalSeedUserConflictError()
+
+
+async def bootstrap_admin_from_env_settings(db: AsyncSession) -> BootstrapAdminResult:
+    settings = get_settings()
+    if not (
+        settings.bootstrap_admin_email
+        and settings.bootstrap_admin_username
+        and settings.bootstrap_admin_password
+    ):
+        raise BootstrapAdminEnvMissingError()
+
+    email = normalize_email(settings.bootstrap_admin_email)
+    username = normalize_username(settings.bootstrap_admin_username)
+    display_name = normalize_display_name(settings.bootstrap_admin_display_name or username)
+    timestamp = utc_now()
+
+    try:
+        await rbac.sync_rbac_catalog(db)
+        user = await _load_local_seed_user(db, email=email, username=username)
+        password_hash = hash_password(
+            settings.bootstrap_admin_password,
+            email=email,
+            username=username,
+            display_name=display_name,
+        )
+        created = user is None
+
+        if user is None:
+            user = User(
+                id=uuid4(),
+                email=email,
+                username=username,
+                display_name=display_name,
+                password_hash=password_hash,
+                status=UserStatus.ACTIVE,
+                email_verified_at=timestamp,
+            )
+            db.add(user)
+        else:
+            user.email = email
+            user.username = username
+            user.display_name = display_name
+            user.password_hash = password_hash
+            user.status = UserStatus.ACTIVE
+            if user.email_verified_at is None:
+                user.email_verified_at = timestamp
+
+        await db.flush()
+        granted = await rbac.ensure_user_role(
+            db,
+            user_id=user.id,
+            role_slug=rbac.ADMIN_ROLE_SLUG,
+            actor_user_id=None,
+            reason="admin_env_bootstrap",
+            audit=True,
+            allow_catalog_sync=False,
+            now=timestamp,
+        )
+        await db.commit()
+        return BootstrapAdminResult(created=created, granted=granted)
+    except Exception:
+        await db.rollback()
+        raise
 
 
 async def seed_local_users(
@@ -529,6 +607,17 @@ async def seed_local_active_season(db: AsyncSession) -> LocalSeedActiveSeasonRes
         raise
 
 
+async def _bootstrap_admin_from_env() -> int:
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as db:
+        result = await bootstrap_admin_from_env_settings(db)
+
+    status = "created" if result.created else "updated"
+    role_status = "granted" if result.granted else "already present"
+    print(f"Bootstrap admin ready. User {status}. Admin role {role_status}.")
+    return 0
+
+
 async def _seed_local_users(confirm_local_seed: bool) -> int:
     _ensure_local_seed_allowed(confirm_local_seed=confirm_local_seed)
     password = getpass.getpass("Shared local seed password: ")
@@ -573,12 +662,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "grant-admin":
             return asyncio.run(_grant_admin(args.identifier))
+        if args.command == "bootstrap-admin-from-env":
+            return asyncio.run(_bootstrap_admin_from_env())
         if args.command == "seed-local-users":
             return asyncio.run(_seed_local_users(args.confirm_local_seed))
         if args.command == "seed-local-active-season":
             return asyncio.run(_seed_local_active_season(args.confirm_local_seed))
     except AdminBootstrapUserNotFoundError:
         print("No user found for that identifier.", file=sys.stderr)
+        return 1
+    except BootstrapAdminEnvMissingError:
+        print("Bootstrap admin environment variables are required.", file=sys.stderr)
         return 1
     except LocalSeedConfirmationRequiredError:
         print("Local seed requires --confirm-local-seed.", file=sys.stderr)

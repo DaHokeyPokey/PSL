@@ -1,13 +1,14 @@
-import { UserPlus } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { registerUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 
+const USERNAME_HELP = "Username must be 6 to 15 letters or numbers.";
+const PASSWORD_HELP = "Use 8 to 20 characters with at least one number and one special character.";
+
 export function SignupPage() {
-  const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [password, setPassword] = useState("");
@@ -30,22 +31,22 @@ export function SignupPage() {
     event.preventDefault();
     setErrorMessage(null);
 
+    const validationError = validateSignup(username, password, confirmPassword);
+    if (validationError) {
+      setErrorMessage(validationError);
+      return;
+    }
+
     if (!inviteToken) {
       setErrorMessage("Use the signup link from your PSL invite email.");
       return;
     }
 
-    if (!email.trim() || !username.trim() || !password) {
-      setErrorMessage("Enter an email, username, and password.");
-      return;
-    }
-
     setIsSubmitting(true);
     try {
-      await registerUser({ displayName, email, inviteToken, password, username });
+      await registerUser({ inviteToken, password, username: username.trim() });
       setSuccessMessage("Account created. You can now log in.");
-      setDisplayName("");
-      setEmail("");
+      setConfirmPassword("");
       setPassword("");
       setUsername("");
     } catch (error) {
@@ -57,104 +58,129 @@ export function SignupPage() {
 
   return (
     <section className="section psl-page-section psl-auth-page">
-      <div className="content">
-        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Join PSL</p>
-        <h1>Sign up</h1>
-        <p>
-          {inviteToken
-            ? "Create your account from your PSL beta invite. This invite link verifies your email."
-            : "PSL beta signup is invite-only. Use the signup link from your invite email to create an account."}
-        </p>
-      </div>
-
       {!inviteToken ? (
-        <div className="box psl-auth-form">
-          <p>Ask your league admin for an invite if you need beta access.</p>
-          <Link to="/login">Return to login</Link>
+        <div className="box psl-auth-form arcane-card">
+          <div className="has-text-centered mb-5">
+            <div className="login-symbol-frame">
+              <img
+                alt="PSL league symbol"
+                className="login-symbol-image"
+                height="320"
+                src="/psl-symbol.png"
+                width="320"
+              />
+            </div>
+            <h1 className="title is-3 login-form-title">Sign up</h1>
+            <p className="subtitle login-slogan">PSL beta signup is invite-only.</p>
+          </div>
+          <Link className="button login-secondary-button mt-4" to="/login">
+            Return to login
+          </Link>
         </div>
       ) : (
-      <form className="box psl-auth-form" onSubmit={handleSubmit}>
-        <div className="field">
-          <label className="label" htmlFor="signup-email">
-            Email
-          </label>
-          <div className="control">
-            <input
-              autoComplete="email"
-              className="input"
-              id="signup-email"
-              onChange={(event) => setEmail(event.target.value)}
-              type="email"
-              value={email}
-            />
+        <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
+          <div className="has-text-centered mb-5">
+            <div className="login-symbol-frame">
+              <img
+                alt="PSL league symbol"
+                className="login-symbol-image"
+                height="320"
+                src="/psl-symbol.png"
+                width="320"
+              />
+            </div>
+            <h1 className="title is-3 login-form-title">Sign up</h1>
+            <p className="subtitle login-slogan">Build your Deck. Battle each season. Become a legend.</p>
           </div>
-        </div>
 
-        <div className="field">
-          <label className="label" htmlFor="signup-username">
-            Username
-          </label>
-          <div className="control">
-            <input
-              autoComplete="username"
-              className="input"
-              id="signup-username"
-              onChange={(event) => setUsername(event.target.value)}
-              type="text"
-              value={username}
-            />
+          <div className="field">
+            <label className="label" htmlFor="signup-username">
+              Username
+            </label>
+            <div className="control">
+              <input
+                autoComplete="username"
+                className="input arcane-input"
+                id="signup-username"
+                maxLength={15}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="Planeswalker name"
+                type="text"
+                value={username}
+              />
+            </div>
+            <p className="help">6 to 15 letters or numbers.</p>
           </div>
-        </div>
 
-        <div className="field">
-          <label className="label" htmlFor="signup-display-name">
-            Display name
-          </label>
-          <div className="control">
-            <input
-              autoComplete="name"
-              className="input"
-              id="signup-display-name"
-              onChange={(event) => setDisplayName(event.target.value)}
-              type="text"
-              value={displayName}
-            />
+          <div className="field">
+            <label className="label" htmlFor="signup-password">
+              Password
+            </label>
+            <div className="control">
+              <input
+                autoComplete="new-password"
+                className="input arcane-input"
+                id="signup-password"
+                maxLength={20}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Password"
+                type="password"
+                value={password}
+              />
+            </div>
+            <p className="help">{PASSWORD_HELP}</p>
           </div>
-        </div>
 
-        <div className="field">
-          <label className="label" htmlFor="signup-password">
-            Password
-          </label>
-          <div className="control">
-            <input
-              autoComplete="new-password"
-              className="input"
-              id="signup-password"
-              onChange={(event) => setPassword(event.target.value)}
-              type="password"
-              value={password}
-            />
+          <div className="field">
+            <label className="label" htmlFor="signup-confirm-password">
+              Confirm password
+            </label>
+            <div className="control">
+              <input
+                autoComplete="new-password"
+                className="input arcane-input"
+                id="signup-confirm-password"
+                maxLength={20}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                placeholder="Confirm password"
+                type="password"
+                value={confirmPassword}
+              />
+            </div>
           </div>
-          <p className="help">Use 12 to 128 characters.</p>
-        </div>
 
-        {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
-        {successMessage ? <p className="help is-success">{successMessage}</p> : null}
+          {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+          {successMessage ? <p className="help is-success">{successMessage}</p> : null}
 
-        <div className="field is-grouped is-align-items-center psl-form-actions">
-          <div className="control">
-            <button className="button is-primary" disabled={isSubmitting} type="submit">
-              <UserPlus aria-hidden="true" size={18} />
-              <span>{isSubmitting ? "Creating account" : "Create account"}</span>
-            </button>
+          <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
+            <div className="control">
+              <button className="button is-primary psl-login-button login-button" disabled={isSubmitting} type="submit">
+                <span>{isSubmitting ? "Creating account" : "Create account"}</span>
+              </button>
+            </div>
+            <div className="control">
+              <Link className="button login-secondary-button" to="/login">
+                Log in instead
+              </Link>
+            </div>
           </div>
-          <Link to="/login">Log in instead</Link>
-        </div>
-      </form>
+        </form>
       )}
     </section>
   );
+}
+
+function validateSignup(username: string, password: string, confirmPassword: string): string | null {
+  if (!/^[A-Za-z0-9]{6,15}$/.test(username.trim())) {
+    return USERNAME_HELP;
+  }
+  if (!/^(?=.*\d)(?=.*[^A-Za-z0-9]).{8,20}$/.test(password)) {
+    return PASSWORD_HELP;
+  }
+  if (password !== confirmPassword) {
+    return "Passwords must match.";
+  }
+  return null;
 }
 
 function safeFormError(): string {

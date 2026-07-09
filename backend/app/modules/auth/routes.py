@@ -82,9 +82,7 @@ async def register(
     try:
         result = await auth_services.register_user(
             db,
-            email=payload.email,
             username=payload.username,
-            display_name=payload.display_name,
             password=payload.password,
             invite_token=payload.invite_token,
             verification_base_url=settings.frontend_base_url,

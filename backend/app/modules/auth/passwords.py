@@ -7,8 +7,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from argon2.low_level import Type
 
-MIN_PASSWORD_LENGTH = 12
-MAX_PASSWORD_LENGTH = 128
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 20
 MISSING_USER_PASSWORD_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$fuXOZiV9PUIf+qwmFVWZjw"
     "$2ynZ3YVJFQeUEJHPieppBRaiADLliUbT2yEUOLJBxps"
@@ -38,6 +38,8 @@ SEQUENTIAL_PATTERNS = (
 )
 
 REPEATED_CHAR_RE = re.compile(r"(.)\1{7,}", re.IGNORECASE)
+NUMBER_RE = re.compile(r"\d")
+SPECIAL_RE = re.compile(r"[^A-Za-z0-9]")
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,10 @@ def check_password_strength(
         errors.append("password_too_short")
     if len(password) > MAX_PASSWORD_LENGTH:
         errors.append("password_too_long")
+    if not NUMBER_RE.search(password):
+        errors.append("password_missing_number")
+    if not SPECIAL_RE.search(password):
+        errors.append("password_missing_special")
     if normalized in COMMON_PASSWORDS:
         errors.append("password_common")
     if REPEATED_CHAR_RE.search(password):

@@ -321,14 +321,6 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
-  if (pathname === "/history") {
-    return {
-      iconClass: "ms-g",
-      manaClass: "mana-green",
-      title: "History"
-    };
-  }
-
   if (isSeasonVaultPath(pathname)) {
     return {
       iconClass: "ms-r",
@@ -392,17 +384,13 @@ function isAdminPath(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
-function currentMenuSection(pathname: string): "history" | "home" | "profile" | "season" | "vault" | null {
+function currentMenuSection(pathname: string): "home" | "profile" | "season" | "vault" | null {
   if (pathname === "/home") {
     return "home";
   }
 
   if (pathname === "/profile") {
     return "profile";
-  }
-
-  if (pathname === "/history") {
-    return "history";
   }
 
   if (isSeasonVaultPath(pathname) || isVaultPath(pathname)) {
@@ -445,8 +433,7 @@ function buildUserMenuItems({
     currentSection === "home" ? null : { label: "Home", path: "/home" },
     currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
     currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath, state: seasonState },
-    currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" },
-    currentSection === "history" ? null : { label: "History", path: "/history" }
+    currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
   ].filter(
     (item): item is { label: string; path: string | null; state?: { seasonName: string | null } } =>
       item !== null

@@ -110,10 +110,8 @@ def test_register_requires_invite_token() -> None:
     response = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "Player@Example.com",
-            "username": "Player",
-            "display_name": " Player ",
-            "password": "correct stable passphrase",
+            "username": "Player1",
+            "password": "Passw0rd!",
         },
     )
 
@@ -127,12 +125,12 @@ def test_register_with_invite_token_returns_verified_user_without_returning_toke
     fake_db = FakeDb()
     sender = CapturingEmailSender()
     user = make_user(status=UserStatus.ACTIVE, verified=True)
-    user.username = "Player"
+    user.username = "Player1"
+    user.display_name = None
 
     async def fake_register_user(*args: object, **kwargs: object) -> RegistrationResult:
         assert args == (fake_db,)
-        assert kwargs["email"] == "player@example.com"
-        assert kwargs["username"] == "Player"
+        assert kwargs["username"] == "Player1"
         assert kwargs["invite_token"] == "signup-invite-token"
         return RegistrationResult(user=user, global_roles=(), email_preview=None)
 
@@ -144,10 +142,8 @@ def test_register_with_invite_token_returns_verified_user_without_returning_toke
     response = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "Player@Example.com",
-            "username": "Player",
-            "display_name": " Player ",
-            "password": "correct stable passphrase",
+            "username": "Player1",
+            "password": "Passw0rd!",
             "invite_token": "signup-invite-token",
         },
     )
@@ -157,8 +153,8 @@ def test_register_with_invite_token_returns_verified_user_without_returning_toke
         "user": {
             "id": str(user.id),
             "email": "player@example.com",
-            "username": "Player",
-            "display_name": "Player",
+            "username": "Player1",
+            "display_name": None,
             "status": "active",
             "email_verified": True,
             "roles": [],
@@ -342,13 +338,13 @@ def test_password_reset_confirm_submits_token_without_returning_it(
 
     response = client.post(
         "/api/v1/auth/password-reset/confirm",
-        json={"token": "raw-reset-token-value", "password": "correct stable passphrase"},
+        json={"token": "raw-reset-token-value", "password": "Passw0rd!"},
     )
 
     assert response.status_code == 200
     assert response.json() == {"message": "Password reset."}
     assert seen["raw_token"] == "raw-reset-token-value"
-    assert seen["password"] == "correct stable passphrase"
+    assert seen["password"] == "Passw0rd!"
     assert "raw-reset-token-value" not in response.text
 
 
@@ -372,16 +368,16 @@ def test_password_change_requires_current_password_for_verified_user(
     response = client.post(
         "/api/v1/auth/password-change",
         json={
-            "current_password": "current stable passphrase",
-            "new_password": "correct stable passphrase",
+            "current_password": "Current1!",
+            "new_password": "Passw0rd!",
         },
     )
 
     assert response.status_code == 200
     assert response.json() == {"message": "Password changed."}
     assert seen["user_id"] == user.id
-    assert seen["current_password"] == "current stable passphrase"
-    assert seen["new_password"] == "correct stable passphrase"
+    assert seen["current_password"] == "Current1!"
+    assert seen["new_password"] == "Passw0rd!"
 
 
 def test_login_sets_httponly_lax_cookie_without_secure_in_local(
@@ -410,7 +406,7 @@ def test_login_sets_httponly_lax_cookie_without_secure_in_local(
         "/api/v1/auth/login",
         json={
             "identifier": "Player@Example.com",
-            "password": "correct stable passphrase",
+            "password": "Passw0rd!",
         },
     )
 
@@ -451,7 +447,7 @@ def test_login_uses_secure_cookie_outside_local_environment(
         "/api/v1/auth/login",
         json={
             "identifier": "player@example.com",
-            "password": "correct stable passphrase",
+            "password": "Passw0rd!",
         },
     )
 
@@ -475,7 +471,7 @@ def test_login_failure_is_generic_and_does_not_set_cookie(
         "/api/v1/auth/login",
         json={
             "identifier": "missing@example.com",
-            "password": "wrong stable passphrase",
+            "password": "Wrong1!",
         },
     )
 
@@ -506,7 +502,7 @@ def test_login_rate_limit_uses_configured_attempt_limit(
     client = TestClient(app)
     payload = {
         "identifier": "missing@example.com",
-        "password": "wrong stable passphrase",
+        "password": "Wrong1!",
     }
 
     response = client.post("/api/v1/auth/login", json=payload)
@@ -553,7 +549,7 @@ def test_register_rate_limit_blocks_repeated_attempts(
         "email": "player@example.com",
         "username": "player",
         "display_name": "Player",
-        "password": "correct stable passphrase",
+        "password": "Passw0rd!",
         "invite_token": "signup-invite-token",
     }
 
@@ -712,7 +708,7 @@ def test_auth_error_response_uses_same_sanitized_request_id_as_context(
         headers={"X-Request-ID": raw_request_id},
         json={
             "identifier": "missing@example.com",
-            "password": "wrong stable passphrase",
+            "password": "Wrong1!",
         },
     )
 
@@ -731,7 +727,7 @@ def test_login_rejects_blank_identifier() -> None:
         "/api/v1/auth/login",
         json={
             "identifier": "   ",
-            "password": "correct stable passphrase",
+            "password": "Passw0rd!",
         },
     )
 

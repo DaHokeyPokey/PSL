@@ -224,14 +224,14 @@ describe("auth route behavior", () => {
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/reset-password");
     });
-    await user.type(screen.getByLabelText("New password"), "correct stable passphrase");
+    await user.type(screen.getByLabelText("New password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Reset password" }));
 
     expect(await screen.findByText("Password reset.")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
-        body: JSON.stringify({ password: "correct stable passphrase", token: "raw-reset-token" }),
+        body: JSON.stringify({ password: "Passw0rd!", token: "raw-reset-token" }),
         method: "POST"
       })
     );
@@ -290,7 +290,7 @@ describe("auth route behavior", () => {
     renderAt("/login", (path) => paths.push(path));
 
     await user.type(await screen.findByLabelText("Username/Email"), "player@example.test");
-    await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
+    await user.type(screen.getByLabelText("Password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
@@ -304,7 +304,7 @@ describe("auth route behavior", () => {
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
-    expect(document.querySelectorAll(".psl-home-card-symbol.psl-mana-token").length).toBeGreaterThanOrEqual(4);
+    expect(document.querySelectorAll(".psl-home-card-symbol.psl-mana-token").length).toBeGreaterThanOrEqual(3);
 
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
@@ -321,7 +321,7 @@ describe("auth route behavior", () => {
     );
   });
 
-  it("routes the home History card to the placeholder page", async () => {
+  it("keeps the home page free of placeholder History links", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -349,17 +349,13 @@ describe("auth route behavior", () => {
       throw new Error(`Unexpected request: ${method} ${url}`);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
 
     renderAt("/home");
 
-    await screen.findByRole("link", { name: /History/i });
-    await user.click(screen.getByRole("link", { name: /History/i }));
+    await screen.findByRole("link", { name: /Profile/i });
 
-    await waitFor(() => {
-      expect(screen.getByText(/graveyard is still face down/i)).toBeTruthy();
-    });
-    expect(screen.getByRole("link", { name: "Back to home" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /History/i })).toBeNull();
+    expect(screen.queryByText(/graveyard is still face down/i)).toBeNull();
   });
 
   it("shows the unread notification count on the home Profile card", async () => {
@@ -403,6 +399,7 @@ describe("auth route behavior", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign up" })).toBeTruthy();
     expect(screen.getByText(/PSL beta signup is invite-only/i)).toBeTruthy();
+    expect(screen.queryByText("Use the signup link from your invite email to create an account.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
   });
 
@@ -416,10 +413,12 @@ describe("auth route behavior", () => {
 
     renderAt("/signup?token=signup-invite-token");
 
-    await user.type(await screen.findByLabelText("Email"), "pending@example.test");
-    await user.type(screen.getByLabelText("Username"), "pending_player");
-    await user.type(screen.getByLabelText("Display name"), "Pending Player");
-    await user.type(screen.getByLabelText("Password"), "correct stable passphrase");
+    expect(await screen.findByRole("img", { name: "PSL league symbol" })).toBeTruthy();
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(screen.queryByLabelText("Display name")).toBeNull();
+    await user.type(screen.getByLabelText("Username"), "Pending1");
+    await user.type(screen.getByLabelText("Password"), "Passw0rd!");
+    await user.type(screen.getByLabelText("Confirm password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(await screen.findByText(/Account created/i)).toBeTruthy();
@@ -428,11 +427,9 @@ describe("auth route behavior", () => {
       "/api/v1/auth/register",
       expect.objectContaining({
         body: JSON.stringify({
-          display_name: "Pending Player",
-          email: "pending@example.test",
           invite_token: "signup-invite-token",
-          password: "correct stable passphrase",
-          username: "pending_player"
+          password: "Passw0rd!",
+          username: "Pending1"
         }),
         method: "POST"
       })
@@ -447,11 +444,29 @@ describe("auth route behavior", () => {
 
     renderAt("/signup?token=signup-invite-token", (path) => paths.push(path));
 
-    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/signup");
     });
     expect(screen.getByRole("button", { name: "Create account" })).toBeTruthy();
+  });
+
+  it("validates invite signup username and password before submitting", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/signup?token=signup-invite-token");
+
+    await user.type(await screen.findByLabelText("Username"), "bad_name");
+    await user.type(screen.getByLabelText("Password"), "password");
+    await user.type(screen.getByLabelText("Confirm password"), "different");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(screen.getByText("Username must be 6 to 15 letters or numbers.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("scrubs verification token URLs after capturing the token", async () => {

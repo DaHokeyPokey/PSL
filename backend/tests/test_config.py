@@ -62,3 +62,17 @@ def test_production_environment_does_not_load_local_env_file(
 
     assert settings.environment == "production"
     assert settings.database_url is None
+
+
+def test_bootstrap_admin_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_EMAIL", "owner@example.com")
+    monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_USERNAME", "owner")
+    monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_PASSWORD", "Passw0rd!")
+    monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME", "League Owner")
+
+    settings = get_settings()
+
+    assert settings.bootstrap_admin_email == "owner@example.com"
+    assert settings.bootstrap_admin_username == "owner"
+    assert settings.bootstrap_admin_password == "Passw0rd!"
+    assert settings.bootstrap_admin_display_name == "League Owner"

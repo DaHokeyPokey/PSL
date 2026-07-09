@@ -119,14 +119,14 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
 
 
 def test_password_hashing_uses_argon2id_and_verifies() -> None:
-    raw_password = "correct stable passphrase"
+    raw_password = "Passw0rd!"
 
     password_hash = hash_password(raw_password)
 
     assert raw_password not in password_hash
     assert password_hash.startswith("$argon2id$")
     assert verify_password(password_hash, raw_password) is True
-    assert verify_password(password_hash, "wrong stable passphrase") is False
+    assert verify_password(password_hash, "Wrong1!") is False
 
 
 def test_validate_password_raises_generic_policy_error() -> None:
@@ -138,7 +138,12 @@ def test_validate_password_raises_generic_policy_error() -> None:
 
 
 def test_validate_public_username_preserves_casing() -> None:
-    assert auth_services.validate_public_username("  Player_One  ") == "Player_One"
+    assert auth_services.validate_public_username("  PlayerOne  ") == "PlayerOne"
+
+
+def test_validate_public_username_rejects_special_characters() -> None:
+    with pytest.raises(ValueError):
+        auth_services.validate_public_username("Player_One")
 
 
 def test_validate_public_username_rejects_reserved_terms() -> None:
@@ -262,11 +267,11 @@ def test_login_missing_user_runs_password_verification_for_timing(
             auth_services.login_user(
                 cast(AsyncSession, FakeSession()),
                 identifier="missing@example.com",
-                password="wrong stable passphrase",
+                password="Wrong1!",
             )
         )
 
-    assert calls == [(MISSING_USER_PASSWORD_HASH, "wrong stable passphrase")]
+    assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
 
 
 def test_register_user_validates_password_policy_before_duplicate_check(
@@ -300,9 +305,7 @@ def test_register_user_validates_password_policy_before_duplicate_check(
         asyncio.run(
             auth_services.register_user(
                 cast(AsyncSession, FakeSession()),
-                email="existing@example.com",
                 username="existing",
-                display_name=None,
                 password="short",
                 invite_token="raw-token",
                 verification_base_url="http://localhost:5173",
@@ -434,11 +437,11 @@ def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions
         auth_services.reset_password_with_token(
             cast(AsyncSession, session),
             raw_token="raw-reset-token-value",
-            password="correct stable passphrase",
+            password="Passw0rd!",
         )
     )
 
-    assert verify_password(user.password_hash, "correct stable passphrase")
+    assert verify_password(user.password_hash, "Passw0rd!")
     assert seen["marked_token"] is token
     assert seen["revoked_user_id"] == user.id
     assert seen["audit_action"] == "auth.password_reset"
@@ -470,7 +473,7 @@ def test_reset_password_with_token_rejects_invalid_or_used_token(
             auth_services.reset_password_with_token(
                 cast(AsyncSession, FakeSession()),
                 raw_token="used-or-expired-token",
-                password="correct stable passphrase",
+                password="Passw0rd!",
             )
         )
 
@@ -481,7 +484,7 @@ def test_change_password_requires_current_password(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = make_user()
-    user.password_hash = hash_password("current stable passphrase")
+    user.password_hash = hash_password("Current1!")
     seen: dict[str, object] = {}
 
     async def fake_load_user(*args: object, **kwargs: object) -> User:
@@ -499,12 +502,12 @@ def test_change_password_requires_current_password(
             auth_services.change_password(
                 cast(AsyncSession, FakeSession()),
                 user_id=user.id,
-                current_password="wrong stable passphrase",
-                new_password="correct stable passphrase",
+                current_password="Wrong1!",
+                new_password="Passw0rd!",
             )
         )
 
-    assert verify_password(user.password_hash, "current stable passphrase")
+    assert verify_password(user.password_hash, "Current1!")
     assert seen == {"audit_action": "auth.password_change", "reason": "invalid_credentials"}
 
 
@@ -512,7 +515,7 @@ def test_change_password_updates_hash_after_current_password_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = make_user()
-    user.password_hash = hash_password("current stable passphrase")
+    user.password_hash = hash_password("Current1!")
     seen: dict[str, object] = {}
 
     async def fake_load_user(*args: object, **kwargs: object) -> User:
@@ -530,12 +533,12 @@ def test_change_password_updates_hash_after_current_password_match(
         auth_services.change_password(
             cast(AsyncSession, session),
             user_id=user.id,
-            current_password="current stable passphrase",
-            new_password="correct stable passphrase",
+            current_password="Current1!",
+            new_password="Passw0rd!",
         )
     )
 
-    assert verify_password(user.password_hash, "correct stable passphrase")
+    assert verify_password(user.password_hash, "Passw0rd!")
     assert seen == {
         "audit_action": "auth.password_change",
         "audit_outcome": AuditOutcome.SUCCEEDED,
@@ -713,7 +716,7 @@ def test_login_repairs_missing_member_role_and_returns_rbac_state(
         auth_services.login_user(
             cast(AsyncSession, FakeSession()),
             identifier="player@example.com",
-            password="correct stable passphrase",
+            password="Passw0rd!",
         )
     )
 
