@@ -254,7 +254,7 @@ def test_password_reset_request_sends_preview_with_generic_response(
     assert "raw-reset-token-value" not in response.text
 
 
-def test_password_reset_request_fails_closed_when_email_send_fails(
+def test_password_reset_request_keeps_generic_response_when_email_send_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FailingEmailSender:
@@ -284,13 +284,8 @@ def test_password_reset_request_fails_closed_when_email_send_fails(
         json={"email": "player@example.com"},
     )
 
-    assert response.status_code == 502
-    assert response.json() == {
-        "error": {
-            "code": "email_send_failed",
-            "message": "Email delivery failed.",
-        }
-    }
+    assert response.status_code == 202
+    assert response.json() == {"message": "If an account exists, reset instructions were sent."}
     assert fake_db.rollback_count == 1
     assert fake_db.commit_count == 0
     assert "raw-reset-token-value" not in response.text

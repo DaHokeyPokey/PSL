@@ -29,6 +29,14 @@ Relevant backend settings use the `PSL_` prefix:
 
 `backend/.env` is local-only and must not be read, printed, committed, or used as documentation content.
 
+## Container database/runtime notes
+
+`compose.yaml` is app-only and does not start PostgreSQL. The container receives `PSL_DATABASE_URL` through its explicit Compose `environment:` list, and that URL must point at a user-managed PostgreSQL database. The default database schema remains `psl` unless `PSL_DATABASE_SCHEMA` is set outside the Compose template.
+
+The Docker image sets production-mode defaults and does not copy `.env*` files. Run Alembic migrations, admin bootstrap, and Scryfall sync as separate operator actions against the intended database; do not bake credentials, dumps, or seed data into the image.
+
+Avatar image files are not stored in PostgreSQL. The Compose volume maps host `/docker/psl/avatars` to container `/app/data/avatars`, matching the Dockerfile default avatar storage path.
+
 ## Migrations
 
 Alembic configuration:
@@ -145,7 +153,7 @@ Before documenting or implementing closeout as current behavior, define:
 - Additional sets persistence: frontend UI can select multiple Additional sets, but backend/API/schema still persists the existing single `secondary_selected_set_id` contract. A future schema design must define association tables, migration/backfill/deprecation behavior, ordering, duplicate prevention, pack-count modeling, API request/response contracts, and downstream deck/card-pool/search legality.
 - Backend-defined card-pool compliance data: current UI cues are based on existing counts; explicit compliance rules/data still need design.
 - Completed Seasons and season closeout behavior: pending product definition.
-- Production deployment and scheduler topology: deferred.
+- Full production deployment and scheduler topology: deferred. The current Compose file is an app-only beta runtime with external PostgreSQL, email, proxy/TLS, and secret handling.
 
 ## Validation guidance
 

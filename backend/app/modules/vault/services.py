@@ -20,7 +20,10 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleRound,
+    SeasonScheduleStatus,
 )
 from app.modules.users.models import User
 from app.modules.vault.models import (
@@ -378,7 +381,13 @@ async def _load_post_match_allowance_cards(
         )
         .join(SeasonMatch, SeasonMatchResult.match_id == SeasonMatch.id)
         .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
         .where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            SeasonMatchResult.schedule_id == SeasonSchedule.id,
+            SeasonMatch.schedule_id == SeasonSchedule.id,
             SeasonMatchResult.season_id == season_id,
             SeasonScheduleRound.round_number == week_number - 1,
             SeasonMatchResult.status.in_(

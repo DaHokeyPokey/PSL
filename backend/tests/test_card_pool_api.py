@@ -1162,6 +1162,32 @@ def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> N
     assert loser_allowance.eligible is True
 
 
+def test_weekly_intake_allowance_queries_current_published_regular_schedule() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [], [0], [0]])
+
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            week_number=2,
+        )
+    )
+
+    post_match_statement = str(
+        db.executed_statements[2].compile(compile_kwargs={"literal_binds": True})
+    )
+    assert "season_schedules" in post_match_statement
+    assert "regular_season" in post_match_statement
+    assert "published" in post_match_statement
+    assert allowance.allowance_cards == 0
+
+
 def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:
     actor = _user()
     set_record = _set_record()

@@ -72,6 +72,12 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 `VITE_API_BASE_URL` is optional and must be a same-origin path such as `/api/v1` or another reviewed relative path. Absolute URLs and protocol-relative URLs are rejected before fetch is called, because auth, registration, verification, invite, and session requests use cookie credentials and can contain sensitive request bodies. Hosted split-origin deployment and production CORS policy remain deferred deployment-planning decisions.
 
+## Docker runtime notes
+
+The root `Dockerfile` builds the frontend with Node 22 and copies `frontend/dist` into the backend image. In the beta Compose runtime, FastAPI serves the built SPA and `/api/v1` from the same origin on container port `8000`, so browser API calls keep the same-origin `/api/v1` contract. `frontend/dist/` remains generated output and is not committed or edited directly.
+
+The Docker build copies only frontend build inputs (`package*.json`, `index.html`, `vite.config.ts`, `tsconfig*.json`, `public/`, and `src/`). Tests, docs, dependency folders, local env files, and existing generated `dist/` are excluded from the Docker build context.
+
 ## Routes
 
 Implemented frontend routes currently include:
