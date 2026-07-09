@@ -53,8 +53,9 @@ This repo includes a single-container beta runtime:
 - `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs `uvicorn app.main:app` on container port `8000`.
 - `compose.yaml` defines service/container `PSL`, image `psl:beta`, host port `8000:8000`, and restart policy `unless-stopped`.
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
-- Avatar uploads persist through the volume `/docker/psl/avatars:/app/data/avatars`.
-- The Compose file is app-only. PostgreSQL, proxy/TLS, and secrets are supplied externally.
+- FastAPI adds baseline security headers on responses and caps avatar upload reads at 5 MB before profile-avatar processing.
+- Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
+- The Compose file is app-only. PostgreSQL, proxy/TLS, email authorization, Scryfall sync, migrations/admin bootstrap, and secrets are supplied externally or run as explicit operator steps.
 
 Fill the blank Compose environment values before running the container:
 
@@ -75,7 +76,7 @@ Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or 
 
 ## Core application areas
 
-- Auth/session/RBAC: cookie-backed sessions, invite-token signup, password reset/change, backend-authoritative role and permission checks, and protected Admin superuser permission behavior.
+- Auth/session/RBAC: cookie-backed sessions, invite-token signup, password reset/change, password-change session revocation, backend-authoritative role and permission checks, and protected Admin superuser permission behavior.
 - Profile/home/vault: current-user profile, avatars, titles, vault entries, decks, current-season summaries, and invite notifications.
 - Seasons: invite-only season lifecycle, selected-set browsing, schedules, match results, standings, playoffs, season vaults, and season decks.
 - Commissioner portal: current-season operational dashboard, create season, upcoming seasons management, schedule tools, standings, and card-pool status cues; routes accept season-management permissions or the Admin role.
@@ -101,7 +102,8 @@ Do not commit local credentials, generated artifacts, `.env*`, or database dumps
 - Completed Seasons/history behavior is still pending product definition.
 - Additional sets currently have a multi-select frontend picker, but backend/API persistence still uses the existing single secondary-set contract.
 - Backend-defined card-pool compliance rules are still pending beyond current frontend count-based cues.
-- Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, and secrets management.
+- Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, Scryfall sync, migrations/admin bootstrap, and secrets management.
+- Resend live invite delivery still needs operator-side API key/domain/sender/recipient verification if `POST /api/v1/admin/account-invites` returns `502` from a Resend `403`.
 
 ## Workflow rules
 

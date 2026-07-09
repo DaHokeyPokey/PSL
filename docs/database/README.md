@@ -35,7 +35,7 @@ Relevant backend settings use the `PSL_` prefix:
 
 The Docker image sets production-mode defaults and does not copy `.env*` files. Run Alembic migrations, admin bootstrap, and Scryfall sync as separate operator actions against the intended database; do not bake credentials, dumps, or seed data into the image.
 
-Avatar image files are not stored in PostgreSQL. The Compose volume maps host `/docker/psl/avatars` to container `/app/data/avatars`, matching the Dockerfile default avatar storage path.
+Avatar image files are not stored in PostgreSQL. The default Dockerfile avatar storage path is `/app/data/avatars`, and the current Compose file maps host `/app/data/avatars` to that container path. Operators may change the host-side path for their deployment.
 
 ## Migrations
 
@@ -120,6 +120,8 @@ Scryfall persistence should not expose:
 
 PSL stores audit events for security and operational flows. Audit behavior is security-sensitive. Failed login events remain visible in Website Logs but do not count toward Admin Database health recent-error/degraded status.
 
+Account-action tokens and session cookies are stored as hashes in PostgreSQL. Password reset and password change revoke active sessions. Raw reset/invite/session tokens should appear only in the one-time user-facing action URL or cookie value, never in stored DB rows, audit metadata, docs, logs, or committed files.
+
 Sensitive boundaries include:
 
 - auth/session/token tables
@@ -153,7 +155,7 @@ Before documenting or implementing closeout as current behavior, define:
 - Additional sets persistence: frontend UI can select multiple Additional sets, but backend/API/schema still persists the existing single `secondary_selected_set_id` contract. A future schema design must define association tables, migration/backfill/deprecation behavior, ordering, duplicate prevention, pack-count modeling, API request/response contracts, and downstream deck/card-pool/search legality.
 - Backend-defined card-pool compliance data: current UI cues are based on existing counts; explicit compliance rules/data still need design.
 - Completed Seasons and season closeout behavior: pending product definition.
-- Full production deployment and scheduler topology: deferred. The current Compose file is an app-only beta runtime with external PostgreSQL, email, proxy/TLS, and secret handling.
+- Full production deployment and scheduler topology: deferred. The current Compose file is an app-only beta runtime with external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, migrations/admin bootstrap, backups, and secret handling.
 
 ## Validation guidance
 

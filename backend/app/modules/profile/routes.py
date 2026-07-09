@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +33,21 @@ def _raise_api_error(exc: profile_services.ProfileServiceError) -> NoReturn:
         message=exc.message,
         details=exc.details,
     ) from exc
+
+
+async def _read_avatar_body(request: Request) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > profile_services.PROFILE_AVATAR_MAX_BYTES:
+            raise ApiError(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                code="avatar_too_large",
+                message="Profile image must be 5 MB or smaller.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.get("/me", response_model=ProfileEnvelope)
@@ -126,7 +141,7 @@ async def upload_avatar(
             db,
             user_id=context.user.id,
             settings=settings,
-            data=await request.body(),
+            data=await _read_avatar_body(request),
             declared_content_type=request.headers.get("content-type"),
             request_id=request_context.request_id,
         )

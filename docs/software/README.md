@@ -76,10 +76,11 @@ The beta Docker runtime is one app container:
 - `Dockerfile` uses a Node 22 build stage for `frontend/`, then a Python 3.14/`uv` runtime stage for `backend/`.
 - The frontend build output is copied to `/app/frontend/dist` in the backend image.
 - `backend/app/main.py` serves `/healthz`, mounts `/api/v1/*` API routes first, serves `/assets` when present, and falls back non-API paths to `index.html` for the SPA.
-- `compose.yaml` defines service/container `PSL`, image `psl:beta`, port `8000:8000`, and `/docker/psl/avatars:/app/data/avatars` for avatar persistence.
+- `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera.
+- `compose.yaml` defines service/container `PSL`, image `psl:beta`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
 
-Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`.
+Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
 
 The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, LazyTrails workflow artifacts, and docs from the build context.
 
@@ -110,9 +111,17 @@ Live backend API areas under `/api/v1` include:
 
 PSL uses cookie-backed authenticated sessions. The default cookie name is `psl_session`; it is HttpOnly, SameSite=Lax, and Secure outside local/development/test environments.
 
-Signup is invite-only: `/signup` without a token is an invite-only landing page, while tokenized signup creates the account and completes the beta invite. Password reset uses generic request responses and one-time reset tokens; authenticated users can change passwords from Profile settings.
+Signup is invite-only: `/signup` without a token is an invite-only landing page, while tokenized signup creates the account and completes the beta invite. Password reset uses generic request responses and one-time reset tokens; authenticated users can change passwords from Profile settings. Password reset and password change revoke active sessions so old cookies do not survive credential rotation.
+
+Auth endpoints have an in-memory per-scope/IP rate limit. This is suitable for the current single-container beta runtime, but it should be replaced or backed by shared infrastructure before multi-worker or horizontally scaled deployment.
 
 RBAC is backend-authoritative. The frontend uses effective permissions to show/hide navigation and controls, but protected actions must still be enforced by backend dependencies and services. The protected Admin role satisfies backend permission dependencies even without flat effective-permission entries, and the Admin wildcard permission `admin.*` acts as every permission. Admins remain non-participants but can access active/upcoming season surfaces through current-season profile summaries. Commissioner portal routes accept season-management permissions or the Admin role; narrow Admin portal permissions alone do not grant Commissioner route access.
+
+## Profile uploads and response hardening
+
+Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL.
+
+The app sets baseline browser hardening headers on all responses. TLS termination, HSTS, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
 
 ## Commissioner portal
 
@@ -147,7 +156,7 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 - Completed Seasons/history: placeholder behavior still needs product definition.
 - Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
 - Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
-- Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide an app-only beta runtime and expect external PostgreSQL, email, proxy/TLS, and secret handling.
+- Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide an app-only beta runtime and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, migrations/admin bootstrap, backups, and secret handling.
 
 ## Validation guidance
 
@@ -156,6 +165,7 @@ Use the smallest safe validation for the changed area. Examples:
 - Backend season work: focused pytest files such as `tests/test_season_api.py`, `tests/test_schedule_api.py`, `tests/test_results_api.py`, or `tests/test_playoff_api.py` as appropriate.
 - Backend Admin/RBAC work: `tests/test_admin_rbac_api.py`, `tests/test_rbac_services.py`, and related auth tests as needed.
 - Frontend route/API work: matching `frontend/tests/api/*` and `frontend/tests/app/*` files plus `npm.cmd run typecheck` when TypeScript contracts or route assembly change.
-- Docker static-serving work: `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for the FastAPI SPA fallback, plus Docker build/run only when explicitly approved.
+- Docker/static-serving/security-header work: `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py` for the FastAPI SPA fallback, route protection, and security headers, plus Docker build/run only when explicitly approved.
+- Auth/profile security work: `cd backend; PYTHONPATH=. uv run pytest tests/test_auth_api.py tests/test_auth_services.py tests/test_profile_api.py -q` for cookies, account-action flows, session revocation, rate limits, and avatar upload handling.
 
 Do not run dependency installs, networked validation, DB-writing commands, Docker commands, broad builds, or Git commands without explicit approval.

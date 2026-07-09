@@ -226,6 +226,36 @@ def test_upload_avatar_passes_raw_body(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["declared_content_type"] == "image/png"
 
 
+def test_upload_avatar_rejects_declared_body_over_limit_before_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    called = False
+
+    async def fake_upload_avatar(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        nonlocal called
+        called = True
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "upload_avatar", fake_upload_avatar)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.put(
+        "/api/v1/profile/me/avatar",
+        content=b"x" * (profile_services.PROFILE_AVATAR_MAX_BYTES + 1),
+        headers={"content-type": "image/png"},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "avatar_too_large"
+    assert called is False
+
+
+
 def test_get_avatar_returns_image_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     fake_db = FakeDb()
     user = make_user()
