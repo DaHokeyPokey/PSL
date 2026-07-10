@@ -1,8 +1,9 @@
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
@@ -10,6 +11,25 @@ from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 
 _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+_LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _normalized_origin(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+            return None
+        port = parsed.port
+    except ValueError:
+        return None
+
+    host = parsed.hostname.casefold()
+    if ":" in host:
+        host = f"[{host}]"
+    default_port = 80 if parsed.scheme == "http" else 443
+    suffix = f":{port}" if port is not None and port != default_port else ""
+    return f"{parsed.scheme}://{host}{suffix}"
 
 
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
@@ -22,11 +42,37 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     register_exception_handlers(app)
 
     @app.middleware("http")
-    async def add_security_headers(
+    async def enforce_browser_security(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        response = await call_next(request)
+        origin = request.headers.get("origin")
+        trusted_origins = {
+            value
+            for value in (
+                _normalized_origin(settings.frontend_base_url),
+                _normalized_origin(str(request.base_url)),
+            )
+            if value is not None
+        }
+        if (
+            request.method in _UNSAFE_METHODS
+            and request.cookies.get(settings.session_cookie_name)
+            and origin is not None
+            and _normalized_origin(origin) not in trusted_origins
+        ):
+            response: Response = JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "error": {
+                        "code": "csrf_origin_forbidden",
+                        "message": "Request origin is not allowed.",
+                    }
+                },
+            )
+        else:
+            response = await call_next(request)
+
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -34,6 +80,12 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             "Permissions-Policy",
             "geolocation=(), microphone=(), camera=()",
         )
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        )
+        if settings.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS:
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
     app.include_router(api_router, prefix=settings.api_v1_prefix)

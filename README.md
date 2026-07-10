@@ -50,17 +50,20 @@ Dependency installs, lockfile changes, database writes, migrations, deployment c
 
 This repo includes a single-container beta runtime:
 
-- `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs `uvicorn app.main:app` on container port `8000`.
-- `compose.yaml` defines service/container `PSL`, image `psl:beta`, host port `8000:8000`, and restart policy `unless-stopped`.
+- `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs one `uvicorn app.main:app` worker on container port `8000`. One worker is required while auth throttling remains process-local.
+- `compose.yaml` defines service/container `PSL`, image `psl:beta`, loopback-only host port `127.0.0.1:8000`, and restart policy `unless-stopped`.
+- A same-host HTTPS reverse proxy is required for remote access. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable.
+- Scaling beyond one application worker requires shared auth throttling at the trusted proxy or in a shared datastore before deployment.
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
-- FastAPI adds baseline security headers on responses and caps avatar upload reads at 5 MB before profile-avatar processing.
+- FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
 - Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
-- The Compose file is app-only. PostgreSQL, proxy/TLS, email authorization, Scryfall sync, migrations/admin bootstrap, and secrets are supplied externally or run as explicit operator steps.
+- The Compose file is app-only. PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, migrations/admin bootstrap, and secrets are supplied externally or run as explicit operator steps.
 
 Fill the blank Compose environment values before running the container:
 
 ```text
 PSL_FRONTEND_BASE_URL=
+FORWARDED_ALLOW_IPS=
 PSL_DATABASE_URL=
 PSL_EMAIL_PROVIDER=resend
 PSL_EMAIL_FROM=
@@ -72,7 +75,7 @@ PSL_BOOTSTRAP_ADMIN_PASSWORD=
 PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=
 ```
 
-Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Initial setup is explicit: run Alembic migrations first, then run `python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
+Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Rotate any credential that was ever stored in a tracked example or shared log. Initial setup is explicit: run Alembic migrations first, then run `python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
 
 ## Core application areas
 

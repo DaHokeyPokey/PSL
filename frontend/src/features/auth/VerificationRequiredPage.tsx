@@ -16,7 +16,12 @@ export function VerificationRequiredPage() {
   const navigate = useNavigate();
   const session = useAuthSession();
   const { refreshSession } = useAuthSessionActions();
-  const [token, setToken] = useState(searchParams.get("token") ?? "");
+  const [token, setToken] = useState(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
+      searchParams.get("token")?.trim() ??
+      "",
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -24,10 +29,15 @@ export function VerificationRequiredPage() {
   const email = session.status === "unverified" ? session.user?.email : state?.email;
 
   useEffect(() => {
-    if (searchParams.has("token")) {
-      navigate(location.pathname, { replace: true });
+    if (!location.hash && !searchParams.has("token")) {
+      return;
     }
-  }, [location.pathname, navigate, searchParams]);
+
+    const nextSearchParams = new URLSearchParams(searchParams);
+    nextSearchParams.delete("token");
+    const nextSearch = nextSearchParams.toString();
+    navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
+  }, [location.hash, location.pathname, navigate, searchParams]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

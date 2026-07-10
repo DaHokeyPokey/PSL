@@ -6,6 +6,7 @@ from pathlib import Path
 from app.core.config import Settings
 
 PROFILE_AVATAR_MAX_BYTES = 5 * 1024 * 1024
+PROFILE_AVATAR_MAX_DIMENSION = 4096
 PROFILE_AVATAR_MIN_DIMENSION = 64
 PROFILE_AVATAR_URL = "/api/v1/profile/me/avatar"
 
@@ -105,6 +106,8 @@ def _inspect_png(data: bytes) -> AvatarInspection | None:
             code="avatar_animated_not_allowed",
             message="Animated profile images are not allowed.",
         )
+    if not data.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"):
+        return None
     return AvatarInspection(
         extension="png",
         content_type="image/png",
@@ -114,7 +117,7 @@ def _inspect_png(data: bytes) -> AvatarInspection | None:
 
 
 def _inspect_jpeg(data: bytes) -> AvatarInspection | None:
-    if len(data) < 4 or data[:2] != b"\xff\xd8":
+    if len(data) < 4 or data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9":
         return None
 
     index = 2
@@ -162,7 +165,12 @@ def _inspect_jpeg(data: bytes) -> AvatarInspection | None:
 
 
 def _inspect_webp(data: bytes) -> AvatarInspection | None:
-    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+    if (
+        len(data) < 30
+        or data[:4] != b"RIFF"
+        or data[8:12] != b"WEBP"
+        or int.from_bytes(data[4:8], "little") + 8 != len(data)
+    ):
         return None
 
     chunk = data[12:16]
@@ -244,6 +252,14 @@ def inspect_avatar_upload(
         raise _validation_error(
             code="avatar_too_small",
             message="Profile image is too small.",
+        )
+    if (
+        inspection.width > PROFILE_AVATAR_MAX_DIMENSION
+        or inspection.height > PROFILE_AVATAR_MAX_DIMENSION
+    ):
+        raise _validation_error(
+            code="avatar_dimensions_too_large",
+            message="Profile image dimensions are too large.",
         )
     return inspection
 

@@ -145,8 +145,8 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   const location = useLocation();
 
   useEffect(() => {
-    onPathChange(`${location.pathname}${location.search}`);
-  }, [location.pathname, location.search, onPathChange]);
+    onPathChange(`${location.pathname}${location.search}${location.hash}`);
+  }, [location.hash, location.pathname, location.search, onPathChange]);
 
   return null;
 }
@@ -218,7 +218,7 @@ describe("auth route behavior", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/reset-password?token=raw-reset-token", (path) => paths.push(path));
+    renderAt("/reset-password#token=raw-reset-token", (path) => paths.push(path));
 
     expect(await screen.findByRole("heading", { name: "Set new password" })).toBeTruthy();
     await waitFor(() => {
@@ -411,7 +411,7 @@ describe("auth route behavior", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/signup?token=signup-invite-token");
+    renderAt("/signup#token=signup-invite-token");
 
     expect(await screen.findByRole("img", { name: "PSL league symbol" })).toBeTruthy();
     expect(screen.queryByLabelText("Email")).toBeNull();
@@ -442,7 +442,7 @@ describe("auth route behavior", () => {
       jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
     ) as unknown as typeof fetch;
 
-    renderAt("/signup?token=signup-invite-token", (path) => paths.push(path));
+    renderAt("/signup#token=signup-invite-token", (path) => paths.push(path));
 
     expect(await screen.findByLabelText("Username")).toBeTruthy();
     await waitFor(() => {
@@ -458,7 +458,7 @@ describe("auth route behavior", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/signup?token=signup-invite-token");
+    renderAt("/signup#token=signup-invite-token");
 
     await user.type(await screen.findByLabelText("Username"), "bad_name");
     await user.type(screen.getByLabelText("Password"), "password");
@@ -475,7 +475,7 @@ describe("auth route behavior", () => {
       jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
     ) as unknown as typeof fetch;
 
-    renderAt("/verify-email?token=raw-verification-token", (path) => paths.push(path));
+    renderAt("/verify-email#token=raw-verification-token", (path) => paths.push(path));
 
     expect(await screen.findByDisplayValue("raw-verification-token")).toBeTruthy();
     await waitFor(() => {

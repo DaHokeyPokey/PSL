@@ -1,6 +1,6 @@
 import { CheckCircle, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { acceptSeasonInvite, declineSeasonInvite } from "../../api/seasons";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -10,18 +10,30 @@ type InviteActionState = "accepted" | "declined" | "idle";
 
 export function SeasonInvitePage() {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const initialToken = useMemo(() => searchParams.get("token")?.trim() ?? "", [searchParams]);
+  const initialToken = useMemo(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
+      searchParams.get("token")?.trim() ??
+      "",
+    [location.hash, searchParams],
+  );
   const [token] = useState(initialToken);
   const [actionState, setActionState] = useState<InviteActionState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (searchParams.has("token")) {
-      navigate("/season-invites", { replace: true });
+    if (!location.hash && !searchParams.has("token")) {
+      return;
     }
-  }, [navigate, searchParams]);
+
+    const nextSearchParams = new URLSearchParams(searchParams);
+    nextSearchParams.delete("token");
+    const nextSearch = nextSearchParams.toString();
+    navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
+  }, [location.hash, location.pathname, navigate, searchParams]);
 
   async function handleAccept() {
     setError(null);

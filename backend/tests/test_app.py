@@ -1,9 +1,12 @@
 from pathlib import Path
 
+import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from app import main as app_main
+from app.core.config import Settings
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
 
@@ -38,7 +41,41 @@ def test_security_headers_are_set() -> None:
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["permissions-policy"] == "geolocation=(), microphone=(), camera=()"
+    assert response.headers["content-security-policy"] == (
+        "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    )
 
+
+def test_production_security_headers_include_hsts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(
+            environment="production",
+            frontend_base_url="https://psl.example.test",
+        ),
+    )
+    production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
+
+    response = TestClient(production_app).get("/healthz")
+
+    assert response.headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_cookie_authenticated_mutation_rejects_untrusted_origin() -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": "https://attacker.example.test"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "csrf_origin_forbidden"
 
 
 def test_not_found_error_shape() -> None:

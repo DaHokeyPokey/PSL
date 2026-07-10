@@ -143,7 +143,7 @@ class LocalEmailPreviewSender:
 
 
 def _redact_token_query_value(action_url: str) -> str:
-    return re.sub(r"([?&]token=)[^&]+", r"\1[REDACTED]", action_url)
+    return re.sub(r"([?#&]token=)[^&#]+", r"\1[REDACTED]", action_url)
 
 
 def _account_action_html(preview: EmailPreview) -> str:

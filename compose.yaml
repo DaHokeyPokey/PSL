@@ -6,6 +6,9 @@ services:
       # App URLs / storage
       - PSL_FRONTEND_BASE_URL=${PSL_FRONTEND_BASE_URL}
 
+      # Trust only the local reverse proxy address/network supplied by the operator.
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:?Set FORWARDED_ALLOW_IPS to the trusted local proxy address or network}
+
       # Database
       - PSL_DATABASE_URL=${PSL_DATABASE_URL}
 
@@ -22,5 +25,5 @@ services:
     volumes:
       - /app/data/avatars:/app/data/avatars
     ports:
-      - 8000:8000
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped

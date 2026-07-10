@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, Literal, cast
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -71,6 +71,14 @@ class Settings(BaseSettings):
         default=None,
         description="Optional initial admin display name for Docker/production bootstrap.",
     )
+
+    @model_validator(mode="after")
+    def reject_unsafe_diagnostics_outside_local_environments(self) -> "Settings":
+        if self.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS and (
+            self.debug or self.sql_echo
+        ):
+            raise ValueError("Debug and SQL echo are allowed only in local environments.")
+        return self
 
 
 def _should_load_local_env_file() -> bool:

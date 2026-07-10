@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { registerUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -14,18 +14,26 @@ export function SignupPage() {
   const [password, setPassword] = useState("");
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [username, setUsername] = useState("");
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [inviteToken] = useState(() => searchParams.get("token")?.trim() ?? "");
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [inviteToken] = useState(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
+      searchParams.get("token")?.trim() ??
+      "",
+  );
 
   useEffect(() => {
-    if (!searchParams.has("token")) {
+    if (!location.hash && !searchParams.has("token")) {
       return;
     }
 
     const nextSearchParams = new URLSearchParams(searchParams);
     nextSearchParams.delete("token");
-    setSearchParams(nextSearchParams, { replace: true });
-  }, [searchParams, setSearchParams]);
+    const nextSearch = nextSearchParams.toString();
+    navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
+  }, [location.hash, location.pathname, navigate, searchParams]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

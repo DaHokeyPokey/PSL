@@ -116,12 +116,14 @@ async def find_active_account_action_token(
 ) -> AccountActionToken | None:
     token_hash = account_action_token_hash(raw_token)
     result = await db.execute(
-        select(AccountActionToken).where(
+        select(AccountActionToken)
+        .where(
             AccountActionToken.token_hash == token_hash,
             AccountActionToken.token_type == token_type,
             AccountActionToken.used_at.is_(None),
             AccountActionToken.revoked_at.is_(None),
         )
+        .with_for_update()
     )
     token = cast(AccountActionToken | None, result.scalars().first())
     if token is None or not is_account_action_token_active(token, now=now):
