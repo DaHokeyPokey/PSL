@@ -1350,9 +1350,6 @@ export function VaultDeckBuilderPage({
     setActiveVaultDropTargetPane(null);
   }
 
-  function endSourceCardDrag() {
-    clearSourceDragState();
-  }
 
   function finishSourceCardDrag(
     fallbackModule: Extract<VaultModule, "Search" | "Vault"> | null = null,
@@ -1422,9 +1419,6 @@ export function VaultDeckBuilderPage({
     setDeckDragSelectionIds([]);
   }
 
-  function endDeckCardDrag() {
-    clearDeckDragState();
-  }
 
   function finishDeckCardDrag(fallbackSelectionIds: string[] = []) {
     const selectionIds = deckDragSelectionIdsRef.current.length > 0 ? deckDragSelectionIdsRef.current : fallbackSelectionIds;
@@ -2108,7 +2102,6 @@ export function VaultDeckBuilderPage({
                     onDragStart={(event) => startSourceCardDrag(event, selectionId, card, "Search")}
                     onIncreaseQuantity={() => adjustSourceCardQuantity("Search", selectionId, 1)}
                     onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Search")}
-                    onMouseUp={endSourceCardDrag}
                     onSelect={setSelectedCard}
                     onSelectionChange={(isSelected) => toggleSearchCardSelection(selectionId, isSelected)}
                     selectedQuantity={
@@ -2163,7 +2156,6 @@ export function VaultDeckBuilderPage({
                       adjustSourceCardQuantity("Vault", selectionId, 1, ownedCard.quantity)
                     }
                     onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
-                    onMouseUp={endSourceCardDrag}
                     onSelect={setSelectedCard}
                     onSelectionChange={(isSelected) => toggleVaultCardSelection(selectionId, isSelected)}
                     selectedQuantity={
@@ -2507,7 +2499,6 @@ export function VaultDeckBuilderPage({
                   onDragEnd={() => finishDeckCardDrag([selectionId])}
                   onDragStart={(event) => startDeckCardDrag(event, selectionId, deckCardStack.card)}
                   onMouseDown={(event) => startDeckCardPointerDrag(event, selectionId)}
-                  onMouseUp={endDeckCardDrag}
                   onSelect={setSelectedCard}
                   onSelectionChange={(isSelected) => toggleDeckCardSelection(selectionId, isSelected)}
                   selectionMode={deckSelectionMode}
