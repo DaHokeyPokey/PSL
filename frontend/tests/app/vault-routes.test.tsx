@@ -1519,7 +1519,7 @@ describe("Vault / Deck Builder route", () => {
     });
     expect(screen.getByRole("button", { name: "First source page" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Next source page" })).toHaveProperty("disabled", false);
-    expect(orderSelect.value).toBe("name_asc");
+    expect(orderSelect.value).toBe("collector_number_asc");
     expect(within(searchPanel).getAllByRole("img")).toHaveLength(25);
 
     await user.selectOptions(pageSizeSelect, "200");
@@ -1729,6 +1729,129 @@ describe("Vault / Deck Builder route", () => {
     const rightVaultPanel = await screen.findByRole("region", { name: "Vault" });
     const vaultLightningTile = await findNamedCardTile(rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+  }, 10000);
+
+  it("removes Vault cards when dragged outside Vault instead of into a deck", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    let vaultLightningTile = await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+
+    const vaultDrag = dragEventInit();
+    fireEvent.dragStart(vaultLightningTile, vaultDrag);
+    fireEvent.dragEnd(vaultLightningTile, vaultDrag);
+
+    await waitFor(() => {
+      vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+      expect(within(vaultLightningTile).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    });
+  }, 10000);
+
+  it("removes deck cards when dragged outside the deck instead of touching Vault", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await user.click(screen.getByRole("button", { name: "Left home" }));
+    const deckPanel = await createDeckFromHome(user, "Drag Out Deck", "left");
+    await addVaultCardToDeck(user, vaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+
+    let deckLightningTile = await findNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(deckLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    const vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+
+    const deckDrag = dragEventInit();
+    fireEvent.dragStart(deckLightningTile, deckDrag);
+    fireEvent.dragEnd(deckLightningTile, deckDrag);
+
+    await waitFor(() => {
+      deckLightningTile = getNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
+      expect(within(deckLightningTile).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    });
+    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+  }, 10000);
+
+  it("drags unselected Card Search cards into Vault and decks as single copies", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    let lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    dragSelectedTileToTarget(lightningTile, vaultHomeCard);
+    const rightVaultPanel = await screen.findByRole("region", { name: "Vault" });
+    let vaultLightningTile = await findNamedCardTile(rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(vaultLightningTile).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Right home" }));
+    const reopenedVaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    dragSelectedTileToTarget(lightningTile, reopenedVaultHomeCard);
+    const reopenedRightVaultPanel = await screen.findByRole("region", { name: "Vault" });
+    await waitFor(() => {
+      vaultLightningTile = getNamedCardTile(reopenedRightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    });
+
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    fireEvent.mouseDown(lightningTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultLightningTile, { clientX: 80, clientY: 80 });
+    await waitFor(() => {
+      vaultLightningTile = getNamedCardTile(reopenedRightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+      expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    });
+
+    const drag = dragEventInit();
+    fireEvent.dragStart(lightningTile, drag);
+    expect(drag.dataTransfer.setDragImage).toHaveBeenCalledOnce();
+    fireEvent.dragEnd(lightningTile, drag);
+
+    await user.click(screen.getByRole("button", { name: "Right home" }));
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    const deckPanel = await createDeckFromHome(user, "Unselected Drag Deck");
+
+    dragSelectedTileToTarget(lightningTile, deckPanel);
+    await waitFor(() => {
+      expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    });
+
+    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
+    const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
+    vaultLightningTile = await findNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    dragSelectedTileToTarget(vaultLightningTile, deckPanel);
+    await waitFor(() => {
+      expect(within(deckPanel).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    });
   }, 10000);
 
   it("clears selected source cards when the search page changes", async () => {
@@ -2913,7 +3036,7 @@ describe("Vault / Deck Builder route", () => {
 
     expect(deckPageSizeSelect.value).toBe("25");
     expect(deckPageSelect.value).toBe("1");
-    expect(deckOrderSelect.value).toBe("name_asc");
+    expect(deckOrderSelect.value).toBe("collector_number_asc");
     expect(screen.getByRole("navigation", { name: "Deck pages" })).toBeTruthy();
     expect(deckPanel.querySelector(".psl-deck-card-scroll-area")).toBeTruthy();
     expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
