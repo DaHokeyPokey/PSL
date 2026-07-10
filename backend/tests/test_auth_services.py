@@ -51,6 +51,7 @@ from app.modules.auth.tokens import (
     TOKEN_HASH_PURPOSE,
     build_account_action_token,
     create_account_action_token,
+    find_active_account_action_token,
     is_account_action_token_active,
 )
 from app.modules.users.models import User, UserStatus
@@ -88,6 +89,7 @@ class FakeSession:
         self.flush_count = 0
         self.commit_count = 0
         self.rollback_count = 0
+        self.executed_statements: list[object] = []
 
     def add(self, value: object) -> None:
         self.added.append(value)
@@ -98,6 +100,7 @@ class FakeSession:
             raise RuntimeError("flush failed")
 
     async def execute(self, statement: object) -> FakeExecuteResult:
+        self.executed_statements.append(statement)
         return FakeExecuteResult(self.execute_values)
 
     async def commit(self) -> None:
@@ -200,6 +203,32 @@ def test_create_account_action_token_revokes_previous_active_tokens() -> None:
     assert previous.replaced_by_token_id == created.token.id
     assert db.added == [created.token]
     assert db.flush_count == 1
+
+
+def test_find_active_account_action_token_locks_token_for_single_use() -> None:
+    now = datetime(2026, 5, 23, 12, 0, tzinfo=UTC)
+    raw_token = "one-time-action-token"
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        token_type=AccountActionTokenType.PASSWORD_RESET,
+        token_hash=hash_secret(raw_token, purpose=TOKEN_HASH_PURPOSE),
+        sent_to_email="user@example.com",
+        expires_at=now + timedelta(minutes=10),
+    )
+    db = FakeSession(execute_values=[token])
+
+    found = asyncio.run(
+        find_active_account_action_token(
+            db,
+            raw_token=raw_token,
+            token_type=AccountActionTokenType.PASSWORD_RESET,
+            now=now,
+        )
+    )
+
+    assert found is token
+    assert "FOR UPDATE" in str(db.executed_statements[0])
 
 
 def test_user_session_stores_hashes_only_and_uses_fourteen_day_ttl() -> None:
@@ -354,7 +383,7 @@ def test_request_password_reset_creates_reset_preview(
 
     assert preview is not None
     assert preview.purpose is AccountActionTokenType.PASSWORD_RESET
-    assert preview.action_url == "http://localhost:5173/reset-password?token=raw-reset-token-value"
+    assert preview.action_url == "http://localhost:5173/reset-password#token=raw-reset-token-value"
     assert seen == {
         "identifier": "player@example.com",
         "token_type": AccountActionTokenType.PASSWORD_RESET,
@@ -732,13 +761,20 @@ def test_login_repairs_missing_member_role_and_returns_rbac_state(
     assert seen == {"member_reason": "login_repair", "member_audit": True}
 
 
+def test_verification_action_url_keeps_token_out_of_query_string() -> None:
+    assert auth_services._verification_action_url(
+        base_url="http://localhost:5173",
+        raw_token="one-time-action-token",
+    ) == "http://localhost:5173/verify-email#token=one-time-action-token"
+
+
 def test_local_email_preview_logs_only_email_preview_fields(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     expires_at = datetime(2026, 5, 23, 13, 0, tzinfo=UTC)
     preview = build_email_verification_preview(
         recipient_email="user@example.com",
-        action_url="http://localhost:5173/verify?token=one-time-action-token",
+        action_url="http://localhost:5173/verify#token=one-time-action-token",
         expires_at=expires_at,
     )
 

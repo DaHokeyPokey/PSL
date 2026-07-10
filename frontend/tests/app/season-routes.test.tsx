@@ -756,8 +756,8 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   const location = useLocation();
 
   useEffect(() => {
-    onPathChange(`${location.pathname}${location.search}`);
-  }, [location.pathname, location.search, onPathChange]);
+    onPathChange(`${location.pathname}${location.search}${location.hash}`);
+  }, [location.hash, location.pathname, location.search, onPathChange]);
 
   return null;
 }
@@ -1727,7 +1727,7 @@ describe("season routes", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/season-invites?token=raw-token", (path) => paths.push(path));
+    renderAt("/season-invites#token=raw-token", (path) => paths.push(path));
 
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
 

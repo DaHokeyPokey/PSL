@@ -221,11 +221,11 @@ def normalize_display_name(value: str | None) -> str | None:
 
 
 def _verification_action_url(*, base_url: str, raw_token: str) -> str:
-    return f"{base_url.rstrip('/')}/verify-email?token={quote(raw_token, safe='')}"
+    return f"{base_url.rstrip('/')}/verify-email#token={quote(raw_token, safe='')}"
 
 
 def _password_reset_action_url(*, base_url: str, raw_token: str) -> str:
-    return f"{base_url.rstrip('/')}/reset-password?token={quote(raw_token, safe='')}"
+    return f"{base_url.rstrip('/')}/reset-password#token={quote(raw_token, safe='')}"
 
 
 async def _load_rbac_state(

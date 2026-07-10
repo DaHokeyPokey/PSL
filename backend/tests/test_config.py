@@ -1,9 +1,10 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from app.core import config
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +47,12 @@ def test_os_environment_overrides_local_env_file(
     settings = get_settings()
 
     assert settings.database_url == process_database_url
+
+
+@pytest.mark.parametrize("unsafe_flag", ["debug", "sql_echo"])
+def test_production_environment_rejects_diagnostic_flags(unsafe_flag: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(environment="production", **{unsafe_flag: True})
 
 
 def test_production_environment_does_not_load_local_env_file(

@@ -249,7 +249,7 @@ def test_create_account_invite_creates_placeholder_with_policy_valid_password(
         )
     )
 
-    assert preview.action_url == "http://localhost:5173/signup?token=signup-invite-token"
+    assert preview.action_url == "http://localhost:5173/signup#token=signup-invite-token"
     assert len(session.added) == 1
     assert isinstance(session.added[0], User)
     assert session.added[0].password_hash.startswith("$argon2id$")

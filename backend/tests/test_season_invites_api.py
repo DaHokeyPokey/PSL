@@ -66,6 +66,13 @@ class FakeSeasonSession:
         self.rollback_count += 1
 
 
+def test_invite_action_url_keeps_token_out_of_query_string() -> None:
+    assert season_services._build_invite_action_url(
+        invite_base_url="http://localhost:5173/season-invites",
+        raw_invite_token="raw-invite-token",
+    ) == "http://localhost:5173/season-invites#token=raw-invite-token"
+
+
 def _user(**overrides: object) -> User:
     values: dict[str, object] = {
         "id": uuid.uuid4(),

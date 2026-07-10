@@ -239,7 +239,7 @@ def _normalize_optional_description(value: str | None) -> str | None:
 
 
 def _signup_invite_action_url(*, base_url: str, raw_token: str) -> str:
-    return f"{base_url.rstrip('/')}/signup?token={quote(raw_token, safe='')}"
+    return f"{base_url.rstrip('/')}/signup#token={quote(raw_token, safe='')}"
 
 
 def _placeholder_invite_username() -> str:

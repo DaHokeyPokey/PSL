@@ -243,6 +243,26 @@ def test_inspect_avatar_upload_accepts_valid_webp() -> None:
     assert (inspection.width, inspection.height) == (80, 72)
 
 
+def test_inspect_avatar_upload_rejects_truncated_png() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=make_png(64, 64)[:-12],
+            declared_content_type="image/png",
+        )
+
+    assert exc_info.value.code == "avatar_invalid_image"
+
+
+def test_inspect_avatar_upload_rejects_excessive_dimensions() -> None:
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=make_webp_vp8x(10_000, 10_000),
+            declared_content_type="image/webp",
+        )
+
+    assert exc_info.value.code == "avatar_dimensions_too_large"
+
+
 def test_inspect_avatar_upload_rejects_unsupported_declared_content_type() -> None:
     with pytest.raises(profile_services.ProfileValidationError) as exc_info:
         profile_services.inspect_avatar_upload(

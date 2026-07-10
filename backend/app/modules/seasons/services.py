@@ -801,7 +801,7 @@ async def _participation_capabilities(
 
 
 def _build_invite_action_url(*, invite_base_url: str, raw_invite_token: str) -> str:
-    return f"{invite_base_url.rstrip('/')}?token={quote(raw_invite_token, safe='')}"
+    return f"{invite_base_url.rstrip('/')}#token={quote(raw_invite_token, safe='')}"
 
 
 def _new_invite_token() -> tuple[str, str]:
