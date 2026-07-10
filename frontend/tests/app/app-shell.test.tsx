@@ -692,17 +692,22 @@ describe("AppShell", () => {
     });
   });
 
-  it("self-hosts the demo font pair and uses the example theme tokens", () => {
+  it("self-hosts the display fonts and uses one dark-first design foundation", () => {
     expect(appStyles).toContain("@font-face");
     expect(appStyles).toContain('@import "../assets/mana-font/css/mana.css";');
     expect(appStyles).toContain('url("../assets/fonts/Cinzel-latin.woff2")');
     expect(appStyles).toContain('url("../assets/fonts/CormorantGaramond-latin.woff2")');
     expect(appStyles).toContain('font-family: "Cinzel", "Trajan Pro", Georgia, serif;');
     expect(appStyles).toContain('font-family: "Cormorant Garamond", Georgia, serif;');
+    expect(normalizedAppStyles).toContain(':root,\n:root[data-psl-theme="dark"]');
+    expect(appStyles).toContain("--bg-primary: #0d0b0a;");
+    expect(appStyles).toContain("--card-bg: #18120f;");
+    expect(appStyles).toContain("--accent-gold: #c9a35f;");
+    expect(appStyles).toContain("--accent-red: #873b2c;");
+    expect(appStyles).toContain("--control-size: 2.75rem;");
+    expect(appStyles.match(/--control-size:/g)).toHaveLength(1);
     expect(appStyles).toContain(':root[data-psl-theme="light"]');
-    expect(appStyles).toContain("--bg-primary: #f4ead2;");
-    expect(appStyles).toContain("--card-bg: rgba(255, 248, 230, 0.88);");
-    expect(appStyles).toContain("--accent-gold: #b8862f;");
+    expect(appStyles).not.toContain("Example theme alignment");
     expect(appStyles).toContain(".psl-home-card-row");
   });
 
