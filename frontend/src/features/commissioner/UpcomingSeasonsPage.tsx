@@ -1191,6 +1191,7 @@ function SaveChangesDialog({
       }
       headingId="save-upcoming-season-dialog-heading"
       isOpen={isOpen}
+      isPending={isSaving}
       title={heading}
     >
       <p>{message}</p>
@@ -1252,6 +1253,7 @@ function CancelSeasonDialog({
       }
       headingId={headingId}
       isOpen={step !== null}
+      isPending={isCanceling}
       title={isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
     >
       {isFinalStep ? (

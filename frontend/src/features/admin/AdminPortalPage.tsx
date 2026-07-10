@@ -1390,6 +1390,7 @@ function MemberRoleAssignmentDialog({
       closeAriaLabel="Close role assignment confirmation"
       headingId="admin-member-role-confirmation-heading"
       isOpen={action !== null}
+      isPending={isMutating}
       onClose={onCancel}
       title="Assign member role"
     >
@@ -1435,6 +1436,7 @@ function RoleActionDialog({
       closeAriaLabel="Close Admin confirmation"
       headingId="admin-rbac-confirmation-heading"
       isOpen={action !== null}
+      isPending={isMutating}
       onClose={onCancel}
       title={title}
     >
