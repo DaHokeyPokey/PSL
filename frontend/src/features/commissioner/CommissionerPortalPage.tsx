@@ -1212,6 +1212,7 @@ function DashboardCancelSeasonDialog({
       }
       headingId={headingId}
       isOpen={step !== null}
+      isPending={isCanceling}
       title={isFinalStep ? "Cancel Current Season Permanently" : "Cancel Current Season"}
     >
       {isFinalStep ? (
