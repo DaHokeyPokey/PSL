@@ -1743,17 +1743,19 @@ describe("Vault / Deck Builder route", () => {
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
-    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 3);
     let vaultLightningTile = await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
 
     const vaultDrag = dragEventInit();
     fireEvent.dragStart(vaultLightningTile, vaultDrag);
+    fireEvent.mouseDown(vaultLightningTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
     fireEvent.dragEnd(vaultLightningTile, vaultDrag);
 
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(vaultLightningTile).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
     });
   }, 10000);
 
@@ -1769,25 +1771,27 @@ describe("Vault / Deck Builder route", () => {
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
-    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 3);
     await user.click(screen.getByRole("button", { name: "Left home" }));
     const deckPanel = await createDeckFromHome(user, "Drag Out Deck", "left");
-    await addVaultCardToDeck(user, vaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addVaultCardToDeck(user, vaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 3);
 
     let deckLightningTile = await findNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(deckLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    expect(within(deckLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
     const vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
 
     const deckDrag = dragEventInit();
     fireEvent.dragStart(deckLightningTile, deckDrag);
+    fireEvent.mouseDown(deckLightningTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
     fireEvent.dragEnd(deckLightningTile, deckDrag);
 
     await waitFor(() => {
       deckLightningTile = getNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(deckLightningTile).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+      expect(within(deckLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
     });
-    expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
   }, 10000);
 
   it("drags unselected Card Search cards into Vault and decks as single copies", async () => {

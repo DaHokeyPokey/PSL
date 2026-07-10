@@ -355,6 +355,7 @@ export function VaultDeckBuilderPage({
   const sourceDragSelectionIdsRef = useRef<string[]>([]);
   const sourceDragModuleRef = useRef<Extract<VaultModule, "Search" | "Vault"> | null>(null);
   const sourceDropHandledRef = useRef(false);
+  const sourceDragFinishedRef = useRef(false);
   const sourcePointerDragStartRef = useRef<{
     ids: string[];
     module: Extract<VaultModule, "Search" | "Vault">;
@@ -362,6 +363,7 @@ export function VaultDeckBuilderPage({
     y: number;
   } | null>(null);
   const deckDragSelectionIdsRef = useRef<string[]>([]);
+  const deckDragFinishedRef = useRef(false);
   const deckPointerDragStartRef = useRef<{
     ids: string[];
     x: number;
@@ -1315,6 +1317,7 @@ export function VaultDeckBuilderPage({
     setSourceCardDragImage(event, card);
     const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
     sourceDropHandledRef.current = false;
+    sourceDragFinishedRef.current = false;
     sourceDragSelectionIdsRef.current = dragSelectionIds;
     sourceDragModuleRef.current = module;
     setSourceDragModule(module);
@@ -1328,6 +1331,7 @@ export function VaultDeckBuilderPage({
   ) {
     const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
     sourceDropHandledRef.current = false;
+    sourceDragFinishedRef.current = false;
     sourcePointerDragStartRef.current = {
       ids: dragSelectionIds,
       module,
@@ -1355,11 +1359,12 @@ export function VaultDeckBuilderPage({
     fallbackModule: Extract<VaultModule, "Search" | "Vault"> | null = null,
     fallbackSelectionIds: string[] = []
   ) {
-    if (sourceDropHandledRef.current) {
+    if (sourceDropHandledRef.current || sourceDragFinishedRef.current) {
       clearSourceDragState();
       return;
     }
 
+    sourceDragFinishedRef.current = true;
     const dragModule = sourceDragModuleRef.current ?? fallbackModule;
     const selectionIds = currentSourceSelectionIds(dragModule);
     const effectiveSelectionIds = selectionIds.length > 0 ? selectionIds : fallbackSelectionIds;
@@ -1398,12 +1403,14 @@ export function VaultDeckBuilderPage({
     event.dataTransfer.setData("text/plain", "psl-deck-card-selection");
     setSourceCardDragImage(event, card);
     const dragSelectionIds = deckDragSelectionIdsFor(selectionId);
+    deckDragFinishedRef.current = false;
     deckDragSelectionIdsRef.current = dragSelectionIds;
     setDeckDragSelectionIds(dragSelectionIds);
   }
 
   function startDeckCardPointerDrag(event: MouseEvent<HTMLElement>, selectionId: string) {
     const dragSelectionIds = deckDragSelectionIdsFor(selectionId);
+    deckDragFinishedRef.current = false;
     deckDragSelectionIdsRef.current = dragSelectionIds;
     setDeckDragSelectionIds(dragSelectionIds);
     deckPointerDragStartRef.current = {
@@ -1421,6 +1428,12 @@ export function VaultDeckBuilderPage({
 
 
   function finishDeckCardDrag(fallbackSelectionIds: string[] = []) {
+    if (deckDragFinishedRef.current) {
+      clearDeckDragState();
+      return;
+    }
+
+    deckDragFinishedRef.current = true;
     const selectionIds = deckDragSelectionIdsRef.current.length > 0 ? deckDragSelectionIdsRef.current : fallbackSelectionIds;
     subtractDeckCardStacks(selectionIds);
     clearDeckDragState();
@@ -1434,7 +1447,8 @@ export function VaultDeckBuilderPage({
     const sourceDragStart = sourcePointerDragStartRef.current;
     if (sourceDragStart) {
       const movement = Math.hypot(clientX - sourceDragStart.x, clientY - sourceDragStart.y);
-      if (movement >= 16 && sourceDragStart.module === "Vault") {
+      if (movement >= 16 && sourceDragStart.module === "Vault" && !sourceDragFinishedRef.current) {
+        sourceDragFinishedRef.current = true;
         subtractVaultSourceCards(sourceDragStart.ids);
       }
       clearSourceDragState();
@@ -1443,7 +1457,8 @@ export function VaultDeckBuilderPage({
     const deckDragStart = deckPointerDragStartRef.current;
     if (deckDragStart) {
       const movement = Math.hypot(clientX - deckDragStart.x, clientY - deckDragStart.y);
-      if (movement >= 16) {
+      if (movement >= 16 && !deckDragFinishedRef.current) {
+        deckDragFinishedRef.current = true;
         subtractDeckCardStacks(deckDragStart.ids);
       }
       clearDeckDragState();
