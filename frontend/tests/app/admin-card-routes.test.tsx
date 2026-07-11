@@ -35,6 +35,7 @@ function verifiedUserResponse(
 function syncStatusResponse(status = "succeeded"): Response {
   return jsonResponse({
     is_running: false,
+    sync_mode: "manual",
     latest_run: {
       id: "run-1",
       status,
@@ -83,6 +84,19 @@ afterEach(() => {
 });
 
 describe("Admin sync routes", () => {
+  it("announces loading without presenting a false empty sync history", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.read"]))
+      .mockImplementationOnce(() => new Promise<Response>(() => undefined));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    expect(await screen.findByRole("status", { name: "Loading Scryfall sync status" })).toBeTruthy();
+    expect(screen.queryByText("No recorded sync runs")).toBeNull();
+  });
+
   it("shows Admin sync status and triggers manual sync for users with Scryfall write permission", async () => {
     const fetchMock = vi
       .fn()
@@ -97,7 +111,7 @@ describe("Admin sync routes", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     });
-    expect(await screen.findByText("succeeded")).toBeTruthy();
+    expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
 
     await user.click(screen.getByRole("button", { name: "Run sync" }));
 
@@ -122,7 +136,7 @@ describe("Admin sync routes", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     });
-    expect(await screen.findByText("succeeded")).toBeTruthy();
+    expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
       true
     );

@@ -71,6 +71,11 @@ function seasonEnvelope(overrides: Record<string, unknown> = {}): unknown {
       selected_set_id: "set-1",
       secondary_selected_set: { id: "set-2", code: "dft", name: "Draft Booster Set" },
       secondary_selected_set_id: "set-2",
+      additional_selected_sets: [
+        { id: "set-2", code: "dft", name: "Draft Booster Set" },
+        { id: "set-3", code: "mkm", name: "Murders at Karlov Manor" }
+      ],
+      additional_selected_set_ids: ["set-2", "set-3"],
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
@@ -552,6 +557,8 @@ describe("season API", () => {
           seasonEnvelope({
             secondary_selected_set: null,
             secondary_selected_set_id: null,
+            additional_selected_sets: [],
+            additional_selected_set_ids: [],
             secondary_season_pack_count: 0
           })
         )
@@ -568,6 +575,7 @@ describe("season API", () => {
       name: " Friday Sealed ",
       selectedSetId: "set-1",
       secondarySelectedSetId: "set-2",
+      additionalSelectedSetIds: ["set-2", "set-3"],
       seasonStartDate: "2026-06-06",
       weekStartDay: "saturday",
       businessTimezone: "America/New_York",
@@ -608,6 +616,8 @@ describe("season API", () => {
     expect(updated.seasonPackCount).toBe(15);
     expect(created.seasonPackCount).toBe(15);
     expect(created.secondarySelectedSetId).toBe("set-2");
+    expect(created.additionalSelectedSetIds).toEqual(["set-2", "set-3"]);
+    expect(created.additionalSelectedSets.map((set) => set.code)).toEqual(["dft", "mkm"]);
     expect(created.secondarySeasonPackCount).toBe(4);
     expect(updated.secondarySelectedSetId).toBeNull();
     expect(updated.secondarySeasonPackCount).toBe(0);
@@ -621,6 +631,7 @@ describe("season API", () => {
           name: "Friday Sealed",
           selected_set_id: "set-1",
           secondary_selected_set_id: "set-2",
+          additional_selected_set_ids: ["set-2", "set-3"],
           season_start_date: "2026-06-06",
           week_start_day: "saturday",
           business_timezone: "America/New_York",
@@ -647,6 +658,7 @@ describe("season API", () => {
           name: "Friday Sealed Reloaded",
           selected_set_id: "set-1",
           secondary_selected_set_id: null,
+          additional_selected_set_ids: [],
           season_start_date: "2026-06-06",
           week_start_day: "saturday",
           business_timezone: "America/New_York",
@@ -727,6 +739,7 @@ describe("season API", () => {
           name: "Friday Sealed",
           selected_set_id: "set-1",
           secondary_selected_set_id: null,
+          additional_selected_set_ids: [],
           season_start_date: "2026-06-06",
           week_start_day: "saturday",
           business_timezone: "America/New_York",
@@ -804,6 +817,7 @@ describe("season API", () => {
         body: JSON.stringify({
           selected_set_id: "set-1",
           secondary_selected_set_id: null,
+          additional_selected_set_ids: [],
           season_start_date: "2026-06-06",
           week_start_day: "saturday",
           business_timezone: "America/New_York",

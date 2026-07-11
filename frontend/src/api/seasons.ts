@@ -53,6 +53,7 @@ export interface SeasonUserSummary {
 export interface SeasonSettingsPayload {
   selectedSetId: string | null;
   secondarySelectedSetId?: string | null;
+  additionalSelectedSetIds?: string[];
   seasonStartDate: string | null;
   weekStartDay: WeekDay;
   businessTimezone: string;
@@ -80,6 +81,8 @@ export interface SeasonDetail extends SeasonSettingsPayload {
   selectedSet: SeasonSelectedSet | null;
   secondarySelectedSet: SeasonSelectedSet | null;
   secondarySelectedSetId: string | null;
+  additionalSelectedSets: SeasonSelectedSet[];
+  additionalSelectedSetIds: string[];
   secondarySeasonPackCount: number;
   includeCommissionerAsMember: boolean;
   activeParticipantCount: number;
@@ -1052,7 +1055,11 @@ export async function archiveNotification(notificationId: string): Promise<Seaso
 function settingsRequestBody(payload: SeasonSettingsPayload): Record<string, unknown> {
   return {
     selected_set_id: payload.selectedSetId || null,
-    secondary_selected_set_id: payload.secondarySelectedSetId || null,
+    secondary_selected_set_id:
+      payload.additionalSelectedSetIds?.[0] ?? payload.secondarySelectedSetId ?? null,
+    additional_selected_set_ids:
+      payload.additionalSelectedSetIds ??
+      (payload.secondarySelectedSetId ? [payload.secondarySelectedSetId] : []),
     season_start_date: payload.seasonStartDate || null,
     week_start_day: payload.weekStartDay,
     business_timezone: payload.businessTimezone,
@@ -1088,6 +1095,27 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
   const secondarySelectedSet = isRecord(season.secondary_selected_set)
     ? season.secondary_selected_set
     : null;
+  const additionalSelectedSets = Array.isArray(season.additional_selected_sets)
+    ? season.additional_selected_sets.map((set) => {
+        const record = requireRecord(set, "Invalid season response.");
+        return {
+          id: readString(record, "id", "Invalid season response."),
+          code: readString(record, "code", "Invalid season response."),
+          name: readString(record, "name", "Invalid season response.")
+        };
+      })
+    : secondarySelectedSet === null
+      ? []
+      : [
+          {
+            id: readString(secondarySelectedSet, "id", "Invalid season response."),
+            code: readString(secondarySelectedSet, "code", "Invalid season response."),
+            name: readString(secondarySelectedSet, "name", "Invalid season response.")
+          }
+        ];
+  const additionalSelectedSetIds = Array.isArray(season.additional_selected_set_ids)
+    ? readStringArray(season, "additional_selected_set_ids")
+    : additionalSelectedSets.map((set) => set.id);
   return {
     id: readString(season, "id", "Invalid season response."),
     name: readString(season, "name", "Invalid season response."),
@@ -1112,10 +1140,9 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
       readNullableString(season, "selected_set_id") ??
       (selectedSet === null ? null : readString(selectedSet, "id", "Invalid season response.")),
     secondarySelectedSetId:
-      readNullableString(season, "secondary_selected_set_id") ??
-      (secondarySelectedSet === null
-        ? null
-        : readString(secondarySelectedSet, "id", "Invalid season response.")),
+      readNullableString(season, "secondary_selected_set_id") ?? additionalSelectedSetIds[0] ?? null,
+    additionalSelectedSets,
+    additionalSelectedSetIds,
     seasonStartDate: readNullableString(season, "season_start_date"),
     weekStartDay: readString(season, "week_start_day", "Invalid season response.") as WeekDay,
     businessTimezone: readString(season, "business_timezone", "Invalid season response."),

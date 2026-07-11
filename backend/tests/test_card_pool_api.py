@@ -1225,7 +1225,9 @@ def test_record_weekly_intake_rejects_card_outside_selected_set() -> None:
     season = _season(selected_set.id, actor.id)
     participant = _participant(season_id=season.id, user_id=actor.id)
     other_card = _card_record(other_set.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], [(other_card, other_set)]])
+    db = FakeCardPoolSession(
+        execute_results=[[season], [participant], [(other_card, other_set)], []]
+    )
 
     with pytest.raises(CardPoolValidationError) as exc_info:
         asyncio.run(
@@ -1613,7 +1615,9 @@ def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
     season = _season(selected_set.id, actor.id)
     participant = _participant(season_id=season.id, user_id=actor.id)
     other_card = _card_record(other_set.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], [(other_card, other_set)]])
+    db = FakeCardPoolSession(
+        execute_results=[[season], [participant], [(other_card, other_set)], []]
+    )
 
     with pytest.raises(CardPoolValidationError) as exc_info:
         asyncio.run(

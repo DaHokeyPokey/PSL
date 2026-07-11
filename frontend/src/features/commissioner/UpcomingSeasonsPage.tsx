@@ -136,7 +136,7 @@ export function UpcomingSeasonsPage() {
         formatDate(season.seasonEndDate),
         formatLifecyclePhase(season.lifecyclePhase),
         setLabel(season.selectedSet),
-        setLabel(season.secondarySelectedSet)
+        season.additionalSelectedSets.map(setLabel).join(" ")
       ]
         .join(" ")
         .toLowerCase()
@@ -820,7 +820,7 @@ export function UpcomingSeasonsPage() {
                         options={SEASON_PACK_OPTIONS}
                         value={editForm.seasonPackCount}
                       />
-                      {selectedSeason.secondarySelectedSet ? (
+                      {selectedSeason.additionalSelectedSets.length > 0 ? (
                         <SelectField
                           label="Additional set packs"
                           onChange={(value) => updateEditField("secondarySeasonPackCount", value)}
@@ -865,7 +865,7 @@ export function UpcomingSeasonsPage() {
                         label="Season packs"
                         value={`${selectedSeason.seasonPackCount} packs`}
                       />
-                      {selectedSeason.secondarySelectedSet ? (
+                      {selectedSeason.additionalSelectedSets.length > 0 ? (
                         <ReadonlyField
                           label="Additional set packs"
                           value={`${selectedSeason.secondarySeasonPackCount} packs`}
@@ -1351,7 +1351,8 @@ function toSettingsPayload(
 ): SeasonSettingsPayload {
   return {
     selectedSetId: season.selectedSetId,
-    secondarySelectedSetId: season.secondarySelectedSetId,
+    secondarySelectedSetId: season.additionalSelectedSetIds[0] ?? null,
+    additionalSelectedSetIds: season.additionalSelectedSetIds,
     seasonStartDate: season.seasonStartDate,
     weekStartDay: season.weekStartDay,
     businessTimezone: season.businessTimezone,
@@ -1364,7 +1365,8 @@ function toSettingsPayload(
     deckMinimumSize: Number(form.deckMinimumSize),
     initialPackCount: Number(form.initialPackCount),
     seasonPackCount: Number(form.seasonPackCount),
-    secondarySeasonPackCount: season.secondarySelectedSet ? Number(form.secondarySeasonPackCount) : 0,
+    secondarySeasonPackCount:
+      season.additionalSelectedSets.length > 0 ? Number(form.secondarySeasonPackCount) : 0,
     maxCopiesPerCard: form.maxCopiesPerCard === "" ? null : Number(form.maxCopiesPerCard)
   };
 }

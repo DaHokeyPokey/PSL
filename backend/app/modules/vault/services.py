@@ -14,6 +14,7 @@ from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
+    SeasonAdditionalSet,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -467,17 +468,28 @@ def _validate_allowance_for_delta(
         )
 
 
-def _validate_card_for_season(
+async def _load_allowed_season_set_ids(
+    db: CardPoolDbSession,
     *,
     season: Season,
+) -> set[uuid.UUID]:
+    result = await db.execute(
+        select(SeasonAdditionalSet.set_id).where(SeasonAdditionalSet.season_id == season.id)
+    )
+    return {season.selected_set_id, *result.scalars().all()} - {None}
+
+
+def _validate_card_for_season(
+    *,
+    allowed_set_ids: set[uuid.UUID],
     card: CardPrinting,
     set_record: ScryfallSet,
     finish: CardFinish,
 ) -> None:
-    if card.set_id != season.selected_set_id or set_record.id != season.selected_set_id:
+    if card.set_id not in allowed_set_ids or set_record.id not in allowed_set_ids:
         raise CardPoolValidationError(
             code="card_not_in_selected_set",
-            message="Card printing is not in the season selected set.",
+            message="Card printing is not in an allowed season set.",
         )
     if not card.is_allowed_for_beta or not set_record.is_allowed_for_beta:
         raise CardPoolValidationError(
@@ -545,8 +557,11 @@ async def update_card_pool_entry(
                 message="Card printing is not available.",
             )
         card, set_record = card_pair
+        allowed_set_ids = {season.selected_set_id} - {None}
+        if card.set_id not in allowed_set_ids:
+            allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
         _validate_card_for_season(
-            season=season,
+            allowed_set_ids=allowed_set_ids,
             card=card,
             set_record=set_record,
             finish=finish,
@@ -671,8 +686,11 @@ async def _record_weekly_intake_for_owner(
             message="Card printing is not available.",
         )
     card, set_record = card_pair
+    allowed_set_ids = {season.selected_set_id} - {None}
+    if card.set_id not in allowed_set_ids:
+        allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
     _validate_card_for_season(
-        season=season,
+        allowed_set_ids=allowed_set_ids,
         card=card,
         set_record=set_record,
         finish=finish,
@@ -1135,7 +1153,11 @@ async def list_card_pool(
         .where(
             SeasonCardPoolEntry.season_id == season.id,
             SeasonCardPoolEntry.user_id == owner_user_id,
-            CardPrinting.set_id == season.selected_set_id,
+            CardPrinting.set_id.in_(
+                select(SeasonAdditionalSet.set_id).where(
+                    SeasonAdditionalSet.season_id == season.id
+                ).union_all(select(Season.selected_set_id).where(Season.id == season.id))
+            ),
         )
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
         .limit(limit + 1)

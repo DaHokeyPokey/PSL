@@ -4,7 +4,7 @@ const DEFAULT_API_BASE_PATH = "/api/v1";
 type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null;
 
 export interface ApiFetchOptions extends Omit<RequestInit, "body" | "credentials" | "headers"> {
-  body?: JsonBody | FormData;
+  body?: Blob | JsonBody | FormData;
   headers?: Record<string, string>;
 }
 
@@ -73,7 +73,11 @@ function buildHeaders(options: ApiFetchOptions): Record<string, string> {
     ...options.headers
   };
 
-  if (options.body !== undefined && !(options.body instanceof FormData)) {
+  if (
+    options.body !== undefined &&
+    !(options.body instanceof FormData) &&
+    !(options.body instanceof Blob)
+  ) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -81,7 +85,7 @@ function buildHeaders(options: ApiFetchOptions): Record<string, string> {
 }
 
 function serializeBody(body: ApiFetchOptions["body"]): BodyInit | null | undefined {
-  if (body === undefined || body instanceof FormData) {
+  if (body === undefined || body instanceof Blob || body instanceof FormData) {
     return body;
   }
 

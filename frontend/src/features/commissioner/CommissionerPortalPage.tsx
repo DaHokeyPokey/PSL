@@ -75,6 +75,7 @@ export function CommissionerPortalPage() {
             <p className="title is-5">{sectionTitle}</p>
           </div>
           <button
+            aria-current={isDashboardActive ? "page" : undefined}
             aria-pressed={isDashboardActive}
             className={`psl-commissioner-sidebar-item${isDashboardActive ? " is-active" : ""}`}
             onClick={() => navigate("/commissioner")}
@@ -84,6 +85,7 @@ export function CommissionerPortalPage() {
             <span>Dashboard</span>
           </button>
           <button
+            aria-current={isCreateSeasonActive ? "page" : undefined}
             aria-pressed={isCreateSeasonActive}
             className={`psl-commissioner-sidebar-item${isCreateSeasonActive ? " is-active" : ""}`}
             onClick={() => navigate("/commissioner/create-season")}
@@ -93,6 +95,7 @@ export function CommissionerPortalPage() {
             <span>Create a Season</span>
           </button>
           <button
+            aria-current={isUpcomingSeasonsActive ? "page" : undefined}
             aria-pressed={isUpcomingSeasonsActive}
             className={`psl-commissioner-sidebar-item${isUpcomingSeasonsActive ? " is-active" : ""}`}
             onClick={() => navigate("/commissioner/upcoming-seasons")}
@@ -102,13 +105,19 @@ export function CommissionerPortalPage() {
             <span>Upcoming Seasons</span>
           </button>
           <button
+            aria-describedby="completed-seasons-unavailable"
             aria-pressed="false"
             className="psl-commissioner-sidebar-item"
+            disabled
+            title="Completed seasons are not available yet."
             type="button"
           >
             <CalendarDays aria-hidden="true" size={18} />
             <span>Completed Seasons</span>
           </button>
+          <span className="is-sr-only" id="completed-seasons-unavailable">
+            Completed season history is not available yet.
+          </span>
         </nav>
 
         <div className="psl-commissioner-content">
@@ -437,8 +446,12 @@ function CommissionerDashboard() {
     return (
       <section
         aria-label="Commissioner Dashboard"
+        aria-live="polite"
         className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
-      />
+        role="status"
+      >
+        <p>Loading Commissioner dashboard…</p>
+      </section>
     );
   }
 

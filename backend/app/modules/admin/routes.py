@@ -11,16 +11,34 @@ from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.jobs.scryfall_sync import run_scryfall_sync_job
 from app.modules.admin import services as admin_services
+from app.modules.admin.midseason_import import (
+    MAX_FILE_BYTES,
+    ImportDbSession,
+    ImportReadDbSession,
+    MainImportNotFoundError,
+    MainImportValidationError,
+    apply_main_import,
+    discard_main_import,
+    finalize_main_import,
+    load_main_import_status,
+    map_imported_placeholder,
+    parse_multipart_import_files,
+    preview_imported_pool,
+    preview_main_import,
+    replace_imported_pool,
+)
 from app.modules.admin.schemas import (
     AdminAccountInviteRequest,
     AdminAccountInviteResponse,
     AdminAuditLogListResponse,
     AdminAuditLogResponse,
+    AdminConfirmedActionRequest,
     AdminCreateRoleRequest,
     AdminHealthResponse,
     AdminMemberListResponse,
     AdminMemberResponse,
     AdminPaginationResponse,
+    AdminPlaceholderMappingRequest,
     AdminPermissionResponse,
     AdminRbacPermissionsResponse,
     AdminRbacRolesResponse,
@@ -426,6 +444,364 @@ async def trigger_scryfall_sync(
     return AdminScryfallSyncRunEnvelope(
         run=AdminScryfallSyncRunResponse.from_run(sync_run),
     )
+
+
+async def _read_bounded_body(
+    request: Request,
+    *,
+    limit: int,
+    message: str,
+) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ApiError(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                code="import_file_too_large",
+                message=message,
+            )
+    return bytes(body)
+
+
+async def _read_bounded_pool_body(request: Request) -> bytes:
+    return await _read_bounded_body(
+        request,
+        limit=MAX_FILE_BYTES,
+        message="Card pool file exceeds size limit.",
+    )
+
+
+async def _read_bounded_main_import_body(request: Request) -> bytes:
+    return await _read_bounded_body(
+        request,
+        limit=(MAX_FILE_BYTES * 4) + 100_000,
+        message="Import request exceeds size limit.",
+    )
+
+
+@router.post("/midseason-import/preview")
+async def preview_midseason_import(
+    request: Request,
+    _context: AuthenticatedSessionContext = Depends(require_admin_user),
+) -> dict[str, object]:
+    try:
+        files = parse_multipart_import_files(
+            request.headers.get("content-type", ""),
+            await _read_bounded_main_import_body(request),
+        )
+    except ValueError as exc:
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_import_upload",
+            message=str(exc),
+        ) from exc
+    preview = preview_main_import(files)
+    return {
+        "digest": preview.digest,
+        "is_valid": preview.is_valid,
+        "aggregates": preview.aggregates,
+        "errors": [
+            {
+                "file": error.file,
+                "row": error.row,
+                "code": error.code,
+                "message": error.message,
+            }
+            for error in preview.errors
+        ],
+    }
+
+
+@router.post("/midseason-import/{import_id}/discard")
+async def discard_midseason_import(
+    import_id: uuid.UUID,
+    _payload: AdminConfirmedActionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        result = await discard_main_import(
+            db,
+            import_id=import_id,
+            actor_user_id=context.user.id,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_not_found",
+            message="Midseason import not found.",
+        ) from exc
+    except MainImportValidationError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code=exc.code,
+            message=str(exc),
+        ) from exc
+    return {"import_id": result.import_id, "season_id": result.season_id}
+
+
+@router.post("/midseason-import/{import_id}/finalize")
+async def finalize_midseason_import(
+    import_id: uuid.UUID,
+    _payload: AdminConfirmedActionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        result = await finalize_main_import(
+            db,
+            import_id=import_id,
+            actor_user_id=context.user.id,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_not_found",
+            message="Midseason import not found.",
+        ) from exc
+    except MainImportValidationError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code=exc.code,
+            message=str(exc),
+        ) from exc
+    return {
+        "import_id": result.import_id,
+        "season_id": result.season_id,
+        "idempotent": result.idempotent,
+    }
+
+
+@router.post("/midseason-import/players/{import_player_id}/map")
+async def map_midseason_import_placeholder(
+    import_player_id: uuid.UUID,
+    payload: AdminPlaceholderMappingRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        result = await map_imported_placeholder(
+            db,
+            import_player_id=import_player_id,
+            target_user_id=payload.target_user_id,
+            actor_user_id=context.user.id,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_player_not_found",
+            message="Midseason import player not found.",
+        ) from exc
+    except MainImportValidationError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code=exc.code,
+            message=str(exc),
+        ) from exc
+    return {
+        "import_player_id": result.import_player_id,
+        "target_user_id": result.target_user_id,
+        "idempotent": result.idempotent,
+    }
+
+
+@router.post("/midseason-import/players/{import_player_id}/pool/preview")
+async def preview_midseason_import_pool(
+    import_player_id: uuid.UUID,
+    request: Request,
+    _context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportReadDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        preview = await preview_imported_pool(
+            db,
+            import_player_id=import_player_id,
+            content=await _read_bounded_pool_body(request),
+        )
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_player_not_found",
+            message="Midseason import player not found.",
+        ) from exc
+    except MainImportValidationError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code=exc.code,
+            message=str(exc),
+        ) from exc
+    return {
+        "digest": preview.digest,
+        "is_valid": preview.is_valid,
+        "diff": preview.diff,
+        "total_quantity": sum(preview.quantities.values()),
+        "errors": [
+            {
+                "file": error.file,
+                "row": error.row,
+                "code": error.code,
+                "message": error.message,
+            }
+            for error in preview.errors
+        ],
+    }
+
+
+@router.post("/midseason-import/players/{import_player_id}/pool/apply")
+async def apply_midseason_import_pool(
+    import_player_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    expected_digest = request.headers.get("x-import-digest", "").casefold()
+    if len(expected_digest) != 64 or any(
+        character not in "0123456789abcdef" for character in expected_digest
+    ):
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_import_digest",
+            message="Valid import preview digest is required.",
+        )
+    try:
+        result = await replace_imported_pool(
+            db,
+            import_player_id=import_player_id,
+            content=await _read_bounded_pool_body(request),
+            expected_digest=expected_digest,
+            actor_user_id=context.user.id,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_player_not_found",
+            message="Midseason import player not found.",
+        ) from exc
+    except MainImportValidationError as exc:
+        conflict_codes = {
+            "import_digest_mismatch",
+            "import_finalized",
+            "import_player_conflict",
+            "pool_import_conflict",
+        }
+        raise ApiError(
+            status_code=(
+                status.HTTP_409_CONFLICT
+                if exc.code in conflict_codes
+                else status.HTTP_400_BAD_REQUEST
+            ),
+            code=exc.code,
+            message=str(exc),
+        ) from exc
+    return {
+        "digest": result.digest,
+        "diff": result.diff,
+        "idempotent": result.idempotent,
+    }
+
+
+@router.post("/midseason-import/apply", status_code=status.HTTP_201_CREATED)
+async def apply_midseason_import(
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    expected_digest = request.headers.get("x-import-digest", "").casefold()
+    if len(expected_digest) != 64 or any(
+        character not in "0123456789abcdef" for character in expected_digest
+    ):
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_import_digest",
+            message="Valid import preview digest is required.",
+        )
+    try:
+        files = parse_multipart_import_files(
+            request.headers.get("content-type", ""),
+            await _read_bounded_main_import_body(request),
+        )
+        result = await apply_main_import(
+            db,
+            files=files,
+            expected_digest=expected_digest,
+            actor_user_id=context.user.id,
+            request_id=request_context_from_request(request).request_id,
+        )
+    except ValueError as exc:
+        if isinstance(exc, MainImportValidationError):
+            conflict_codes = {
+                "duplicate_import",
+                "import_conflict",
+                "import_digest_mismatch",
+                "player_identity_conflict",
+                "season_conflict",
+            }
+            error_status = (
+                status.HTTP_409_CONFLICT
+                if exc.code in conflict_codes
+                else status.HTTP_400_BAD_REQUEST
+            )
+            code = exc.code
+            message = str(exc)
+        else:
+            error_status = status.HTTP_400_BAD_REQUEST
+            code = "invalid_import_upload"
+            message = str(exc)
+        raise ApiError(status_code=error_status, code=code, message=message) from exc
+    return {
+        "import_id": result.import_id,
+        "season_id": result.season_id,
+        "status": "awaiting_pools",
+    }
+
+
+@router.get("/midseason-import/{import_id}/status")
+async def get_midseason_import_status(
+    import_id: uuid.UUID,
+    _context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: ImportReadDbSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        import_status = await load_main_import_status(db, import_id=import_id)
+    except MainImportNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="midseason_import_not_found",
+            message="Midseason import not found.",
+        ) from exc
+    return {
+        "import_id": import_status.import_id,
+        "season_id": import_status.season_id,
+        "season_name": import_status.season_name,
+        "status": import_status.status,
+        "player_count": import_status.player_count,
+        "pool_uploaded_count": import_status.pool_uploaded_count,
+        "pool_pending_count": import_status.pool_pending_count,
+        "can_finalize": import_status.can_finalize,
+        "players": [
+            {
+                "import_player_id": player.import_player_id,
+                "participant_id": player.participant_id,
+                "player_key": player.player_key,
+                "display_name": player.display_name,
+                "is_placeholder": player.is_placeholder,
+                "is_mapped": player.is_mapped,
+                "pool_uploaded": player.pool_uploaded,
+                "pool_uploaded_at": player.pool_uploaded_at,
+            }
+            for player in import_status.players
+        ],
+        "created_at": import_status.created_at,
+        "finalized_at": import_status.finalized_at,
+    }
 
 
 __all__ = ["router"]

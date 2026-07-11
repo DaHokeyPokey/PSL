@@ -9,7 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -38,11 +38,15 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
+import { MidseasonImportSection } from "./MidseasonImportSection";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
-type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
+type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit" | "midseason-import";
 type PendingMemberRoleAssignment =
   | { member: AdminMemberSummary; roleName: string; roleSlug: string }
+  | null;
+type PendingMemberRoleRemoval =
+  | { member: AdminMemberSummary; roleSlug: string }
   | null;
 type PendingRoleAction =
   | { kind: "delete-role"; role: AdminRole }
@@ -62,6 +66,7 @@ interface PermissionTreeGroup {
 }
 
 interface AdminSectionConfig {
+  adminOnly?: boolean;
   id: AdminSectionId;
   title: string;
   permission: string;
@@ -110,6 +115,14 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
     permission: "audit.read",
     path: "/admin/audit",
     icon: ClipboardList
+  },
+  {
+    adminOnly: true,
+    id: "midseason-import",
+    title: "Midseason import",
+    permission: "",
+    path: "/admin/midseason-import",
+    icon: Database
   }
 ];
 
@@ -152,7 +165,7 @@ export function AdminPortalPage() {
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
   const activeSection = resolveActiveSection(section, permissions, isAdmin);
   const canViewActiveSection =
-    session.status === "authenticated" && canAccessAdminSection(permissions, activeSection.permission, isAdmin);
+    session.status === "authenticated" && canAccessAdminSection(permissions, activeSection, isAdmin);
   const ActiveSectionIcon = activeSection.icon;
 
   return (
@@ -166,7 +179,7 @@ export function AdminPortalPage() {
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
               active={item.id === activeSection.id}
-              canView={canAccessAdminSection(permissions, item.permission, isAdmin)}
+              canView={canAccessAdminSection(permissions, item, isAdmin)}
               item={item}
               key={item.id}
             />
@@ -237,6 +250,8 @@ function AdminSectionContent({ sectionId }: { sectionId: AdminSectionId }) {
       return <HealthSection />;
     case "audit":
       return <AuditSection />;
+    case "midseason-import":
+      return <MidseasonImportSection />;
   }
 }
 
@@ -251,8 +266,10 @@ function UsersSection() {
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [pendingRoleAssignment, setPendingRoleAssignment] = useState<PendingMemberRoleAssignment>(null);
+  const [pendingRoleRemoval, setPendingRoleRemoval] = useState<PendingMemberRoleRemoval>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const assignableRoles = useMemo(() => roles.filter(canAssignRole), [roles]);
   const totalMemberPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
@@ -369,23 +386,22 @@ function UsersSection() {
     }
   }
 
-  async function removeRole(member: AdminMemberSummary, roleSlug: string) {
-    const confirmed = window.confirm(
-      `Remove ${roleSlug} from ${member.username}? Their access may change immediately.`
-    );
-    if (!confirmed) {
+  async function confirmRemoveRole() {
+    if (!pendingRoleRemoval) {
       return;
     }
     setIsMutating(true);
     setNotice(null);
     setError(null);
     try {
-      await revokeAdminMemberRole(member.id, roleSlug);
+      await revokeAdminMemberRole(pendingRoleRemoval.member.id, pendingRoleRemoval.roleSlug);
       const response = await listAdminMembers({ query: searchQuery });
       setMembers(response.items);
       setCurrentMemberPage(1);
       setSelectedRoleByUserId(defaultRoleSelections(response.items));
-      setNotice(`Role removed from ${member.username}.`);
+      setNotice(`Role removed from ${pendingRoleRemoval.member.username}.`);
+      setPendingRoleRemoval(null);
+      queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
     } catch (caught) {
       setError(safeAdminPortalError(caught));
     } finally {
@@ -401,6 +417,11 @@ function UsersSection() {
         </ToastNotification>
       ) : null}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {isLoading ? (
+        <p aria-label="Loading Admin members" aria-live="polite" className="psl-admin-status" role="status">
+          Loading Admin members…
+        </p>
+      ) : null}
 
       <article className="psl-admin-panel">
         <div className="psl-admin-panel-header">
@@ -432,7 +453,7 @@ function UsersSection() {
       <article className="psl-admin-panel">
         <div className="psl-admin-panel-header">
           <div>
-            <h3 className="title is-5">Member directory</h3>
+            <h3 className="title is-5" ref={memberDirectoryHeadingRef} tabIndex={-1}>Member directory</h3>
             <p className="subtitle is-6">Review roles and effective access before changing assignments.</p>
           </div>
           <Users aria-hidden="true" size={22} />
@@ -497,7 +518,7 @@ function UsersSection() {
                                   <button
                                     aria-label={`Remove ${roleSlug} from ${member.username}`}
                                     disabled={isMutating}
-                                    onClick={() => void removeRole(member, roleSlug)}
+                                    onClick={() => setPendingRoleRemoval({ member, roleSlug })}
                                     type="button"
                                   >
                                     <Trash2 aria-hidden="true" size={12} />
@@ -587,6 +608,12 @@ function UsersSection() {
         isMutating={isMutating}
         onCancel={() => setPendingRoleAssignment(null)}
         onConfirm={() => void confirmAssignRole()}
+      />
+      <MemberRoleRemovalDialog
+        action={pendingRoleRemoval}
+        isMutating={isMutating}
+        onCancel={() => setPendingRoleRemoval(null)}
+        onConfirm={() => void confirmRemoveRole()}
       />
     </div>
   );
@@ -812,6 +839,11 @@ function RolesPermissionsSection() {
         </form>
       </article>
 
+      {isLoading ? (
+        <p aria-label="Loading roles and permissions" aria-live="polite" className="psl-admin-status" role="status">
+          Loading roles and permissions…
+        </p>
+      ) : (
       <div className="psl-admin-rbac-workbench">
         <RoleList
           onDelete={(role) => setPendingAction({ kind: "delete-role", role })}
@@ -834,6 +866,7 @@ function RolesPermissionsSection() {
           role={selectedRole}
         />
       </div>
+      )}
 
       <RoleActionDialog
         action={pendingAction}
@@ -1089,6 +1122,9 @@ function HealthSection() {
   return (
     <div className="psl-admin-section-stack">
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {isLoading ? (
+        <p aria-live="polite" className="psl-admin-status" role="status">Loading database health…</p>
+      ) : null}
       <article className="psl-admin-panel">
         <div className="psl-admin-panel-header">
           <div>
@@ -1148,6 +1184,9 @@ function AuditSection() {
   return (
     <div className="psl-admin-section-stack">
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {isLoading ? (
+        <p aria-live="polite" className="psl-admin-status" role="status">Loading website logs…</p>
+      ) : null}
       <article className="psl-admin-panel">
         <div className="psl-admin-panel-header">
           <div>
@@ -1402,6 +1441,47 @@ function MemberRoleAssignmentDialog({
   );
 }
 
+function MemberRoleRemovalDialog({
+  action,
+  isMutating,
+  onCancel,
+  onConfirm
+}: {
+  action: PendingMemberRoleRemoval;
+  isMutating: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!action) {
+    return null;
+  }
+
+  return (
+    <ConfirmationDialog
+      actions={
+        <>
+          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
+            Cancel
+          </button>
+          <button className="button is-danger" disabled={isMutating} onClick={onConfirm} type="button">
+            <Trash2 aria-hidden="true" size={16} />
+            <span>{isMutating ? "Removing" : "Remove role"}</span>
+          </button>
+        </>
+      }
+      closeAriaLabel="Close role removal confirmation"
+      headingId="admin-member-role-removal-heading"
+      isOpen={action !== null}
+      isPending={isMutating}
+      onClose={onCancel}
+      title="Remove member role"
+    >
+      <p>Remove {action.roleSlug} from {action.member.username}?</p>
+      <p>Their access may change immediately.</p>
+    </ConfirmationDialog>
+  );
+}
+
 function RoleActionDialog({
   action,
   isMutating,
@@ -1459,10 +1539,10 @@ function RoleActionDialog({
 
 function canAccessAdminSection(
   permissions: readonly string[],
-  permission: string,
+  section: AdminSectionConfig,
   isAdmin: boolean
 ): boolean {
-  return isAdmin || hasPermission(permissions, permission);
+  return isAdmin || (!section.adminOnly && hasPermission(permissions, section.permission));
 }
 
 function resolveActiveSection(
@@ -1476,7 +1556,7 @@ function resolveActiveSection(
   }
 
   return (
-    ADMIN_SECTIONS.find((item) => canAccessAdminSection(permissions, item.permission, isAdmin)) ??
+    ADMIN_SECTIONS.find((item) => canAccessAdminSection(permissions, item, isAdmin)) ??
     ADMIN_SECTIONS[0]
   );
 }
