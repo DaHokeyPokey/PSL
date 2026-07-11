@@ -258,7 +258,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("navigation", { name: "League destinations" })).toBeTruthy();
   });
 
-  it("keeps the profile page blank until profile data can paint", async () => {
+  it("keeps profile loading semantic without painting false content", async () => {
     let resolveProfile: (response: Response) => void = () => {};
     const profilePromise = new Promise<Response>((resolve) => {
       resolveProfile = resolve;
@@ -287,14 +287,41 @@ describe("AppShell", () => {
         expect.objectContaining({ credentials: "include" })
       );
     });
+    const loadingProfile = screen.getByRole("region", { name: "Profile" });
+    expect(loadingProfile.getAttribute("aria-busy")).toBe("true");
     expect(document.querySelector(".psl-profile-workspace")).toBeNull();
     expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
 
     await act(async () => {
       resolveProfile(profileResponse());
     });
 
     expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Profile" }).hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("shows an honest unavailable profile state without false player data", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return jsonResponse({ detail: "Internal profile trace" }, { status: 500 });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    expect(await screen.findByRole("heading", { name: "Profile unavailable" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).not.toContain("Internal profile trace");
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
   });
 
   it("shows the demo top navbar for authenticated pages", async () => {

@@ -353,14 +353,15 @@ export function ProfilePage() {
   }
 
   if (profile === null && !error) {
-    return null;
+    return <section aria-busy={isLoading} aria-label="Profile" />;
   }
 
   if (profile === null) {
     return (
-      <section className="section psl-page-section psl-profile-page">
+      <section aria-label="Profile" className="section psl-page-section psl-profile-page">
         <div className="psl-profile-workspace">
           <section className="psl-profile-section-page">
+            <h1>Profile unavailable</h1>
             <p role="alert">{error ?? "We could not load your profile."}</p>
           </section>
         </div>
@@ -371,7 +372,7 @@ export function ProfilePage() {
   const profileTitle = profile.selectedTitle?.name ?? "";
 
   return (
-    <section className="section psl-page-section psl-profile-page">
+    <section aria-label="Profile" className="section psl-page-section psl-profile-page">
       <div className="psl-profile-workspace">
         <aside className="psl-profile-sidebar-panel">
           <button

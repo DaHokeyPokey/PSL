@@ -957,6 +957,46 @@ afterEach(() => {
 });
 
 describe("Vault / Deck Builder route", () => {
+  it("switches mobile vault workspace panes", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
+    });
+
+    const paneSwitcher = screen.getByRole("group", { name: "Workspace panes" });
+    const vaultButton = within(paneSwitcher).getByRole("button", { name: "Vault workspace" });
+    const deckButton = within(paneSwitcher).getByRole("button", { name: "Deck Builder workspace" });
+    const vaultPane = screen.getByRole("region", { name: "Left pane" });
+    const deckPane = screen.getByRole("region", { name: "Right pane" });
+
+    expect(vaultButton.getAttribute("aria-pressed")).toBe("true");
+    expect(deckButton.getAttribute("aria-pressed")).toBe("false");
+    expect(vaultPane.className).toContain("psl-vault-mobile-pane-active");
+    expect(deckPane.className).not.toContain("psl-vault-mobile-pane-active");
+
+    await user.click(deckButton);
+
+    expect(vaultButton.getAttribute("aria-pressed")).toBe("false");
+    expect(deckButton.getAttribute("aria-pressed")).toBe("true");
+    expect(vaultPane.className).not.toContain("psl-vault-mobile-pane-active");
+    expect(deckPane.className).toContain("psl-vault-mobile-pane-active");
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(vaultButton);
+    await user.keyboard("{Enter}");
+    expect(vaultButton.getAttribute("aria-pressed")).toBe("true");
+    expect(vaultPane.className).toContain("psl-vault-mobile-pane-active");
+    expect(normalizedAppStyles).toContain(".psl-vault-mobile-pane-switcher {\n  display: none;");
+    expect(normalizedAppStyles).toContain(".psl-vault-mobile-pane-switcher {\n    display: grid;");
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-source-pane:not(.psl-vault-mobile-pane-active),\n  .psl-deck-builder-pane:not(.psl-vault-mobile-pane-active) {\n    display: none;"
+    );
+  });
+
   it("auto-dismisses toast notifications after five seconds", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();
