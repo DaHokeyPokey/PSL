@@ -200,6 +200,14 @@ function renderProfileShell() {
   );
 }
 
+function renderHomeShell() {
+  return render(
+    <MemoryRouter initialEntries={["/home"]}>
+      <AppRoutes />
+    </MemoryRouter>
+  );
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
@@ -214,6 +222,40 @@ describe("AppShell", () => {
     renderProfileShell();
 
     expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
+  });
+
+  it("makes the current season the clear Home focal action", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderHomeShell();
+
+    const seasonLink = await screen.findByRole("link", {
+      name: /Continue League Season Alpha/i
+    });
+
+    expect(seasonLink.className).toContain("psl-home-card-primary");
+    expect(seasonLink.getAttribute("href")).toBe("/seasons/season-1");
+    expect(screen.getByRole("navigation", { name: "League destinations" })).toBeTruthy();
   });
 
   it("keeps the profile page blank until profile data can paint", async () => {
@@ -667,6 +709,42 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
   });
 
+  it("keeps core destinations visible and marks the active route", async () => {
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const primaryNavigation = screen.getByRole("navigation", { name: "Primary destinations" });
+    expect(within(primaryNavigation).getByRole("link", { name: "Go to Home" })).toBeTruthy();
+    expect(within(primaryNavigation).getByRole("link", { name: "Go to Profile" }).getAttribute("aria-current")).toBe("page");
+    expect(within(primaryNavigation).getByRole("link", { name: "Go to Vault / Deck Builder" })).toBeTruthy();
+  });
+
+  it("opens the user menu without waiting for avatar profile data", async () => {
+    let profileRequestCount = 0;
+    const pendingProfile = new Promise<Response>(() => undefined);
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET") {
+        profileRequestCount += 1;
+        if (profileRequestCount === 2) {
+          return pendingProfile;
+        }
+      }
+
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
   it("closes the user menu when the pointer leaves the menu list", async () => {
     globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -726,15 +804,16 @@ describe("AppShell", () => {
     );
     expect(normalizedAppStyles).toContain(".psl-home-page {");
     expect(normalizedAppStyles).toContain("  min-height: calc(100vh - 4.5rem);");
-    expect(normalizedAppStyles).toContain("  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);");
+    expect(normalizedAppStyles).toContain("  grid-template-rows: auto auto;");
     expect(normalizedAppStyles).toContain("  justify-content: center;");
     expect(normalizedAppStyles).toContain("  align-content: center;");
     expect(normalizedAppStyles).toContain("  justify-items: center;");
-    expect(normalizedAppStyles).toContain("  padding-top: 0;");
-    expect(normalizedAppStyles).toContain("  padding-bottom: 0;");
-    expect(normalizedAppStyles).toContain("  overflow: hidden;\n}");
+    expect(normalizedAppStyles).toContain("  padding: clamp(2rem, 5vh, 4rem) 0;");
+    expect(normalizedAppStyles).toContain(".psl-home-card-primary {");
+    expect(normalizedAppStyles).toContain("  width: min(100%, 34rem);");
+    expect(normalizedAppStyles).toContain("@media screen and (max-width: 480px) {");
     expect(normalizedAppStyles).toContain(
-      ".psl-home-hero {\n  display: grid;\n  align-self: end;\n  justify-items: center;\n  width: 100%;\n  gap: 0.45rem;\n  padding: 0 0 clamp(6rem, 10vh, 7rem);\n  position: relative;\n  z-index: 1;\n  pointer-events: none;\n  text-align: center;\n}"
+      ".psl-home-hero {\n  display: grid;\n  justify-items: center;\n  width: 100%;\n  gap: 0.45rem;\n  padding: 0;\n  position: relative;\n  z-index: 1;\n  pointer-events: none;\n  text-align: center;\n}"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: rgba(214, 168, 73, 0.4);\n  border-radius: 999px;\n  background: rgba(18, 14, 12, 0.82);\n  color: #fff8e6;\n  font-size: 0.8rem;\n  font-weight: 700;\n}"
