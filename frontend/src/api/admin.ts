@@ -5,6 +5,7 @@ const INVALID_ADMIN_AUDIT_RESPONSE = "Invalid Admin audit log response.";
 const INVALID_ADMIN_HEALTH_RESPONSE = "Invalid Admin health response.";
 const INVALID_ADMIN_MEMBER_RESPONSE = "Invalid Admin member response.";
 const INVALID_SCRYFALL_RESPONSE = "Invalid Scryfall sync response.";
+const INVALID_MIDSEASON_IMPORT_RESPONSE = "Invalid midseason import response.";
 
 export interface AdminRole {
   id: string;
@@ -147,6 +148,78 @@ export interface ScryfallSyncStatus {
 
 export interface ScryfallSyncRunResult {
   run: ScryfallSyncRunSummary;
+}
+
+export interface AdminMidseasonImportFiles {
+  matches: File;
+  players: File;
+  season: File;
+  seasonSets: File;
+}
+
+export interface AdminImportError {
+  code: string;
+  file: string;
+  message: string;
+  row: number | null;
+}
+
+export interface AdminMidseasonImportPreview {
+  aggregates: Record<string, number>;
+  digest: string;
+  errors: AdminImportError[];
+  isValid: boolean;
+}
+
+export interface AdminMidseasonImportPlayer {
+  displayName: string;
+  importPlayerId: string;
+  isMapped: boolean;
+  isPlaceholder: boolean;
+  participantId: string;
+  playerKey: string;
+  poolUploaded: boolean;
+  poolUploadedAt: string | null;
+}
+
+export interface AdminMidseasonImportStatus {
+  canFinalize: boolean;
+  createdAt: string;
+  finalizedAt: string | null;
+  importId: string;
+  playerCount: number;
+  players: AdminMidseasonImportPlayer[];
+  poolPendingCount: number;
+  poolUploadedCount: number;
+  seasonId: string;
+  seasonName: string;
+  status: string;
+}
+
+export interface AdminMidseasonImportPoolPreview {
+  diff: Record<string, number>;
+  digest: string;
+  errors: AdminImportError[];
+  isValid: boolean;
+  totalQuantity: number;
+}
+
+export interface AdminMidseasonImportApplyResult {
+  importId: string;
+  seasonId: string;
+  status: string;
+}
+
+export interface AdminMidseasonImportPoolApplyResult {
+  diff: Record<string, number>;
+  digest: string;
+  idempotent: boolean;
+}
+
+export interface AdminConfirmedImportActionResult {
+  idempotent?: boolean;
+  importId: string;
+  seasonId: string;
 }
 
 export async function loadAdminRbacRoles(): Promise<AdminRbacRolesResponse> {
@@ -317,12 +390,191 @@ export async function triggerScryfallSync(): Promise<ScryfallSyncRunResult> {
   return { run: normalizeRun(body.run) };
 }
 
+export async function previewMidseasonImport(
+  files: AdminMidseasonImportFiles
+): Promise<AdminMidseasonImportPreview> {
+  const response = await apiFetch<unknown>("/admin/midseason-import/preview", {
+    body: buildMidseasonImportFormData(files),
+    method: "POST"
+  });
+  return normalizeMidseasonImportPreview(response);
+}
+
+export async function applyMidseasonImport(
+  files: AdminMidseasonImportFiles,
+  digest: string
+): Promise<AdminMidseasonImportApplyResult> {
+  const response = await apiFetch<unknown>("/admin/midseason-import/apply", {
+    body: buildMidseasonImportFormData(files),
+    headers: { "X-Import-Digest": digest },
+    method: "POST"
+  });
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    importId: readString(body, "import_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    seasonId: readString(body, "season_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    status: readString(body, "status", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+export async function loadMidseasonImportStatus(
+  importId: string
+): Promise<AdminMidseasonImportStatus> {
+  const response = await apiFetch<unknown>(
+    `/admin/midseason-import/${encodeURIComponent(importId)}/status`
+  );
+  return normalizeMidseasonImportStatus(response);
+}
+
+export async function previewMidseasonImportPool(
+  importPlayerId: string,
+  file: File
+): Promise<AdminMidseasonImportPoolPreview> {
+  const response = await apiFetch<unknown>(
+    `/admin/midseason-import/players/${encodeURIComponent(importPlayerId)}/pool/preview`,
+    { body: file, method: "POST" }
+  );
+  return normalizeMidseasonImportPoolPreview(response);
+}
+
+export async function applyMidseasonImportPool(
+  importPlayerId: string,
+  file: File,
+  digest: string
+): Promise<AdminMidseasonImportPoolApplyResult> {
+  const response = await apiFetch<unknown>(
+    `/admin/midseason-import/players/${encodeURIComponent(importPlayerId)}/pool/apply`,
+    { body: file, headers: { "X-Import-Digest": digest }, method: "POST" }
+  );
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    diff: readNumberRecord(body, "diff", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    digest: readString(body, "digest", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    idempotent: readBoolean(body, "idempotent", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+export async function mapMidseasonImportPlaceholder(
+  importPlayerId: string,
+  targetUserId: string
+): Promise<{ idempotent: boolean; importPlayerId: string; targetUserId: string }> {
+  const response = await apiFetch<unknown>(
+    `/admin/midseason-import/players/${encodeURIComponent(importPlayerId)}/map`,
+    { body: { confirmed: true, target_user_id: targetUserId }, method: "POST" }
+  );
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    idempotent: readBoolean(body, "idempotent", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    importPlayerId: readString(body, "import_player_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    targetUserId: readString(body, "target_user_id", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+export async function discardMidseasonImport(
+  importId: string
+): Promise<AdminConfirmedImportActionResult> {
+  return confirmMidseasonImportAction(importId, "discard");
+}
+
+export async function finalizeMidseasonImport(
+  importId: string
+): Promise<AdminConfirmedImportActionResult> {
+  return confirmMidseasonImportAction(importId, "finalize");
+}
+
 function normalizeScryfallSyncStatus(response: unknown): ScryfallSyncStatus {
   const body = requireRecord(response, INVALID_SCRYFALL_RESPONSE);
   return {
     isRunning: body.is_running === true,
     syncMode: readString(body, "sync_mode", INVALID_SCRYFALL_RESPONSE),
     latestRun: body.latest_run === null ? null : normalizeRun(body.latest_run)
+  };
+}
+
+function buildMidseasonImportFormData(files: AdminMidseasonImportFiles): FormData {
+  const formData = new FormData();
+  formData.append("season", files.season);
+  formData.append("season_sets", files.seasonSets);
+  formData.append("players", files.players);
+  formData.append("matches", files.matches);
+  return formData;
+}
+
+function normalizeMidseasonImportPreview(response: unknown): AdminMidseasonImportPreview {
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    aggregates: readNumberRecord(body, "aggregates", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    digest: readString(body, "digest", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    errors: readArray(body, "errors", normalizeImportError, INVALID_MIDSEASON_IMPORT_RESPONSE),
+    isValid: readBoolean(body, "is_valid", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+function normalizeMidseasonImportStatus(response: unknown): AdminMidseasonImportStatus {
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    canFinalize: readBoolean(body, "can_finalize", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    createdAt: readString(body, "created_at", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    finalizedAt: readNullableString(body, "finalized_at"),
+    importId: readString(body, "import_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    playerCount: readNumber(body, "player_count", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    players: readArray(body, "players", normalizeMidseasonImportPlayer, INVALID_MIDSEASON_IMPORT_RESPONSE),
+    poolPendingCount: readNumber(body, "pool_pending_count", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    poolUploadedCount: readNumber(body, "pool_uploaded_count", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    seasonId: readString(body, "season_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    seasonName: readString(body, "season_name", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    status: readString(body, "status", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+function normalizeMidseasonImportPlayer(value: unknown): AdminMidseasonImportPlayer {
+  const player = requireRecord(value, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    displayName: readString(player, "display_name", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    importPlayerId: readString(player, "import_player_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    isMapped: readBoolean(player, "is_mapped", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    isPlaceholder: readBoolean(player, "is_placeholder", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    participantId: readString(player, "participant_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    playerKey: readString(player, "player_key", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    poolUploaded: readBoolean(player, "pool_uploaded", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    poolUploadedAt: readNullableString(player, "pool_uploaded_at")
+  };
+}
+
+function normalizeMidseasonImportPoolPreview(response: unknown): AdminMidseasonImportPoolPreview {
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    diff: readNumberRecord(body, "diff", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    digest: readString(body, "digest", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    errors: readArray(body, "errors", normalizeImportError, INVALID_MIDSEASON_IMPORT_RESPONSE),
+    isValid: readBoolean(body, "is_valid", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    totalQuantity: readNumber(body, "total_quantity", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+function normalizeImportError(value: unknown): AdminImportError {
+  const error = requireRecord(value, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    code: readString(error, "code", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    file: readString(error, "file", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    message: readString(error, "message", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    row: readNullableNumber(error, "row", INVALID_MIDSEASON_IMPORT_RESPONSE)
+  };
+}
+
+async function confirmMidseasonImportAction(
+  importId: string,
+  action: "discard" | "finalize"
+): Promise<AdminConfirmedImportActionResult> {
+  const response = await apiFetch<unknown>(
+    `/admin/midseason-import/${encodeURIComponent(importId)}/${action}`,
+    { body: { confirmed: true }, method: "POST" }
+  );
+  const body = requireRecord(response, INVALID_MIDSEASON_IMPORT_RESPONSE);
+  return {
+    idempotent: action === "finalize" ? readBoolean(body, "idempotent", INVALID_MIDSEASON_IMPORT_RESPONSE) : undefined,
+    importId: readString(body, "import_id", INVALID_MIDSEASON_IMPORT_RESPONSE),
+    seasonId: readString(body, "season_id", INVALID_MIDSEASON_IMPORT_RESPONSE)
   };
 }
 
@@ -470,6 +722,33 @@ function readNumber(
     throw new Error(errorMessage);
   }
   return fieldValue;
+}
+
+function readNullableNumber(
+  value: Record<string, unknown>,
+  field: string,
+  errorMessage: string
+): number | null {
+  const fieldValue = value[field];
+  if (fieldValue === null) {
+    return null;
+  }
+  if (typeof fieldValue !== "number") {
+    throw new Error(errorMessage);
+  }
+  return fieldValue;
+}
+
+function readNumberRecord(
+  value: Record<string, unknown>,
+  field: string,
+  errorMessage: string
+): Record<string, number> {
+  const fieldValue = requireRecord(value[field], errorMessage);
+  if (Object.values(fieldValue).some((item) => typeof item !== "number")) {
+    throw new Error(errorMessage);
+  }
+  return fieldValue as Record<string, number>;
 }
 
 function readBoolean(

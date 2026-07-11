@@ -59,7 +59,6 @@ skills-lock.json
 PSL_UI_UX_Codex_Implementation_Plan.md
 backend/import_templates/*
 .interface-design/*
-.serna/*
 
 # Local Codex agent generated output
 .lazytrails/output/

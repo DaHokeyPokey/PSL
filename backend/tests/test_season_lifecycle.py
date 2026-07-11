@@ -296,6 +296,48 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
     assert db.rollback_count == 0
 
 
+def test_publish_allows_historical_import_without_committing() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(
+        actor_user_id,
+        set_record.id,
+        season_start_date=date(2020, 1, 4),
+        season_end_date=date(2020, 2, 1),
+        playoff_start_date=date(2020, 2, 2),
+        playoff_end_date=date(2020, 2, 9),
+    )
+    participant = _participant(season.id, actor_user_id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [participant],
+            [set_record],
+            [],
+            [participant],
+            [],
+            [],
+            [],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        publish_season(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=False,
+            allow_historical_start=True,
+            commit=False,
+        )
+    )
+
+    assert result.season.status is SeasonStatus.ACTIVE
+    assert db.commit_count == 0
+    assert db.rollback_count == 0
+
+
 def test_publish_requires_playoff_end_date() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()

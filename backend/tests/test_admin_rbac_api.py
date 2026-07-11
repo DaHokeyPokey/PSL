@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.main import app
+from app.modules.admin import routes as admin_routes
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
@@ -176,6 +177,334 @@ def test_admin_rbac_roles_requires_admin_role() -> None:
             "code": "admin_required",
             "message": "Admin access required.",
         }
+    }
+
+
+def test_midseason_import_preview_requires_admin_and_returns_safe_summary() -> None:
+    files = {
+        "season": (
+            "season.csv",
+            b"name,slug,base_set_code,season_start_date,week_start_day,business_timezone,participant_limit,deck_minimum_size,initial_pack_count,additional_pack_count,max_copies_per_card,playoff_slots,card_pool_as_of_week\nSynthetic League,synthetic-league,fdn,2026-01-03,saturday,America/New_York,2,40,6,1,,2,3\n",
+            "text/csv",
+        ),
+        "season_sets": (
+            "season_sets.csv",
+            b"additional_set_code,display_order\ndsk,1\n",
+            "text/csv",
+        ),
+        "players": (
+            "players.csv",
+            b"player_key,email,display_name\np1,alpha@example.test,Alpha\np2,,Beta\n",
+            "text/csv",
+        ),
+        "matches": (
+            "matches.csv",
+            b"match_key,week_number,player_one_key,player_two_key,player_one_game_wins,player_two_game_wins\nm1,1,p1,p2,2,1\n",
+            "text/csv",
+        ),
+    }
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+
+    assert client.post("/api/v1/admin/midseason-import/preview", files=files).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    oversized_response = client.post(
+        "/api/v1/admin/midseason-import/preview",
+        content=b"x" * 4_100_001,
+        headers={"Content-Type": "multipart/form-data; boundary=oversized"},
+    )
+    response = client.post("/api/v1/admin/midseason-import/preview", files=files)
+
+    assert oversized_response.status_code == 413
+    assert response.status_code == 200
+    assert response.json()["is_valid"] is True
+    assert response.json()["aggregates"]["player_count"] == 2
+    assert len(response.json()["digest"]) == 64
+
+
+def test_midseason_import_status_requires_admin_and_returns_safe_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    import_id = uuid.uuid4()
+    season_id = uuid.uuid4()
+    timestamp = datetime(2026, 7, 11, tzinfo=UTC)
+
+    async def fake_load_status(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs == {"import_id": import_id}
+        return SimpleNamespace(
+            import_id=import_id,
+            season_id=season_id,
+            season_name="Synthetic League",
+            status="awaiting_pools",
+            player_count=1,
+            pool_uploaded_count=0,
+            pool_pending_count=1,
+            can_finalize=False,
+            players=(
+                SimpleNamespace(
+                    import_player_id=uuid.uuid4(),
+                    participant_id=uuid.uuid4(),
+                    player_key="p1",
+                    display_name="Alpha",
+                    is_placeholder=True,
+                    is_mapped=False,
+                    pool_uploaded=False,
+                    pool_uploaded_at=None,
+                ),
+            ),
+            created_at=timestamp,
+            finalized_at=None,
+        )
+
+    monkeypatch.setattr(admin_routes, "load_main_import_status", fake_load_status, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+
+    assert client.get(f"/api/v1/admin/midseason-import/{import_id}/status").status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    response = client.get(f"/api/v1/admin/midseason-import/{import_id}/status")
+
+    assert response.status_code == 200
+    assert response.json()["season_name"] == "Synthetic League"
+    assert response.json()["pool_pending_count"] == 1
+    assert response.json()["players"][0]["is_placeholder"] is True
+    assert "source_digest" not in response.json()
+    assert "placeholder_user_id" not in response.json()["players"][0]
+
+
+def test_midseason_import_apply_requires_admin_and_confirms_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    parsed_files = object()
+    import_id = uuid.uuid4()
+    season_id = uuid.uuid4()
+
+    monkeypatch.setattr(
+        admin_routes,
+        "parse_multipart_import_files",
+        lambda *args: parsed_files,
+    )
+
+    async def fake_apply(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["files"] is parsed_files
+        assert kwargs["expected_digest"] == "a" * 64
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["request_id"] == "import-request"
+        return SimpleNamespace(import_id=import_id, season_id=season_id)
+
+    monkeypatch.setattr(admin_routes, "apply_main_import", fake_apply, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+    headers = {"X-Import-Digest": "a" * 64, "X-Request-ID": "import-request"}
+
+    assert client.post("/api/v1/admin/midseason-import/apply", headers=headers).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    response = client.post("/api/v1/admin/midseason-import/apply", headers=headers)
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "import_id": str(import_id),
+        "season_id": str(season_id),
+        "status": "awaiting_pools",
+    }
+
+
+def test_midseason_import_pool_preview_and_apply_require_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    import_player_id = uuid.uuid4()
+    content = b"set_code,collector_number,quantity\nfdn,1,4\n"
+    digest = "b" * 64
+
+    async def fake_preview(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs == {"import_player_id": import_player_id, "content": content}
+        return SimpleNamespace(
+            digest=digest,
+            is_valid=True,
+            quantities={"card-id": 4},
+            diff={"added": 1, "changed": 0, "removed": 0},
+            errors=(),
+        )
+
+    async def fake_replace(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["import_player_id"] == import_player_id
+        assert kwargs["content"] == content
+        assert kwargs["expected_digest"] == digest
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["request_id"] == "pool-request"
+        return SimpleNamespace(
+            digest=digest,
+            diff={"added": 1, "changed": 0, "removed": 0},
+            idempotent=False,
+        )
+
+    monkeypatch.setattr(admin_routes, "preview_imported_pool", fake_preview, raising=False)
+    monkeypatch.setattr(admin_routes, "replace_imported_pool", fake_replace, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+    preview_path = f"/api/v1/admin/midseason-import/players/{import_player_id}/pool/preview"
+    apply_path = f"/api/v1/admin/midseason-import/players/{import_player_id}/pool/apply"
+
+    assert client.post(preview_path, content=content).status_code == 403
+    assert client.post(apply_path, content=content, headers={"X-Import-Digest": digest}).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    oversized_response = client.post(preview_path, content=b"x" * 1_000_001)
+    preview_response = client.post(preview_path, content=content)
+    apply_response = client.post(
+        apply_path,
+        content=content,
+        headers={"X-Import-Digest": digest, "X-Request-ID": "pool-request"},
+    )
+
+    assert oversized_response.status_code == 413
+    assert preview_response.status_code == 200
+    assert preview_response.json()["diff"] == {"added": 1, "changed": 0, "removed": 0}
+    assert apply_response.status_code == 200
+    assert apply_response.json()["idempotent"] is False
+
+
+def test_midseason_import_placeholder_mapping_requires_confirmation_and_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    import_player_id = uuid.uuid4()
+    target_user_id = uuid.uuid4()
+
+    async def fake_map(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["import_player_id"] == import_player_id
+        assert kwargs["target_user_id"] == target_user_id
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["request_id"] == "mapping-request"
+        return SimpleNamespace(
+            import_player_id=import_player_id,
+            target_user_id=target_user_id,
+            idempotent=False,
+        )
+
+    monkeypatch.setattr(admin_routes, "map_imported_placeholder", fake_map, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+    path = f"/api/v1/admin/midseason-import/players/{import_player_id}/map"
+    payload = {"target_user_id": str(target_user_id), "confirmed": True}
+
+    assert client.post(path, json=payload).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    assert client.post(
+        path,
+        json={"target_user_id": str(target_user_id), "confirmed": False},
+    ).status_code == 422
+    response = client.post(
+        path,
+        json=payload,
+        headers={"X-Request-ID": "mapping-request"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "import_player_id": str(import_player_id),
+        "target_user_id": str(target_user_id),
+        "idempotent": False,
+    }
+
+
+def test_midseason_import_finalize_requires_confirmation_and_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    import_id = uuid.uuid4()
+    season_id = uuid.uuid4()
+
+    async def fake_finalize(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["import_id"] == import_id
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["request_id"] == "finalize-request"
+        return SimpleNamespace(import_id=import_id, season_id=season_id, idempotent=False)
+
+    monkeypatch.setattr(admin_routes, "finalize_main_import", fake_finalize, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+    path = f"/api/v1/admin/midseason-import/{import_id}/finalize"
+
+    assert client.post(path, json={"confirmed": True}).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    assert client.post(path, json={"confirmed": False}).status_code == 422
+    response = client.post(
+        path,
+        json={"confirmed": True},
+        headers={"X-Request-ID": "finalize-request"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "import_id": str(import_id),
+        "season_id": str(season_id),
+        "idempotent": False,
+    }
+
+
+def test_midseason_import_discard_requires_confirmation_and_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    import_id = uuid.uuid4()
+    season_id = uuid.uuid4()
+
+    async def fake_discard(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs["import_id"] == import_id
+        assert kwargs["actor_user_id"] == actor.user.id
+        assert kwargs["request_id"] == "discard-request"
+        return SimpleNamespace(import_id=import_id, season_id=season_id)
+
+    monkeypatch.setattr(admin_routes, "discard_main_import", fake_discard, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+    path = f"/api/v1/admin/midseason-import/{import_id}/discard"
+
+    assert client.post(path, json={"confirmed": True}).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    assert client.post(path, json={"confirmed": False}).status_code == 422
+    response = client.post(
+        path,
+        json={"confirmed": True},
+        headers={"X-Request-ID": "discard-request"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "import_id": str(import_id),
+        "season_id": str(season_id),
     }
 
 

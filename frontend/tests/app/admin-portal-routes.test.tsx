@@ -234,6 +234,96 @@ describe("Admin portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("previews four-file midseason imports from an Admin-only workflow", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse([], ["admin"]));
+      }
+      if (url.includes("/admin/midseason-import/preview")) {
+        return Promise.resolve(
+          jsonResponse({
+            digest: "a".repeat(64),
+            is_valid: true,
+            aggregates: { player_count: 1 },
+            errors: []
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/midseason-import");
+
+    expect(await screen.findByRole("heading", { name: "Midseason import" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Season CSV"), {
+      target: { files: [new File(["season"], "season.csv", { type: "text/csv" })] }
+    });
+    fireEvent.change(screen.getByLabelText("Season sets CSV"), {
+      target: { files: [new File(["sets"], "season_sets.csv", { type: "text/csv" })] }
+    });
+    fireEvent.change(screen.getByLabelText("Players CSV"), {
+      target: { files: [new File(["players"], "players.csv", { type: "text/csv" })] }
+    });
+    fireEvent.change(screen.getByLabelText("Matches CSV"), {
+      target: { files: [new File(["matches"], "matches.csv", { type: "text/csv" })] }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+
+    expect(await screen.findByText("1 imported player")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Confirm hidden import" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/midseason-import/preview",
+      expect.objectContaining({ body: expect.any(FormData), method: "POST" })
+    );
+  });
+
+  it("does not expose midseason import to non-Admin users", async () => {
+    const fetchMock = vi.fn(async () => verifiedUserResponse(["user_management.read"], ["member"]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/midseason-import");
+
+    expect(await screen.findByText("You do not have permission to view Midseason import.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a created hidden import when status loading fails", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse([], ["admin"]));
+      }
+      if (url.includes("/admin/midseason-import/preview")) {
+        return Promise.resolve(jsonResponse({ digest: "a".repeat(64), is_valid: true, aggregates: {}, errors: [] }));
+      }
+      if (url.includes("/admin/midseason-import/apply") && init?.method === "POST") {
+        return Promise.resolve(jsonResponse({ import_id: "import-1", season_id: "season-1", status: "awaiting_pools" }));
+      }
+      if (url.includes("/admin/midseason-import/import-1/status")) {
+        return Promise.reject(new Error("status unavailable"));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/midseason-import");
+
+    await screen.findByRole("heading", { name: "Midseason import" });
+    for (const [label, name] of [["Season CSV", "season.csv"], ["Season sets CSV", "season_sets.csv"], ["Players CSV", "players.csv"], ["Matches CSV", "matches.csv"]] as const) {
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { files: [new File([name], name, { type: "text/csv" })] }
+      });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+    await screen.findByRole("button", { name: "Confirm hidden import" });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm hidden import" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create hidden import" }));
+
+    expect(await screen.findByText("Hidden import created, but status could not load. Load status with its import ID.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Confirm import action" })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/admin/midseason-import/apply"))).toHaveLength(1);
+  });
+
   it("allows Admin users to load Admin data without effective permissions", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) {
@@ -255,6 +345,21 @@ describe("Admin portal routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
+  });
+
+  it("announces Admin member loading without showing a false empty state", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read"]));
+      }
+      return new Promise<Response>(() => undefined);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByRole("status", { name: "Loading Admin members" })).toBeTruthy();
+    expect(screen.queryByText("No members match the current filters.")).toBeNull();
   });
 
   it("sends beta signup invites from the Admin member workbench", async () => {
@@ -475,15 +580,27 @@ describe("Admin portal routes", () => {
     expect(within(assignedMemberRow).getByText("commissioner")).toBeTruthy();
     expect(within(assignedPermissionSummary).getByText("Commissioner")).toBeTruthy();
 
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-    fireEvent.click(within(assignedMemberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+    const removeRoleButton = within(assignedMemberRow).getByRole("button", {
+      name: "Remove commissioner from embermage"
+    });
+    removeRoleButton.focus();
+    fireEvent.click(removeRoleButton);
+    expect(screen.getByRole("dialog", { name: "Remove member role" })).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/admin/members/user-2/roles/commissioner",
+      expect.objectContaining({ method: "DELETE" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(removeRoleButton);
+
+    fireEvent.click(removeRoleButton);
+    fireEvent.click(screen.getByRole("button", { name: "Remove role" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/admin/members/user-2/roles/commissioner",
         expect.objectContaining({ method: "DELETE" })
       );
     });
-    expect(confirmSpy).toHaveBeenCalledOnce();
     const removedMemberRow = screen.getByText("embermage").closest("tr");
     if (!(removedMemberRow instanceof HTMLElement)) {
       throw new Error("Removed member row was not rendered.");
@@ -495,6 +612,9 @@ describe("Admin portal routes", () => {
     expect(within(removedMemberRow).getByText("member")).toBeTruthy();
     expect(within(removedMemberRow).queryByText("commissioner")).toBeNull();
     expect(within(removedPermissionSummary).queryByText("Commissioner")).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Member directory" }));
+    });
   });
 
   it("refreshes member effective permissions from the backend after role removal", async () => {
@@ -552,8 +672,9 @@ describe("Admin portal routes", () => {
     expect(within(memberRow).getByText("commissioner")).toBeTruthy();
     expect(within(permissionSummary).getByText("Commissioner")).toBeTruthy();
 
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(within(memberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+    expect(screen.getByRole("dialog", { name: "Remove member role" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove role" }));
 
     await waitFor(() => {
       expect(memberListCount).toBe(2);
@@ -568,6 +689,21 @@ describe("Admin portal routes", () => {
     }
     expect(within(updatedMemberRow).queryByText("commissioner")).toBeNull();
     expect(within(updatedPermissionSummary).getByText("Commissioner")).toBeTruthy();
+  });
+
+  it("announces RBAC loading without showing a false empty role state", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["role_management.read"]));
+      }
+      return new Promise<Response>(() => undefined);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/roles-permissions");
+
+    expect(await screen.findByRole("status", { name: "Loading roles and permissions" })).toBeTruthy();
+    expect(screen.queryByText("No roles returned.")).toBeNull();
   });
 
   it("loads existing RBAC roles and permissions in the portal shell", async () => {

@@ -1179,16 +1179,18 @@ function nextDateInputValue(value: string): string | null {
 }
 
 function formFromSeason(season: SeasonDetail): CreateSeasonFormState {
-  const secondaryLabel = secondarySetLabel(season);
-  const secondarySetId = season.secondarySelectedSetId ?? "";
+  const additionalSetIds = season.additionalSelectedSetIds;
+  const additionalSetLabels = season.additionalSelectedSets.map(
+    (set) => `${set.name} (${set.code.toUpperCase()})`
+  );
   return {
     name: season.name,
     selectedSetId: season.selectedSetId ?? "",
     selectedSetLabel: setLabel(season),
-    secondarySelectedSetId: secondarySetId,
-    secondarySelectedSetIds: secondarySetId ? [secondarySetId] : [],
-    secondarySelectedSetLabel: secondaryLabel,
-    secondarySelectedSetLabels: secondaryLabel ? [secondaryLabel] : [],
+    secondarySelectedSetId: additionalSetIds[0] ?? "",
+    secondarySelectedSetIds: additionalSetIds,
+    secondarySelectedSetLabel: additionalSetLabels[0] ?? "",
+    secondarySelectedSetLabels: additionalSetLabels,
     seasonStartDate: season.seasonStartDate ?? "",
     seasonEndDate: season.seasonEndDate ?? "",
     weekStartDay: season.weekStartDay,
@@ -1210,7 +1212,8 @@ function toPayload(form: CreateSeasonFormState): SeasonCreatePayload {
   return {
     name: form.name,
     selectedSetId: form.selectedSetId || null,
-    secondarySelectedSetId: form.secondarySelectedSetId || null,
+    secondarySelectedSetId: form.secondarySelectedSetIds[0] ?? null,
+    additionalSelectedSetIds: form.secondarySelectedSetIds,
     seasonStartDate: form.seasonStartDate || null,
     weekStartDay: form.weekStartDay,
     businessTimezone: form.businessTimezone,
@@ -1223,9 +1226,10 @@ function toPayload(form: CreateSeasonFormState): SeasonCreatePayload {
     deckMinimumSize: numberField(form.deckMinimumSize, 40),
     initialPackCount: numberField(form.initialPackCount, 6, 0),
     seasonPackCount: numberField(form.seasonPackCount, 15, 0),
-    secondarySeasonPackCount: form.secondarySelectedSetId
-      ? numberField(form.secondarySeasonPackCount, 0, 0)
-      : 0,
+    secondarySeasonPackCount:
+      form.secondarySelectedSetIds.length > 0
+        ? numberField(form.secondarySeasonPackCount, 0, 0)
+        : 0,
     maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null
   };
 }

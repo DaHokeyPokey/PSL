@@ -128,8 +128,13 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
         </div>
       </div>
 
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      <SyncRunDetails run={status?.latestRun ?? null} />
+      {isLoading ? (
+        <p aria-label="Loading Scryfall sync status" aria-live="polite" className="psl-admin-status" role="status">
+          Loading Scryfall sync status…
+        </p>
+      ) : null}
+      {error ? <div className="notification is-warning is-light" role="alert">{error}</div> : null}
+      {!isLoading && !error ? <SyncRunDetails run={status?.latestRun ?? null} /> : null}
     </>
   );
 }

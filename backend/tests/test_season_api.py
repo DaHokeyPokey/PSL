@@ -29,6 +29,7 @@ from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
     Notification,
     Season,
+    SeasonAdditionalSet,
     SeasonFinalSnapshot,
     SeasonHistoryEvent,
     SeasonInvite,
@@ -387,6 +388,30 @@ def _season_deck(
     )
 
 
+def test_draft_season_detail_is_hidden_from_regular_member() -> None:
+    member = _user(username="member")
+    set_record = _set_record()
+    season = _season(set_record.id, uuid.uuid4(), status=SeasonStatus.DRAFT)
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="midseason_import",
+    )
+    db = FakeSeasonSession([[season], [participant]])
+
+    with pytest.raises(season_services.SeasonNotFoundError):
+        asyncio.run(
+            season_services.get_season_detail(
+                db,
+                season_id=season.id,
+                actor_user_id=member.id,
+            )
+        )
+
+
 def test_season_create_requires_authentication() -> None:
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     client = TestClient(app)
@@ -727,6 +752,98 @@ def test_season_create_contract_includes_secondary_set_pack_settings(
         "name": "Secondary Set",
     }
     assert response.json()["season"]["secondary_season_pack_count"] == 4
+
+
+def test_season_create_contract_round_trips_ordered_additional_sets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    admin = _user(username="admin")
+    primary_set = _set_record(code="pri", name="Primary Set")
+    first_additional_set = _set_record(code="one", name="First Additional Set")
+    second_additional_set = _set_record(code="two", name="Second Additional Set")
+    season = _season(
+        primary_set.id,
+        admin.id,
+        secondary_selected_set_id=first_additional_set.id,
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_create_season(*args: object, **kwargs: object) -> CreatedSeasonResult:
+        calls.append({"args": args, **kwargs})
+        return CreatedSeasonResult(
+            detail=SeasonDetailResult(
+                season=season,
+                selected_set=primary_set,
+                secondary_selected_set=first_additional_set,
+                additional_selected_sets=(first_additional_set, second_additional_set),
+                active_participant_count=0,
+                pending_invite_count=0,
+                current_user_role=SeasonParticipantRole.COMMISSIONER,
+                user_is_participant=True,
+                user_has_pending_invite=False,
+                lifecycle=SeasonLifecycleState(
+                    status=SeasonStatus.DRAFT,
+                    phase="draft",
+                    can_publish=True,
+                    publish_blockers=(),
+                    can_archive=False,
+                    auto_archive_due_at=None,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(season_services, "create_season", fake_create_season)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("season_settings.write",),
+        user=admin,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/seasons",
+        json={
+            "name": "Season One",
+            "selected_set_id": str(primary_set.id),
+            "additional_selected_set_ids": [
+                str(first_additional_set.id),
+                str(second_additional_set.id),
+            ],
+            "season_start_date": "2026-06-01",
+            "season_end_date": "2026-08-31",
+            "playoff_start_date": "2026-09-07",
+            "playoff_end_date": "2026-09-14",
+            "playoff_slots": 4,
+            "participant_limit": 8,
+            "deck_minimum_size": 40,
+            "initial_pack_count": 6,
+            "season_pack_count": 15,
+        },
+    )
+
+    assert response.status_code == 201
+    assert calls[0]["additional_selected_set_ids"] == [
+        first_additional_set.id,
+        second_additional_set.id,
+    ]
+    assert response.json()["season"]["additional_selected_set_ids"] == [
+        str(first_additional_set.id),
+        str(second_additional_set.id),
+    ]
+    assert response.json()["season"]["additional_selected_sets"] == [
+        {
+            "id": str(first_additional_set.id),
+            "code": "one",
+            "name": "First Additional Set",
+        },
+        {
+            "id": str(second_additional_set.id),
+            "code": "two",
+            "name": "Second Additional Set",
+        },
+    ]
 
 
 def test_commissioner_draft_list_returns_scoped_drafts(
@@ -2744,6 +2861,45 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
     assert audit_logs[0].request_id == "request-123"
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_create_season_persists_ordered_additional_sets() -> None:
+    actor = _user()
+    base_set = _set_record(code="base")
+    first_set = _set_record(code="one")
+    second_set = _set_record(code="two")
+    db = FakeSeasonSession(execute_results=[[], [base_set], [first_set], [second_set]])
+
+    result = asyncio.run(
+        create_season(
+            db,
+            actor_user_id=actor.id,
+            name="Season One",
+            selected_set_id=base_set.id,
+            secondary_selected_set_id=first_set.id,
+            additional_selected_set_ids=[first_set.id, second_set.id],
+            season_start_date=date(2099, 6, 1),
+            season_end_date=date(2099, 8, 31),
+            playoff_start_date=None,
+            playoff_end_date=None,
+            playoff_slots=4,
+            participant_limit=8,
+            deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
+            max_copies_per_card=None,
+            week_start_day=WeekDay.SATURDAY,
+            business_timezone="America/New_York",
+        )
+    )
+
+    rows = [item for item in db.added if isinstance(item, SeasonAdditionalSet)]
+    assert [(row.set_id, row.position) for row in rows] == [
+        (first_set.id, 0),
+        (second_set.id, 1),
+    ]
+    assert result.detail.additional_selected_sets == (first_set, second_set)
 
 
 def test_create_season_can_exclude_commissioner_from_member_count() -> None:

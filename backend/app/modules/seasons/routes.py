@@ -155,6 +155,7 @@ async def create_season(
             name=payload.name,
             selected_set_id=payload.selected_set_id,
             secondary_selected_set_id=payload.secondary_selected_set_id,
+            additional_selected_set_ids=payload.additional_selected_set_ids,
             season_start_date=payload.season_start_date,
             season_end_date=payload.season_end_date,
             playoff_start_date=payload.playoff_start_date,

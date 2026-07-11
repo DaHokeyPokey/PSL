@@ -23,6 +23,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     Season,
+    SeasonAdditionalSet,
     SeasonFinalSnapshot,
     SeasonHistoryEvent,
     SeasonInvite,
@@ -106,6 +107,7 @@ class SeasonDetailResult:
     user_has_pending_invite: bool
     lifecycle: SeasonLifecycleState
     secondary_selected_set: ScryfallSet | None = None
+    additional_selected_sets: tuple[ScryfallSet, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -582,8 +584,53 @@ async def _load_allowed_set(db: SeasonDbSession, *, set_id: uuid.UUID) -> Scryfa
     return cast(ScryfallSet | None, result.scalars().first())
 
 
+async def _load_additional_sets(
+    db: SeasonDbSession,
+    *,
+    selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID],
+) -> tuple[ScryfallSet, ...]:
+    if len(set(additional_selected_set_ids)) != len(additional_selected_set_ids):
+        raise SeasonValidationError(
+            code="duplicate_additional_set",
+            message="Additional sets must be unique.",
+        )
+    if selected_set_id is not None and selected_set_id in additional_selected_set_ids:
+        raise SeasonValidationError(
+            code="base_set_is_additional",
+            message="Base set cannot also be an additional set.",
+        )
+
+    records: list[ScryfallSet] = []
+    for set_id in additional_selected_set_ids:
+        set_record = await _load_allowed_set(db, set_id=set_id)
+        if set_record is None:
+            raise SelectedSetNotFoundError()
+        records.append(set_record)
+    return tuple(records)
+
+
+async def _load_season_additional_sets(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> tuple[ScryfallSet, ...]:
+    result = await db.execute(
+        select(ScryfallSet)
+        .join(SeasonAdditionalSet, SeasonAdditionalSet.set_id == ScryfallSet.id)
+        .where(SeasonAdditionalSet.season_id == season_id)
+        .order_by(SeasonAdditionalSet.position.asc())
+    )
+    return tuple(cast(list[ScryfallSet], result.scalars().all()))
+
+
 async def _load_season(db: SeasonDbSession, *, season_id: uuid.UUID) -> Season | None:
-    result = await db.execute(select(Season).where(Season.id == season_id))
+    result = await db.execute(
+        select(Season).where(
+            Season.id == season_id,
+            Season.is_hidden_import.is_(False),
+        )
+    )
     return cast(Season | None, result.scalars().first())
 
 
@@ -879,13 +926,13 @@ async def _build_detail_result(
 ) -> SeasonDetailResult:
     active_participants = await _load_active_participants(db, season_id=season.id)
     pending_invites = await _load_pending_invites(db, season_id=season.id)
-    secondary_selected_set = (
-        await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
-        if season.secondary_selected_set_id is not None
-        else None
-    )
-    if season.secondary_selected_set_id is not None and secondary_selected_set is None:
-        raise SelectedSetNotFoundError()
+    additional_selected_sets = await _load_season_additional_sets(db, season_id=season.id)
+    if not additional_selected_sets and season.secondary_selected_set_id is not None:
+        legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+        if legacy_set is None:
+            raise SelectedSetNotFoundError()
+        additional_selected_sets = (legacy_set,)
+    secondary_selected_set = additional_selected_sets[0] if additional_selected_sets else None
     current_participant = next(
         (
             participant
@@ -898,6 +945,7 @@ async def _build_detail_result(
         season=season,
         selected_set=selected_set,
         secondary_selected_set=secondary_selected_set,
+        additional_selected_sets=additional_selected_sets,
         active_participant_count=_count_active_members(season, active_participants),
         pending_invite_count=len(pending_invites),
         current_user_role=current_participant.role if current_participant else None,
@@ -1051,6 +1099,8 @@ def _validate_settings_mutability(
     *,
     selected_set_id: uuid.UUID | None,
     secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID],
+    current_additional_selected_set_ids: tuple[uuid.UUID, ...],
     season_start_date: date | None,
     week_start_day: WeekDay,
     include_commissioner_as_member: bool,
@@ -1081,6 +1131,11 @@ def _validate_settings_mutability(
         raise SeasonValidationError(
             code="secondary_selected_set_locked",
             message="Secondary selected set cannot be changed after publish.",
+        )
+    if tuple(additional_selected_set_ids) != current_additional_selected_set_ids:
+        raise SeasonValidationError(
+            code="additional_selected_sets_locked",
+            message="Additional sets cannot be changed after publish.",
         )
     if (
         season.season_start_date is not None
@@ -1154,6 +1209,7 @@ async def create_season(
     name: str,
     selected_set_id: uuid.UUID | None,
     secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID] | None = None,
     season_start_date: date | None,
     season_end_date: date | None,
     playoff_start_date: date | None,
@@ -1171,6 +1227,11 @@ async def create_season(
     request_id: str | None = None,
 ) -> CreatedSeasonResult:
     try:
+        additional_selected_set_ids = list(
+            additional_selected_set_ids
+            if additional_selected_set_ids is not None
+            else ([secondary_selected_set_id] if secondary_selected_set_id is not None else [])
+        )
         _validate_settings(
             season_start_date=season_start_date,
             season_end_date=season_end_date,
@@ -1218,13 +1279,21 @@ async def create_season(
         )
         if selected_set_id is not None and selected_set is None:
             raise SelectedSetNotFoundError()
-        secondary_selected_set = (
-            await _load_allowed_set(db, set_id=secondary_selected_set_id)
-            if secondary_selected_set_id is not None
-            else None
+        additional_selected_sets = await _load_additional_sets(
+            db,
+            selected_set_id=selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
         )
-        if secondary_selected_set_id is not None and secondary_selected_set is None:
-            raise SelectedSetNotFoundError()
+        secondary_selected_set = (
+            additional_selected_sets[0] if additional_selected_sets else None
+        )
+        if secondary_selected_set_id != (
+            secondary_selected_set.id if secondary_selected_set is not None else None
+        ):
+            raise SeasonValidationError(
+                code="secondary_set_order_mismatch",
+                message="Secondary set must be the first additional set.",
+            )
 
         season = Season(
             id=uuid.uuid4(),
@@ -1253,6 +1322,16 @@ async def create_season(
             max_copies_per_card=max_copies_per_card,
         )
         db.add(season)
+        await db.flush()
+        for position, set_record in enumerate(additional_selected_sets):
+            db.add(
+                SeasonAdditionalSet(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    set_id=set_record.id,
+                    position=position,
+                )
+            )
         await db.flush()
 
         participant = SeasonParticipant(
@@ -1286,6 +1365,7 @@ async def create_season(
                 season=season,
                 selected_set=selected_set,
                 secondary_selected_set=secondary_selected_set,
+                additional_selected_sets=additional_selected_sets,
                 active_participant_count=(1 if include_commissioner_as_member else 0),
                 pending_invite_count=0,
                 current_user_role=SeasonParticipantRole.COMMISSIONER,
@@ -1711,7 +1791,13 @@ async def get_season_detail(
     if season is None:
         raise SeasonNotFoundError()
     participant = await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
-    if participant is None and not _is_admin(actor_global_roles):
+    if not _is_admin(actor_global_roles) and (
+        participant is None
+        or (
+            season.status is SeasonStatus.DRAFT
+            and participant.role is not SeasonParticipantRole.COMMISSIONER
+        )
+    ):
         raise SeasonNotFoundError()
     selected_set = (
         await _load_allowed_set(db, set_id=season.selected_set_id)
@@ -1737,7 +1823,10 @@ async def list_commissioner_draft_seasons(
     offset: int,
 ) -> SeasonDraftPage:
     fetch_limit = limit + 1
-    statement = select(Season).where(Season.status == SeasonStatus.DRAFT)
+    statement = select(Season).where(
+        Season.status == SeasonStatus.DRAFT,
+        Season.is_hidden_import.is_(False),
+    )
     if not actor_is_admin:
         statement = statement.join(
             SeasonParticipant,
@@ -1943,6 +2032,7 @@ async def update_season_settings(
     actor_is_admin: bool,
     selected_set_id: uuid.UUID | None,
     secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID] | None = None,
     name: str | None,
     season_start_date: date | None,
     week_start_day: WeekDay,
@@ -1961,6 +2051,11 @@ async def update_season_settings(
     request_id: str | None = None,
 ) -> SeasonDetailResult:
     try:
+        additional_selected_set_ids = list(
+            additional_selected_set_ids
+            if additional_selected_set_ids is not None
+            else ([secondary_selected_set_id] if secondary_selected_set_id is not None else [])
+        )
         _validate_settings(
             season_start_date=season_start_date,
             season_end_date=season_end_date,
@@ -1994,17 +2089,36 @@ async def update_season_settings(
         )
         if selected_set_id is not None and selected_set is None:
             raise SelectedSetNotFoundError()
-        secondary_selected_set = (
-            await _load_allowed_set(db, set_id=secondary_selected_set_id)
-            if secondary_selected_set_id is not None
-            else None
+        current_additional_selected_sets = await _load_season_additional_sets(
+            db,
+            season_id=season.id,
         )
-        if secondary_selected_set_id is not None and secondary_selected_set is None:
-            raise SelectedSetNotFoundError()
+        if not current_additional_selected_sets and season.secondary_selected_set_id is not None:
+            legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+            if legacy_set is None:
+                raise SelectedSetNotFoundError()
+            current_additional_selected_sets = (legacy_set,)
+        additional_selected_sets = await _load_additional_sets(
+            db,
+            selected_set_id=selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
+        )
+        secondary_selected_set = additional_selected_sets[0] if additional_selected_sets else None
+        if secondary_selected_set_id != (
+            secondary_selected_set.id if secondary_selected_set is not None else None
+        ):
+            raise SeasonValidationError(
+                code="secondary_set_order_mismatch",
+                message="Secondary set must be the first additional set.",
+            )
         _validate_settings_mutability(
             season,
             selected_set_id=selected_set_id,
             secondary_selected_set_id=secondary_selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
+            current_additional_selected_set_ids=tuple(
+                set_record.id for set_record in current_additional_selected_sets
+            ),
             season_start_date=season_start_date,
             week_start_day=week_start_day,
             include_commissioner_as_member=include_commissioner_as_member,
@@ -2070,6 +2184,11 @@ async def update_season_settings(
                     season.secondary_selected_set_id,
                     secondary_selected_set_id,
                 ),
+                (
+                    "additional_selected_set_ids",
+                    tuple(set_record.id for set_record in current_additional_selected_sets),
+                    tuple(additional_selected_set_ids),
+                ),
                 ("season_start_date", season.season_start_date, season_start_date),
                 ("week_start_day", season.week_start_day, week_start_day),
                 ("business_timezone", season.business_timezone, business_timezone),
@@ -2118,6 +2237,18 @@ async def update_season_settings(
             secondary_season_pack_count if secondary_selected_set is not None else 0
         )
         season.max_copies_per_card = max_copies_per_card
+        await db.execute(
+            delete(SeasonAdditionalSet).where(SeasonAdditionalSet.season_id == season.id)
+        )
+        for position, set_record in enumerate(additional_selected_sets):
+            db.add(
+                SeasonAdditionalSet(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    set_id=set_record.id,
+                    position=position,
+                )
+            )
         await db.flush()
 
         await write_audit_event(
@@ -2136,6 +2267,7 @@ async def update_season_settings(
             season=season,
             selected_set=selected_set,
             secondary_selected_set=secondary_selected_set,
+            additional_selected_sets=additional_selected_sets,
             active_participant_count=_count_active_members(season, active_participants),
             pending_invite_count=len(pending_invites),
             current_user_role=actor_participant.role if actor_participant else None,
@@ -2196,6 +2328,8 @@ async def publish_season(
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
     request_id: str | None = None,
+    allow_historical_start: bool = False,
+    commit: bool = True,
 ) -> SeasonDetailResult:
     try:
         timestamp = utc_now()
@@ -2253,7 +2387,8 @@ async def publish_season(
             max_copies_per_card=season.max_copies_per_card,
             business_timezone=season.business_timezone,
         )
-        _validate_start_date_not_past(season.season_start_date)
+        if not allow_historical_start:
+            _validate_start_date_not_past(season.season_start_date)
 
         lifecycle_window = _season_lifecycle_window(season)
         if lifecycle_window is None:
@@ -2302,7 +2437,8 @@ async def publish_season(
                 ),
             },
         )
-        await db.commit()
+        if commit:
+            await db.commit()
         return await _build_detail_result(
             db,
             season=season,

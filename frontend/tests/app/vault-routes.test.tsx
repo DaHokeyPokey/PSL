@@ -997,6 +997,12 @@ describe("Vault / Deck Builder route", () => {
     );
   });
 
+  it("restores mobile vault scrolling", () => {
+    expect(normalizedAppStyles).toContain(
+      "@media screen and (max-width: 480px), screen and (max-height: 480px) {\n  html.psl-document-vault {\n    --bulma-body-overflow-y: auto;\n    overflow-y: auto;\n  }\n\n  .psl-app.psl-app-vault,\n  .psl-main.psl-main-vault,\n  .psl-main.psl-main-vault > .container,\n  .psl-main-vault .psl-vault-page {\n    height: auto;\n    overflow: visible;\n  }"
+    );
+  });
+
   it("auto-dismisses toast notifications after five seconds", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();

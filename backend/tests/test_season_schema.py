@@ -185,6 +185,68 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
     }.issubset(index_names)
 
 
+def test_season_hidden_import_flag_defaults_false() -> None:
+    column = Base.metadata.tables["seasons"].c.is_hidden_import
+
+    assert column.nullable is False
+    assert str(column.server_default.arg) == "false"
+
+
+def test_season_additional_sets_preserve_order_and_uniqueness() -> None:
+    additional_sets = Base.metadata.tables["season_additional_sets"]
+
+    assert additional_sets.c.season_id.nullable is False
+    assert additional_sets.c.set_id.nullable is False
+    assert additional_sets.c.position.nullable is False
+    assert {
+        "season_additional_sets_season_set_uq",
+        "season_additional_sets_season_position_uq",
+        "season_additional_sets_position_ck",
+    }.issubset(_constraint_names("season_additional_sets"))
+
+
+def test_midseason_import_state_tracks_hidden_import_and_pool_completion() -> None:
+    imports = Base.metadata.tables["season_imports"]
+    players = Base.metadata.tables["season_import_players"]
+
+    assert set(imports.c) >= {
+        imports.c.season_id,
+        imports.c.source_digest,
+        imports.c.status,
+        imports.c.additional_pack_count,
+        imports.c.card_pool_as_of_week,
+        imports.c.created_by_user_id,
+        imports.c.finalized_at,
+    }
+    assert imports.c.additional_pack_count.nullable is False
+    assert imports.c.card_pool_as_of_week.nullable is False
+    assert {
+        "season_imports_season_id_uq",
+        "season_imports_source_digest_uq",
+        "season_imports_status_ck",
+        "season_imports_finalization_ck",
+        "season_imports_additional_pack_count_ck",
+        "season_imports_card_pool_week_ck",
+    }.issubset(_constraint_names("season_imports"))
+    assert set(players.c) >= {
+        players.c.import_id,
+        players.c.participant_id,
+        players.c.player_key,
+        players.c.display_name,
+        players.c.placeholder_user_id,
+        players.c.pool_digest,
+        players.c.pool_uploaded_at,
+        players.c.mapped_at,
+    }
+    assert {
+        "season_import_players_import_participant_uq",
+        "season_import_players_import_player_key_uq",
+        "season_import_players_placeholder_user_id_uq",
+        "season_import_players_pool_upload_ck",
+        "season_import_players_mapping_ck",
+    }.issubset(_constraint_names("season_import_players"))
+
+
 def test_season_settings_request_rejects_playoff_overlap_with_regular_season() -> None:
     with pytest.raises(ValidationError, match="Playoff start date must be after"):
         SeasonSettingsRequest(

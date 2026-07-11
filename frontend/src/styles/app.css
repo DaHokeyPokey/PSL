@@ -9095,6 +9095,10 @@ html.psl-document-vault {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .psl-admin-sidebar-title {
+    grid-column: 1 / -1;
+  }
+
   .psl-admin-sidebar-item {
     min-height: 2.75rem;
   }
@@ -9311,4 +9315,20 @@ textarea.textarea:focus-visible,
 [tabindex]:not([tabindex="-1"]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
+}
+
+
+@media screen and (max-width: 480px), screen and (max-height: 480px) {
+  html.psl-document-vault {
+    --bulma-body-overflow-y: auto;
+    overflow-y: auto;
+  }
+
+  .psl-app.psl-app-vault,
+  .psl-main.psl-main-vault,
+  .psl-main.psl-main-vault > .container,
+  .psl-main-vault .psl-vault-page {
+    height: auto;
+    overflow: visible;
+  }
 }

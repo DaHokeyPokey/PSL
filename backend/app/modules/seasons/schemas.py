@@ -84,6 +84,7 @@ class SeasonUserSummary(BaseModel):
 class SeasonSettingsRequest(BaseModel):
     selected_set_id: uuid.UUID | None = None
     secondary_selected_set_id: uuid.UUID | None = None
+    additional_selected_set_ids: list[uuid.UUID] = Field(default_factory=list)
     season_start_date: date | None = None
     week_start_day: WeekDay = WeekDay.SATURDAY
     business_timezone: str = Field(default="America/New_York", min_length=1, max_length=64)
@@ -121,8 +122,25 @@ class SeasonSettingsRequest(BaseModel):
             raise ValueError("Playoff start date must be after regular season end date.")
         if self.initial_pack_count > self.season_pack_count:
             raise ValueError("Initial pack count cannot exceed season pack count.")
-        if self.secondary_selected_set_id is None and self.secondary_season_pack_count != 0:
-            raise ValueError("Secondary season pack count requires a secondary deck set.")
+
+        additional_set_ids = list(self.additional_selected_set_ids)
+        if not additional_set_ids and self.secondary_selected_set_id is not None:
+            additional_set_ids = [self.secondary_selected_set_id]
+        if len(set(additional_set_ids)) != len(additional_set_ids):
+            raise ValueError("Additional sets must be unique.")
+        if self.selected_set_id is not None and self.selected_set_id in additional_set_ids:
+            raise ValueError("Base set cannot also be an additional set.")
+        if (
+            self.secondary_selected_set_id is not None
+            and additional_set_ids
+            and self.secondary_selected_set_id != additional_set_ids[0]
+        ):
+            raise ValueError("Secondary set must be the first additional set.")
+        self.additional_selected_set_ids = additional_set_ids
+        self.secondary_selected_set_id = additional_set_ids[0] if additional_set_ids else None
+
+        if not additional_set_ids and self.secondary_season_pack_count != 0:
+            raise ValueError("Secondary season pack count requires an additional deck set.")
         return self
 
     @field_validator("business_timezone")
@@ -172,6 +190,8 @@ class SeasonDetailResponse(BaseModel):
     selected_set_id: uuid.UUID | None
     secondary_selected_set: SeasonSelectedSetResponse | None
     secondary_selected_set_id: uuid.UUID | None
+    additional_selected_sets: list[SeasonSelectedSetResponse]
+    additional_selected_set_ids: list[uuid.UUID]
     season_start_date: date | None
     week_start_day: WeekDay
     business_timezone: str
@@ -202,6 +222,9 @@ class SeasonDetailResponse(BaseModel):
         season = result.season
         selected_set = result.selected_set
         secondary_selected_set = result.secondary_selected_set
+        additional_selected_sets = result.additional_selected_sets or (
+            (secondary_selected_set,) if secondary_selected_set is not None else ()
+        )
         return cls(
             id=season.id,
             name=season.name,
@@ -226,6 +249,11 @@ class SeasonDetailResponse(BaseModel):
                 else None
             ),
             secondary_selected_set_id=season.secondary_selected_set_id,
+            additional_selected_sets=[
+                SeasonSelectedSetResponse(id=set_record.id, code=set_record.code, name=set_record.name)
+                for set_record in additional_selected_sets
+            ],
+            additional_selected_set_ids=[set_record.id for set_record in additional_selected_sets],
             season_start_date=season.season_start_date,
             week_start_day=season.week_start_day,
             business_timezone=season.business_timezone,

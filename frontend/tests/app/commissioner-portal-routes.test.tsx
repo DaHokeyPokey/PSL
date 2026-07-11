@@ -469,6 +469,22 @@ describe("Commissioner portal routes", () => {
     });
   });
 
+  it("announces Commissioner loading while keeping unavailable history honest", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect((await screen.findByText("Loading Commissioner dashboard…")).closest('[role="status"]')).not.toBeNull();
+    const completedSeasonsAction = screen.getByRole("button", { name: "Completed Seasons" }) as HTMLButtonElement;
+    expect(completedSeasonsAction.disabled).toBe(true);
+    expect(completedSeasonsAction.getAttribute("aria-describedby")).toBe("completed-seasons-unavailable");
+    expect(screen.getByText("Completed season history is not available yet.")).toBeTruthy();
+  });
+
   it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
     const fetchMock = vi
       .fn()
@@ -494,14 +510,25 @@ describe("Commissioner portal routes", () => {
       "Upcoming Seasons",
       "Completed Seasons"
     ]);
-    expect(
-      within(portalSections).getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")
-    ).toBe("true");
+    const dashboardAction = within(portalSections).getByRole("button", { name: "Dashboard" });
+    expect(dashboardAction.getAttribute("aria-pressed")).toBe("true");
+    expect(dashboardAction.getAttribute("aria-current")).toBe("page");
     for (const actionName of ["Create a Season", "Upcoming Seasons", "Completed Seasons"]) {
       expect(within(portalSections).getByRole("button", { name: actionName }).getAttribute("aria-pressed")).toBe(
         "false"
       );
     }
+    const completedSeasonsAction = within(portalSections).getByRole("button", {
+      name: "Completed Seasons"
+    }) as HTMLButtonElement;
+    expect(completedSeasonsAction.disabled).toBe(true);
+    expect(completedSeasonsAction.title).toBe("Completed seasons are not available yet.");
+    expect(normalizedAppStyles).toContain("@media (max-width: 768px)");
+    expect(normalizedAppStyles).toContain(".psl-commissioner-workspace {\n    grid-template-columns: 1fr;");
+    expect(normalizedAppStyles).toContain(
+      ".psl-commissioner-sidebar {\n    position: static;\n    grid-template-columns: repeat(2, minmax(0, 1fr));"
+    );
+    expect(normalizedAppStyles).toContain(".psl-commissioner-sidebar-item {\n    min-height: 2.75rem;");
     expect(screen.getByRole("heading", { name: "No active season" })).toBeTruthy();
     expect(screen.queryByText("Season setup pending")).toBeNull();
     expect(screen.queryByRole("tablist", { name: "Commissioner sections" })).toBeNull();

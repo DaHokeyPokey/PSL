@@ -171,6 +171,12 @@ class Season(Base):
         default=SeasonStatus.DRAFT,
         server_default=SeasonStatus.DRAFT.value,
     )
+    is_hidden_import: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),
@@ -283,6 +289,37 @@ class Season(Base):
     )
 
 
+class SeasonAdditionalSet(Base):
+    __tablename__ = "season_additional_sets"
+    __table_args__ = (
+        UniqueConstraint(
+            "season_id",
+            "set_id",
+            name="season_additional_sets_season_set_uq",
+        ),
+        UniqueConstraint(
+            "season_id",
+            "position",
+            name="season_additional_sets_season_position_uq",
+        ),
+        CheckConstraint("position >= 0", name="season_additional_sets_position_ck"),
+        Index("season_additional_sets_season_id_idx", "season_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    set_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("scryfall_sets.id"),
+        nullable=False,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class SeasonParticipant(Base):
     __tablename__ = "season_participants"
     __table_args__ = (
@@ -336,6 +373,143 @@ class SeasonParticipant(Base):
     )
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     removed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+
+
+class SeasonImport(Base):
+    __tablename__ = "season_imports"
+    __table_args__ = (
+        UniqueConstraint("season_id", name="season_imports_season_id_uq"),
+        UniqueConstraint("source_digest", name="season_imports_source_digest_uq"),
+        CheckConstraint(
+            "status IN ('awaiting_pools', 'ready', 'finalized')",
+            name="season_imports_status_ck",
+        ),
+        CheckConstraint(
+            "additional_pack_count >= 0",
+            name="season_imports_additional_pack_count_ck",
+        ),
+        CheckConstraint(
+            "card_pool_as_of_week >= 1",
+            name="season_imports_card_pool_week_ck",
+        ),
+        CheckConstraint(
+            "(status = 'finalized' AND finalized_at IS NOT NULL "
+            "AND finalized_by_user_id IS NOT NULL) OR "
+            "(status <> 'finalized' AND finalized_at IS NULL "
+            "AND finalized_by_user_id IS NULL)",
+            name="season_imports_finalization_ck",
+        ),
+        Index("season_imports_status_idx", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="awaiting_pools",
+        server_default="awaiting_pools",
+    )
+    additional_pack_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    card_pool_as_of_week: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    finalized_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+
+class SeasonImportPlayer(Base):
+    __tablename__ = "season_import_players"
+    __table_args__ = (
+        UniqueConstraint(
+            "import_id",
+            "participant_id",
+            name="season_import_players_import_participant_uq",
+        ),
+        UniqueConstraint(
+            "import_id",
+            "player_key",
+            name="season_import_players_import_player_key_uq",
+        ),
+        UniqueConstraint(
+            "placeholder_user_id",
+            name="season_import_players_placeholder_user_id_uq",
+        ),
+        CheckConstraint(
+            "(pool_digest IS NULL AND pool_uploaded_at IS NULL "
+            "AND pool_uploaded_by_user_id IS NULL) OR "
+            "(pool_digest IS NOT NULL AND pool_uploaded_at IS NOT NULL "
+            "AND pool_uploaded_by_user_id IS NOT NULL)",
+            name="season_import_players_pool_upload_ck",
+        ),
+        CheckConstraint(
+            "(mapped_at IS NULL AND mapped_by_user_id IS NULL) OR "
+            "(mapped_at IS NOT NULL AND mapped_by_user_id IS NOT NULL)",
+            name="season_import_players_mapping_ck",
+        ),
+        Index("season_import_players_import_id_idx", "import_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    import_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_imports.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    participant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("season_participants.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    player_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    placeholder_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    pool_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pool_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    pool_uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    mapped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mapped_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),
         nullable=True,
@@ -1394,11 +1568,14 @@ __all__ = [
     "NotificationStatus",
     "NotificationType",
     "Season",
+    "SeasonAdditionalSet",
     "SeasonFinalSnapshot",
     "SeasonHistoryEvent",
     "SeasonFormulaKey",
     "SeasonInvite",
     "SeasonInviteStatus",
+    "SeasonImport",
+    "SeasonImportPlayer",
     "SeasonMatch",
     "SeasonMatchResult",
     "SeasonMatchResultStatus",
