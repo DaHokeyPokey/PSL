@@ -6012,10 +6012,14 @@ html.psl-document-vault {
   color: var(--interactive-text);
 }
 
+.login-heading {
+  margin-bottom: 1.5rem;
+}
+
 .login-symbol-frame {
   display: flex;
   justify-content: center;
-  margin: 0 auto 1.5rem;
+  margin: 0 auto 1.25rem;
 }
 
 .login-symbol-image {
@@ -6033,8 +6037,8 @@ html.psl-document-vault {
 }
 
 .login-action-row {
-  width: min(100%, 25rem);
-  margin: 0 auto;
+  width: 100%;
+  margin: 1.5rem auto 0;
   justify-content: center;
   gap: 0.75rem;
   flex-wrap: wrap;
@@ -6043,6 +6047,10 @@ html.psl-document-vault {
 .login-action-row .control {
   flex: 1 1 12rem;
   max-width: 12rem;
+}
+
+.psl-login-form .login-action-row .control:not(:last-child) {
+  margin-right: 0;
 }
 
 .button.login-secondary-button {
@@ -6066,6 +6074,61 @@ html.psl-document-vault {
   max-width: 42rem;
 }
 
+.arcane-login-surface {
+  width: 100%;
+  max-width: none;
+  padding: clamp(1rem, 4vw, 3rem);
+  background:
+    radial-gradient(circle at 50% 12%, rgba(201, 163, 95, 0.24), transparent 24rem),
+    radial-gradient(circle at 20% 80%, rgba(80, 125, 88, 0.14), transparent 28rem),
+    linear-gradient(145deg, #211914 0%, var(--bg-primary) 58%, #17100d 100%);
+}
+
+.psl-login-form {
+  width: 100%;
+  max-width: 34rem;
+  margin: 0 auto;
+}
+
+.arcane-login-surface .psl-login-form {
+  border-color: var(--border-color-strong);
+  background:
+    linear-gradient(145deg, rgba(201, 163, 95, 0.08), transparent 38%),
+    var(--card-bg);
+  box-shadow:
+    0 24px 80px var(--shadow-color),
+    0 0 0 1px rgba(201, 163, 95, 0.08);
+}
+
+.login-error {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+}
+
+@media screen and (max-width: 480px) {
+  .psl-login-page {
+    min-height: auto;
+    padding: 1rem;
+  }
+
+  .psl-login-form {
+    padding: 1.25rem;
+  }
+
+  .login-symbol-image {
+    width: min(100%, 10rem);
+  }
+
+  .login-slogan {
+    font-size: 1rem;
+  }
+
+  .login-action-row .control {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
 .psl-home-page {
   --psl-home-card-height: 180px;
   --psl-home-card-float-offset: 8px;
@@ -6073,25 +6136,21 @@ html.psl-document-vault {
 
   min-height: calc(100vh - 4.5rem);
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
+  grid-template-rows: auto auto;
   justify-content: center;
   justify-items: center;
   align-content: center;
-  padding-top: 0;
-  padding-bottom: 0;
-  gap: 0;
+  padding: clamp(2rem, 5vh, 4rem) 0;
+  gap: clamp(2rem, 4vh, 3.5rem);
   color: var(--text-primary);
-  overflow: hidden;
 }
 
 .psl-home-hero {
   display: grid;
-  align-self: end;
   justify-items: center;
   width: 100%;
   gap: 0.45rem;
-  padding: 0 0 clamp(6rem, 10vh, 7rem);
+  padding: 0;
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -6113,8 +6172,6 @@ html.psl-document-vault {
 
 .psl-home-card-grid {
   width: 100%;
-  align-self: start;
-  margin-top: calc(-1 * var(--psl-home-card-center-offset));
   position: relative;
   z-index: 0;
   display: flex;
@@ -6259,6 +6316,68 @@ html.psl-document-vault {
   font-size: 0.86rem;
   line-height: 1.25;
   text-transform: none;
+}
+
+.psl-home-card-primary {
+  width: min(100%, 34rem);
+  min-height: 11rem;
+  border-color: rgba(201, 163, 95, 0.72);
+  background: linear-gradient(145deg, rgba(32, 24, 21, 0.96), rgba(18, 13, 11, 0.98));
+  box-shadow:
+    0 0 0 1px rgba(201, 163, 95, 0.12),
+    0 1.5rem 4rem rgba(0, 0, 0, 0.38);
+}
+
+.psl-home-card-primary .psl-home-card-heading {
+  flex-direction: row;
+  justify-content: center;
+  gap: 0.8rem;
+}
+
+.psl-home-card-primary .psl-home-card-heading .psl-home-card-symbol,
+.psl-home-card-primary .psl-home-card-title {
+  margin-bottom: 0;
+}
+
+.psl-home-card-primary .psl-home-card-copy {
+  max-width: 28rem;
+  font-size: 1rem;
+}
+
+.psl-home-card-eyebrow,
+.psl-home-card-action {
+  color: var(--accent-gold);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.psl-home-card-action {
+  margin-top: auto;
+  padding-top: 0.65rem;
+}
+
+@media screen and (max-width: 480px) {
+  .psl-home-page {
+    align-content: start;
+    padding: 1.5rem 0;
+  }
+
+  .psl-home-hero-logo-frame {
+    width: min(15rem, 72vw);
+  }
+
+  .psl-home-card-grid,
+  .psl-home-card-row {
+    gap: 0.85rem;
+  }
+
+  .psl-home-card-primary .psl-home-card-heading {
+    flex-direction: column;
+    gap: 0;
+  }
 }
 
 .mana-white {

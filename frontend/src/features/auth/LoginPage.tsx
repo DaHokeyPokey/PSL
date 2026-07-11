@@ -42,9 +42,14 @@ export function LoginPage() {
   }
 
   return (
-    <section className="section psl-page-section psl-auth-page">
-      <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
-        <div className="has-text-centered mb-5">
+    <section className="section psl-page-section psl-auth-page psl-login-page arcane-login-surface">
+      <form
+        aria-busy={isSubmitting}
+        aria-labelledby="login-title"
+        className="box psl-auth-form psl-login-form arcane-card"
+        onSubmit={handleSubmit}
+      >
+        <div className="has-text-centered login-heading">
           <div className="login-symbol-frame">
             <img
               alt="PSL league symbol"
@@ -54,17 +59,21 @@ export function LoginPage() {
               width="320"
             />
           </div>
-          <h1 className="title is-3 login-form-title">Log in</h1>
+          <h1 className="title is-3 login-form-title" id="login-title">
+            Log in
+          </h1>
           <p className="subtitle login-slogan">
             Build your Deck. Battle each season. Become a legend.
           </p>
         </div>
         <div className="field">
           <label className="label" htmlFor="login-identifier">
-            Username/Email
+            Username or email
           </label>
           <div className="control">
             <input
+              aria-describedby="login-identifier-help"
+              aria-invalid={Boolean(errorMessage)}
               autoComplete="username"
               className="input arcane-input"
               id="login-identifier"
@@ -74,6 +83,9 @@ export function LoginPage() {
               value={identifier}
             />
           </div>
+          <p className="help" id="login-identifier-help">
+            Use your PSL username or account email.
+          </p>
         </div>
 
         <div className="field">
@@ -82,6 +94,8 @@ export function LoginPage() {
           </label>
           <div className="control">
             <input
+              aria-describedby={errorMessage ? "login-error" : undefined}
+              aria-invalid={Boolean(errorMessage)}
               autoComplete="current-password"
               className="input arcane-input"
               id="login-password"
@@ -93,9 +107,13 @@ export function LoginPage() {
           </div>
         </div>
 
-        {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+        {errorMessage ? (
+          <p className="notification is-danger is-light login-error" id="login-error" role="alert">
+            {errorMessage}
+          </p>
+        ) : null}
 
-        <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
+        <div className="field is-grouped is-align-items-center is-justify-content-center psl-form-actions login-action-row">
           <div className="control">
             <button
               className="button is-primary psl-login-button login-button"

@@ -1,5 +1,6 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
+import { useAuthSession } from "../app/AuthSessionContext";
 import { AppShell } from "../app/AppShell";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
 import { AdminPortalPage } from "../features/admin/AdminPortalPage";
@@ -78,8 +79,63 @@ export function AppRoutes() {
             <Route path="admin/:section" element={<AdminPortalPage />} />
           </Route>
         </Route>
-        <Route path="*" element={<Navigate replace to="/login" />} />
+        <Route path="*" element={<AuthStateNotFound />} />
       </Route>
     </Routes>
+  );
+}
+
+function AuthStateNotFound() {
+  const session = useAuthSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  if (session.status === "loading") {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-info is-light" role="status">
+          Checking your PSL session...
+        </div>
+      </section>
+    );
+  }
+
+  if (session.status === "unauthenticated") {
+    return <Navigate replace to="/login" />;
+  }
+
+  if (session.status === "unverified") {
+    return <Navigate replace to="/verification-required" />;
+  }
+
+  if (session.status !== "authenticated") {
+    return (
+      <section className="section psl-page-section">
+        <div className="notification is-warning is-light" role="status">
+          This page is unavailable.
+        </div>
+      </section>
+    );
+  }
+
+  function handleBack() {
+    if (location.key === "default") {
+      navigate("/home", { replace: true });
+      return;
+    }
+
+    navigate(-1);
+  }
+
+  return (
+    <section className="section psl-page-section">
+      <div className="box content">
+        <h1>Page not found</h1>
+        <p>Requested page does not exist.</p>
+        <button className="button is-primary" onClick={handleBack} type="button">
+          Back
+        </button>
+      </div>
+    </section>
   );
 }

@@ -178,6 +178,42 @@ describe("auth route behavior", () => {
     expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(0);
   });
 
+  it("presents accessible login form states", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/login");
+
+    const form = await screen.findByRole("form", { name: "Log in" });
+    expect(form.closest(".psl-login-page")?.classList.contains("arcane-login-surface")).toBe(true);
+    const identifier = within(form).getByLabelText("Username or email");
+    const password = within(form).getByLabelText("Password");
+
+    expect(identifier.getAttribute("aria-describedby")).toBe("login-identifier-help");
+    expect(screen.getByText("Use your PSL username or account email.")).toBeTruthy();
+
+    const actions = within(form).getByRole("button", { name: "Log in" }).closest(".login-action-row");
+    expect(actions).not.toBeNull();
+    expect(actions?.classList.contains("is-justify-content-center")).toBe(true);
+
+    await user.tab();
+    expect(document.activeElement).toBe(identifier);
+    await user.tab();
+    expect(document.activeElement).toBe(password);
+    await user.tab();
+    expect(document.activeElement).toBe(within(form).getByRole("button", { name: "Log in" }));
+
+    await user.click(within(form).getByRole("button", { name: "Log in" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Enter your email or username and password."
+    );
+    expect(identifier.getAttribute("aria-invalid")).toBe("true");
+    expect(password.getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("requests password reset from the login page", async () => {
     const fetchMock = vi
       .fn()
@@ -238,6 +274,54 @@ describe("auth route behavior", () => {
     expect(screen.queryByText("raw-reset-token")).toBeNull();
   });
 
+  it("shows not found to authenticated users and safely falls back home", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return notificationsResponse();
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/missing", (path) => paths.push(path));
+
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
+  });
+
+  it("keeps unknown routes behind unauthenticated and verification guards", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    const unauthenticatedView = renderAt("/missing");
+    expect(await screen.findByRole("button", { name: "Log in" })).toBeTruthy();
+    unauthenticatedView.unmount();
+
+    globalThis.fetch = vi.fn(async () => unverifiedUserResponse()) as unknown as typeof fetch;
+    renderAt("/missing");
+    expect(await screen.findByRole("heading", { name: "Verification required" })).toBeTruthy();
+  });
+
   it("redirects unauthenticated users from /profile to the login page", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
@@ -289,7 +373,7 @@ describe("auth route behavior", () => {
 
     renderAt("/login", (path) => paths.push(path));
 
-    await user.type(await screen.findByLabelText("Username/Email"), "player@example.test");
+    await user.type(await screen.findByLabelText("Username or email"), "player@example.test");
     await user.type(screen.getByLabelText("Password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
@@ -352,7 +436,7 @@ describe("auth route behavior", () => {
 
     renderAt("/home");
 
-    await screen.findByRole("link", { name: /Profile/i });
+    await screen.findByRole("link", { name: /^Profile\b/i });
 
     expect(screen.queryByRole("link", { name: /History/i })).toBeNull();
     expect(screen.queryByText(/graveyard is still face down/i)).toBeNull();
@@ -384,7 +468,7 @@ describe("auth route behavior", () => {
 
     renderAt("/home");
 
-    const profileCard = await screen.findByRole("link", { name: /Profile/i });
+    const profileCard = await screen.findByRole("link", { name: /^Profile\b/i });
     await waitFor(() => {
       expect(within(profileCard).getByLabelText("2 unread notifications")).toBeTruthy();
     });

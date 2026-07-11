@@ -150,7 +150,10 @@ export function AppShell() {
   }
 
   async function handleUserMenuToggle() {
-    if (!isUserMenuOpen && session.status === "authenticated" && menuProfile === null) {
+    const isOpening = !isUserMenuOpen;
+    setIsUserMenuOpen(isOpening);
+
+    if (isOpening && session.status === "authenticated" && menuProfile === null) {
       try {
         const profile = await loadProfile();
         setMenuProfile({
@@ -161,8 +164,6 @@ export function AppShell() {
         setMenuProfile(null);
       }
     }
-
-    setIsUserMenuOpen((current) => !current);
   }
 
   function handleUserMenuMouseLeave() {
@@ -216,6 +217,34 @@ export function AppShell() {
             ) : null}
 
             <div className="navbar-menu is-active">
+              {session.status === "authenticated" ? (
+                <div aria-label="Primary destinations" className="navbar-start" role="navigation">
+                  <Link
+                    aria-current={location.pathname === "/home" ? "page" : undefined}
+                    aria-label="Go to Home"
+                    className="navbar-item"
+                    to="/home"
+                  >
+                    Home
+                  </Link>
+                  <Link
+                    aria-current={location.pathname === "/profile" ? "page" : undefined}
+                    aria-label="Go to Profile"
+                    className="navbar-item"
+                    to="/profile"
+                  >
+                    Profile
+                  </Link>
+                  <Link
+                    aria-current={isVaultPage ? "page" : undefined}
+                    aria-label="Go to Vault / Deck Builder"
+                    className="navbar-item"
+                    to="/vault"
+                  >
+                    Vault / Deck Builder
+                  </Link>
+                </div>
+              ) : null}
               <div className="navbar-end">
                 <div className="navbar-item">
                   <div

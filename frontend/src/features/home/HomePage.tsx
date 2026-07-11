@@ -12,21 +12,29 @@ import {
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 
 interface HomeCard {
+  actionLabel?: string;
   description: string;
+  isPrimary?: boolean;
   manaIcon: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
   path: string | null;
   state?: { seasonName: string | null };
+  status?: "error" | "loading" | "unavailable";
   title: string;
   unreadCount?: number;
 }
 
 export function HomePage() {
   const session = useAuthSession();
-  const [seasonCard, setSeasonCard] = useState<Pick<HomeCard, "description" | "path" | "state">>({
+  const [seasonCard, setSeasonCard] = useState<
+    Pick<HomeCard, "actionLabel" | "description" | "path" | "state" | "status" | "title">
+  >({
+    actionLabel: "Loading current season",
     description: "Finding your current season entry point.",
     path: null,
-    state: undefined
+    state: undefined,
+    status: "loading",
+    title: "Current season"
   });
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
@@ -43,18 +51,27 @@ export function HomePage() {
           return;
         }
 
+        const path = currentSeasonPath(profile.currentSeason);
+        const title = profile.currentSeason.seasonName ?? seasonCardTitle(profile.currentSeason);
+
         setSeasonCard({
+          actionLabel: path === null ? undefined : `Continue ${title}`,
           description: seasonCardDescription(profile.currentSeason),
-          path: currentSeasonPath(profile.currentSeason),
-          state: { seasonName: profile.currentSeason.seasonName }
+          path,
+          state: { seasonName: profile.currentSeason.seasonName },
+          status: path === null ? "unavailable" : undefined,
+          title
         });
       })
       .catch(() => {
         if (isMounted) {
           setSeasonCard({
-            description: "Season details are not available right now.",
+            actionLabel: undefined,
+            description: "Season details are not available right now. Try again later.",
             path: null,
-            state: undefined
+            state: undefined,
+            status: "error",
+            title: "Season unavailable"
           });
         }
       });
@@ -85,6 +102,12 @@ export function HomePage() {
     COMMISSIONER_PORTAL_PERMISSIONS
   ) || hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
   const canUseAdminPortal = hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
+  const primarySeasonCard: HomeCard = {
+    ...seasonCard,
+    isPrimary: true,
+    manaIcon: "ms-u",
+    manaClass: "mana-blue"
+  };
   const cards: HomeCard[] = [
     {
       description: "View your player identity, stats, and league standing.",
@@ -93,14 +116,6 @@ export function HomePage() {
       path: "/profile",
       title: "Profile",
       unreadCount: unreadNotificationCount
-    },
-    {
-      description: seasonCard.description,
-      manaIcon: "ms-u",
-      manaClass: "mana-blue",
-      path: seasonCard.path,
-      state: seasonCard.state,
-      title: "Season / Playoffs"
     },
     {
       description: "Manage your card pool, build decks, and tune your league list.",
@@ -152,7 +167,8 @@ export function HomePage() {
         </p>
       </div>
 
-      <div className="psl-home-card-grid">
+      <nav aria-label="League destinations" className="psl-home-card-grid">
+        <HomeFeatureCard card={primarySeasonCard} />
         <div className="psl-home-card-row psl-home-card-row-top">
           {topRowCards.map((card) => (
             <HomeFeatureCard card={card} key={card.title} />
@@ -165,14 +181,16 @@ export function HomePage() {
             ))}
           </div>
         ) : null}
-      </div>
+      </nav>
     </section>
   );
 }
 
 function HomeFeatureCard({ card }: { card: HomeCard }) {
+  const className = `psl-home-card ${card.isPrimary ? "psl-home-card-primary " : ""}${card.manaClass}`;
   const content = (
     <>
+      {card.isPrimary ? <span className="psl-home-card-eyebrow">Current season</span> : null}
       <span className="psl-home-card-heading">
         <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
@@ -186,19 +204,24 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
         ) : null}
       </span>
       <span className="psl-home-card-copy">{card.description}</span>
+      {card.actionLabel ? <span className="psl-home-card-action">{card.actionLabel}</span> : null}
     </>
   );
 
   if (card.path === null) {
     return (
-      <article aria-disabled="true" className={`psl-home-card psl-home-card-disabled ${card.manaClass}`}>
+      <article
+        aria-disabled="true"
+        className={`${className} psl-home-card-disabled`}
+        role={card.status === "error" ? "alert" : card.status === "loading" ? "status" : undefined}
+      >
         {content}
       </article>
     );
   }
 
   return (
-    <Link className={`psl-home-card ${card.manaClass}`} state={card.state} to={card.path}>
+    <Link aria-label={card.actionLabel} className={className} state={card.state} to={card.path}>
       {content}
     </Link>
   );
@@ -213,6 +236,10 @@ function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
   }
 
   return null;
+}
+
+function seasonCardTitle(currentSeason: ProfileCurrentSeason): string {
+  return currentSeason.state === "upcoming" ? "Upcoming season" : "Current season";
 }
 
 function seasonCardDescription(currentSeason: ProfileCurrentSeason): string {
