@@ -7157,6 +7157,10 @@ html.psl-document-vault {
   padding-bottom: 0;
 }
 
+.psl-vault-mobile-pane-switcher {
+  display: none;
+}
+
 .psl-vault-deck-workspace {
   box-sizing: border-box;
   display: grid;
@@ -8600,10 +8604,27 @@ html.psl-document-vault {
     margin: 0 auto;
   }
 
+  .psl-vault-mobile-pane-switcher {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .psl-vault-mobile-pane-button[aria-pressed="true"] {
+    border-color: var(--accent-gold);
+    color: var(--accent-gold);
+  }
+
   .psl-vault-deck-workspace {
     grid-template-columns: 1fr;
     height: auto;
     min-height: 0;
+  }
+
+  .psl-vault-source-pane:not(.psl-vault-mobile-pane-active),
+  .psl-deck-builder-pane:not(.psl-vault-mobile-pane-active) {
+    display: none;
   }
 
   .psl-vault-page {

@@ -242,6 +242,7 @@ export function VaultDeckBuilderPage({
   const workspaceModules = isSeasonWorkspace ? SEASON_WORKSPACE_MODULES : PROFILE_WORKSPACE_MODULES;
   const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
+  const [mobilePane, setMobilePane] = useState<VaultPane>("left");
   const searchFilters = useVaultCardFilters({
     initialOrder: "collector_number_asc" as VaultCardOrder,
     initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
@@ -2550,8 +2551,34 @@ export function VaultDeckBuilderPage({
       className="section psl-page-section psl-vault-page"
       onMouseUp={finishUnhandledPointerDrag}
     >
+      <div aria-label="Workspace panes" className="psl-vault-mobile-pane-switcher" role="group">
+        <button
+          aria-controls="vault-workspace-pane"
+          aria-label="Vault workspace"
+          aria-pressed={mobilePane === "left"}
+          className="button psl-vault-mobile-pane-button"
+          onClick={() => setMobilePane("left")}
+          type="button"
+        >
+          Vault
+        </button>
+        <button
+          aria-controls="deck-builder-workspace-pane"
+          aria-label="Deck Builder workspace"
+          aria-pressed={mobilePane === "right"}
+          className="button psl-vault-mobile-pane-button"
+          onClick={() => setMobilePane("right")}
+          type="button"
+        >
+          Deck Builder
+        </button>
+      </div>
       <div className="psl-vault-deck-workspace">
-        <section className="psl-vault-source-pane" aria-label="Left pane">
+        <section
+          aria-label="Left pane"
+          className={`psl-vault-source-pane${mobilePane === "left" ? " psl-vault-mobile-pane-active" : ""}`}
+          id="vault-workspace-pane"
+        >
           <div className="psl-vault-source-workspace">
             <div
               className={`psl-vault-source-content${
@@ -2563,7 +2590,11 @@ export function VaultDeckBuilderPage({
           </div>
         </section>
 
-        <section className="psl-deck-builder-pane" aria-label="Right pane">
+        <section
+          aria-label="Right pane"
+          className={`psl-deck-builder-pane${mobilePane === "right" ? " psl-vault-mobile-pane-active" : ""}`}
+          id="deck-builder-workspace-pane"
+        >
           <div className="psl-deck-builder-workspace">
             <div
               className={`psl-deck-builder-content${
