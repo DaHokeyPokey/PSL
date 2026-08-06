@@ -396,7 +396,7 @@ async def _load_seed_users_by_username(
 
 async def _load_local_active_season(db: AsyncSession) -> Season | None:
     result = await db.execute(select(Season).where(Season.slug == LOCAL_ACTIVE_SEASON_SLUG))
-    return cast(Season | None, result.scalars().first())
+    return result.scalars().first()
 
 
 async def _load_or_create_local_seed_set(db: AsyncSession) -> tuple[ScryfallSet, bool]:
@@ -405,14 +405,14 @@ async def _load_or_create_local_seed_set(db: AsyncSession) -> tuple[ScryfallSet,
         .where(ScryfallSet.is_allowed_for_beta.is_(True))
         .order_by(ScryfallSet.released_at.desc().nulls_last(), ScryfallSet.code.asc())
     )
-    allowed_set = cast(ScryfallSet | None, allowed_set_result.scalars().first())
+    allowed_set = allowed_set_result.scalars().first()
     if allowed_set is not None:
         return allowed_set, False
 
     fallback_set_result = await db.execute(
         select(ScryfallSet).where(ScryfallSet.code == LOCAL_FALLBACK_SET_CODE)
     )
-    fallback_set = cast(ScryfallSet | None, fallback_set_result.scalars().first())
+    fallback_set = fallback_set_result.scalars().first()
     if fallback_set is not None:
         return fallback_set, False
 

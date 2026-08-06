@@ -1,7 +1,7 @@
+import re
 from functools import lru_cache
 from os import environ
 from pathlib import Path
-import re
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     )
 
     @model_validator(mode="after")
-    def reject_unsafe_diagnostics_outside_local_environments(self) -> "Settings":
+    def reject_unsafe_diagnostics_outside_local_environments(self) -> Settings:
         if self.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS and (
             self.debug or self.sql_echo
         ):

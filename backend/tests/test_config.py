@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -52,7 +53,7 @@ def test_os_environment_overrides_local_env_file(
 @pytest.mark.parametrize("unsafe_flag", ["debug", "sql_echo"])
 def test_production_environment_rejects_diagnostic_flags(unsafe_flag: str) -> None:
     with pytest.raises(ValidationError):
-        Settings(environment="production", **{unsafe_flag: True})
+        Settings(environment="production", **cast(dict[str, Any], {unsafe_flag: True}))
 
 
 def test_production_environment_does_not_load_local_env_file(

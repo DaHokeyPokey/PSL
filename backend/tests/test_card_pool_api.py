@@ -6,6 +6,7 @@ from collections.abc import Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1180,7 +1181,7 @@ def test_weekly_intake_allowance_queries_current_published_regular_schedule() ->
     )
 
     post_match_statement = str(
-        db.executed_statements[2].compile(compile_kwargs={"literal_binds": True})
+        cast(Any, db.executed_statements[2]).compile(compile_kwargs={"literal_binds": True})
     )
     assert "season_schedules" in post_match_statement
     assert "regular_season" in post_match_statement

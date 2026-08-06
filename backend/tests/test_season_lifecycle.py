@@ -213,6 +213,7 @@ def test_update_season_settings_rejects_duplicate_name_across_all_seasons() -> N
         execute_results=[
             [season],
             [participant],
+            [],
             [participant],
             [],
             [duplicate],
@@ -453,6 +454,7 @@ def test_published_season_locks_selected_set_changes() -> None:
             [season],
             [participant],
             [replacement_set],
+            [],
         ]
     )
 

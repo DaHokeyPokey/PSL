@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -66,11 +66,11 @@ def test_get_engine_sets_schema_search_path_on_pool_checkout(
         ),
     )
     monkeypatch.setattr(db_session, "create_async_engine", fake_create_async_engine)
-    monkeypatch.setattr(db_session.event, "listens_for", fake_listens_for)
+    monkeypatch.setattr(db_session.event, "listens_for", fake_listens_for)  # type: ignore[attr-defined]
 
     engine = db_session.get_engine()
 
-    assert engine is fake_engine
+    assert engine is cast(Any, fake_engine)
     checkout_listener = registered_listeners["checkout"]
     connection = FakeDbapiConnection()
 

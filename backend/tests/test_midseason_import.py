@@ -26,7 +26,7 @@ from app.modules.admin.midseason_import import (
     replace_imported_pool,
     validate_main_import_confirmation,
 )
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -47,8 +47,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
 )
 from app.modules.users.models import User, UserStatus
-from app.modules.vault.models import CardFinish, ProfileVaultEntry, SeasonCardPoolEntry
-
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
 MIGRATION_PATH = (
     Path(__file__).parents[1]
@@ -63,7 +62,7 @@ VALID_FILES = ImportFiles(
 )
 
 
-def test_import_state_migration_contract(monkeypatch) -> None:
+def test_import_state_migration_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     assert MIGRATION_PATH.exists(), "Task 010L import-state migration is missing"
     spec = importlib.util.spec_from_file_location("task_010l_import_state", MIGRATION_PATH)
     assert spec and spec.loader
@@ -183,7 +182,7 @@ class _ScalarResult:
     def __init__(self, values: list[object]) -> None:
         self.values = values
 
-    def first(self):
+    def first(self) -> object | None:
         return self.values[0] if self.values else None
 
     def all(self) -> list[object]:
@@ -318,6 +317,9 @@ def test_apply_main_import_creates_hidden_graph() -> None:
     assert result.season_id == seasons[0].id
     assert seasons[0].status.value == "draft"
     assert seasons[0].published_at is None
+    assert seasons[0].season_end_date is not None
+    assert seasons[0].playoff_start_date is not None
+    assert seasons[0].playoff_end_date is not None
     assert seasons[0].season_end_date.isoformat() == "2026-01-09"
     assert seasons[0].playoff_start_date.isoformat() == "2026-01-10"
     assert seasons[0].playoff_end_date.isoformat() == "2026-01-11"

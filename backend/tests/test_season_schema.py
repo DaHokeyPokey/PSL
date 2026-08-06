@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -189,7 +190,7 @@ def test_season_hidden_import_flag_defaults_false() -> None:
     column = Base.metadata.tables["seasons"].c.is_hidden_import
 
     assert column.nullable is False
-    assert str(column.server_default.arg) == "false"
+    assert str(cast(Any, column.server_default).arg) == "false"
 
 
 def test_season_additional_sets_preserve_order_and_uniqueness() -> None:

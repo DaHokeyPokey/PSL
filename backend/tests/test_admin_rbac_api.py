@@ -18,8 +18,15 @@ from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import EmailPreview
-from app.modules.auth.models import AccountActionTokenType, GlobalRole, ModulePermission, Role, RolePermission, UserRole
-from app.modules.auth.services import AuthRequestContext, AuthenticatedSessionContext
+from app.modules.auth.models import (
+    AccountActionTokenType,
+    GlobalRole,
+    ModulePermission,
+    Role,
+    RolePermission,
+    UserRole,
+)
+from app.modules.auth.services import AuthenticatedSessionContext, AuthRequestContext
 from app.modules.users.models import User, UserStatus
 
 
