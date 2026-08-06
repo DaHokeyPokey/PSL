@@ -191,7 +191,7 @@ def test_midseason_import_preview_requires_admin_and_returns_safe_summary() -> N
     files = {
         "season": (
             "season.csv",
-            b"name,slug,base_set_code,season_start_date,week_start_day,business_timezone,participant_limit,deck_minimum_size,initial_pack_count,additional_pack_count,max_copies_per_card,playoff_slots,card_pool_as_of_week\nSynthetic League,synthetic-league,fdn,2026-01-03,saturday,America/New_York,2,40,6,1,,2,3\n",
+            b"name,slug,base_set_code,season_start_date,week_start_day,business_timezone,participant_limit,deck_minimum_size,initial_pack_count,additional_pack_count,max_copies_per_card,playoff_slots,card_pool_as_of_week\nSynthetic League,synthetic-league,fdn,2026-01-03,saturday,America/New_York,2,40,6,1,,2,1\n",
             "text/csv",
         ),
         "season_sets": (

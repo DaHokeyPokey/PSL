@@ -47,7 +47,11 @@ from app.modules.seasons.models import (
     SeasonStatus,
 )
 from app.modules.users.models import User, UserStatus
-from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+)
 
 MIGRATION_PATH = (
     Path(__file__).parents[1]
@@ -55,7 +59,7 @@ MIGRATION_PATH = (
 )
 
 VALID_FILES = ImportFiles(
-    season=b"name,slug,base_set_code,season_start_date,week_start_day,business_timezone,participant_limit,deck_minimum_size,initial_pack_count,additional_pack_count,max_copies_per_card,playoff_slots,card_pool_as_of_week\nSynthetic League,synthetic-league,fdn,2026-01-03,saturday,America/New_York,2,40,6,1,,2,3\n",
+    season=b"name,slug,base_set_code,season_start_date,week_start_day,business_timezone,participant_limit,deck_minimum_size,initial_pack_count,additional_pack_count,max_copies_per_card,playoff_slots,card_pool_as_of_week\nSynthetic League,synthetic-league,fdn,2026-01-03,saturday,America/New_York,2,40,6,1,,2,1\n",
     season_sets=b"additional_set_code,display_order\ndsk,1\n",
     players=b"player_key,email,display_name\np1,alpha@example.test,Alpha\np2,,Beta\n",
     matches=b"match_key,week_number,player_one_key,player_two_key,player_one_game_wins,player_two_game_wins\nm1,1,p1,p2,2,1\n",
@@ -279,6 +283,49 @@ def test_load_main_import_status_returns_safe_pool_progress() -> None:
     assert not hasattr(status.players[1], "placeholder_user_id")
 
 
+def test_load_main_import_status_blocks_ready_import_with_unmapped_placeholder() -> None:
+    import_id = uuid.uuid4()
+    season_id = uuid.uuid4()
+    timestamp = datetime(2026, 7, 11, tzinfo=UTC)
+    import_record = SeasonImport(
+        id=import_id,
+        season_id=season_id,
+        source_digest="a" * 64,
+        status="ready",
+        created_by_user_id=uuid.uuid4(),
+        created_at=timestamp,
+    )
+    season = Season(id=season_id, name="Synthetic League")
+    mapped_player = SeasonImportPlayer(
+        id=uuid.uuid4(),
+        import_id=import_id,
+        participant_id=uuid.uuid4(),
+        player_key="p1",
+        display_name="Alpha",
+        placeholder_user_id=None,
+        pool_digest="b" * 64,
+        pool_uploaded_at=timestamp,
+        pool_uploaded_by_user_id=uuid.uuid4(),
+    )
+    unmapped_player = SeasonImportPlayer(
+        id=uuid.uuid4(),
+        import_id=import_id,
+        participant_id=uuid.uuid4(),
+        player_key="p2",
+        display_name="Beta",
+        placeholder_user_id=uuid.uuid4(),
+        pool_digest="c" * 64,
+        pool_uploaded_at=timestamp,
+        pool_uploaded_by_user_id=uuid.uuid4(),
+    )
+    db = _ReadSession([[import_record], [season], [mapped_player, unmapped_player]])
+
+    status = asyncio.run(load_main_import_status(db, import_id=import_id))
+
+    assert status.pool_uploaded_count == 2
+    assert status.can_finalize is False
+
+
 def test_apply_main_import_creates_hidden_graph() -> None:
     actor_id = uuid.uuid4()
     base_set = ScryfallSet(id=uuid.uuid4(), code="fdn", is_allowed_for_beta=True)
@@ -340,7 +387,7 @@ def test_apply_main_import_creates_hidden_graph() -> None:
     assert matches[0].status.value == "completed"
     assert results[0].status.value == "confirmed"
     assert imports[0].source_digest == digest
-    assert imports[0].card_pool_as_of_week == 3
+    assert imports[0].card_pool_as_of_week == 1
     assert db.commits == 1
     assert db.rollbacks == 0
 
@@ -545,6 +592,18 @@ def test_replace_imported_pool_atomically_marks_import_ready() -> None:
     )
 
     entries = [value for value in db.added if isinstance(value, SeasonCardPoolEntry)]
+    weekly_entries = [
+        value
+        for value in db.added
+        if isinstance(value, SeasonCardPoolWeeklyIntakeEntry)
+    ]
+    assert {
+        (entry.week_number, entry.card_printing_id, entry.quantity_delta, entry.entry_type)
+        for entry in weekly_entries
+    } == {
+        (3, first_card.id, 4, "commissioner_adjustment"),
+        (3, second_card.id, 2, "commissioner_adjustment"),
+    }
     assert result.diff == {"added": 1, "changed": 1, "removed": 0}
     assert {(entry.card_printing_id, entry.quantity) for entry in entries} == {
         (first_card.id, 4),
@@ -788,6 +847,48 @@ def test_map_imported_placeholder_rejects_existing_target_participant() -> None:
 
     assert exc_info.value.code == "mapping_target_conflict"
     assert participant.user_id == placeholder_id
+    assert db.commits == 0
+    assert db.rollbacks == 1
+
+
+def test_finalize_main_import_rejects_unmapped_placeholder() -> None:
+    actor_id = uuid.uuid4()
+    import_record = SeasonImport(
+        id=uuid.uuid4(),
+        season_id=uuid.uuid4(),
+        source_digest="a" * 64,
+        status="ready",
+        created_by_user_id=actor_id,
+    )
+    season = Season(
+        id=import_record.season_id,
+        name="Synthetic League",
+        status=SeasonStatus.DRAFT,
+        is_hidden_import=True,
+    )
+    import_player = SeasonImportPlayer(
+        id=uuid.uuid4(),
+        import_id=import_record.id,
+        participant_id=uuid.uuid4(),
+        player_key="p1",
+        display_name="Imported Player",
+        placeholder_user_id=uuid.uuid4(),
+        pool_digest="b" * 64,
+        pool_uploaded_at=datetime.now(UTC),
+        pool_uploaded_by_user_id=actor_id,
+    )
+    db = _WriteSession([[import_record], [season], [import_player]])
+
+    with pytest.raises(MainImportValidationError) as exc_info:
+        asyncio.run(
+            finalize_main_import(
+                db,
+                import_id=import_record.id,
+                actor_user_id=actor_id,
+            )
+        )
+
+    assert exc_info.value.code == "import_not_ready"
     assert db.commits == 0
     assert db.rollbacks == 1
 
@@ -1066,6 +1167,74 @@ def test_preview_main_import_returns_digest_and_safe_aggregates() -> None:
         "week_count": 1,
     }
     assert preview_main_import(VALID_FILES).digest == preview.digest
+
+
+def test_preview_main_import_rejects_empty_matches() -> None:
+    files = ImportFiles(
+        season=VALID_FILES.season,
+        season_sets=VALID_FILES.season_sets,
+        players=VALID_FILES.players,
+        matches=(
+            b"match_key,week_number,player_one_key,player_two_key,"
+            b"player_one_game_wins,player_two_game_wins\n"
+        ),
+    )
+
+    preview = preview_main_import(files)
+
+    assert preview.is_valid is False
+    assert preview.errors[0].code == "empty_matches"
+
+
+def test_preview_main_import_rejects_non_contiguous_weeks() -> None:
+    files = ImportFiles(
+        season=VALID_FILES.season,
+        season_sets=VALID_FILES.season_sets,
+        players=VALID_FILES.players,
+        matches=(
+            b"match_key,week_number,player_one_key,player_two_key,"
+            b"player_one_game_wins,player_two_game_wins\n"
+            b"m1,2,p1,p2,2,1\n"
+        ),
+    )
+
+    preview = preview_main_import(files)
+
+    assert preview.is_valid is False
+    assert preview.errors[0].code == "non_contiguous_weeks"
+
+
+def test_preview_main_import_rejects_skipped_weeks() -> None:
+    files = ImportFiles(
+        season=VALID_FILES.season,
+        season_sets=VALID_FILES.season_sets,
+        players=VALID_FILES.players,
+        matches=(
+            b"match_key,week_number,player_one_key,player_two_key,"
+            b"player_one_game_wins,player_two_game_wins\n"
+            b"m1,1,p1,p2,2,1\n"
+            b"m2,3,p1,p2,2,1\n"
+        ),
+    )
+
+    preview = preview_main_import(files)
+
+    assert preview.is_valid is False
+    assert preview.errors[0].code == "non_contiguous_weeks"
+
+
+def test_preview_main_import_rejects_pool_week_after_schedule() -> None:
+    files = ImportFiles(
+        season=VALID_FILES.season.replace(b",1\n", b",2\n"),
+        season_sets=VALID_FILES.season_sets,
+        players=VALID_FILES.players,
+        matches=VALID_FILES.matches,
+    )
+
+    preview = preview_main_import(files)
+
+    assert preview.is_valid is False
+    assert preview.errors[0].code == "invalid_card_pool_week"
 
 
 def test_preview_main_import_rejects_impossible_match_score() -> None:

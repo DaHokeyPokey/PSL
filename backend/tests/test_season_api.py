@@ -848,6 +848,70 @@ def test_season_create_contract_round_trips_ordered_additional_sets(
     ]
 
 
+def test_update_season_settings_passes_all_additional_sets_to_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    primary_set = _set_record(code="pri", name="Primary Set")
+    first_additional_set = _set_record(code="one", name="First Additional Set")
+    second_additional_set = _set_record(code="two", name="Second Additional Set")
+    season = _season(
+        primary_set.id,
+        commissioner.id,
+        secondary_selected_set_id=first_additional_set.id,
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_update_season_settings(*args: object, **kwargs: object) -> SeasonDetailResult:
+        calls.append({"args": args, **kwargs})
+        return SeasonDetailResult(
+            season=season,
+            selected_set=primary_set,
+            secondary_selected_set=first_additional_set,
+            additional_selected_sets=(first_additional_set, second_additional_set),
+            active_participant_count=1,
+            pending_invite_count=0,
+            current_user_role=SeasonParticipantRole.COMMISSIONER,
+            user_is_participant=True,
+            user_has_pending_invite=False,
+            lifecycle=SeasonLifecycleState(
+                status=SeasonStatus.DRAFT,
+                phase="draft",
+                can_publish=True,
+                publish_blockers=(),
+                can_archive=False,
+                auto_archive_due_at=None,
+            ),
+        )
+
+    monkeypatch.setattr(season_services, "update_season_settings", fake_update_season_settings)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season.id}/settings",
+        json={
+            "selected_set_id": str(primary_set.id),
+            "additional_selected_set_ids": [
+                str(first_additional_set.id),
+                str(second_additional_set.id),
+            ],
+            "participant_limit": 10,
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["additional_selected_set_ids"] == [
+        first_additional_set.id,
+        second_additional_set.id,
+    ]
+
+
 def test_commissioner_draft_list_returns_scoped_drafts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

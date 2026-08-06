@@ -461,6 +461,26 @@ def preview_main_import(files: ImportFiles) -> MainImportPreview:
         else:
             scheduled_count += 1
 
+    if not players_by_week:
+        errors.append(
+            ImportErrorDetail(
+                "matches.csv",
+                "empty_matches",
+                "matches.csv requires at least one match row.",
+            )
+        )
+    else:
+        imported_weeks = set(players_by_week)
+        expected_weeks = set(range(1, max(imported_weeks) + 1))
+        if imported_weeks != expected_weeks:
+            errors.append(
+                ImportErrorDetail(
+                    "matches.csv",
+                    "non_contiguous_weeks",
+                    "Match week numbers must start at 1 and be contiguous.",
+                )
+            )
+
     for used in players_by_week.values():
         if used != player_keys:
             errors.append(
@@ -479,13 +499,27 @@ def preview_main_import(files: ImportFiles) -> MainImportPreview:
         matches=tuple(match_rows),
     )
     try:
-        _parse_main_import_settings(parsed)
+        settings = _parse_main_import_settings(parsed)
     except MainImportValidationError as exc:
         return MainImportPreview(
             digest,
             False,
             {},
             (ImportErrorDetail("season.csv", exc.code, str(exc)),),
+            None,
+        )
+    if settings.card_pool_as_of_week > max(players_by_week):
+        return MainImportPreview(
+            digest,
+            False,
+            {},
+            (
+                ImportErrorDetail(
+                    "season.csv",
+                    "invalid_card_pool_week",
+                    "Card pool baseline week must be within imported schedule weeks.",
+                ),
+            ),
             None,
         )
     aggregates = {
@@ -922,6 +956,7 @@ async def load_main_import_status(
             import_record.status == "ready"
             and bool(players)
             and uploaded_count == len(players)
+            and all(player.is_mapped for player in players)
         ),
         players=players,
         created_at=import_record.created_at,
@@ -1214,7 +1249,12 @@ async def finalize_main_import(
             players_result.scalars().all(),
         )
         if not import_players or any(
-            player.pool_digest is None for player in import_players
+            player.pool_digest is None
+            or (
+                player.placeholder_user_id is not None
+                and player.mapped_at is None
+            )
+            for player in import_players
         ):
             raise MainImportValidationError(
                 code="import_not_ready",
@@ -1930,18 +1970,42 @@ async def replace_imported_pool(
                 SeasonCardPoolEntry.user_id == context.participant.user_id,
             )
         )
+        await db.execute(
+            delete(SeasonCardPoolWeeklyIntakeEntry).where(
+                SeasonCardPoolWeeklyIntakeEntry.season_id == context.season.id,
+                SeasonCardPoolWeeklyIntakeEntry.user_id == context.participant.user_id,
+                SeasonCardPoolWeeklyIntakeEntry.week_number
+                == context.import_record.card_pool_as_of_week,
+                SeasonCardPoolWeeklyIntakeEntry.entry_type == "commissioner_adjustment",
+            )
+        )
         timestamp = datetime.now(UTC)
         for printing_id, quantity in preview.quantities.items():
+            card_printing_uuid = uuid.UUID(printing_id)
             db.add(
                 SeasonCardPoolEntry(
                     id=uuid.uuid4(),
                     season_id=context.season.id,
                     user_id=context.participant.user_id,
-                    card_printing_id=uuid.UUID(printing_id),
+                    card_printing_id=card_printing_uuid,
                     finish=CardFinish.NONFOIL,
                     quantity=quantity,
                     created_at=timestamp,
                     updated_at=timestamp,
+                )
+            )
+            db.add(
+                SeasonCardPoolWeeklyIntakeEntry(
+                    id=uuid.uuid4(),
+                    season_id=context.season.id,
+                    user_id=context.participant.user_id,
+                    week_number=context.import_record.card_pool_as_of_week,
+                    card_printing_id=card_printing_uuid,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=quantity,
+                    entry_type="commissioner_adjustment",
+                    created_by_user_id=actor_user_id,
+                    created_at=timestamp,
                 )
             )
         context.import_player.pool_digest = preview.digest
