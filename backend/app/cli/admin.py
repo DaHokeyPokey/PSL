@@ -633,6 +633,14 @@ async def seed_local_active_season(db: AsyncSession) -> LocalSeedActiveSeasonRes
 
 
 async def _bootstrap_admin_from_env() -> int:
+    settings = get_settings()
+    if not (
+        settings.bootstrap_admin_email
+        and settings.bootstrap_admin_username
+        and settings.bootstrap_admin_password
+    ):
+        raise BootstrapAdminEnvMissingError()
+
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as db:
         result = await bootstrap_admin_from_env_settings(db)
