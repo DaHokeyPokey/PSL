@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 
 from app.core.security import utc_now
-from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
     Season,
     SeasonFinalSnapshot,
@@ -464,8 +464,8 @@ def _build_weekly_card_pools_snapshot(
                 "quantity": 0,
             },
         )
-        item["quantity"] = int(item["quantity"]) + entry.quantity_delta
-    return [item for item in grouped.values() if int(item["quantity"]) > 0]
+        item["quantity"] = cast(int, item["quantity"]) + entry.quantity_delta
+    return [item for item in grouped.values() if cast(int, item["quantity"]) > 0]
 
 
 def _build_standings_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, object]]:
@@ -574,15 +574,19 @@ async def _build_snapshot_json(
     through_week_number: int | None = None,
 ) -> dict[str, object]:
     participant_rows = await _load_participant_rows(db, season_id=season.id)
-    card_pool_rows = (
-        await _load_weekly_card_pool_rows(
-            db,
-            season_id=season.id,
+    if through_week_number is not None:
+        card_pools_snapshot = _build_weekly_card_pools_snapshot(
+            await _load_weekly_card_pool_rows(
+                db,
+                season_id=season.id,
+                through_week_number=through_week_number,
+            ),
             through_week_number=through_week_number,
         )
-        if through_week_number is not None
-        else await _load_card_pool_rows(db, season_id=season.id)
-    )
+    else:
+        card_pools_snapshot = _build_card_pools_snapshot(
+            await _load_card_pool_rows(db, season_id=season.id)
+        )
     regular_schedule = await _load_regular_schedule(db, season_id=season.id)
     round_rows: list[SeasonScheduleRound] = []
     match_rows: list[SeasonMatch] = []
@@ -612,14 +616,7 @@ async def _build_snapshot_json(
     return {
         "season": _build_season_snapshot(season),
         "participants": _build_participants_snapshot(participant_rows),
-        "card_pools": (
-            _build_weekly_card_pools_snapshot(
-                card_pool_rows,
-                through_week_number=through_week_number,
-            )
-            if through_week_number is not None
-            else _build_card_pools_snapshot(card_pool_rows)
-        ),
+        "card_pools": card_pools_snapshot,
         "decks": [],
         "matches": _build_matches_snapshot(
             match_rows,

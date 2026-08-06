@@ -4,8 +4,9 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Any, cast
 
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,8 +21,6 @@ from app.modules.audit.service import (
 )
 from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
-import httpx
-
 from app.modules.auth.email import (
     EmailDeliveryError,
     LocalEmailPreviewSender,
@@ -406,7 +405,7 @@ def test_request_password_reset_unknown_email_returns_no_preview(
 
     async def fake_audit(*args: object, **kwargs: object) -> None:
         seen["audit_action"] = kwargs["action"]
-        seen["account_matched"] = kwargs["metadata"]["account_matched"]
+        seen["account_matched"] = cast(dict[str, Any], kwargs["metadata"])["account_matched"]
 
     monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
     monkeypatch.setattr(auth_services, "create_account_action_token", fail_create_token)
@@ -491,7 +490,7 @@ def test_reset_password_with_token_rejects_invalid_or_used_token(
 
     async def fake_audit(*args: object, **kwargs: object) -> None:
         seen["audit_action"] = kwargs["action"]
-        seen["reason"] = kwargs["metadata"]["reason"]
+        seen["reason"] = cast(dict[str, Any], kwargs["metadata"])["reason"]
 
     monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
     monkeypatch.setattr(auth_services, "_load_user_by_id", fail_load_user)
@@ -521,7 +520,7 @@ def test_change_password_requires_current_password(
 
     async def fake_audit(*args: object, **kwargs: object) -> None:
         seen["audit_action"] = kwargs["action"]
-        seen["reason"] = kwargs["metadata"]["reason"]
+        seen["reason"] = cast(dict[str, Any], kwargs["metadata"])["reason"]
 
     monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
     monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
@@ -810,7 +809,7 @@ def test_local_season_invite_preview_redacts_invite_token(
 
 
 def test_resend_sender_sends_account_action_email() -> None:
-    requests: list[dict[str, object]] = []
+    requests: list[dict[str, Any]] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         requests.append({"headers": request.headers, "json": request.read().decode()})

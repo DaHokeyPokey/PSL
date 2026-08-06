@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
-from typing import NoReturn
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
@@ -38,8 +37,8 @@ from app.modules.admin.schemas import (
     AdminMemberListResponse,
     AdminMemberResponse,
     AdminPaginationResponse,
-    AdminPlaceholderMappingRequest,
     AdminPermissionResponse,
+    AdminPlaceholderMappingRequest,
     AdminRbacPermissionsResponse,
     AdminRbacRolesResponse,
     AdminRoleEnvelope,
@@ -51,7 +50,11 @@ from app.modules.admin.schemas import (
     AdminUserRoleRequest,
     AdminUserRolesResponse,
 )
-from app.modules.auth.dependencies import get_email_sender, request_context_from_request, require_admin_user
+from app.modules.auth.dependencies import (
+    get_email_sender,
+    request_context_from_request,
+    require_admin_user,
+)
 from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError

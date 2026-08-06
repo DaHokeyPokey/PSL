@@ -19,11 +19,11 @@ from sqlalchemy.exc import IntegrityError
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.passwords import hash_password
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
-    Season,
     Notification,
+    Season,
     SeasonAdditionalSet,
     SeasonFinalSnapshot,
     SeasonHistoryEvent,
@@ -54,7 +54,6 @@ from app.modules.seasons.models import (
 from app.modules.seasons.services import derive_playoff_end_date, publish_season
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import (
-    CardFinish,
     ProfileVaultEntry,
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
@@ -1310,8 +1309,16 @@ async def finalize_main_import(
         }
         schedule_structure_invalid = False
         for match in matches:
-            first = participant_by_id.get(match.player_one_participant_id)
-            second = participant_by_id.get(match.player_two_participant_id)
+            first = (
+                participant_by_id.get(match.player_one_participant_id)
+                if match.player_one_participant_id is not None
+                else None
+            )
+            second = (
+                participant_by_id.get(match.player_two_participant_id)
+                if match.player_two_participant_id is not None
+                else None
+            )
             if (
                 match.is_bye
                 or match.round_id not in round_ids

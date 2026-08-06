@@ -557,7 +557,9 @@ async def update_card_pool_entry(
                 message="Card printing is not available.",
             )
         card, set_record = card_pair
-        allowed_set_ids = {season.selected_set_id} - {None}
+        allowed_set_ids: set[uuid.UUID] = {
+            set_id for set_id in (season.selected_set_id,) if set_id is not None
+        }
         if card.set_id not in allowed_set_ids:
             allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
         _validate_card_for_season(
@@ -686,7 +688,9 @@ async def _record_weekly_intake_for_owner(
             message="Card printing is not available.",
         )
     card, set_record = card_pair
-    allowed_set_ids = {season.selected_set_id} - {None}
+    allowed_set_ids: set[uuid.UUID] = {
+        set_id for set_id in (season.selected_set_id,) if set_id is not None
+    }
     if card.set_id not in allowed_set_ids:
         allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
     _validate_card_for_season(
@@ -927,7 +931,7 @@ async def upsert_weekly_submission(
         )
         desired: dict[tuple[uuid.UUID, CardFinish], int] = {}
         for item in items:
-            quantity = int(item["quantity"])
+            quantity = int(cast(int, item["quantity"]))
             _validate_quantity(quantity)
             key = (
                 cast(uuid.UUID, item["card_printing_id"]),

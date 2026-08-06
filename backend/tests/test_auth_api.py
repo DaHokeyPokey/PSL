@@ -22,7 +22,12 @@ from app.modules.auth.dependencies import (
     get_email_sender,
     require_verified_user,
 )
-from app.modules.auth.email import EmailDeliveryError, EmailPreview, LocalEmailPreviewSender, ResendEmailSender
+from app.modules.auth.email import (
+    EmailDeliveryError,
+    EmailPreview,
+    LocalEmailPreviewSender,
+    ResendEmailSender,
+)
 from app.modules.auth.models import AccountActionTokenType, GlobalRole, UserSession
 from app.modules.auth.services import (
     AuthenticatedSessionContext,

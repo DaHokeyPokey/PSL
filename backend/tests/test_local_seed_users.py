@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import getpass as getpass_module
 import uuid
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import cast
 
@@ -28,8 +29,8 @@ PROMPTED_PASSWORD_SENTINEL = "-".join(("prompted", "seed", "value"))
 
 
 class FakeScalarResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
+    def __init__(self, values: Sequence[object]) -> None:
+        self._values = list(values)
 
     def all(self) -> list[object]:
         return self._values
@@ -39,15 +40,15 @@ class FakeScalarResult:
 
 
 class FakeExecuteResult:
-    def __init__(self, values: list[object]) -> None:
-        self._values = values
+    def __init__(self, values: Sequence[object]) -> None:
+        self._values = list(values)
 
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._values)
 
 
 class FakeSession:
-    def __init__(self, execute_results: list[list[object]]) -> None:
+    def __init__(self, execute_results: list[Sequence[object]]) -> None:
         self.execute_results = execute_results
         self.added: list[object] = []
         self.flush_count = 0

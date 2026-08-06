@@ -7,8 +7,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.modules.auth.models import ModulePermission, Role
 from app.modules.audit.models import AuditLog
+from app.modules.auth.models import ModulePermission, Role
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
 from app.modules.users.models import User
 

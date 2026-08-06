@@ -265,9 +265,9 @@ def test_bootstrap_admin_from_env_creates_verified_admin_user(
         return True
 
     monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
-    monkeypatch.setattr(admin_cli.rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(auth_rbac, "sync_rbac_catalog", fake_sync)
     monkeypatch.setattr(admin_cli, "_active_admin_exists", fake_active_admin_exists)
-    monkeypatch.setattr(admin_cli.rbac, "ensure_user_role", fake_ensure)
+    monkeypatch.setattr(auth_rbac, "ensure_user_role", fake_ensure)
     monkeypatch.setattr(
         admin_cli,
         "get_settings",
@@ -313,7 +313,7 @@ def test_bootstrap_admin_from_env_skips_user_when_active_admin_exists(
         return True
 
     monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
-    monkeypatch.setattr(admin_cli.rbac, "sync_rbac_catalog", fake_sync)
+    monkeypatch.setattr(auth_rbac, "sync_rbac_catalog", fake_sync)
     monkeypatch.setattr(admin_cli, "_active_admin_exists", fake_active_admin_exists, raising=False)
     monkeypatch.setattr(
         admin_cli,

@@ -14,7 +14,13 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
 from app.modules.auth.email import EmailPreview, build_email_verification_preview
-from app.modules.auth.models import AccountActionTokenType, ModulePermission, Role, RolePermission, UserRole
+from app.modules.auth.models import (
+    AccountActionTokenType,
+    ModulePermission,
+    Role,
+    RolePermission,
+    UserRole,
+)
 from app.modules.auth.passwords import hash_password
 from app.modules.auth.services import (
     INVITE_PLACEHOLDER_USERNAME_PREFIX,
