@@ -1,0 +1,47 @@
+[
+  {
+    "name": "bug",
+    "color": "D73A4A",
+    "description": "Something is not working"
+  },
+  {
+    "name": "feature",
+    "color": "A2EEEF",
+    "description": "New product capability"
+  },
+  {
+    "name": "frontend",
+    "color": "1D76DB",
+    "description": "Frontend code or behavior"
+  },
+  {
+    "name": "backend",
+    "color": "5319E7",
+    "description": "Backend code or behavior"
+  },
+  {
+    "name": "tests",
+    "color": "0E8A16",
+    "description": "Tests or test infrastructure"
+  },
+  {
+    "name": "docker",
+    "color": "0366D6",
+    "description": "Container or Compose changes"
+  },
+  {
+    "name": "ci",
+    "color": "FBCA04",
+    "description": "Automation or GitHub Actions"
+  },
+  {
+    "name": "documentation",
+    "color": "0075CA",
+    "description": "Documentation changes"
+  },
+  {
+    "name": "security",
+    "color": "B60205",
+    "description": "Security-sensitive changes"
+  }
+]

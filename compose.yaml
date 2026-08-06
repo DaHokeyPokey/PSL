@@ -1,6 +1,6 @@
 services:
   PSL:
-    image: psl:beta
+    image: ${PSL_IMAGE:-ghcr.io/dahokeypokey/psl:latest}
     container_name: PSL
     environment:
       # App URLs / storage
