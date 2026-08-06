@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !.env.sample
+!backend/.env.beta-test.example
 
 # Logs and temporary files
 *.log
