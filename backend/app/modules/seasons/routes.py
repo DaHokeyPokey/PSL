@@ -1300,6 +1300,7 @@ async def update_season_settings(
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             selected_set_id=payload.selected_set_id,
             secondary_selected_set_id=payload.secondary_selected_set_id,
+            additional_selected_set_ids=payload.additional_selected_set_ids,
             name=payload.name,
             season_start_date=payload.season_start_date,
             week_start_day=payload.week_start_day,

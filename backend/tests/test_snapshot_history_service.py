@@ -217,6 +217,7 @@ def _weekly_intake_entry(
     card_printing_id: uuid.UUID,
     week_number: int,
     quantity_delta: int,
+    entry_type: str = "player_add",
 ) -> SeasonCardPoolWeeklyIntakeEntry:
     return SeasonCardPoolWeeklyIntakeEntry(
         id=uuid.uuid4(),
@@ -226,7 +227,7 @@ def _weekly_intake_entry(
         card_printing_id=card_printing_id,
         finish=CardFinish.NONFOIL,
         quantity_delta=quantity_delta,
-        entry_type="player_add",
+        entry_type=entry_type,
         created_by_user_id=user_id,
         created_at=datetime(2026, 3, 7 + (week_number - 1) * 7, 15, 0, tzinfo=UTC),
     )
@@ -428,6 +429,52 @@ def test_weekly_snapshot_card_pools_only_include_intake_through_week() -> None:
             "collector_number": "42",
             "finish": "nonfoil",
             "quantity": 2,
+        }
+    ]
+
+
+def test_weekly_snapshot_includes_imported_pool_baseline() -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=owner.id)
+    card = _card_record(set_record.id)
+    baseline = _weekly_intake_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        week_number=3,
+        quantity_delta=6,
+        entry_type="commissioner_adjustment",
+    )
+    db = QueryAwareSnapshotSession(
+        query_results={
+            "season_card_pool_weekly_intake_entries": [(baseline, card, set_record, owner)],
+        },
+        fallback_results=[[season], [], [(participant, owner)], [], []],
+    )
+
+    snapshot = asyncio.run(
+        capture_weekly_snapshot(
+            db,
+            season_id=season.id,
+            captured_by_user_id=actor.id,
+            captured_at=datetime(2026, 3, 21, 4, 5, tzinfo=UTC),
+            week_number=3,
+        )
+    )
+
+    assert snapshot.snapshot_json["card_pools"] == [
+        {
+            "owner_user_id": str(owner.id),
+            "owner_username": "owner",
+            "card_printing_id": str(card.id),
+            "card_name": "Test Card",
+            "set_code": "tst",
+            "collector_number": "42",
+            "finish": "nonfoil",
+            "quantity": 6,
         }
     ]
 
