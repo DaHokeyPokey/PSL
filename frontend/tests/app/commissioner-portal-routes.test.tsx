@@ -129,7 +129,11 @@ function standingsResponse(): Response {
   });
 }
 
-function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
+function scheduleEnvelope(
+  overrides: Record<string, unknown> = {},
+  matchStartDate = "2026-07-11",
+  round3StartDate = "2026-07-18"
+): Response {
   return jsonResponse({
     schedule: {
       id: "schedule-1",
@@ -139,15 +143,15 @@ function scheduleEnvelope(overrides: Record<string, unknown> = {}): Response {
       published_at: "2026-06-01T12:00:00Z",
       rounds: [
         { id: "round-1", round_number: 1, label: "Week 1", round_start_date: "2026-06-06" },
-        { id: "round-2", round_number: 2, label: "Week 2", round_start_date: "2026-07-11" },
-        { id: "round-3", round_number: 3, label: "Week 3", round_start_date: "2026-07-18" }
+        { id: "round-2", round_number: 2, label: "Week 2", round_start_date: matchStartDate },
+        { id: "round-3", round_number: 3, label: "Week 3", round_start_date: round3StartDate }
       ],
       matches: [
         {
           id: "match-1",
           round_number: 2,
           round_label: "Week 2",
-          round_start_date: "2026-07-11",
+          round_start_date: matchStartDate,
           status: "scheduled",
           is_bye: false,
           is_main_table: false,
@@ -856,7 +860,7 @@ describe("Commissioner portal routes", () => {
           ]
         })
       )
-      .mockResolvedValueOnce(scheduleEnvelope())
+      .mockResolvedValueOnce(scheduleEnvelope({}, "2099-07-11", "2099-07-18"))
       .mockResolvedValueOnce(standingsResponse())
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })

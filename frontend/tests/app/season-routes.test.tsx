@@ -349,7 +349,17 @@ function buildScheduleEnvelope(
           },
           bye_player: null,
           agreed_match_time_at: agreedMatchTimeAt,
-          agreed_match_time_set_by_user_id: "user-2"
+          agreed_match_time_set_by_user_id: "user-2",
+          result_summary:
+            matchStatus === "completed"
+              ? {
+                  status: "confirmed",
+                  winner_user_id: "user-1",
+                  player_one_game_wins: 2,
+                  player_two_game_wins: 1,
+                  display_text: "Planeswalker wins 2-1"
+                }
+              : null
         }
       ],
       validation: {
@@ -998,7 +1008,9 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-3", "Draft Fan", 2)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-4", "Control Mage", 2)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1045,7 +1057,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", null, "completed")))
+      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-06T19:00:00Z", "completed")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
@@ -1601,6 +1613,7 @@ describe("season routes", () => {
           ])
         )
       )
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchEnvelope("2026-06-08T00:30:00Z")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1660,7 +1673,7 @@ describe("season routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
     expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
-    expect(screen.getByText("Results unlock after the scheduled match time.")).toBeTruthy();
+    expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
   });
 
@@ -1670,7 +1683,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["results.write"]))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("disputed", [resultSubmissionEnvelope("Close games.")])));
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("disputed", [resultSubmissionEnvelope("Close games.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/matches/match-1");
@@ -1678,7 +1692,7 @@ describe("season routes", () => {
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Resolve with/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reset result" })).toBeNull();
-    expect(screen.getByText("Result dispute open")).toBeTruthy();
+    expect(await screen.findByText("Result dispute open")).toBeTruthy();
   });
 
   it("lets participants submit private results without revealing opponent entries", async () => {

@@ -1055,7 +1055,7 @@ describe("Vault / Deck Builder route", () => {
     expect(document.querySelector(".psl-app.psl-app-vault")).toBeTruthy();
     expect(document.querySelector("main.psl-main-vault")).toBeTruthy();
     expect(normalizedAppStyles).toContain(
-      ".psl-app.psl-app-vault {\n  display: grid;\n  grid-template-rows: auto minmax(0, 1fr);\n  height: 100vh;\n  min-height: 0;\n  overflow: hidden;\n}"
+      ".psl-app.psl-app-vault {\n  display: grid;\n  grid-template-rows: auto minmax(0, 1fr);\n  height: 100dvh;\n  min-height: 0;\n  overflow: hidden;\n}"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-main.psl-main-vault {\n  height: auto;\n  min-height: 0;\n  padding: 0 1rem 0;\n  overflow: hidden;\n}"
@@ -1070,7 +1070,7 @@ describe("Vault / Deck Builder route", () => {
     expect(normalizedAppStyles).toContain("margin-right: calc(50% - 50vw + 1rem);");
     expect(normalizedAppStyles).toContain("margin-left: calc(50% - 50vw + 1rem);");
     expect(normalizedAppStyles).toContain(".psl-vault-deck-workspace {\n  box-sizing: border-box;\n  display: grid;");
-    expect(normalizedAppStyles).toContain("height: calc(100vh - 4.3125rem);");
+    expect(normalizedAppStyles).toContain("height: calc(100dvh - 4.3125rem);");
     expect(normalizedAppStyles).toContain(".psl-vault-deck-workspace {\n    grid-template-columns: 1fr;\n    height: auto;");
     expect(normalizedAppStyles).toContain(".psl-vault-search-panel {\n  position: relative;\n  z-index: 30;");
     expect(normalizedAppStyles).toContain("overflow: visible;");
@@ -2973,11 +2973,9 @@ describe("Vault / Deck Builder route", () => {
     renderSeasonVaultRoute();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Season Vault" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
     });
-    expect(screen.getByRole("heading", { name: "Weekly Add" })).toBeTruthy();
-    expect(screen.getByLabelText("Card")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Season Vault / Deck Builder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Weekly Add" })).toBeTruthy();
     expect(screen.queryByText("Build season decks from your saved season card pool and export snapshots to your profile decks.")).toBeNull();
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
