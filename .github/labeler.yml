@@ -1,0 +1,32 @@
+frontend:
+  - changed-files:
+      - any-glob-to-any-file: "frontend/**"
+
+backend:
+  - changed-files:
+      - any-glob-to-any-file: "backend/**"
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "frontend/tests/**"
+          - "backend/tests/**"
+          - "**/*.test.*"
+          - "**/test_*.py"
+
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "Dockerfile"
+          - "compose.yaml"
+          - ".dockerignore"
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ".github/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.md"
+          - "docs/**"
