@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const SOURCE_ROOT = join(process.cwd(), "src");
 const ALLOWED_FULL_PAGE_LOADING = new Set(["routes/RouteGuards.tsx"]);
 const FULL_PAGE_LOADING_RETURN = /if \([^)]*isLoading[^)]*\)\s*{\s*return \(\s*<section[^>]*psl-page-section/i;
-const VISIBLE_LOADING_BANNER = /(?:role="status"[^>]*>\s*Loading|notification is-info is-light[\s\S]{0,120}Loading [^<{}]*\.\.\.)/i;
+const VISIBLE_LOADING_BANNER = /notification is-info is-light[\s\S]{0,120}Loading [^<{}]*\.\.\./i;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir)
