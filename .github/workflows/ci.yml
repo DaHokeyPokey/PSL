@@ -31,6 +31,8 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    env:
+      TZ: America/Chicago
     defaults:
       run:
         working-directory: frontend
