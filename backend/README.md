@@ -73,7 +73,7 @@ uv sync --group dev
 uv run alembic upgrade head
 uv run python -m app.cli.admin bootstrap-admin-from-env  # initial Admin only
 uv run uvicorn app.main:app --reload
-uv run pytest
+uv run pytest -m "not integration"
 uv run ruff check .
 uv run mypy app tests
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
@@ -91,6 +91,18 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_seas
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_schema.py tests/test_profile_services.py tests/test_auth_api.py tests/test_auth_schema.py tests/test_auth_services.py tests/test_app.py
+```
+
+### Real PostgreSQL integration suite
+
+Use a throwaway local PostgreSQL database and isolated schema. Never point this command at production credentials or data. The suite drops its test schema during teardown.
+
+```powershell
+$env:PSL_ENVIRONMENT='test'
+$env:PSL_DATABASE_URL='postgresql+asyncpg://psl_test:psl_test_password@localhost:5432/psl_integration'
+$env:PSL_DATABASE_SCHEMA='psl_integration'
+uv run alembic upgrade head
+$env:PYTHONPATH='.'; uv run pytest tests/integration -m integration
 ```
 
 Run commands from the `backend/` directory.

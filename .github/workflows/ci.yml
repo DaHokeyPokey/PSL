@@ -35,9 +35,53 @@ jobs:
         run: uv export --locked --group dev --no-emit-project --format requirements.txt --output-file /tmp/psl-backend-requirements.txt
       - name: Audit Python dependencies
         run: uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file /tmp/psl-backend-requirements.txt
-      - run: uv run python -m pytest
+      - run: uv run python -m pytest -m "not integration"
       - run: uv run python -m ruff check .
       - run: uv run python -m mypy app tests
+
+  backend-postgres-integration:
+    runs-on: ubuntu-latest
+    env:
+      PSL_ENVIRONMENT: test
+      PSL_DATABASE_URL: postgresql+asyncpg://psl_ci:psl_ci_password@localhost:5432/psl_integration
+      PSL_DATABASE_SCHEMA: psl_ci
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psl_integration
+          POSTGRES_USER: psl_ci
+          POSTGRES_PASSWORD: psl_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psl_ci -d psl_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - run: uv sync --frozen --group dev
+      - name: Verify isolated integration configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PSL_ENVIRONMENT" = "test"
+          test -n "$PSL_DATABASE_URL"
+          test "$PSL_DATABASE_SCHEMA" = "psl_ci"
+      - name: Upgrade empty PostgreSQL database
+        run: uv run alembic upgrade head
+      - name: Run PostgreSQL integration tests
+        run: uv run python -m pytest tests/integration -m integration
 
   frontend:
     runs-on: ubuntu-latest
@@ -126,7 +170,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       inputs.publish_image)
-    needs: [backend, frontend, docker-migration-gate]
+    needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]
     runs-on: ubuntu-latest
     permissions:
       contents: read

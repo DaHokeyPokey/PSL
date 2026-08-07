@@ -58,7 +58,11 @@ def test_ci_exercises_migration_failure_rollout_gate() -> None:
     assert "&& docker compose" in workflow
     assert 'test ! -e "$evidence/web-started"' in workflow
     assert "docker logs psl-migrate 2>&1 | tee" in workflow
-    assert "needs: [backend, frontend, docker-migration-gate]" in workflow
+    assert "backend-postgres-integration:" in workflow
+    assert "image: postgres:16" in workflow
+    assert "uv run alembic upgrade head" in workflow
+    assert "uv run python -m pytest tests/integration -m integration" in workflow
+    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in workflow
 
 
 def test_beta_runtime_forces_one_worker_and_explicit_proxy_headers() -> None:

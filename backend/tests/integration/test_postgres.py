@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.config import quote_postgres_identifier
+from app.db import session as db_session
+from app.modules.auth.models import AccountActionToken, AccountActionTokenType
+from app.modules.users.models import User, UserStatus
+
+pytestmark = pytest.mark.integration
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_ALLOWED_TEST_SCHEMAS = frozenset({"psl_ci", "psl_integration"})
+
+
+def _test_schema() -> str:
+    environment = os.environ.get("PSL_ENVIRONMENT", "").strip().casefold()
+    if environment != "test":
+        pytest.fail("PSL_ENVIRONMENT=test is required for PostgreSQL integration tests.", pytrace=False)
+
+    if not os.environ.get("PSL_DATABASE_URL"):
+        pytest.fail("PSL_DATABASE_URL is required for PostgreSQL integration tests.", pytrace=False)
+
+    schema = os.environ.get("PSL_DATABASE_SCHEMA", "").strip()
+    if schema.casefold() not in _ALLOWED_TEST_SCHEMAS:
+        pytest.fail(
+            "PSL_DATABASE_SCHEMA must be psl_ci or psl_integration for integration tests.",
+            pytrace=False,
+        )
+    return schema
+
+
+def _alembic_head() -> str:
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_ROOT / "app/db/migrations"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    return head
+
+
+async def _drop_test_schema(engine: AsyncEngine, schema: str) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(f"DROP SCHEMA IF EXISTS {quote_postgres_identifier(schema)} CASCADE")
+        )
+
+
+@pytest.fixture(scope="module")
+def integration_loop() -> Iterator[asyncio.AbstractEventLoop]:
+    loop = asyncio.new_event_loop()
+    try:
+        yield loop
+    finally:
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.close()
+
+
+@pytest.fixture(scope="module")
+def postgres_engine(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> Iterator[AsyncEngine]:
+    schema = _test_schema()
+    db_session.get_engine.cache_clear()
+    db_session.get_sessionmaker.cache_clear()
+    engine = db_session.get_engine()
+    try:
+        yield engine
+    finally:
+        try:
+            integration_loop.run_until_complete(_drop_test_schema(engine, schema))
+        finally:
+            integration_loop.run_until_complete(engine.dispose())
+            db_session.get_engine.cache_clear()
+            db_session.get_sessionmaker.cache_clear()
+
+
+def test_migration_head_and_runtime_search_path(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    schema = _test_schema()
+
+    async def check_database() -> None:
+        async with postgres_engine.connect() as connection:
+            current_schema, search_path = (
+                await connection.execute(
+                    text("SELECT current_schema(), current_setting('search_path')")
+                )
+            ).one()
+            assert current_schema == schema
+            assert f'"{schema}"' in search_path
+
+            version = await connection.scalar(
+                text(
+                    f"SELECT version_num FROM "
+                    f"{quote_postgres_identifier(schema)}.alembic_version"
+                )
+            )
+            assert version == _alembic_head()
+
+            version_schema = await connection.scalar(
+                text(
+                    """
+                    SELECT table_schema
+                    FROM information_schema.tables
+                    WHERE table_schema = :schema
+                      AND table_name = 'alembic_version'
+                    """
+                ),
+                {"schema": schema},
+            )
+            assert version_schema == schema
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_postgres_constraints_row_locks_and_rollback(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    token_id = uuid4()
+    email = f"integration-{user_id}@example.test"
+    token_hash = f"integration-token-{token_id}"
+
+    async def check_database() -> None:
+        now = datetime.now(UTC)
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=email,
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            session.add(
+                AccountActionToken(
+                    id=token_id,
+                    user_id=user_id,
+                    token_type=AccountActionTokenType.PASSWORD_RESET,
+                    token_hash=token_hash,
+                    sent_to_email=email,
+                    expires_at=now + timedelta(hours=1),
+                )
+            )
+
+        duplicate_session = sessionmaker()
+        try:
+            duplicate_session.add(
+                User(
+                    id=uuid4(),
+                    email=email,
+                    username=f"duplicate_{uuid4().hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            with pytest.raises(IntegrityError):
+                await duplicate_session.commit()
+            await duplicate_session.rollback()
+
+            missing_user_token = AccountActionToken(
+                id=uuid4(),
+                user_id=uuid4(),
+                token_type=AccountActionTokenType.PASSWORD_RESET,
+                token_hash=f"orphan-token-{uuid4()}",
+                sent_to_email="orphan@example.test",
+                expires_at=now + timedelta(hours=1),
+            )
+            duplicate_session.add(missing_user_token)
+            with pytest.raises(IntegrityError):
+                await duplicate_session.commit()
+            await duplicate_session.rollback()
+
+            assert await duplicate_session.scalar(
+                select(User.id).where(User.email == email, User.id != user_id)
+            ) is None
+        finally:
+            await duplicate_session.close()
+
+        async with sessionmaker() as locker, sessionmaker() as waiter:
+            async with locker.begin():
+                locked_token = await locker.scalar(
+                    select(AccountActionToken.id)
+                    .where(AccountActionToken.id == token_id)
+                    .with_for_update()
+                )
+                assert locked_token == token_id
+
+                async with waiter.begin():
+                    await waiter.execute(text("SET LOCAL lock_timeout = '250ms'"))
+                    with pytest.raises(DBAPIError) as exc_info:
+                        await waiter.scalar(
+                            select(AccountActionToken.id)
+                            .where(AccountActionToken.id == token_id)
+                            .with_for_update()
+                        )
+                    assert "lock timeout" in str(exc_info.value).casefold()
+
+        async with postgres_engine.begin() as connection:
+            await connection.execute(
+                text("DELETE FROM account_action_tokens WHERE id = :token_id"),
+                {"token_id": token_id},
+            )
+            await connection.execute(
+                text("DELETE FROM users WHERE id = :user_id"),
+                {"user_id": user_id},
+            )
+
+    integration_loop.run_until_complete(check_database())

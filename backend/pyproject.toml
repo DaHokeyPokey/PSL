@@ -30,6 +30,9 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "integration: requires an isolated real PostgreSQL database",
+]
 
 [tool.ruff]
 line-length = 100

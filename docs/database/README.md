@@ -53,6 +53,20 @@ uv run uvicorn app.main:app --reload
 
 Bootstrap is idempotent. Omit it after an active Admin exists. Keep database credentials in `backend/.env` or the process environment.
 
+### Local PostgreSQL integration tests
+
+Use a throwaway database and isolated schema. Set `PSL_ENVIRONMENT=test`; do not use production credentials or data. Run from `backend/`:
+
+```powershell
+$env:PSL_ENVIRONMENT='test'
+$env:PSL_DATABASE_URL='postgresql+asyncpg://psl_test:psl_test_password@localhost:5432/psl_integration'
+$env:PSL_DATABASE_SCHEMA='psl_integration'
+uv run alembic upgrade head
+$env:PYTHONPATH='.'; uv run pytest tests/integration -m integration
+```
+
+The integration suite uses SQLAlchemy's async engine with `asyncpg`, validates the configured `search_path`, checks the current Alembic head, exercises PostgreSQL constraints and row locks, and drops its isolated schema during teardown. CI runs the same suite against PostgreSQL 16 after migrating a fresh service database.
+
 ### Beta Compose
 
 Pull or build one image, then run the profiled one-shot services before web startup. Keep migration container so failed output remains available:
