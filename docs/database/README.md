@@ -55,17 +55,24 @@ Bootstrap is idempotent. Omit it after an active Admin exists. Keep database cre
 
 ### Beta Compose
 
-Pull or build one image, then run the profiled one-shot services before web startup:
+Pull or build one image, then run the profiled one-shot services before web startup. Keep migration container so failed output remains available:
 
 ```text
 docker compose --profile ops pull
-docker compose --profile ops run --rm migrate
-# Initial Admin only:
-docker compose --profile ops run --rm bootstrap-admin
-docker compose up -d PSL
+
+# Existing Admin:
+docker compose --profile ops run --name psl-migrate migrate \
+  && docker rm psl-migrate \
+  && docker compose up -d PSL
+
+# Initial Admin: run this chain instead:
+docker compose --profile ops run --name psl-migrate migrate \
+  && docker compose --profile ops run --rm bootstrap-admin \
+  && docker rm psl-migrate \
+  && docker compose up -d PSL
 ```
 
-For automation, use `docker compose --profile ops run --rm migrate && docker compose up -d PSL`; add the optional bootstrap command between those steps when required. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
+`docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
 ### Production
 
@@ -74,10 +81,17 @@ Pin `PSL_IMAGE` to immutable release tag or digest. Run same image's migration s
 ```text
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
 docker compose --profile ops pull
-docker compose --profile ops run --rm migrate
-# Initial Admin only:
-docker compose --profile ops run --rm bootstrap-admin
-docker compose up -d PSL
+
+# Existing Admin:
+docker compose --profile ops run --name psl-migrate migrate \
+  && docker rm psl-migrate \
+  && docker compose up -d PSL
+
+# Initial Admin: run this chain instead:
+docker compose --profile ops run --name psl-migrate migrate \
+  && docker compose --profile ops run --rm bootstrap-admin \
+  && docker rm psl-migrate \
+  && docker compose up -d PSL
 ```
 
 Keep bootstrap credentials in the deployment secret store. Do not pass them to web service when bootstrap is not needed.
@@ -85,8 +99,8 @@ Keep bootstrap credentials in the deployment secret store. Do not pass them to w
 ### Migration failure recovery
 
 1. Do not run `docker compose up -d PSL` after migration failure. Existing web revision stays untouched when migration runs before rollout.
-2. Capture one-shot logs and database state (`docker compose --profile ops logs migrate`, `uv run alembic current`, and `uv run alembic history`).
-3. Take or verify a database backup before repair. Fix migration or image, then rerun the one-shot migration service.
+2. Capture failed migration output while the named container remains (`docker logs psl-migrate`) and inspect database state (`uv run alembic current` and `uv run alembic history`).
+3. Take or verify a database backup before repair. Remove the failed container with `docker rm -f psl-migrate`, fix migration or image, then rerun the one-shot migration service.
 4. Do not blindly run `alembic downgrade` or restore production data. Use a migration-specific recovery plan and explicit operator approval; restore a verified backup when forward repair is unsafe.
 5. After migration succeeds, start the pinned web image. Roll back application image only after confirming older code supports migrated schema.
 
