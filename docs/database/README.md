@@ -31,11 +31,65 @@ Relevant backend settings use the `PSL_` prefix:
 
 ## Container database/runtime notes
 
-`compose.yaml` is app-only and does not start PostgreSQL. The container receives `PSL_DATABASE_URL` through its explicit Compose `environment:` list, and that URL must point at a user-managed PostgreSQL database. The default database schema remains `psl` unless `PSL_DATABASE_SCHEMA` is set outside the Compose template.
+`compose.yaml` does not start PostgreSQL. It defines the web service plus profiled one-shot operations; all services receive `PSL_DATABASE_URL` through explicit Compose `environment:` lists, and that URL must point at a user-managed PostgreSQL database. The default database schema remains `psl` unless `PSL_DATABASE_SCHEMA` is set outside the Compose template.
 
-The Docker image sets production-mode defaults and does not copy `.env*` files. Run Alembic migrations, admin bootstrap, and Scryfall sync as separate operator actions against the intended database; do not bake credentials, dumps, or seed data into the image. The admin bootstrap command is not a migration runner: run `uv run alembic upgrade head` first, then `uv run python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed.
+The Docker image sets production-mode defaults and does not copy `.env*` files. `compose.yaml` exposes database migration and Admin bootstrap as separate `ops` profile services; the web service runs only Uvicorn. Do not bake credentials, dumps, or seed data into the image. The Admin bootstrap command is not a migration runner: run migration first, then bootstrap only when an initial Admin is needed.
 
 `bootstrap-admin-from-env` syncs the RBAC catalog and checks for an active Admin role assignment. If an active Admin already exists, it skips user creation/update. If no active Admin exists, it creates or updates the configured env Admin and grants the Admin role.
+
+## Deployment sequence and recovery
+
+Run migration before starting or replacing web containers. A failed migration command must stop rollout; chain commands with `&&` and do not start the web service after a non-zero migration exit.
+
+### Local
+
+From `backend/`:
+
+```text
+uv run alembic upgrade head
+uv run python -m app.cli.admin bootstrap-admin-from-env  # initial Admin only
+uv run uvicorn app.main:app --reload
+```
+
+Bootstrap is idempotent. Omit it after an active Admin exists. Keep database credentials in `backend/.env` or the process environment.
+
+### Beta Compose
+
+Pull or build one image, then run the profiled one-shot services before web startup:
+
+```text
+docker compose --profile ops pull
+docker compose --profile ops run --rm migrate
+# Initial Admin only:
+docker compose --profile ops run --rm bootstrap-admin
+docker compose up -d PSL
+```
+
+For automation, use `docker compose --profile ops run --rm migrate && docker compose up -d PSL`; add the optional bootstrap command between those steps when required. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
+
+### Production
+
+Pin `PSL_IMAGE` to immutable release tag or digest. Run same image's migration service against target database, verify success, then start web service:
+
+```text
+export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
+docker compose --profile ops pull
+docker compose --profile ops run --rm migrate
+# Initial Admin only:
+docker compose --profile ops run --rm bootstrap-admin
+docker compose up -d PSL
+```
+
+Keep bootstrap credentials in the deployment secret store. Do not pass them to web service when bootstrap is not needed.
+
+### Migration failure recovery
+
+1. Do not run `docker compose up -d PSL` after migration failure. Existing web revision stays untouched when migration runs before rollout.
+2. Capture one-shot logs and database state (`docker compose --profile ops logs migrate`, `uv run alembic current`, and `uv run alembic history`).
+3. Take or verify a database backup before repair. Fix migration or image, then rerun the one-shot migration service.
+4. Do not blindly run `alembic downgrade` or restore production data. Use a migration-specific recovery plan and explicit operator approval; restore a verified backup when forward repair is unsafe.
+5. After migration succeeds, start the pinned web image. Roll back application image only after confirming older code supports migrated schema.
+
 
 Avatar image files are not stored in PostgreSQL. The default Dockerfile avatar storage path is `/app/data/avatars`, and the current Compose file maps host `/app/data/avatars` to that container path. Operators may change the host-side path for their deployment.
 

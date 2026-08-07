@@ -63,7 +63,7 @@ This repo includes a single-container beta runtime:
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
 - FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
 - Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
-- The Compose file is app-only. PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, migrations/admin bootstrap, and secrets are supplied externally or run as explicit operator steps.
+- `compose.yaml` keeps the web service separate from profiled one-shot `migrate` and `bootstrap-admin` operator services. PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, and secrets remain external.
 
 Fill the blank Compose environment values before running the container:
 
@@ -82,6 +82,8 @@ PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=
 ```
 
 Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Rotate any credential that was ever stored in a tracked example or shared log. Initial setup is explicit: run Alembic migrations first, then run `python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
+
+Local, beta, production, and migration-recovery sequences: [database deployment operations](docs/database/README.md#deployment-sequence-and-recovery).
 
 ## Core application areas
 
