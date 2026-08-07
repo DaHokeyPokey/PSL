@@ -44,7 +44,9 @@ def test_compose_declares_explicit_one_shot_database_operations() -> None:
 def test_deployment_docs_gate_web_start_on_migration_success() -> None:
     docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
 
-    assert "docker compose --profile ops run --rm migrate && docker compose up -d PSL" in docs
+    assert "docker compose --profile ops run --name psl-migrate migrate" in docs
+    assert "docker rm psl-migrate" in docs
+    assert "docker logs psl-migrate" in docs
     assert "Do not run `docker compose up -d PSL` after migration failure." in docs
 
 
