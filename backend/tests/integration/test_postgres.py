@@ -100,7 +100,7 @@ def test_migration_head_and_runtime_search_path(
                 )
             ).one()
             assert current_schema == schema
-            assert f'"{schema}"' in search_path
+            assert search_path.split(",", 1)[0].strip().strip('"') == schema
 
             version = await connection.scalar(
                 text(
@@ -148,6 +148,7 @@ def test_postgres_constraints_row_locks_and_rollback(
                     status=UserStatus.ACTIVE,
                 )
             )
+            await session.flush()
             session.add(
                 AccountActionToken(
                     id=token_id,
