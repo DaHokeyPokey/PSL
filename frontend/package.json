@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "test:watch": "vitest",
+    "security:audit": "node scripts/check-dependency-audit.mjs",
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {

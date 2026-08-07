@@ -1,0 +1,11 @@
+{
+  "exceptions": [
+    {
+      "advisory": "GHSA-qwww-vcr4-c8h2",
+      "package": "react-router",
+      "owner": "PSL maintainers",
+      "justification": "PSL is a client-only Vite SPA and does not use React Router RSC APIs, server rendering, or server actions. React Router 7.18.2 fixes all other current React Router advisories; react-router-dom has no compatible release that resolves this RSC-only advisory yet.",
+      "expires": "2026-12-31"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ Deep-dive docs:
 
 - [Software documentation](docs/software/README.md)
 - [Database documentation](docs/database/README.md)
+- [Dependency security audit](docs/security/dependency-audit.md)
 
 ## Runtime stack
 
@@ -32,6 +33,10 @@ uv run uvicorn app.main:app --reload
 uv run pytest
 uv run ruff check .
 uv run mypy app tests
+$requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
+uv export --locked --group dev --no-emit-project --format requirements.txt --output-file $requirements
+uv run --with pip-audit pip-audit --strict --requirement $requirements
+Remove-Item $requirements
 ```
 
 Run frontend commands from `frontend/`:
@@ -42,6 +47,7 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
+npm.cmd run security:audit
 ```
 
 Dependency installs, lockfile changes, database writes, migrations, deployment changes, and Git operations require explicit approval in the LazyTrails workflow.
