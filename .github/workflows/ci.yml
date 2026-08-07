@@ -31,6 +31,10 @@ jobs:
           python-version: "3.14"
 
       - run: uv sync --frozen --group dev
+      - name: Export locked Python dependencies
+        run: uv export --locked --group dev --no-emit-project --format requirements.txt --output-file /tmp/psl-backend-requirements.txt
+      - name: Audit Python dependencies
+        run: uv run --with pip-audit pip-audit --strict --requirement /tmp/psl-backend-requirements.txt
       - run: uv run python -m pytest
       - run: uv run python -m ruff check .
       - run: uv run python -m mypy app tests
@@ -52,6 +56,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci
+      - name: Audit frontend dependencies
+        run: npm run security:audit
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
