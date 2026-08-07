@@ -68,6 +68,34 @@ npm.cmd run security:audit
 
 The user has approved Codex to run `npm.cmd test`, typecheck, build, and repo-relevant network validation when relevant for PSL. The build writes a local `dist/` artifact. Keep generated dependency/build artifacts out of commits. Task 008 reran the focused frontend Story 001 test command. Story 002 task 004 reran the focused frontend auth/card/Admin route test command. Story 002 task 005 reran full frontend Vitest with 6 files and 23 tests passing. Story 003 and Story 004 frontend validation is historical and was later superseded by Story 004A season-first frontend coverage plus V2-003 cleanup. Story 003A task 001 reran focused auth API/route tests with 14 tests passing. Story 003A task 002 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 003A task 005 reran full frontend Vitest with 9 files and 38 tests passing, and `npm.cmd run typecheck` passed. Story 004A task 006 reran focused season/auth/API tests with 25 tests passing, full frontend Vitest with 42 tests passing, frontend typecheck, and frontend build. Story 004A task 007 reran focused card API/route tests with 8 tests passing, full frontend Vitest with 43 tests passing, frontend typecheck, and frontend build. The live walkthrough UI pass reran focused app-shell/auth/season route tests with 17 tests passing, full frontend Vitest with 45 tests passing, and frontend build. The profile/nav live-review follow-up reran focused app-shell tests and frontend typecheck, then verified the navbar click-focus fix in the in-app Browser in dark and light mode. Story V2-001 RBAC closeout reran focused frontend RBAC gate tests with 31 tests passing. Story V2-003 cleanup validation reran the current season/card/vault/auth/Admin route regression with 47 tests passing across 7 files, and frontend typecheck/build passed. Story V2-004 closeout reran focused season/Admin/Commissioner/app-shell route tests with 33 tests passing across 6 files, full frontend Vitest with 75 tests passing across 12 files, frontend typecheck, and frontend build. Story V2-007 task 005 reran focused deck/vault/season tests with 32 tests passing, and the Task 006 closeout reran full frontend Vitest with `117 passed, 1 failed` because `tests/app/app-shell.test.tsx > AppShell > logs out from the demo top navbar` could not find the accessible `Log in` button after logout; frontend typecheck and build still passed, with the existing Vite chunk-size warning during build.
 
+## Playwright E2E
+
+Playwright covers Chromium-first auth, route guards/RBAC, season detail and Commissioner draft actions, profile title persistence, vault/deck persistence, and unauthenticated deep links against real frontend/backend/PostgreSQL services.
+
+From a throwaway local PostgreSQL database, run from `backend/`:
+
+```powershell
+$env:PSL_ENVIRONMENT='test'
+$env:PSL_DATABASE_URL='postgresql+asyncpg://psl_e2e:psl_e2e_password@localhost:5432/psl_e2e'
+$env:PSL_DATABASE_SCHEMA='psl_e2e'
+$env:PSL_E2E_PASSWORD='use-a-local-only-password-with-12-or-more-characters'
+uv run alembic upgrade head
+$env:PYTHONPATH='.'; uv run python scripts/seed_e2e.py
+```
+
+From `frontend/`:
+
+```powershell
+npm.cmd install
+npm.cmd run e2e:install
+$env:PSL_E2E_PASSWORD='use-the-same-local-only-password'
+npm.cmd run e2e
+npm.cmd run e2e:ui
+npm.cmd run e2e:debug
+```
+
+`playwright.config.ts` starts FastAPI on `127.0.0.1:8000` and Vite on `127.0.0.1:5173`. Keep `PSL_DATABASE_SCHEMA` isolated from development or production data. Re-running the seed resets the Issue #11 profile/deck fixtures. Failure traces, screenshots, and videos are written to `frontend/test-results` only when a test fails.
+
 ## API Base Contract
 
 The frontend shared API client defaults all credentialed backend requests to the same-origin `/api/v1` path. The Vite dev server proxies `/api/v1` to the local FastAPI backend at `http://127.0.0.1:8000`, so the frontend can run on `http://127.0.0.1:5173` without adding backend CORS middleware.

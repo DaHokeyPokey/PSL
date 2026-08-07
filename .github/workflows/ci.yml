@@ -106,6 +106,70 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Chicago
+      PSL_ENVIRONMENT: test
+      PSL_DATABASE_URL: postgresql+asyncpg://psl_e2e:psl_e2e_password@localhost:5432/psl_e2e
+      PSL_DATABASE_SCHEMA: psl_e2e
+      PSL_FRONTEND_BASE_URL: http://127.0.0.1:5173
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psl_e2e
+          POSTGRES_USER: psl_e2e
+          POSTGRES_PASSWORD: psl_e2e_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psl_e2e -d psl_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Generate ephemeral E2E password
+        shell: bash
+        run: echo "PSL_E2E_PASSWORD=E2E$(openssl rand -hex 6)!" >> "$GITHUB_ENV"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --group dev
+      - name: Upgrade E2E database schema
+        working-directory: backend
+        run: uv run alembic upgrade head
+      - name: Seed E2E fixtures
+        working-directory: backend
+        run: PYTHONPATH=. uv run python scripts/seed_e2e.py
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright E2E suite
+        working-directory: frontend
+        run: npm run e2e
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: frontend/test-results
+          if-no-files-found: ignore
+
   docker-migration-gate:
     runs-on: ubuntu-latest
 
@@ -170,7 +234,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       inputs.publish_image)
-    needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]
+    needs: [backend, backend-postgres-integration, frontend, e2e, docker-migration-gate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
