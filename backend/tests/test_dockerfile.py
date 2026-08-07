@@ -50,6 +50,17 @@ def test_deployment_docs_gate_web_start_on_migration_success() -> None:
     assert "Do not run `docker compose up -d PSL` after migration failure." in docs
 
 
+def test_ci_exercises_migration_failure_rollout_gate() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert "docker-migration-gate:" in workflow
+    assert "run --name psl-migrate migrate" in workflow
+    assert "&& docker compose" in workflow
+    assert 'test ! -e "$evidence/web-started"' in workflow
+    assert "docker logs psl-migrate" in workflow
+    assert "needs: [backend, frontend, docker-migration-gate]" in workflow
+
+
 def test_beta_runtime_forces_one_worker_and_explicit_proxy_headers() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
