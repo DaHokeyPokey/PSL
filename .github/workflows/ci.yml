@@ -34,7 +34,7 @@ jobs:
       - name: Export locked Python dependencies
         run: uv export --locked --group dev --no-emit-project --format requirements.txt --output-file /tmp/psl-backend-requirements.txt
       - name: Audit Python dependencies
-        run: uv run --with pip-audit pip-audit --strict --requirement /tmp/psl-backend-requirements.txt
+        run: uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file /tmp/psl-backend-requirements.txt
       - run: uv run python -m pytest
       - run: uv run python -m ruff check .
       - run: uv run python -m mypy app tests

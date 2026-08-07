@@ -75,11 +75,40 @@ export function findUnapprovedFindings(report, exceptions, now = new Date()) {
   return findings;
 }
 
-function readAuditReport() {
+export function parseAuditReport(output, returncode = 0) {
+  let report;
   try {
-    const npmCommand = process.platform === "win32" ? "cmd.exe" : "npm";
-    const npmArgs = process.platform === "win32" ? ["/d", "/s", "/c", "npm.cmd audit --json"] : ["audit", "--json"];
-    return JSON.parse(
+    report = JSON.parse(output);
+  } catch {
+    throw new Error("npm audit failed: output was not valid JSON");
+  }
+
+  if (
+    !report ||
+    typeof report !== "object" ||
+    Array.isArray(report) ||
+    report.error ||
+    !Number.isInteger(report.auditReportVersion) ||
+    !report.vulnerabilities ||
+    typeof report.vulnerabilities !== "object" ||
+    Array.isArray(report.vulnerabilities) ||
+    !report.metadata?.vulnerabilities
+  ) {
+    throw new Error("npm audit failed: output was not a vulnerability audit report");
+  }
+  if (returncode !== 0 && Object.keys(report.vulnerabilities).length === 0) {
+    throw new Error("npm audit failed without reporting vulnerabilities");
+  }
+
+  return report;
+}
+
+function readAuditReport() {
+  const npmCommand = process.platform === "win32" ? "cmd.exe" : "npm";
+  const npmArgs = process.platform === "win32" ? ["/d", "/s", "/c", "npm.cmd audit --json"] : ["audit", "--json"];
+
+  try {
+    return parseAuditReport(
       execFileSync(npmCommand, npmArgs, {
         cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
         encoding: "utf8",
@@ -91,38 +120,43 @@ function readAuditReport() {
     if (!output) {
       throw new Error(`npm audit could not produce JSON: ${error.message}`);
     }
-    return JSON.parse(output);
+    return parseAuditReport(output, error.status ?? 1);
   }
 }
 
-export function main() {
-  const exceptionsPath = new URL("../../security/dependency-audit-exceptions.json", import.meta.url);
-  const exceptions = JSON.parse(readFileSync(exceptionsPath, "utf8")).exceptions ?? [];
-  const report = readAuditReport();
-  const findings = findUnapprovedFindings(report, exceptions);
-  const counts = report.metadata?.vulnerabilities ?? {};
+export function main({ readReport = readAuditReport, configuredExceptions } = {}) {
+  try {
+    const exceptionsPath = new URL("../../security/dependency-audit-exceptions.json", import.meta.url);
+    const allExceptions =
+      configuredExceptions ?? JSON.parse(readFileSync(exceptionsPath, "utf8")).exceptions ?? [];
+    const exceptions = allExceptions.filter((exception) => exception.ecosystem === "npm");
+    const report = readReport();
+    const findings = findUnapprovedFindings(report, exceptions);
+    const counts = report.metadata?.vulnerabilities ?? {};
 
-  console.log(
-    `Dependency audit: ${counts.total ?? 0} total findings ` +
-      `(${counts.high ?? 0} high, ${counts.critical ?? 0} critical); ` +
-      `${findings.length} unapproved high/critical`
-  );
-
-  if (counts.low || counts.moderate) {
-    console.log(`Informational: ${counts.low ?? 0} low, ${counts.moderate ?? 0} moderate findings are below gate.`);
-  }
-
-  for (const finding of findings) {
-    console.error(
-      `${finding.severity.toUpperCase()} ${finding.package} ${finding.advisory}: ${finding.reason}`
+    console.log(
+      `Dependency audit: ${counts.total ?? 0} total findings ` +
+        `(${counts.high ?? 0} high, ${counts.critical ?? 0} critical); ` +
+        `${findings.length} unapproved high/critical`
     );
-  }
 
-  if (findings.length > 0) {
-    process.exitCode = 1;
+    if (counts.low || counts.moderate) {
+      console.log(`Informational: ${counts.low ?? 0} low, ${counts.moderate ?? 0} moderate findings are below gate.`);
+    }
+
+    for (const finding of findings) {
+      console.error(
+        `${finding.severity.toUpperCase()} ${finding.package} ${finding.advisory}: ${finding.reason}`
+      );
+    }
+
+    return findings.length > 0 ? 1 : 0;
+  } catch (error) {
+    console.error(`Dependency audit failed closed: ${error.message}`);
+    return 1;
   }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  process.exitCode = main();
 }
