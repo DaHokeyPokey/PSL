@@ -22,4 +22,4 @@ COPY --from=frontend-build /app/frontend/dist /frontend/dist
 RUN mkdir -p /app/data/avatars
 VOLUME ["/app/data/avatars"]
 EXPOSE 8000
-CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && uv run --no-sync python -m app.cli.admin bootstrap-admin-from-env && exec uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers"]

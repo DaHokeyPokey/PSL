@@ -46,7 +46,7 @@ Current status:
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - No DBML planning artifact is present in this checkout; current schema documentation is reconciled from SQLAlchemy models, Alembic migrations, and `docs/database/README.md`.
 - The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
-- A beta Docker/Compose app runtime exists at the repo root. It builds the frontend into the backend image, runs FastAPI on port `8000`, and keeps secrets out of the image. Full production deployment topology and scheduler startup wiring remain deferred.
+- A beta Docker/Compose runtime exists at the repo root. It builds the frontend into the backend image, runs FastAPI on port `8000`, keeps secrets out of the image, and exposes migration/Admin bootstrap as explicit one-shot services. Full production deployment topology and scheduler startup wiring remain deferred.
 
 ## Layout
 
@@ -70,6 +70,8 @@ Commands below are the intended local backend commands. The user has approved Co
 
 ```powershell
 uv sync --group dev
+uv run alembic upgrade head
+uv run python -m app.cli.admin bootstrap-admin-from-env  # initial Admin only
 uv run uvicorn app.main:app --reload
 uv run pytest
 uv run ruff check .

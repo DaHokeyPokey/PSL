@@ -15,22 +15,45 @@ def test_production_image_copies_frontend_dist_where_backend_serves_it() -> None
     assert "COPY --from=frontend-build /app/frontend/dist /frontend/dist" in dockerfile
 
 
-def test_production_image_runs_migrations_and_admin_bootstrap_before_api() -> None:
+def test_production_image_startup_only_runs_api_server() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    migration_index = dockerfile.index("alembic upgrade head")
-    bootstrap_index = dockerfile.index("python -m app.cli.admin bootstrap-admin-from-env")
-    api_index = dockerfile.index("uvicorn")
+    assert "alembic upgrade head" not in dockerfile
+    assert "bootstrap-admin-from-env" not in dockerfile
+    assert 'CMD ["uv", "run", "--no-sync", "uvicorn"' in dockerfile
 
-    assert migration_index < bootstrap_index < api_index
+
+def test_compose_declares_explicit_one_shot_database_operations() -> None:
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+
+    assert "  migrate:" in compose
+    assert 'profiles: ["ops"]' in compose
+    assert 'command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]' in compose
+    assert "restart: \"no\"" in compose
+    assert "  bootstrap-admin:" in compose
+    assert (
+        'command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.admin", '
+        '"bootstrap-admin-from-env"]'
+    ) in compose
+    web_service = compose.split("  migrate:", 1)[0]
+    assert "alembic upgrade head" not in web_service
+    assert "bootstrap-admin-from-env" not in web_service
+    assert "PSL_BOOTSTRAP_ADMIN_" not in web_service
+
+
+def test_deployment_docs_gate_web_start_on_migration_success() -> None:
+    docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+
+    assert "docker compose --profile ops run --rm migrate && docker compose up -d PSL" in docs
+    assert "Do not run `docker compose up -d PSL` after migration failure." in docs
 
 
 def test_beta_runtime_forces_one_worker_and_explicit_proxy_headers() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
 
-    assert "--workers 1" in dockerfile
-    assert "--proxy-headers" in dockerfile
+    assert '"--workers", "1"' in dockerfile
+    assert '"--proxy-headers"' in dockerfile
     assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:?" in compose
 
 
