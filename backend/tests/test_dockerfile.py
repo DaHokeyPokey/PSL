@@ -57,7 +57,7 @@ def test_ci_exercises_migration_failure_rollout_gate() -> None:
     assert "run --name psl-migrate migrate" in workflow
     assert "&& docker compose" in workflow
     assert 'test ! -e "$evidence/web-started"' in workflow
-    assert "docker logs psl-migrate" in workflow
+    assert "docker logs psl-migrate 2>&1 | tee" in workflow
     assert "needs: [backend, frontend, docker-migration-gate]" in workflow
 
 

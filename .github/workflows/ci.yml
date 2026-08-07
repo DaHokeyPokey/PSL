@@ -115,7 +115,7 @@ jobs:
 
           test "$chain_status" -eq 42
           test ! -e "$evidence/web-started"
-          docker logs psl-migrate | tee "$evidence/migration.log"
+          docker logs psl-migrate 2>&1 | tee "$evidence/migration.log"
           grep -F "forced migration failure" "$evidence/migration.log"
           test "$(docker inspect -f '{{.State.ExitCode}}' psl-migrate)" = "42"
 
