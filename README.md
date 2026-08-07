@@ -35,7 +35,7 @@ uv run ruff check .
 uv run mypy app tests
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
 uv export --locked --group dev --no-emit-project --format requirements.txt --output-file $requirements
-uv run --with pip-audit pip-audit --strict --requirement $requirements
+uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file $requirements
 Remove-Item $requirements
 ```
 

@@ -1,11 +1,11 @@
 # Dependency security audit
 
-PSL gates high- and critical-severity dependency findings in both application stacks. Audit inputs come from checked-in lockfiles:
+PSL gates dependency findings in both application stacks. Audit inputs come from checked-in lockfiles:
 
 - Frontend: `frontend/package-lock.json`
 - Backend: `backend/uv.lock`
 
-Low and moderate findings remain visible in audit output but do not block CI. Any high or critical finding must be fixed or have a checked-in, time-limited exception with an owner, justification, and expiry date.
+Frontend policy gates high and critical findings; low and moderate findings remain visible but do not block CI. Python policy is deliberately stricter because `pip-audit` does not provide a consistent severity field across its supported vulnerability services: every Python finding blocks unless it has a checked-in, time-limited exception with an owner, justification, and expiry date.
 
 ## Local checks
 
@@ -16,18 +16,18 @@ npm.cmd ci
 npm.cmd run security:audit
 ```
 
-`security:audit` runs `npm audit --json`, then rejects every unapproved high or critical advisory. It accepts only entries in `security/dependency-audit-exceptions.json`. The raw audit currently reports the React Router RSC advisory through both `react-router` and `react-router-dom`; PSL does not use React Router RSC APIs, server rendering, or server actions, so this is an explicit temporary exception. The exception expires on `2026-12-31` and must be revisited before expiry or when a compatible fixed `react-router-dom` release is available.
+`security:audit` runs `npm audit --json`, then rejects every unapproved high or critical advisory. It accepts only matching npm entries in `security/dependency-audit-exceptions.json`; the current file has no active exceptions because the audit feed now reports the React Router `7.18.2` upgrade clean. The exception mechanism remains available for a future evidence-backed, time-limited exception.
 
 Run backend checks from `backend/`:
 
 ```powershell
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
 uv export --locked --group dev --no-emit-project --format requirements.txt --output-file $requirements
-uv run --with pip-audit pip-audit --strict --requirement $requirements
+uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file $requirements
 Remove-Item $requirements
 ```
 
-The export is generated from `backend/uv.lock`; `pip-audit` is an ephemeral audit tool and is not added to runtime dependencies. The current backend lockfile has no reported vulnerabilities.
+The export is generated from `backend/uv.lock`; `pip-audit` is an ephemeral audit tool and is not added to runtime dependencies. The Python wrapper treats every reported finding as gated, validates Python entries in `security/dependency-audit-exceptions.json`, and fails closed on malformed or operational audit output. The current backend lockfile has no reported vulnerabilities.
 
 ## Current remediation inventory
 
@@ -38,8 +38,7 @@ The initial frontend audit reported 7 findings: 1 low, 1 moderate, 4 high, and 1
 | `@babel/core` | `GHSA-4x5r-pxfx-6jf8` | `@vitejs/plugin-react > @babel/core` | Dev-only | Fixed at `7.29.7` |
 | `form-data` | `GHSA-hmw2-7cc7-3qxx` | `jsdom > form-data` | Dev-only | Fixed at `4.0.6` |
 | `postcss` | `GHSA-r28c-9q8g-f849`, `GHSA-fxqj-rqcc-2cmp` | `vite > postcss` | Dev-only | Fixed at `8.5.26` |
-| `react-router` | `GHSA-wrjc-x8rr-h8h6`, `GHSA-h8fp-f39c-q6mh`, `GHSA-337j-9hxr-rhxg`, `GHSA-chx6-hx7r-mcp5` | `react-router-dom > react-router` | Runtime | Fixed at `7.18.2` |
-| `react-router` | `GHSA-qwww-vcr4-c8h2` | `react-router-dom > react-router` | Runtime | Exception in `security/dependency-audit-exceptions.json`; PSL does not use RSC |
+| `react-router` | `GHSA-wrjc-x8rr-h8h6`, `GHSA-h8fp-f39c-q6mh`, `GHSA-337j-9hxr-rhxg`, `GHSA-chx6-hx7r-mcp5`, `GHSA-qwww-vcr4-c8h2` | `react-router-dom > react-router` | Runtime | Fixed at `7.18.2`; current npm audit is clean |
 | `vite` | `GHSA-v6wh-96g9-6wx3`, `GHSA-fx2h-pf6j-xcff` | `vite` and `vitest > vite` | Dev-only | Fixed at `6.4.3` |
 | `vitest` | `GHSA-5xrq-8626-4rwp` | `vitest` | Dev-only | Fixed at `3.2.7` |
 
@@ -60,7 +59,7 @@ When a dependency audit fails:
 1. Confirm the finding is present in the checked-in lockfile.
 2. Identify whether affected code is runtime or development-only.
 3. Upgrade or replace the dependency when a compatible fix exists.
-4. If risk is not reachable or no compatible fix exists, add a narrowly scoped entry to `security/dependency-audit-exceptions.json` with advisory ID, package, owner, evidence-based justification, and expiry date.
+4. For frontend high/critical findings or any Python finding that cannot be fixed immediately, add a narrowly scoped entry to `security/dependency-audit-exceptions.json` with `ecosystem`, advisory ID, package, owner, evidence-based justification, and expiry date. The frontend and Python wrappers validate only their matching ecosystem entries.
 5. Add or update this inventory, then remove the exception when fixed.
 
 Do not use an exception to hide a reachable runtime vulnerability without documenting reachability evidence and a short revisit window.

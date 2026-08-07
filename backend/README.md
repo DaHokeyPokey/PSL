@@ -76,7 +76,7 @@ uv run ruff check .
 uv run mypy app tests
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
 uv export --locked --group dev --no-emit-project --format requirements.txt --output-file $requirements
-uv run --with pip-audit pip-audit --strict --requirement $requirements
+uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file $requirements
 Remove-Item $requirements
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py

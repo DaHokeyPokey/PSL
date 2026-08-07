@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { findUnapprovedFindings } from "../scripts/check-dependency-audit.mjs";
+import { findUnapprovedFindings, main, parseAuditReport } from "../scripts/check-dependency-audit.mjs";
 
 const exception = {
+  ecosystem: "npm",
   advisory: "GHSA-accepted",
   package: "react-router",
   owner: "PSL maintainers",
@@ -60,5 +61,28 @@ describe("dependency audit policy", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].reason).toMatch(/expired/);
+  });
+
+  it("rejects JSON-formatted npm audit operational errors", () => {
+    expect(() => parseAuditReport(JSON.stringify({ error: { code: "EAI_AGAIN" } }))).toThrow(
+      /npm audit failed/
+    );
+  });
+
+  it("rejects a nonzero audit command with no findings", () => {
+    expect(() => parseAuditReport(JSON.stringify({
+      auditReportVersion: 2,
+      vulnerabilities: {},
+      metadata: { vulnerabilities: { total: 0 } }
+    }), 1)).toThrow(/without reporting vulnerabilities/);
+  });
+
+  it("returns a failing exit code when audit execution fails", () => {
+    const exitCode = main({
+      configuredExceptions: [],
+      readReport: () => { throw new Error("npm audit failed: EAI_AGAIN"); }
+    });
+
+    expect(exitCode).toBe(1);
   });
 });
