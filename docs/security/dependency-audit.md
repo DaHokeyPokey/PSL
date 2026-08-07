@@ -48,9 +48,9 @@ The backend audit found `GHSA-4xgf-cpjx-pc3j` in direct runtime `pydantic-settin
 
 `.github/workflows/ci.yml` runs dependency checks before normal tests:
 
-1. Backend exports the locked development dependency set and runs `pip-audit --strict`.
-2. Frontend installs with `npm ci` and runs `npm run security:audit`.
-3. An unapproved high or critical finding fails its job, preventing downstream image publication.
+1. Backend exports the locked development dependency set and invokes `scripts/check_dependency_audit.py --requirements-file ...`. The wrapper runs `pip-audit --strict`, fails closed on unusable output, and gates every Python finding unless a valid matching Python exception exists.
+2. Frontend installs with `npm ci` and runs `npm run security:audit`, which gates unapproved high and critical findings while keeping low and moderate findings informational.
+3. An unapproved npm high or critical finding, or any unapproved Python finding, fails its job and prevents downstream image publication.
 
 ## Triage and exceptions
 
