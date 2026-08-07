@@ -94,7 +94,7 @@ npm.cmd run e2e:ui
 npm.cmd run e2e:debug
 ```
 
-`playwright.config.ts` starts FastAPI on `127.0.0.1:8000` and Vite on `127.0.0.1:5173`. Keep `PSL_DATABASE_SCHEMA` isolated from development or production data. Re-running the seed resets the Issue #11 profile/deck fixtures. Failure traces, screenshots, and videos are written to `frontend/test-results` only when a test fails.
+`playwright.config.ts` starts FastAPI on `127.0.0.1:8000` and Vite on `127.0.0.1:5173`. The E2E seeder fails closed before opening a database connection unless `PSL_ENVIRONMENT=test`, `PSL_DATABASE_SCHEMA=psl_e2e`, and the PostgreSQL database name is `psl_e2e`. Use only a throwaway E2E database; re-running the seed resets the Issue #11 profile/deck fixtures. Failure traces, screenshots, and videos are written to `frontend/test-results` only when a test fails.
 
 ## API Base Contract
 

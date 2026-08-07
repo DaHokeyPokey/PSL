@@ -5,8 +5,11 @@ import os
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.cli.admin import LOCAL_SEED_USER_SPECS, seed_local_active_season, seed_local_users
+from app.core.config import get_settings
 from app.db.session import get_sessionmaker
 from app.modules.auth.passwords import hash_password
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
@@ -22,6 +25,30 @@ E2E_TITLE_SLUG = "issue-11-tester"
 PENDING_EMAIL = "psl_pending@example.test"
 PENDING_USERNAME = "psl_pending"
 PENDING_DISPLAY_NAME = "PSL Pending User"
+E2E_DATABASE_NAME = "psl_e2e"
+E2E_DATABASE_SCHEMA = "psl_e2e"
+
+
+def _ensure_e2e_seed_allowed() -> None:
+    settings = get_settings()
+    if settings.environment.strip().casefold() != "test":
+        raise SystemExit("E2E seeding requires PSL_ENVIRONMENT=test")
+    if settings.database_schema.strip().casefold() != E2E_DATABASE_SCHEMA:
+        raise SystemExit("E2E seeding requires PSL_DATABASE_SCHEMA=psl_e2e")
+    if not settings.database_url:
+        raise SystemExit("E2E seeding requires a PostgreSQL database named psl_e2e")
+
+    try:
+        database_url = make_url(settings.database_url)
+    except (ArgumentError, ValueError):
+        raise SystemExit("E2E seeding requires a PostgreSQL database named psl_e2e") from None
+
+    if (
+        database_url.get_backend_name() != "postgresql"
+        or database_url.database is None
+        or database_url.database.strip().casefold() != E2E_DATABASE_NAME
+    ):
+        raise SystemExit("E2E seeding requires a PostgreSQL database named psl_e2e")
 
 
 def _password() -> str:
@@ -141,6 +168,7 @@ async def _seed_pending_user(password: str) -> None:
 
 
 async def main() -> None:
+    _ensure_e2e_seed_allowed()
     password = _password()
     await _reset_seed_user_identifiers()
 
