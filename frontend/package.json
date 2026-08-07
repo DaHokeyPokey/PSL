@@ -9,6 +9,10 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui",
+    "e2e:debug": "playwright test --debug",
+    "e2e:install": "playwright install chromium",
     "security:audit": "node scripts/check-dependency-audit.mjs",
     "typecheck": "tsc -b --noEmit"
   },
@@ -20,6 +24,7 @@
     "react-router-dom": "^7.0.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@testing-library/react": "^16.1.0",
     "@testing-library/user-event": "^14.5.2",
     "@types/node": "^22.10.2",
