@@ -24,8 +24,10 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
+from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Notification,
     Season,
@@ -439,7 +441,7 @@ def test_legacy_league_routes_are_not_exposed() -> None:
 def test_create_season_defaults_return_next_week_start_when_no_reserved_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 26))
+    monkeypatch.setattr(season_lifecycle, "_business_today", lambda now=None: date(2026, 6, 26))
     fake_db = FakeSeasonSession([[]])
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
@@ -459,7 +461,7 @@ def test_create_season_defaults_return_next_week_start_when_no_reserved_window(
 def test_create_season_defaults_skip_reserved_lifecycle_windows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 26))
+    monkeypatch.setattr(season_lifecycle, "_business_today", lambda now=None: date(2026, 6, 26))
     commissioner = _user(username="commissioner")
     set_record = _set_record()
     reserved_season = _season(
@@ -1407,7 +1409,7 @@ def test_commissioner_focus_selects_current_before_upcoming(
         ]
     )
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
     )
@@ -1467,7 +1469,7 @@ def test_commissioner_focus_selects_completed_buffer_before_upcoming(
         ]
     )
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 6, 12, 0, tzinfo=UTC),
     )
@@ -1576,7 +1578,7 @@ def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
         ]
     )
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
     )
@@ -1701,7 +1703,7 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
 
     db = DashboardAutoPublishSession(execute_results=[])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
     )
@@ -1773,7 +1775,7 @@ def test_commissioner_focus_selects_season_for_admin_without_commissioner_partic
         ]
     )
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
     )
@@ -2285,7 +2287,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     timestamp = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
-    monkeypatch.setattr(season_services, "utc_now", lambda: timestamp)
+    monkeypatch.setattr(season_shared, "utc_now", lambda: timestamp)
 
     actor_id = uuid.uuid4()
     target_season_id = uuid.uuid4()
@@ -2621,7 +2623,7 @@ def test_commissioner_can_cancel_current_active_season(
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -2677,7 +2679,7 @@ def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -2722,7 +2724,7 @@ def test_commissioner_cancel_upcoming_season_rejects_non_commissioner_member(
     )
     db = FakeSeasonSession(execute_results=[[season], [member_participant]])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -2758,7 +2760,7 @@ def test_commissioner_cancel_upcoming_season_rejects_permission_user_without_mem
     )
     db = FakeSeasonSession(execute_results=[[season], []])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -2794,7 +2796,7 @@ def test_admin_can_cancel_upcoming_season_without_season_membership(
     )
     db = FakeSeasonSession(execute_results=[[season], []])
     monkeypatch.setattr(
-        season_services,
+        season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -3108,7 +3110,7 @@ def test_create_season_rejects_start_date_before_business_today(
 ) -> None:
     actor = _user()
     db = FakeSeasonSession(execute_results=[[]])
-    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+    monkeypatch.setattr(season_shared, "_business_today", lambda now=None: date(2026, 6, 25))
 
     with pytest.raises(season_services.SeasonValidationError) as error:
         asyncio.run(
@@ -3154,7 +3156,7 @@ def test_create_season_rejects_overlapping_draft_window(
         playoff_end_date=date(2026, 8, 15),
     )
     db = FakeSeasonSession(execute_results=[[], [existing_draft]])
-    monkeypatch.setattr(season_services, "_business_today", lambda now=None: date(2026, 6, 25))
+    monkeypatch.setattr(season_shared, "_business_today", lambda now=None: date(2026, 6, 25))
 
     with pytest.raises(season_services.SeasonConflictError) as error:
         asyncio.run(

@@ -8,6 +8,8 @@ import pytest
 
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSet
+from app.modules.seasons import lifecycle as season_lifecycle
+from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
     Season,
     SeasonParticipant,
@@ -15,14 +17,6 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonStatus,
     WeekDay,
-)
-from app.modules.seasons.services import (
-    SeasonConflictError,
-    SeasonValidationError,
-    archive_season,
-    create_season,
-    publish_season,
-    update_season_settings,
 )
 
 
@@ -132,7 +126,7 @@ def test_create_season_allows_incomplete_draft_settings() -> None:
     db = FakeSeasonSession(execute_results=[[]])
 
     result = asyncio.run(
-        create_season(
+        season_lifecycle.create_season(
             db,
             actor_user_id=actor_user_id,
             name="Draft Season",
@@ -175,9 +169,9 @@ def test_create_season_rejects_duplicate_name_across_all_seasons() -> None:
     existing = _season(uuid.uuid4(), None, name=" Friday Sealed ")
     db = FakeSeasonSession(execute_results=[[existing]])
 
-    with pytest.raises(SeasonValidationError) as exc_info:
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
         asyncio.run(
-            create_season(
+            season_lifecycle.create_season(
                 db,
                 actor_user_id=actor_user_id,
                 name="friday sealed",
@@ -220,9 +214,9 @@ def test_update_season_settings_rejects_duplicate_name_across_all_seasons() -> N
         ]
     )
 
-    with pytest.raises(SeasonValidationError) as exc_info:
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
         asyncio.run(
-            update_season_settings(
+            season_lifecycle.update_season_settings(
                 db,
                 season_id=season.id,
                 actor_user_id=actor_user_id,
@@ -277,7 +271,7 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
     )
 
     result = asyncio.run(
-        publish_season(
+        season_lifecycle.publish_season(
             db,
             season_id=season.id,
             actor_user_id=actor_user_id,
@@ -324,7 +318,7 @@ def test_publish_allows_historical_import_without_committing() -> None:
     )
 
     result = asyncio.run(
-        publish_season(
+        season_lifecycle.publish_season(
             db,
             season_id=season.id,
             actor_user_id=actor_user_id,
@@ -351,9 +345,9 @@ def test_publish_requires_playoff_end_date() -> None:
         ]
     )
 
-    with pytest.raises(SeasonValidationError) as exc_info:
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
         asyncio.run(
-            publish_season(
+            season_lifecycle.publish_season(
                 db,
                 season_id=season.id,
                 actor_user_id=actor_user_id,
@@ -385,9 +379,9 @@ def test_publish_rejects_playoff_overlap_with_regular_season() -> None:
         ]
     )
 
-    with pytest.raises(SeasonValidationError) as exc_info:
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
         asyncio.run(
-            publish_season(
+            season_lifecycle.publish_season(
                 db,
                 season_id=season.id,
                 actor_user_id=actor_user_id,
@@ -423,9 +417,9 @@ def test_publish_blocks_overlapping_published_lifecycle_season() -> None:
         ]
     )
 
-    with pytest.raises(SeasonConflictError):
+    with pytest.raises(season_services.SeasonConflictError):
         asyncio.run(
-            publish_season(
+            season_lifecycle.publish_season(
                 db,
                 season_id=season.id,
                 actor_user_id=actor_user_id,
@@ -458,7 +452,7 @@ def test_published_season_locks_selected_set_changes() -> None:
         ]
     )
 
-    with pytest.raises(SeasonValidationError) as exc_info:
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
         asyncio.run(
             publish_locked_update(
                 db,
@@ -480,7 +474,7 @@ async def publish_locked_update(
     actor_user_id: uuid.UUID,
     replacement_set_id: uuid.UUID,
 ) -> object:
-    return await update_season_settings(
+    return await season_lifecycle.update_season_settings(
         db,
         season_id=season.id,
         actor_user_id=actor_user_id,
@@ -533,7 +527,7 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
     )
 
     result = asyncio.run(
-        archive_season(
+        season_lifecycle.archive_season(
             db,
             season_id=season.id,
             actor_user_id=actor_user_id,
