@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
@@ -73,9 +73,8 @@ const VaultDeckBuilderPage = lazy(() =>
 
 export function AppRoutes() {
   return (
-    <Suspense fallback={<RouteLoadingState />}>
-      <Routes>
-        <Route element={<AppShell />}>
+    <Routes>
+      <Route element={<AppShell />}>
         <Route index element={<Navigate replace to="/login" />} />
         <Route element={<RedirectAuthenticated />}>
           <Route path="login" element={<LoginPage />} />
@@ -112,7 +111,14 @@ export function AppRoutes() {
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          <Route element={<RequireAnyPermission allowedRoles={["admin"]} permissions={COMMISSIONER_PORTAL_PERMISSIONS} />}>
+          <Route
+            element={
+              <RequireAnyPermission
+                allowedRoles={["admin"]}
+                permissions={COMMISSIONER_PORTAL_PERMISSIONS}
+              />
+            }
+          >
             <Route path="commissioner" element={<CommissionerPortalPage />} />
             <Route path="commissioner/create-season" element={<CommissionerPortalPage />} />
             <Route path="commissioner/upcoming-seasons" element={<CommissionerPortalPage />} />
@@ -122,25 +128,18 @@ export function AppRoutes() {
               element={<CommissionerPortalPage />}
             />
           </Route>
-          <Route element={<RequireAnyPermission allowedRoles={["admin"]} permissions={ADMIN_PORTAL_PERMISSIONS} />}>
+          <Route
+            element={
+              <RequireAnyPermission allowedRoles={["admin"]} permissions={ADMIN_PORTAL_PERMISSIONS} />
+            }
+          >
             <Route path="admin" element={<AdminPortalPage />} />
             <Route path="admin/:section" element={<AdminPortalPage />} />
           </Route>
         </Route>
         <Route path="*" element={<AuthStateNotFound />} />
-        </Route>
-      </Routes>
-    </Suspense>
-  );
-}
-
-function RouteLoadingState() {
-  return (
-    <section aria-busy="true" className="section psl-page-section">
-      <div aria-live="polite" className="notification is-info is-light" role="status">
-        Loading page…
-      </div>
-    </section>
+      </Route>
+    </Routes>
   );
 }
 

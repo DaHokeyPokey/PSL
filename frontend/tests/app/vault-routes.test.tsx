@@ -963,9 +963,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const paneSwitcher = screen.getByRole("group", { name: "Workspace panes" });
     const vaultButton = within(paneSwitcher).getByRole("button", { name: "Vault workspace" });
@@ -1033,9 +1031,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(
       within(mainNavigation).getByRole("link", { name: "Home" }).querySelector('img[src="/psl-symbol.png"]')
@@ -1181,9 +1177,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     await openSourceFromHome(user, "Card Search", "left");
     await openSourceFromHome(user, "Vault", "right");
@@ -1205,9 +1199,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const leftDeckPanel = await createDeckFromHome(user, "Left Deck", "left");
     expect(leftDeckPanel.closest(".psl-vault-source-content")).toBeTruthy();
@@ -1224,9 +1216,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const deckPanel = await createDeckFromHome(user, "Deck 1");
     const deckHomeButton = screen.getByRole("button", { name: "Deck home" });
@@ -1284,9 +1274,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     await openPaneModule(user, "right", "Decks");
     await user.click(screen.getByRole("button", { name: "Create deck" }));
@@ -1315,9 +1303,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     let searchPanel = await openSourceFromHome(user, "Card Search");
     expect(within(searchPanel).queryByRole("button", { name: "Card Search" })).toBeNull();
@@ -1404,9 +1390,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     let sourcePanel = await openSourceFromHome(user, "Card Search");
     const rightVaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1465,9 +1449,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1502,9 +1484,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;
@@ -1544,9 +1524,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const pageSizeSelect = screen.getByLabelText("Cards per page") as HTMLSelectElement;
@@ -1596,9 +1574,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
@@ -1656,9 +1632,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const rightVaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1747,9 +1721,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
@@ -1783,9 +1755,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1811,9 +1781,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1846,9 +1814,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
@@ -1910,9 +1876,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
@@ -1949,9 +1913,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -1994,9 +1956,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -2064,9 +2024,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -2096,9 +2054,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel, AVATAR_AANG_CARD.query ?? "");
@@ -2137,9 +2093,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
@@ -2195,9 +2149,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -2228,9 +2180,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -2274,9 +2224,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     expect(normalizedAppStyles).toContain(".psl-vault-card-quantity-controls {\n  position: absolute;");
     expect(normalizedAppStyles).toContain("top: 0.48rem;");
@@ -2360,9 +2308,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
@@ -2427,9 +2373,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const vaultPanel = await openSourceFromHome(user, "Vault");
     await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
@@ -2516,9 +2460,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -2595,9 +2537,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const deckPanel = await openDeckFromHome(user, "Deck 1");
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
@@ -2972,9 +2912,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderSeasonVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Season Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
     expect(screen.getByRole("button", { name: "Weekly Add" })).toBeTruthy();
     expect(screen.queryByText("Build season decks from your saved season card pool and export snapshots to your profile decks.")).toBeNull();
 
@@ -2990,9 +2928,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await user.click(screen.getByRole("button", { name: "Search" }));
@@ -3066,9 +3002,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -3119,9 +3053,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     let deckPanel = await createDeckFromHome(user, "Deck 1");
@@ -3169,9 +3101,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
@@ -3219,9 +3149,7 @@ describe("Vault / Deck Builder route", () => {
 
     renderVaultRoute();
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Vault / Deck Builder" })).toBeTruthy();
-    });
+    await screen.findByRole("group", { name: "Workspace panes" });
 
     await openSourceFromHome(user, "Card Search");
     await user.click(screen.getByRole("button", { name: "Set" }));

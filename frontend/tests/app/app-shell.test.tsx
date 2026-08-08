@@ -1,11 +1,13 @@
 /// <reference types="node" />
 
-import { MemoryRouter } from "react-router-dom";
+import { lazy, type ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
+import { AppShell } from "../../src/app/AppShell";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const appStyles = readFileSync("src/styles/app.css", "utf-8");
@@ -216,6 +218,33 @@ afterEach(() => {
 });
 
 describe("AppShell", () => {
+  it("keeps the shell visible while a lazy route is pending", async () => {
+    let resolveLazyRoute: ((module: { default: () => ReactNode }) => void) | undefined;
+    const PendingRoute = lazy(
+      () =>
+        new Promise<{ default: () => ReactNode }>((resolve) => {
+          resolveLazyRoute = resolve;
+        })
+    );
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={["/pending"]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route element={<PendingRoute />} path="/pending" />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Loading page…" })).toBeTruthy();
+
+    resolveLazyRoute?.({ default: () => <h1>Pending route</h1> });
+    expect(await screen.findByRole("heading", { name: "Pending route" })).toBeTruthy();
+  });
+
   it("shows a loading state while the current user request is pending", () => {
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
 
@@ -861,6 +890,7 @@ describe("AppShell", () => {
 
   it("defines lazy feature routes behind a stable loading boundary", () => {
     const routeSource = readFileSync("src/routes/AppRoutes.tsx", "utf-8");
+    const appShellSource = readFileSync("src/app/AppShell.tsx", "utf-8");
 
     expect(routeSource).not.toContain('from "../features/vault/VaultDeckBuilderPage"');
     expect(routeSource).not.toContain('from "../features/admin/AdminPortalPage"');
@@ -868,8 +898,9 @@ describe("AppShell", () => {
     expect(routeSource).toContain('import("../features/vault/VaultDeckBuilderPage")');
     expect(routeSource).toContain('import("../features/admin/AdminPortalPage")');
     expect(routeSource).toContain('import("../features/commissioner/CommissionerPortalPage")');
-    expect(routeSource).toContain("<Suspense");
-    expect(routeSource).toContain('role="status"');
+    expect(routeSource).not.toContain("<Suspense");
+    expect(appShellSource).toContain("<Suspense");
+    expect(appShellSource).toContain('role="status"');
   });
 
   it("logs out from the demo top navbar", async () => {
