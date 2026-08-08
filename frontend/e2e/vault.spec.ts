@@ -11,7 +11,7 @@ test("navigates from authenticated home into the lazy Vault route", async ({ pag
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
   await mainNavigation.getByRole("link", { name: "Go to Vault / Deck Builder" }).click();
   await expect(page).toHaveURL(/\/vault$/);
-  await expect(page.getByRole("group", { name: "Workspace panes" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Left pane" })).toBeVisible();
 });
 
 test("creates, reloads, and removes a persisted profile deck", async ({ page }) => {
