@@ -259,43 +259,6 @@ jobs:
           trap cleanup EXIT
           curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
             http://127.0.0.1:8000/healthz
-          PYTHONPATH=. uv run python - "$K6_PROFILE_DECK_ID" "$K6_EXPECTED_MEMBER_USER_ID" <<'PY'
-          import asyncio
-          import json
-          import sys
-
-          from sqlalchemy import text
-
-          from app.db.session import get_sessionmaker
-
-          async def main() -> None:
-              sessionmaker = get_sessionmaker()
-              async with sessionmaker() as db:
-                  row = (
-                      await db.execute(
-                          text(
-                              """
-                              SELECT current_database() AS database_name,
-                                     current_schema() AS schema_name,
-                                     current_setting('search_path') AS search_path,
-                                     EXISTS (
-                                         SELECT 1
-                                         FROM profile_decks
-                                         WHERE id = CAST(:deck_id AS uuid)
-                                           AND user_id = CAST(:user_id AS uuid)
-                                     ) AS deck_exists
-                              """
-                          ),
-                          {
-                              "deck_id": sys.argv[1],
-                              "user_id": sys.argv[2],
-                          },
-                      )
-                  ).mappings().one()
-              print(json.dumps(dict(row), sort_keys=True))
-
-          asyncio.run(main())
-          PY
           export K6_PASSWORD="$PSL_K6_PASSWORD"
           k6 run \
             -e K6_PROFILE=smoke \

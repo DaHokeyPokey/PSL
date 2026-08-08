@@ -84,11 +84,15 @@ function endpoint(path) {
   return `${BASE_URL}${API_PREFIX}${path}`;
 }
 
+function requestJar(cookie) {
+  const jar = http.cookieJar();
+  jar.set(BASE_URL, COOKIE_NAME, cookie);
+  return jar;
+}
+
 function params(cookie, workflow) {
   return {
-    headers: {
-      Cookie: `${COOKIE_NAME}=${cookie}`,
-    },
+    jar: requestJar(cookie),
     tags: { workflow },
   };
 }
@@ -126,6 +130,7 @@ function login(identifier, password, label) {
     JSON.stringify({ identifier, password }),
     {
       headers: { "Content-Type": "application/json" },
+      jar: http.cookieJar(),
       tags: { workflow: "auth_login" },
     },
   );
