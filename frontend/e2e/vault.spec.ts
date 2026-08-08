@@ -4,19 +4,13 @@ import { loginAs, users } from "./helpers";
 
 const deckName = "Issue 11 E2E Deck";
 
-test("navigates from authenticated home into the lazy Vault route", async ({ page }) => {
+test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
   await loginAs(page, users.member);
-  await page.goto("/home");
 
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
   await mainNavigation.getByRole("link", { name: "Go to Vault / Deck Builder" }).click();
   await expect(page).toHaveURL(/\/vault$/);
   await expect(page.getByRole("region", { name: "Left pane" })).toBeVisible();
-});
-
-test("creates, reloads, and removes a persisted profile deck", async ({ page }) => {
-  await loginAs(page, users.member);
-  await page.goto("/vault");
   await expect(page.getByRole("heading", { name: "Vault / Deck Builder" })).toBeVisible();
 
   await page.getByRole("button", { name: "Open right decks" }).click();
