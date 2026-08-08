@@ -17,7 +17,7 @@ from app.db.session import get_sessionmaker
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
-from app.modules.seasons.models import Season
+from app.modules.seasons.models import Season, SeasonMatchResult, SeasonMatchResultStatus
 from app.modules.users.models import User
 
 K6_DATABASE_NAME = "psl_k6"
@@ -28,6 +28,7 @@ K6_SET_ID = uuid5(NAMESPACE_DNS, "psl.issue12.k6.set")
 K6_SET_SCRYFALL_ID = uuid5(NAMESPACE_DNS, "psl.issue12.k6.set.scryfall")
 K6_DECK_NAME = "PSL K6 Deck"
 K6_CARD_NAMES = ("PSL K6 Alpha", "PSL K6 Beta", "PSL K6 Gamma")
+K6_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _stable_id(label: str) -> UUID:
@@ -56,6 +57,10 @@ def _ensure_k6_seed_allowed() -> None:
         or database_url.database.strip().casefold() != K6_DATABASE_NAME
     ):
         raise SystemExit(f"K6 seeding requires a PostgreSQL database named {K6_DATABASE_NAME}")
+
+    database_host = (database_url.host or "").strip().casefold().strip("[]")
+    if database_host not in K6_LOOPBACK_HOSTS:
+        raise SystemExit("K6 seeding requires a loopback PostgreSQL host")
 
 
 def _password() -> str:
@@ -171,15 +176,28 @@ async def _fixture_manifest(
                 )
             ).all()
         )
+        confirmed_result = await db.scalar(
+            select(SeasonMatchResult)
+            .where(
+                SeasonMatchResult.season_id == season.id,
+                SeasonMatchResult.status == SeasonMatchResultStatus.CONFIRMED,
+            )
+            .order_by(SeasonMatchResult.match_id)
+        )
 
     if deck is None:
         raise RuntimeError("K6 fixture reconciliation did not produce required profile deck")
+    if confirmed_result is None:
+        raise RuntimeError(
+            "K6 fixture reconciliation did not produce required confirmed match result"
+        )
 
     return {
         "season_id": str(season.id),
         "commissioner_user_id": str(commissioner.id),
         "member_user_id": str(member.id),
         "profile_deck_id": str(deck.id),
+        "result_match_id": str(confirmed_result.match_id),
         "card_printing_ids": [str(card.id) for card in cards],
     }
 
