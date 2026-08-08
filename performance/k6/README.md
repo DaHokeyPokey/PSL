@@ -4,7 +4,7 @@ Local-only k6 coverage for Issue #12. Do not point this suite at production, sha
 
 ## Coverage
 
-`api.js` discovers fixture IDs during `setup()` and covers:
+`api.js` discovers runtime IDs during `setup()` and uses deterministic fixture IDs when CI passes the seed manifest. It covers:
 
 - Login for member and Commissioner accounts.
 - HttpOnly `psl_session` cookie, `SameSite=Lax`, and authenticated `GET /auth/me` lookup.
@@ -35,7 +35,7 @@ This baseline is not representative of multi-worker production deployment.
 - Alembic migration followed by guarded `seed_k6.py` fixture setup.
 - One local Uvicorn worker with `PSL_EMAIL_PROVIDER=local`.
 - k6 pinned to `2.1.0`; smoke thresholds fail the job.
-- `k6-results/smoke.json` and Uvicorn logs uploaded as `k6-smoke-results` for 14 days.
+- `k6-results/fixture.json`, `smoke.json`, and Uvicorn logs uploaded as `k6-smoke-results` for 14 days.
 - Key request count, throughput, error rate, p95, and p99 values written to the GitHub Actions job summary.
 
 Load and stress profiles remain manual and never run in pull-request CI.

@@ -6,6 +6,8 @@ const WORKFLOW = (__ENV.K6_WORKFLOW || "mixed").toLowerCase();
 const BASE_URL = (__ENV.K6_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 const API_PREFIX = (__ENV.K6_API_PREFIX || "/api/v1").replace(/\/+$/, "");
 const COOKIE_NAME = __ENV.K6_SESSION_COOKIE_NAME || "psl_session";
+const EXPECTED_MEMBER_USER_ID = __ENV.K6_EXPECTED_MEMBER_USER_ID || "";
+const PROFILE_DECK_ID = __ENV.K6_PROFILE_DECK_ID || "";
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
 
 function assertSafeTarget() {
@@ -158,6 +160,11 @@ function setupPassword() {
 export function setup() {
   const password = setupPassword();
   const member = login(__ENV.K6_USERNAME || "psl_member_01", password, "member login");
+  if (EXPECTED_MEMBER_USER_ID && member.userId !== EXPECTED_MEMBER_USER_ID) {
+    throw new Error(
+      `K6 member identity mismatch; expected ${EXPECTED_MEMBER_USER_ID}, got ${member.userId}`,
+    );
+  }
   const commissioner = login(
     __ENV.K6_COMMISSIONER_USERNAME || "psl_commissioner",
     __ENV.K6_COMMISSIONER_PASSWORD || password,
@@ -191,7 +198,17 @@ export function setup() {
     "profile deck list",
   );
   const decks = Array.isArray(deckList.decks) ? deckList.decks : [];
-  const deck = decks.find((item) => item.name === "PSL K6 Deck");
+  let deck = PROFILE_DECK_ID
+    ? decks.find((item) => item.id === PROFILE_DECK_ID)
+    : undefined;
+  deck = deck || decks.find((item) => item.name === "PSL K6 Deck");
+  if (!deck && PROFILE_DECK_ID) {
+    const deckDetail = jsonResponse(
+      get(`/profile/me/decks/${PROFILE_DECK_ID}`, member.cookie, "profile_deck_detail"),
+      "profile deck fixture",
+    );
+    deck = deckDetail.deck;
+  }
   if (!deck) {
     const returnedNames = decks.map((item) => item.name || "<unnamed>").join(", ") || "<none>";
     throw new Error(`Profile deck fixture missing; returned decks: ${returnedNames}`);
