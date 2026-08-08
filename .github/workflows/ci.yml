@@ -229,7 +229,20 @@ jobs:
         run: uv run alembic upgrade head
       - name: Seed k6 fixtures
         working-directory: backend
-        run: PYTHONPATH=. uv run python scripts/seed_k6.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/k6-results"
+          PYTHONPATH=. uv run python scripts/seed_k6.py > "$GITHUB_WORKSPACE/k6-results/fixture.json"
+          python - "$GITHUB_WORKSPACE/k6-results/fixture.json" <<'PY' >> "$GITHUB_ENV"
+          import json
+          import sys
+          from pathlib import Path
+
+          fixture = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          print(f"K6_EXPECTED_MEMBER_USER_ID={fixture['member_user_id']}")
+          print(f"K6_PROFILE_DECK_ID={fixture['profile_deck_id']}")
+          PY
       - name: Run k6 smoke against one local Uvicorn worker
         working-directory: backend
         shell: bash
