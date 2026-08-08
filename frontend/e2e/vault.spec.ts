@@ -8,8 +8,8 @@ test("navigates from authenticated home into the lazy Vault route", async ({ pag
   await loginAs(page, users.member);
   await page.goto("/home");
 
-  const destinations = page.getByRole("navigation", { name: "League destinations" });
-  await destinations.getByRole("link", { name: "Vault / Deck Builder", exact: true }).click();
+  const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
+  await mainNavigation.getByRole("link", { name: "Go to Vault / Deck Builder" }).click();
   await expect(page).toHaveURL(/\/vault$/);
   await expect(page.getByRole("group", { name: "Workspace panes" })).toBeVisible();
 });
