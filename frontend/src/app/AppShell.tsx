@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
@@ -307,12 +307,29 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <Outlet />
+              <Suspense fallback={<RouteLoadingState />}>
+                <Outlet />
+              </Suspense>
             </NavbarTitleContext.Provider>
           </div>
         </main>
       </div>
     </AuthSessionContext.Provider>
+  );
+}
+
+function RouteLoadingState() {
+  return (
+    <section aria-busy="true" className="section psl-page-section">
+      <div
+        aria-label="Loading page…"
+        aria-live="polite"
+        className="notification is-info is-light"
+        role="status"
+      >
+        Loading page…
+      </div>
+    </section>
   );
 }
 

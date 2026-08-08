@@ -4,6 +4,16 @@ import { loginAs, users } from "./helpers";
 
 const deckName = "Issue 11 E2E Deck";
 
+test("navigates from authenticated home into the lazy Vault route", async ({ page }) => {
+  await loginAs(page, users.member);
+  await page.goto("/home");
+
+  const destinations = page.getByRole("navigation", { name: "League destinations" });
+  await destinations.getByRole("link", { name: "Vault / Deck Builder", exact: true }).click();
+  await expect(page).toHaveURL(/\/vault$/);
+  await expect(page.getByRole("group", { name: "Workspace panes" })).toBeVisible();
+});
+
 test("creates, reloads, and removes a persisted profile deck", async ({ page }) => {
   await loginAs(page, users.member);
   await page.goto("/vault");

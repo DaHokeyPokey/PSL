@@ -1313,7 +1313,7 @@ describe("Commissioner portal routes", () => {
       );
     });
 
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("embermage vs sentmage")).toBeTruthy();
     expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
 
