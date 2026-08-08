@@ -9,6 +9,7 @@ import pytest
 
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
@@ -751,3 +752,27 @@ def test_get_season_deck_allows_commissioner_to_read_member_deck() -> None:
     assert result.deck.id == season_deck.id
     assert result.deck.user_id == member_id
     assert result.card_count == 1
+
+
+def test_profile_deck_service_facade_reexports_profile_module() -> None:
+    exported_names = (
+        "DeckDbSession",
+        "ProfileDeckCardGroupResult",
+        "ProfileDeckCardResult",
+        "ProfileDeckDbSession",
+        "ProfileDeckNotFoundError",
+        "ProfileDeckResult",
+        "ProfileDeckSaveCard",
+        "ProfileDeckServiceError",
+        "ProfileDeckValidationError",
+        "copy_profile_deck",
+        "create_profile_deck",
+        "delete_profile_deck",
+        "get_profile_deck",
+        "list_profile_decks",
+        "reorder_profile_decks",
+        "save_profile_deck_cards",
+    )
+
+    for name in exported_names:
+        assert getattr(deck_services, name) is getattr(profile_decks, name)
