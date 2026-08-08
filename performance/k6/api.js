@@ -268,7 +268,11 @@ function runReadProfile(data) {
     "standings",
   );
   jsonResponse(
-    get(`/seasons/${data.seasonId}/matches/${data.resultMatchId}/result`, data.memberCookie, "results_read"),
+    get(
+      `/seasons/${data.seasonId}/matches/${data.resultMatchId}/result`,
+      data.commissionerCookie,
+      "results_read",
+    ),
     "match result",
   );
   checkResponse(
