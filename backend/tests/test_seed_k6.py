@@ -61,6 +61,24 @@ def test_seed_k6_accepts_dedicated_test_configuration(
     seed_k6._ensure_k6_seed_allowed()
 
 
+def test_seed_k6_rejects_non_loopback_database_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        seed_k6,
+        "get_settings",
+        lambda: Settings(
+            environment="test",
+            database_schema="psl_k6",
+            database_url="postgresql+asyncpg://user:password@postgres.internal:5432/psl_k6",
+        ),
+        raising=False,
+    )
+
+    with pytest.raises(SystemExit, match="loopback PostgreSQL host"):
+        seed_k6._ensure_k6_seed_allowed()
+
+
 def test_seed_k6_requires_password_without_database_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

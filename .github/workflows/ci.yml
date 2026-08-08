@@ -242,6 +242,7 @@ jobs:
           fixture = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           print(f"K6_EXPECTED_MEMBER_USER_ID={fixture['member_user_id']}")
           print(f"K6_PROFILE_DECK_ID={fixture['profile_deck_id']}")
+          print(f"K6_RESULT_MATCH_ID={fixture['result_match_id']}")
           PY
       - name: Run k6 smoke against one local Uvicorn worker
         working-directory: backend
@@ -289,6 +290,7 @@ jobs:
               print(f"| Error rate | {metric_value('http_req_failed', 'rate')} |")
               print(f"| p95 latency (ms) | {metric_value('http_req_duration', 'p(95)')} |")
               print(f"| p99 latency (ms) | {metric_value('http_req_duration', 'p(99)')} |")
+          PY
       - name: Upload k6 smoke artifacts
         if: always()
         uses: actions/upload-artifact@v4

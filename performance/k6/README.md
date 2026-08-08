@@ -4,7 +4,7 @@ Local-only k6 coverage for Issue #12. Do not point this suite at production, sha
 
 ## Coverage
 
-`api.js` discovers runtime IDs during `setup()` and uses deterministic fixture IDs when CI passes the seed manifest. It covers:
+`api.js` discovers runtime IDs during `setup()` and uses deterministic fixture IDs when CI passes the seed manifest, including a confirmed result match ID. It covers:
 
 - Login for member and Commissioner accounts.
 - HttpOnly `psl_session` cookie, `SameSite=Lax`, and authenticated `GET /auth/me` lookup.
@@ -58,7 +58,7 @@ $env:PYTHONPATH = "."
 uv run python scripts/seed_k6.py
 ```
 
-`seed_k6.py` refuses other environments, schemas, and database names. It creates deterministic `example.test` accounts, local K6 cards, an active season with schedule/results, and one profile deck. Password input stays in the environment and output manifest contains IDs only.
+`seed_k6.py` refuses other environments, schemas, database hosts, and database names. It creates deterministic `example.test` accounts, local K6 cards, an active season with schedule/results, and one profile deck. Password input stays in the environment and output manifest contains IDs only, including a confirmed result match ID.
 
 Default accounts:
 
@@ -117,6 +117,6 @@ These are explicit starting guardrails, not production SLOs. Keep each JSON summ
 
 ## Safety
 
-`api.js` rejects non-loopback targets unless `K6_ALLOW_NONLOCAL_TARGET=true`. That override is an explicit operator gate, not permission to target production or shared staging. Do not set it for this project without fresh approval and a documented isolated target.
+`api.js` rejects all non-loopback targets. Never point this harness at production, shared staging, public Scryfall, or external email.
 
 Pull-request CI provisions the isolated database, schema, fixtures, local email mode, and one-worker backend automatically. No Compose service is required for the smoke lane.

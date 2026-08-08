@@ -8,15 +8,14 @@ const API_PREFIX = (__ENV.K6_API_PREFIX || "/api/v1").replace(/\/+$/, "");
 const COOKIE_NAME = __ENV.K6_SESSION_COOKIE_NAME || "psl_session";
 const EXPECTED_MEMBER_USER_ID = __ENV.K6_EXPECTED_MEMBER_USER_ID || "";
 const PROFILE_DECK_ID = __ENV.K6_PROFILE_DECK_ID || "";
+const RESULT_MATCH_ID = __ENV.K6_RESULT_MATCH_ID || "";
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
 
 function assertSafeTarget() {
   const match = BASE_URL.match(/^https?:\/\/(\[[^\]]+\]|[^/:]+)(?::\d+)?(?:\/|$)/i);
   const host = match ? match[1].toLowerCase() : "";
-  if (LOCAL_HOSTS.indexOf(host) === -1 && __ENV.K6_ALLOW_NONLOCAL_TARGET !== "true") {
-    throw new Error(
-      "Refusing non-local K6 target. Use throwaway localhost only; non-local execution needs explicit operator approval.",
-    );
+  if (LOCAL_HOSTS.indexOf(host) === -1) {
+    throw new Error("Refusing non-local K6 target. Use throwaway localhost only.");
   }
 }
 
@@ -237,7 +236,11 @@ export function setup() {
     (match) => !match.is_bye && match.player_one && match.player_two,
   );
   const resultMatch = matches.find(
-    (match) => !match.is_bye && match.result_summary && match.result_summary.status,
+    (match) =>
+      !match.is_bye &&
+      match.result_summary &&
+      match.result_summary.status === "confirmed" &&
+      (!RESULT_MATCH_ID || match.id === RESULT_MATCH_ID),
   );
   if (!operationMatch || !resultMatch) {
     throw new Error("Schedule fixture lacks playable and completed matches");
