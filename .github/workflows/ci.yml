@@ -208,7 +208,7 @@ jobs:
 
       - name: Generate ephemeral K6 fixture password
         shell: bash
-        run: printf 'PSL_K6_PASSWORD=K6%s!\n' "$(openssl rand -hex 12)" >> "$GITHUB_ENV"
+        run: printf 'PSL_K6_PASSWORD=K6%s!\n' "$(openssl rand -hex 6)" >> "$GITHUB_ENV"
       - name: Install backend dependencies
         working-directory: backend
         run: uv sync --frozen --group dev
