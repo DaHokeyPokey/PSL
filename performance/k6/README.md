@@ -27,6 +27,19 @@ Run against a throwaway PostgreSQL database and local backend only:
 
 This baseline is not representative of multi-worker production deployment.
 
+## Pull-request smoke gate
+
+`.github/workflows/ci.yml` runs `k6-smoke` for pull requests with the same isolated topology:
+
+- PostgreSQL 16 service using database/schema `psl_k6`.
+- Alembic migration followed by guarded `seed_k6.py` fixture setup.
+- One local Uvicorn worker with `PSL_EMAIL_PROVIDER=local`.
+- k6 pinned to `2.1.0`; smoke thresholds fail the job.
+- `k6-results/smoke.json` and Uvicorn logs uploaded as `k6-smoke-results` for 14 days.
+- Key request count, throughput, error rate, p95, and p99 values written to the GitHub Actions job summary.
+
+Load and stress profiles remain manual and never run in pull-request CI.
+
 ## Fixture setup
 
 Create isolated database `psl_k6` and schema `psl_k6`. Never reuse production or shared staging credentials/data.
@@ -106,4 +119,4 @@ These are explicit starting guardrails, not production SLOs. Keep each JSON summ
 
 `api.js` rejects non-loopback targets unless `K6_ALLOW_NONLOCAL_TARGET=true`. That override is an explicit operator gate, not permission to target production or shared staging. Do not set it for this project without fresh approval and a documented isolated target.
 
-The smoke profile is CI-safe after CI provides an isolated PostgreSQL database, migrated schema, local email mode, seeded fixtures, and one local backend worker. This change does not add a CI job or Compose service.
+Pull-request CI provisions the isolated database, schema, fixtures, local email mode, and one-worker backend automatically. No Compose service is required for the smoke lane.

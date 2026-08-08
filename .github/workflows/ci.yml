@@ -170,6 +170,118 @@ jobs:
           path: frontend/test-results
           if-no-files-found: ignore
 
+  k6-smoke:
+    runs-on: ubuntu-latest
+    env:
+      PSL_ENVIRONMENT: test
+      PSL_DATABASE_URL: postgresql+asyncpg://psl_k6:psl_k6_password@localhost:5432/psl_k6
+      PSL_DATABASE_SCHEMA: psl_k6
+      PSL_FRONTEND_BASE_URL: http://127.0.0.1:5173
+      PSL_EMAIL_PROVIDER: local
+      K6_BASE_URL: http://127.0.0.1:8000
+      K6_USERNAME: psl_member_01
+      K6_COMMISSIONER_USERNAME: psl_commissioner
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psl_k6
+          POSTGRES_USER: psl_k6
+          POSTGRES_PASSWORD: psl_k6_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psl_k6 -d psl_k6"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: "2.1.0"
+
+      - name: Generate ephemeral K6 fixture password
+        shell: bash
+        run: printf 'PSL_K6_PASSWORD=K6%s!\n' "$(openssl rand -hex 12)" >> "$GITHUB_ENV"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --group dev
+      - name: Verify isolated k6 configuration
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PSL_ENVIRONMENT" = "test"
+          test "$PSL_DATABASE_SCHEMA" = "psl_k6"
+          test "$PSL_DATABASE_URL" = "postgresql+asyncpg://psl_k6:psl_k6_password@localhost:5432/psl_k6"
+          test "$PSL_EMAIL_PROVIDER" = "local"
+      - name: Upgrade k6 database schema
+        working-directory: backend
+        run: uv run alembic upgrade head
+      - name: Seed k6 fixtures
+        working-directory: backend
+        run: PYTHONPATH=. uv run python scripts/seed_k6.py
+      - name: Run k6 smoke against one local Uvicorn worker
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/k6-results"
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 \
+            > "$GITHUB_WORKSPACE/k6-results/uvicorn.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" >/dev/null 2>&1 || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8000/healthz
+          export K6_PASSWORD="$PSL_K6_PASSWORD"
+          k6 run \
+            -e K6_PROFILE=smoke \
+            --summary-export "$GITHUB_WORKSPACE/k6-results/smoke.json" \
+            "$GITHUB_WORKSPACE/performance/k6/api.js"
+      - name: Summarize k6 smoke result
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          result_path = Path("k6-results/smoke.json")
+          print("## k6 smoke")
+          if not result_path.is_file():
+              print("Smoke summary unavailable; inspect uploaded artifacts.")
+          else:
+              metrics = json.loads(result_path.read_text(encoding="utf-8")).get("metrics", {})
+
+              def metric_value(name: str, key: str) -> object:
+                  return metrics.get(name, {}).get("values", {}).get(key, "n/a")
+
+              print("| Metric | Value |")
+              print("| --- | ---: |")
+              print(f"| HTTP requests | {metric_value('http_reqs', 'count')} |")
+              print(f"| Requests/second | {metric_value('http_reqs', 'rate')} |")
+              print(f"| Error rate | {metric_value('http_req_failed', 'rate')} |")
+              print(f"| p95 latency (ms) | {metric_value('http_req_duration', 'p(95)')} |")
+              print(f"| p99 latency (ms) | {metric_value('http_req_duration', 'p(99)')} |")
+      - name: Upload k6 smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-smoke-results
+          path: k6-results
+          if-no-files-found: warn
+          retention-days: 14
+
   docker-migration-gate:
     runs-on: ubuntu-latest
 
