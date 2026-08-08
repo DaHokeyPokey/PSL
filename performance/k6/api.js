@@ -92,6 +92,7 @@ function requestJar(cookie) {
 
 function params(cookie, workflow) {
   return {
+    headers: {},
     jar: requestJar(cookie),
     tags: { workflow },
   };
@@ -266,7 +267,7 @@ function runReadProfile(data) {
     get(`/seasons/${data.seasonId}/standings`, data.memberCookie, "standings_read"),
     "standings",
   );
-  checkResponse(
+  jsonResponse(
     get(`/seasons/${data.seasonId}/matches/${data.resultMatchId}/result`, data.memberCookie, "results_read"),
     "match result",
   );
