@@ -8,6 +8,7 @@ import pytest
 
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
     SeasonParticipant,
@@ -67,7 +68,7 @@ class FakeSeasonSession:
 
 
 def test_invite_action_url_keeps_token_out_of_query_string() -> None:
-    assert season_services._build_invite_action_url(
+    assert season_shared._build_invite_action_url(
         invite_base_url="http://localhost:5173/season-invites",
         raw_invite_token="raw-invite-token",
     ) == "http://localhost:5173/season-invites#token=raw-invite-token"

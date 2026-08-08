@@ -1,0 +1,1120 @@
+"""Lifecycle operations extracted from the season service facade."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timedelta
+from typing import cast
+
+from sqlalchemy import delete, select, update
+
+from app.core.security import utc_now
+from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.audit.service import write_audit_event
+from app.modules.auth.models import GlobalRole
+from app.modules.decks.models import SeasonDeck, SeasonDeckCard
+from app.modules.seasons.models import (
+    Notification,
+    Season,
+    SeasonAdditionalSet,
+    SeasonFinalSnapshot,
+    SeasonHistoryEvent,
+    SeasonInvite,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
+    SeasonStatus,
+    SeasonWeeklySnapshot,
+    WeekDay,
+)
+from app.modules.vault.models import SeasonCardPoolEntry
+
+from .shared import (
+    ARCHIVE_GRACE_PERIOD,
+    PUBLISHED_LIFECYCLE_STATUSES,
+    RESERVED_LIFECYCLE_STATUSES,
+    CommissionerSeasonFocusKind,
+    CreatedSeasonResult,
+    SeasonCapacityError,
+    SeasonConflictError,
+    SeasonCreateDefaultsResult,
+    SeasonDbSession,
+    SeasonDetailResult,
+    SeasonDraftPage,
+    SeasonListPage,
+    SeasonNotFoundError,
+    SeasonValidationError,
+    SelectedSetNotFoundError,
+    _build_detail_result,
+    _business_today,
+    _count_active_members,
+    _date_on_or_after_week_day,
+    _has_pending_invite,
+    _is_admin,
+    _lifecycle_state,
+    _load_active_participant,
+    _load_active_participants,
+    _load_additional_sets,
+    _load_allowed_set,
+    _load_pending_invites,
+    _load_season,
+    _load_season_additional_sets,
+    _load_season_for_update,
+    _publish_blockers,
+    _require_commissioner_or_admin,
+    _season_lifecycle_window,
+    _validate_settings,
+    _validate_settings_mutability,
+    _validate_start_date_not_past,
+    _validate_unique_season_name,
+    _windows_overlap,
+    derive_playoff_end_date,
+)
+
+
+async def create_season(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    name: str,
+    selected_set_id: uuid.UUID | None,
+    secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID] | None = None,
+    season_start_date: date | None,
+    season_end_date: date | None,
+    playoff_start_date: date | None,
+    playoff_end_date: date | None,
+    playoff_slots: int,
+    participant_limit: int,
+    deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
+    secondary_season_pack_count: int,
+    max_copies_per_card: int | None,
+    week_start_day: WeekDay,
+    business_timezone: str,
+    include_commissioner_as_member: bool = True,
+    request_id: str | None = None,
+) -> CreatedSeasonResult:
+    try:
+        additional_selected_set_ids = list(
+            additional_selected_set_ids
+            if additional_selected_set_ids is not None
+            else ([secondary_selected_set_id] if secondary_selected_set_id is not None else [])
+        )
+        _validate_settings(
+            season_start_date=season_start_date,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_selected_set_id=secondary_selected_set_id,
+            secondary_season_pack_count=secondary_season_pack_count,
+            max_copies_per_card=max_copies_per_card,
+            business_timezone=business_timezone,
+        )
+        _validate_start_date_not_past(season_start_date)
+        await _validate_unique_season_name(db, name=name)
+        conflict_probe = Season(
+            id=uuid.uuid4(),
+            name=name,
+            status=SeasonStatus.DRAFT,
+            created_by_user_id=actor_user_id,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=secondary_selected_set_id,
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            business_timezone=business_timezone,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            include_commissioner_as_member=include_commissioner_as_member,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=secondary_season_pack_count,
+            max_copies_per_card=max_copies_per_card,
+        )
+        await _validate_lifecycle_window_available(db, season=conflict_probe)
+        selected_set = (
+            await _load_allowed_set(db, set_id=selected_set_id)
+            if selected_set_id is not None
+            else None
+        )
+        if selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        additional_selected_sets = await _load_additional_sets(
+            db,
+            selected_set_id=selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
+        )
+        secondary_selected_set = (
+            additional_selected_sets[0] if additional_selected_sets else None
+        )
+        if secondary_selected_set_id != (
+            secondary_selected_set.id if secondary_selected_set is not None else None
+        ):
+            raise SeasonValidationError(
+                code="secondary_set_order_mismatch",
+                message="Secondary set must be the first additional set.",
+            )
+
+        season = Season(
+            id=uuid.uuid4(),
+            name=name,
+            status=SeasonStatus.DRAFT,
+            created_by_user_id=actor_user_id,
+            selected_set_id=selected_set.id if selected_set is not None else None,
+            secondary_selected_set_id=(
+                secondary_selected_set.id if secondary_selected_set is not None else None
+            ),
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            business_timezone=business_timezone,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            include_commissioner_as_member=include_commissioner_as_member,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=(
+                secondary_season_pack_count if secondary_selected_set is not None else 0
+            ),
+            max_copies_per_card=max_copies_per_card,
+        )
+        db.add(season)
+        await db.flush()
+        for position, set_record in enumerate(additional_selected_sets):
+            db.add(
+                SeasonAdditionalSet(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    set_id=set_record.id,
+                    position=position,
+                )
+            )
+        await db.flush()
+
+        participant = SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=actor_user_id,
+            role=SeasonParticipantRole.COMMISSIONER,
+            status=SeasonParticipantStatus.ACTIVE,
+            joined_via="commissioner_action",
+        )
+        db.add(participant)
+        await db.flush()
+
+        await write_audit_event(
+            db,
+            action="season.create",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "selected_set_code": selected_set.code if selected_set is not None else None,
+                "include_commissioner_as_member": include_commissioner_as_member,
+            },
+        )
+        await db.commit()
+        return CreatedSeasonResult(
+            detail=SeasonDetailResult(
+                season=season,
+                selected_set=selected_set,
+                secondary_selected_set=secondary_selected_set,
+                additional_selected_sets=additional_selected_sets,
+                active_participant_count=(1 if include_commissioner_as_member else 0),
+                pending_invite_count=0,
+                current_user_role=SeasonParticipantRole.COMMISSIONER,
+                user_is_participant=True,
+                user_has_pending_invite=False,
+                lifecycle=_lifecycle_state(season),
+            )
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+def _season_completion_date(season: Season) -> date:
+    if season.playoff_end_date is not None:
+        return season.playoff_end_date
+    if season.playoff_start_date is not None:
+        return derive_playoff_end_date(
+            playoff_start_date=season.playoff_start_date,
+            playoff_slots=season.playoff_slots,
+        )
+    return season.season_end_date or season.season_start_date or date.min
+
+def _season_in_dashboard_completed_buffer(
+    season: Season,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    return _business_today(now) <= _season_completion_date(season) + ARCHIVE_GRACE_PERIOD
+
+def _choose_commissioner_focus(
+    seasons: list[Season],
+    *,
+    now: datetime | None = None,
+) -> tuple[CommissionerSeasonFocusKind, Season] | None:
+    current: list[Season] = []
+    upcoming: list[Season] = []
+    completed: list[Season] = []
+
+    for season in seasons:
+        lifecycle = _lifecycle_state(season, now=now)
+        if lifecycle.status is SeasonStatus.ACTIVE:
+            current.append(season)
+        elif lifecycle.status is SeasonStatus.SCHEDULED:
+            upcoming.append(season)
+        elif lifecycle.status in {SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED} and (
+            _season_in_dashboard_completed_buffer(season, now=now)
+        ):
+            completed.append(season)
+
+    if current:
+        return "current", max(current, key=lambda season: season.season_start_date or date.min)
+    if completed:
+        return "latest_completed", max(completed, key=_season_completion_date)
+    if upcoming:
+        return "upcoming", min(upcoming, key=lambda season: season.season_start_date or date.max)
+    return None
+
+async def list_commissioner_upcoming_seasons(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool = False,
+    limit: int,
+    offset: int,
+) -> SeasonListPage:
+    season_query = select(Season).where(Season.status.in_(PUBLISHED_LIFECYCLE_STATUSES))
+    if not actor_is_admin:
+        season_query = season_query.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    result = await db.execute(season_query)
+    seasons = [
+        season
+        for season in cast(list[Season], result.scalars().all())
+        if _lifecycle_state(season).status is SeasonStatus.SCHEDULED
+    ]
+    seasons.sort(key=lambda season: (season.season_start_date or date.max, season.name))
+    page_seasons = seasons[offset : offset + limit]
+    details: list[SeasonDetailResult] = []
+    for season in page_seasons:
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+        if season.selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        details.append(
+            await _build_detail_result(
+                db,
+                season=season,
+                selected_set=selected_set,
+                actor_user_id=actor_user_id,
+            )
+        )
+    return SeasonListPage(
+        results=details,
+        limit=limit,
+        offset=offset,
+        has_more=len(seasons) > offset + limit,
+    )
+
+async def get_create_season_defaults(
+    db: SeasonDbSession,
+    *,
+    week_start_day: WeekDay = WeekDay.SATURDAY,
+) -> SeasonCreateDefaultsResult:
+    candidate_start = _date_on_or_after_week_day(_business_today(), week_start_day)
+    result = await db.execute(select(Season).where(Season.status.in_(RESERVED_LIFECYCLE_STATUSES)))
+    windows = sorted(
+        (
+            window
+            for season in cast(list[Season], result.scalars().all())
+            if (window := _season_lifecycle_window(season)) is not None
+        ),
+        key=lambda window: (window[0], window[1]),
+    )
+    for window_start, window_end in windows:
+        if candidate_start < window_start:
+            break
+        if candidate_start <= window_end:
+            candidate_start = _date_on_or_after_week_day(
+                window_end + timedelta(days=1),
+                week_start_day,
+            )
+    return SeasonCreateDefaultsResult(
+        season_start_date=candidate_start,
+        week_start_day=week_start_day,
+    )
+
+async def get_season_detail(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+) -> SeasonDetailResult:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SeasonNotFoundError()
+    participant = await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
+    if not _is_admin(actor_global_roles) and (
+        participant is None
+        or (
+            season.status is SeasonStatus.DRAFT
+            and participant.role is not SeasonParticipantRole.COMMISSIONER
+        )
+    ):
+        raise SeasonNotFoundError()
+    selected_set = (
+        await _load_allowed_set(db, set_id=season.selected_set_id)
+        if season.selected_set_id is not None
+        else None
+    )
+    if season.selected_set_id is not None and selected_set is None:
+        raise SelectedSetNotFoundError()
+    return await _build_detail_result(
+        db,
+        season=season,
+        selected_set=selected_set,
+        actor_user_id=actor_user_id,
+    )
+
+async def list_commissioner_draft_seasons(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool = False,
+    limit: int,
+    offset: int,
+) -> SeasonDraftPage:
+    fetch_limit = limit + 1
+    statement = select(Season).where(
+        Season.status == SeasonStatus.DRAFT,
+        Season.is_hidden_import.is_(False),
+    )
+    if not actor_is_admin:
+        statement = statement.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    statement = (
+        statement.order_by(Season.updated_at.desc(), Season.created_at.desc(), Season.name.asc())
+        .limit(fetch_limit)
+        .offset(offset)
+    )
+    result = await db.execute(statement)
+    seasons = cast(list[Season], result.scalars().all())
+    page_seasons = seasons[:limit]
+    details: list[SeasonDetailResult] = []
+    for season in page_seasons:
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+        if season.selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        details.append(
+            await _build_detail_result(
+                db,
+                season=season,
+                selected_set=selected_set,
+                actor_user_id=actor_user_id,
+            )
+        )
+    return SeasonDraftPage(
+        results=details,
+        limit=limit,
+        offset=offset,
+        has_more=len(seasons) > limit,
+    )
+
+async def delete_draft_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+) -> None:
+    try:
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        if season.status is not SeasonStatus.DRAFT:
+            raise SeasonValidationError(
+                code="season_draft_delete_not_allowed",
+                message="Only draft seasons can be deleted.",
+            )
+
+        await write_audit_event(
+            db,
+            action="season.delete_draft",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=None,
+            request_id=request_id,
+            metadata={"season_name": season.name},
+        )
+        await db.execute(
+            update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
+        )
+        await db.execute(delete(Notification).where(Notification.season_id == season.id))
+        await db.execute(delete(SeasonInvite).where(SeasonInvite.season_id == season.id))
+        await db.execute(delete(SeasonParticipant).where(SeasonParticipant.season_id == season.id))
+        await db.execute(delete(Season).where(Season.id == season.id))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+async def _delete_published_season_owned_rows(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> None:
+    season_schedule_ids = (
+        select(SeasonSchedule.id).where(SeasonSchedule.season_id == season_id).scalar_subquery()
+    )
+    season_bracket_ids = (
+        select(SeasonPlayoffBracket.id)
+        .where(SeasonPlayoffBracket.season_id == season_id)
+        .scalar_subquery()
+    )
+    season_deck_ids = (
+        select(SeasonDeck.id).where(SeasonDeck.season_id == season_id).scalar_subquery()
+    )
+
+    await db.execute(
+        delete(SeasonPlayoffMatch).where(SeasonPlayoffMatch.bracket_id.in_(season_bracket_ids))
+    )
+    await db.execute(
+        delete(SeasonPlayoffSeed).where(SeasonPlayoffSeed.bracket_id.in_(season_bracket_ids))
+    )
+    await db.execute(
+        delete(SeasonPlayoffBracket).where(SeasonPlayoffBracket.season_id == season_id)
+    )
+    await db.execute(
+        delete(SeasonResultSubmission).where(SeasonResultSubmission.season_id == season_id)
+    )
+    await db.execute(delete(SeasonMatchResult).where(SeasonMatchResult.season_id == season_id))
+    await db.execute(delete(SeasonMatch).where(SeasonMatch.season_id == season_id))
+    await db.execute(
+        delete(SeasonScheduleParticipant).where(
+            SeasonScheduleParticipant.schedule_id.in_(season_schedule_ids)
+        )
+    )
+    await db.execute(
+        delete(SeasonScheduleRound).where(SeasonScheduleRound.schedule_id.in_(season_schedule_ids))
+    )
+    await db.execute(delete(SeasonSchedule).where(SeasonSchedule.season_id == season_id))
+    await db.execute(
+        delete(SeasonDeckCard).where(SeasonDeckCard.season_deck_id.in_(season_deck_ids))
+    )
+    await db.execute(delete(SeasonDeck).where(SeasonDeck.season_id == season_id))
+    await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
+    await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))
+    await db.execute(
+        delete(SeasonWeeklySnapshot).where(SeasonWeeklySnapshot.season_id == season_id)
+    )
+    await db.execute(delete(SeasonHistoryEvent).where(SeasonHistoryEvent.season_id == season_id))
+    await db.execute(delete(Notification).where(Notification.season_id == season_id))
+    await db.execute(delete(SeasonInvite).where(SeasonInvite.season_id == season_id))
+    await db.execute(delete(SeasonParticipant).where(SeasonParticipant.season_id == season_id))
+    await db.execute(delete(Season).where(Season.id == season_id))
+
+async def cancel_upcoming_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+) -> None:
+    try:
+        timestamp = utc_now()
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        lifecycle = _lifecycle_state(season, now=timestamp)
+        allowed_statuses = {SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE}
+        if season.status not in allowed_statuses or lifecycle.status not in allowed_statuses:
+            raise SeasonValidationError(
+                code="season_cancel_not_allowed",
+                message="Only upcoming or current seasons can be canceled.",
+            )
+
+        await write_audit_event(
+            db,
+            action="season.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=None,
+            request_id=request_id,
+            metadata={
+                "season_name": season.name,
+                "previous_status": season.status.value,
+                "previous_phase": lifecycle.phase,
+            },
+        )
+        await db.execute(
+            update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
+        )
+        await _delete_published_season_owned_rows(db, season_id=season.id)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+async def update_season_settings(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    selected_set_id: uuid.UUID | None,
+    secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID] | None = None,
+    name: str | None,
+    season_start_date: date | None,
+    week_start_day: WeekDay,
+    business_timezone: str,
+    season_end_date: date | None,
+    playoff_start_date: date | None,
+    playoff_end_date: date | None,
+    playoff_slots: int,
+    participant_limit: int,
+    deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
+    secondary_season_pack_count: int,
+    max_copies_per_card: int | None,
+    include_commissioner_as_member: bool = True,
+    request_id: str | None = None,
+) -> SeasonDetailResult:
+    try:
+        additional_selected_set_ids = list(
+            additional_selected_set_ids
+            if additional_selected_set_ids is not None
+            else ([secondary_selected_set_id] if secondary_selected_set_id is not None else [])
+        )
+        _validate_settings(
+            season_start_date=season_start_date,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_selected_set_id=secondary_selected_set_id,
+            secondary_season_pack_count=secondary_season_pack_count,
+            max_copies_per_card=max_copies_per_card,
+            business_timezone=business_timezone,
+        )
+        season = await _load_season(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        if season.status is SeasonStatus.DRAFT or season_start_date != season.season_start_date:
+            _validate_start_date_not_past(season_start_date)
+        actor_participant = await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        selected_set = (
+            await _load_allowed_set(db, set_id=selected_set_id)
+            if selected_set_id is not None
+            else None
+        )
+        if selected_set_id is not None and selected_set is None:
+            raise SelectedSetNotFoundError()
+        current_additional_selected_sets = await _load_season_additional_sets(
+            db,
+            season_id=season.id,
+        )
+        if not current_additional_selected_sets and season.secondary_selected_set_id is not None:
+            legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+            if legacy_set is None:
+                raise SelectedSetNotFoundError()
+            current_additional_selected_sets = (legacy_set,)
+        additional_selected_sets = await _load_additional_sets(
+            db,
+            selected_set_id=selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
+        )
+        secondary_selected_set = additional_selected_sets[0] if additional_selected_sets else None
+        if secondary_selected_set_id != (
+            secondary_selected_set.id if secondary_selected_set is not None else None
+        ):
+            raise SeasonValidationError(
+                code="secondary_set_order_mismatch",
+                message="Secondary set must be the first additional set.",
+            )
+        _validate_settings_mutability(
+            season,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=secondary_selected_set_id,
+            additional_selected_set_ids=additional_selected_set_ids,
+            current_additional_selected_set_ids=tuple(
+                set_record.id for set_record in current_additional_selected_sets
+            ),
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            include_commissioner_as_member=include_commissioner_as_member,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=secondary_season_pack_count,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+        )
+        active_participants = await _load_active_participants(db, season_id=season.id)
+        pending_invites = await _load_pending_invites(db, season_id=season.id)
+        if (
+            participant_limit
+            < _count_active_members(
+                season,
+                active_participants,
+                include_commissioner_as_member=include_commissioner_as_member,
+            )
+            + len(pending_invites)
+        ):
+            raise SeasonCapacityError()
+        if name is not None:
+            await _validate_unique_season_name(
+                db,
+                name=name,
+                exclude_season_id=season.id,
+            )
+        conflict_probe = Season(
+            id=season.id,
+            name=name if name is not None else season.name,
+            status=season.status,
+            created_by_user_id=season.created_by_user_id,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=secondary_selected_set_id,
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            business_timezone=business_timezone,
+            season_end_date=season_end_date,
+            playoff_start_date=playoff_start_date,
+            playoff_end_date=playoff_end_date,
+            playoff_slots=playoff_slots,
+            participant_limit=participant_limit,
+            include_commissioner_as_member=include_commissioner_as_member,
+            deck_minimum_size=deck_minimum_size,
+            initial_pack_count=initial_pack_count,
+            season_pack_count=season_pack_count,
+            secondary_season_pack_count=(
+                secondary_season_pack_count if secondary_selected_set is not None else 0
+            ),
+            max_copies_per_card=max_copies_per_card,
+        )
+        await _validate_lifecycle_window_available(db, season=conflict_probe)
+
+        changed_fields = [
+            field_name
+            for field_name, old_value, new_value in (
+                ("name", season.name, name if name is not None else season.name),
+                ("selected_set_id", season.selected_set_id, selected_set_id),
+                (
+                    "secondary_selected_set_id",
+                    season.secondary_selected_set_id,
+                    secondary_selected_set_id,
+                ),
+                (
+                    "additional_selected_set_ids",
+                    tuple(set_record.id for set_record in current_additional_selected_sets),
+                    tuple(additional_selected_set_ids),
+                ),
+                ("season_start_date", season.season_start_date, season_start_date),
+                ("week_start_day", season.week_start_day, week_start_day),
+                ("business_timezone", season.business_timezone, business_timezone),
+                ("season_end_date", season.season_end_date, season_end_date),
+                ("playoff_start_date", season.playoff_start_date, playoff_start_date),
+                ("playoff_end_date", season.playoff_end_date, playoff_end_date),
+                ("playoff_slots", season.playoff_slots, playoff_slots),
+                ("participant_limit", season.participant_limit, participant_limit),
+                (
+                    "include_commissioner_as_member",
+                    season.include_commissioner_as_member,
+                    include_commissioner_as_member,
+                ),
+                ("deck_minimum_size", season.deck_minimum_size, deck_minimum_size),
+                ("initial_pack_count", season.initial_pack_count, initial_pack_count),
+                ("season_pack_count", season.season_pack_count, season_pack_count),
+                (
+                    "secondary_season_pack_count",
+                    season.secondary_season_pack_count,
+                    secondary_season_pack_count if secondary_selected_set is not None else 0,
+                ),
+                ("max_copies_per_card", season.max_copies_per_card, max_copies_per_card),
+            )
+            if old_value != new_value
+        ]
+
+        if name is not None:
+            season.name = name
+        season.selected_set_id = selected_set_id
+        season.secondary_selected_set_id = (
+            secondary_selected_set.id if secondary_selected_set is not None else None
+        )
+        season.season_start_date = season_start_date
+        season.week_start_day = week_start_day
+        season.business_timezone = business_timezone
+        season.season_end_date = season_end_date
+        season.playoff_start_date = playoff_start_date
+        season.playoff_end_date = playoff_end_date
+        season.playoff_slots = playoff_slots
+        season.participant_limit = participant_limit
+        season.include_commissioner_as_member = include_commissioner_as_member
+        season.deck_minimum_size = deck_minimum_size
+        season.initial_pack_count = initial_pack_count
+        season.season_pack_count = season_pack_count
+        season.secondary_season_pack_count = (
+            secondary_season_pack_count if secondary_selected_set is not None else 0
+        )
+        season.max_copies_per_card = max_copies_per_card
+        await db.execute(
+            delete(SeasonAdditionalSet).where(SeasonAdditionalSet.season_id == season.id)
+        )
+        for position, set_record in enumerate(additional_selected_sets):
+            db.add(
+                SeasonAdditionalSet(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    set_id=set_record.id,
+                    position=position,
+                )
+            )
+        await db.flush()
+
+        await write_audit_event(
+            db,
+            action="season.update_settings",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"changed_fields": changed_fields},
+        )
+        await db.commit()
+        return SeasonDetailResult(
+            season=season,
+            selected_set=selected_set,
+            secondary_selected_set=secondary_selected_set,
+            additional_selected_sets=additional_selected_sets,
+            active_participant_count=_count_active_members(season, active_participants),
+            pending_invite_count=len(pending_invites),
+            current_user_role=actor_participant.role if actor_participant else None,
+            user_is_participant=actor_participant is not None,
+            user_has_pending_invite=await _has_pending_invite(
+                db,
+                season_id=season.id,
+                user_id=actor_user_id,
+            ),
+            lifecycle=_lifecycle_state(season),
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+async def _load_season_lifecycle_conflict(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    lifecycle_window: tuple[date, date],
+) -> Season | None:
+    result = await db.execute(
+        select(Season).where(
+            Season.id != season_id,
+            Season.status.in_(RESERVED_LIFECYCLE_STATUSES),
+        )
+    )
+    candidates = cast(list[Season], result.scalars().all())
+    for candidate in candidates:
+        candidate_window = _season_lifecycle_window(candidate)
+        if candidate_window is not None and _windows_overlap(lifecycle_window, candidate_window):
+            return candidate
+    return None
+
+async def _validate_lifecycle_window_available(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+) -> None:
+    lifecycle_window = _season_lifecycle_window(season)
+    if lifecycle_window is None:
+        return
+    conflict = await _load_season_lifecycle_conflict(
+        db,
+        season_id=season.id,
+        lifecycle_window=lifecycle_window,
+    )
+    if conflict is not None:
+        raise SeasonConflictError()
+
+async def publish_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+    allow_historical_start: bool = False,
+    commit: bool = True,
+) -> SeasonDetailResult:
+    try:
+        timestamp = utc_now()
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        if season.status is not SeasonStatus.DRAFT:
+            raise SeasonValidationError(
+                code="season_already_published",
+                message="Only draft seasons can be published.",
+            )
+
+        blockers = _publish_blockers(season)
+        if blockers:
+            raise SeasonValidationError(
+                code="season_publish_blocked",
+                message="Season cannot be published until required settings are complete.",
+            )
+        if season.selected_set_id is None:
+            raise SelectedSetNotFoundError()
+        selected_set = await _load_allowed_set(db, set_id=season.selected_set_id)
+        if selected_set is None:
+            raise SelectedSetNotFoundError()
+        secondary_selected_set = (
+            await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+            if season.secondary_selected_set_id is not None
+            else None
+        )
+        if season.secondary_selected_set_id is not None and secondary_selected_set is None:
+            raise SelectedSetNotFoundError()
+
+        if season.playoff_start_date is not None and season.playoff_end_date is None:
+            season.playoff_end_date = derive_playoff_end_date(
+                playoff_start_date=season.playoff_start_date,
+                playoff_slots=season.playoff_slots,
+            )
+        _validate_settings(
+            season_start_date=season.season_start_date,
+            season_end_date=season.season_end_date,
+            playoff_start_date=season.playoff_start_date,
+            playoff_end_date=season.playoff_end_date,
+            playoff_slots=season.playoff_slots,
+            participant_limit=season.participant_limit,
+            deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
+            secondary_selected_set_id=season.secondary_selected_set_id,
+            secondary_season_pack_count=season.secondary_season_pack_count,
+            max_copies_per_card=season.max_copies_per_card,
+            business_timezone=season.business_timezone,
+        )
+        if not allow_historical_start:
+            _validate_start_date_not_past(season.season_start_date)
+
+        lifecycle_window = _season_lifecycle_window(season)
+        if lifecycle_window is None:
+            raise SeasonValidationError(
+                code="season_publish_blocked",
+                message="Season lifecycle dates are incomplete.",
+            )
+        conflict = await _load_season_lifecycle_conflict(
+            db,
+            season_id=season.id,
+            lifecycle_window=lifecycle_window,
+        )
+        if conflict is not None:
+            raise SeasonConflictError()
+
+        if (
+            season.season_start_date is not None
+            and _business_today(timestamp) < season.season_start_date
+        ):
+            season.status = SeasonStatus.SCHEDULED
+        else:
+            season.status = SeasonStatus.ACTIVE
+        season.published_at = timestamp
+        season.published_by_user_id = actor_user_id
+        await db.flush()
+
+        await write_audit_event(
+            db,
+            action="season.publish",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "status": season.status.value,
+                "selected_set_code": selected_set.code,
+                "secondary_selected_set_code": (
+                    secondary_selected_set.code if secondary_selected_set is not None else None
+                ),
+                "playoff_end_date": (
+                    season.playoff_end_date.isoformat()
+                    if season.playoff_end_date is not None
+                    else None
+                ),
+            },
+        )
+        if commit:
+            await db.commit()
+        return await _build_detail_result(
+            db,
+            season=season,
+            selected_set=selected_set,
+            actor_user_id=actor_user_id,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+async def archive_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+) -> SeasonDetailResult:
+    try:
+        timestamp = utc_now()
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        lifecycle = _lifecycle_state(season, now=timestamp)
+        if not lifecycle.can_archive:
+            raise SeasonValidationError(
+                code="season_archive_not_allowed",
+                message="Season cannot be archived until after playoff end date.",
+            )
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+        if selected_set is None:
+            raise SelectedSetNotFoundError()
+
+        if season.regular_season_finalized_at is None:
+            season.regular_season_finalized_at = timestamp
+            season.regular_season_finalized_by_user_id = actor_user_id
+        season.status = SeasonStatus.ARCHIVED
+        season.archived_at = timestamp
+        season.archived_by_user_id = actor_user_id
+        await db.flush()
+
+        await write_audit_event(
+            db,
+            action="season.archive",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "snapshot_hooks": ["regular_season", "playoffs"],
+                "previous_phase": lifecycle.phase,
+            },
+        )
+        await db.commit()
+        return await _build_detail_result(
+            db,
+            season=season,
+            selected_set=selected_set,
+            actor_user_id=actor_user_id,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+__all__ = [
+    "archive_season",
+    "cancel_upcoming_season",
+    "create_season",
+    "delete_draft_season",
+    "get_create_season_defaults",
+    "get_season_detail",
+    "list_commissioner_draft_seasons",
+    "list_commissioner_upcoming_seasons",
+    "publish_season",
+    "update_season_settings",
+]

@@ -1,0 +1,1152 @@
+"""Shared season result types, errors, loaders, lifecycle rules, and validation."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Literal, Protocol, cast
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
+
+from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
+from app.modules.auth.email import SeasonInviteEmailPreview
+from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import ScryfallSet
+from app.modules.seasons.models import (
+    Notification,
+    NotificationStatus,
+    NotificationType,
+    Season,
+    SeasonAdditionalSet,
+    SeasonInvite,
+    SeasonInviteStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+    WeekDay,
+)
+from app.modules.users.models import User
+
+INVITE_TOKEN_TTL = timedelta(days=7)
+
+INVITE_TOKEN_HASH_PURPOSE = "season-invite-token"
+
+BUSINESS_TIMEZONE = "America/New_York"
+
+ARCHIVE_GRACE_PERIOD = timedelta(days=7)
+
+PUBLISHED_LIFECYCLE_STATUSES = (
+    SeasonStatus.SCHEDULED,
+    SeasonStatus.ACTIVE,
+    SeasonStatus.COMPLETED,
+)
+
+RESERVED_LIFECYCLE_STATUSES = (
+    SeasonStatus.DRAFT,
+    SeasonStatus.SCHEDULED,
+    SeasonStatus.ACTIVE,
+    SeasonStatus.COMPLETED,
+)
+
+CommissionerSeasonFocusKind = Literal["current", "upcoming", "latest_completed", "none"]
+
+SeasonInviteCandidateStatus = Literal["accepted", "declined", "inviteable", "pending"]
+
+class SeasonDbSession(Protocol):
+    def add(self, value: object) -> None:
+        pass
+
+    async def execute(self, statement: Any) -> Any:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
+
+    async def rollback(self) -> None:
+        pass
+
+@dataclass(frozen=True)
+class SeasonLifecycleState:
+    status: SeasonStatus
+    phase: str
+    can_publish: bool
+    publish_blockers: tuple[str, ...]
+    can_archive: bool
+    auto_archive_due_at: date | None
+
+@dataclass(frozen=True)
+class SeasonDetailResult:
+    season: Season
+    selected_set: ScryfallSet | None
+    active_participant_count: int
+    pending_invite_count: int
+    current_user_role: SeasonParticipantRole | None
+    user_is_participant: bool
+    user_has_pending_invite: bool
+    lifecycle: SeasonLifecycleState
+    secondary_selected_set: ScryfallSet | None = None
+    additional_selected_sets: tuple[ScryfallSet, ...] = ()
+
+@dataclass(frozen=True)
+class CreatedSeasonResult:
+    detail: SeasonDetailResult
+
+@dataclass(frozen=True)
+class SeasonCreateDefaultsResult:
+    season_start_date: date
+    week_start_day: WeekDay
+
+@dataclass(frozen=True)
+class CommissionerSeasonFocusResult:
+    focus: CommissionerSeasonFocusKind
+    detail: SeasonDetailResult | None
+
+@dataclass(frozen=True)
+class CommissionerDashboardMemberResult:
+    user: User
+    position: int
+    match_record: str
+    total_card_pool_count: int
+
+@dataclass(frozen=True)
+class CommissionerDashboardResult:
+    focus: CommissionerSeasonFocusKind
+    detail: SeasonDetailResult | None
+    current_week_label: str | None = None
+    members: tuple[CommissionerDashboardMemberResult, ...] = ()
+
+@dataclass(frozen=True)
+class SeasonDraftPage:
+    results: list[SeasonDetailResult]
+    limit: int
+    offset: int
+    has_more: bool
+
+@dataclass(frozen=True)
+class SeasonListPage:
+    results: list[SeasonDetailResult]
+    limit: int
+    offset: int
+    has_more: bool
+
+@dataclass(frozen=True)
+class SeasonParticipantResult:
+    participant: SeasonParticipant
+    user: User
+    available_actions: tuple[str, ...] = ()
+
+@dataclass(frozen=True)
+class SeasonParticipationCapabilities:
+    can_invite_users: bool
+    can_remove_participants: bool
+
+@dataclass(frozen=True)
+class SeasonParticipantsPage:
+    results: list[SeasonParticipantResult]
+    pending_invites: list[SeasonInviteMutationResult]
+    capabilities: SeasonParticipationCapabilities
+    limit: int
+    offset: int
+    has_more: bool
+
+@dataclass(frozen=True)
+class SeasonInviteMutationResult:
+    invite: SeasonInvite
+    season: Season
+    invitee: User
+    actor: User
+    raw_invite_token: str = field(default="", repr=False)
+    email_preview: SeasonInviteEmailPreview | None = field(default=None, repr=False)
+    available_actions: tuple[str, ...] = ()
+
+@dataclass(frozen=True)
+class SeasonInviteCandidateResult:
+    user: User
+    invite_status: SeasonInviteCandidateStatus
+    can_invite: bool
+    invite: SeasonInvite | None = None
+
+@dataclass(frozen=True)
+class SeasonInviteCandidatePage:
+    results: list[SeasonInviteCandidateResult]
+    limit: int
+    offset: int
+    has_more: bool
+
+@dataclass(frozen=True)
+class RemovedSeasonParticipantResult:
+    participant: SeasonParticipant
+    user: User | None = None
+
+@dataclass(frozen=True)
+class NotificationPage:
+    notifications: list[Notification]
+    limit: int
+    offset: int
+    has_more: bool
+
+class SeasonServiceError(Exception):
+    def __init__(self, *, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+class SeasonNotFoundError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(status_code=404, code="season_not_found", message="Season not found.")
+
+class SeasonForbiddenError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=403,
+            code="season_permission_denied",
+            message="Season permission denied.",
+        )
+
+class SeasonValidationError(SeasonServiceError):
+    def __init__(self, *, code: str, message: str) -> None:
+        super().__init__(status_code=422, code=code, message=message)
+
+class SeasonCapacityError(SeasonValidationError):
+    def __init__(self) -> None:
+        super().__init__(
+            code="season_capacity_too_small",
+            message="Participant limit cannot be below active participants plus pending invites.",
+        )
+
+class SeasonConflictError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="season_lifecycle_conflict",
+            message="Season dates overlap an existing draft or season.",
+        )
+
+class SelectedSetNotFoundError(SeasonValidationError):
+    def __init__(self) -> None:
+        super().__init__(code="selected_set_not_found", message="Selected set is not available.")
+
+class SeasonInviteCapacityError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(status_code=409, code="season_capacity_full", message="Season is full.")
+
+class SeasonInviteValidationError(SeasonServiceError):
+    def __init__(self, *, code: str, message: str, status_code: int = 422) -> None:
+        super().__init__(status_code=status_code, code=code, message=message)
+
+class SeasonInviteNotFoundError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="season_invite_not_found",
+            message="Season invite not found.",
+        )
+
+class InvalidSeasonInviteTokenError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=400,
+            code="invalid_or_expired_invite",
+            message="Invalid or expired invite.",
+        )
+
+class SeasonParticipationWindowError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="participation_window_closed",
+            message="Season participation is closed.",
+        )
+
+class SeasonParticipantRemovalWindowError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="participant_removal_window_closed",
+            message="Participants can only be removed before the season starts.",
+        )
+
+class NotificationNotFoundError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="notification_not_found",
+            message="Notification not found.",
+        )
+
+def season_invite_token_hash(raw_token: str) -> str:
+    return hash_secret(raw_token, purpose=INVITE_TOKEN_HASH_PURPOSE)
+
+def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
+    return GlobalRole.ADMIN in global_roles
+
+def _business_today(now: datetime | None = None) -> date:
+    timestamp = now or utc_now()
+    return timestamp.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+def _week_day_index(week_day: WeekDay) -> int:
+    return {
+        WeekDay.MONDAY: 0,
+        WeekDay.TUESDAY: 1,
+        WeekDay.WEDNESDAY: 2,
+        WeekDay.THURSDAY: 3,
+        WeekDay.FRIDAY: 4,
+        WeekDay.SATURDAY: 5,
+        WeekDay.SUNDAY: 6,
+    }[week_day]
+
+def _first_week_participation_cutoff_date(season: Season) -> date | None:
+    if season.season_start_date is None:
+        return None
+    days_until_next_week_start = (
+        _week_day_index(season.week_start_day) - season.season_start_date.weekday()
+    ) % 7
+    if days_until_next_week_start == 0:
+        days_until_next_week_start = 7
+    return season.season_start_date + timedelta(days=days_until_next_week_start - 1)
+
+def _participation_cutoff_passed(season: Season, *, now: datetime | None = None) -> bool:
+    cutoff_date = _first_week_participation_cutoff_date(season)
+    return cutoff_date is not None and _business_today(now) > cutoff_date
+
+def _season_participation_window_open(season: Season, *, now: datetime | None = None) -> bool:
+    lifecycle = _lifecycle_state(season, now=now)
+    if lifecycle.phase in {"draft", "scheduled"}:
+        return True
+    if lifecycle.phase == "regular_season":
+        return not _participation_cutoff_passed(season, now=now)
+    return False
+
+def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
+    return season.season_start_date is None or _business_today(now) < season.season_start_date
+
+def _playoff_round_count(playoff_slots: int) -> int:
+    if playoff_slots == 6:
+        return 3
+    return max(1, playoff_slots.bit_length() - 1)
+
+def derive_playoff_end_date(*, playoff_start_date: date, playoff_slots: int) -> date:
+    championship_round_date = playoff_start_date + timedelta(
+        days=7 * (_playoff_round_count(playoff_slots) - 1)
+    )
+    return championship_round_date + timedelta(days=1)
+
+def _season_lifecycle_window(season: Season) -> tuple[date, date] | None:
+    if season.season_start_date is None:
+        return None
+    playoff_end_date = season.playoff_end_date
+    if playoff_end_date is None and season.playoff_start_date is not None:
+        playoff_end_date = derive_playoff_end_date(
+            playoff_start_date=season.playoff_start_date,
+            playoff_slots=season.playoff_slots,
+        )
+    if playoff_end_date is None:
+        return None
+    return season.season_start_date, playoff_end_date + ARCHIVE_GRACE_PERIOD
+
+def _date_on_or_after_week_day(candidate: date, week_day: WeekDay) -> date:
+    days_until_week_day = (_week_day_index(week_day) - candidate.weekday()) % 7
+    return candidate + timedelta(days=days_until_week_day)
+
+def _windows_overlap(first: tuple[date, date], second: tuple[date, date]) -> bool:
+    first_start, first_end = first
+    second_start, second_end = second
+    return first_start <= second_end and second_start <= first_end
+
+def _normalized_season_name(name: str) -> str:
+    return name.strip().casefold()
+
+async def _load_season_name_conflict(
+    db: SeasonDbSession,
+    *,
+    name: str,
+    exclude_season_id: uuid.UUID | None = None,
+) -> Season | None:
+    normalized_name = _normalized_season_name(name)
+    if not normalized_name:
+        return None
+
+    statement = select(Season).where(func.lower(func.trim(Season.name)) == normalized_name)
+    if exclude_season_id is not None:
+        statement = statement.where(Season.id != exclude_season_id)
+
+    result = await db.execute(statement)
+    return cast(Season | None, result.scalars().first())
+
+async def _validate_unique_season_name(
+    db: SeasonDbSession,
+    *,
+    name: str,
+    exclude_season_id: uuid.UUID | None = None,
+) -> None:
+    conflict = await _load_season_name_conflict(
+        db,
+        name=name,
+        exclude_season_id=exclude_season_id,
+    )
+    if conflict is not None:
+        raise SeasonValidationError(
+            code="season_name_not_unique",
+            message="Season name must be unique across all seasons and drafts.",
+        )
+
+def _publish_blockers(season: Season) -> tuple[str, ...]:
+    blockers: list[str] = []
+    if not season.name.strip():
+        blockers.append("season_name_required")
+    if season.selected_set_id is None:
+        blockers.append("selected_set_required")
+    if season.season_start_date is None:
+        blockers.append("season_start_date_required")
+    if season.season_end_date is None:
+        blockers.append("regular_season_end_date_required")
+    if season.playoff_start_date is None:
+        blockers.append("playoff_start_date_required")
+    if season.playoff_end_date is None:
+        blockers.append("playoff_end_date_required")
+    if season.playoff_slots not in {2, 4, 6, 8}:
+        blockers.append("valid_playoff_slots_required")
+    if (
+        season.initial_pack_count < 0
+        or season.season_pack_count < 0
+        or season.initial_pack_count > season.season_pack_count
+        or season.secondary_season_pack_count < 0
+        or (season.secondary_selected_set_id is None and season.secondary_season_pack_count != 0)
+    ):
+        blockers.append("valid_pack_counts_required")
+    if (
+        season.season_start_date is not None
+        and season.season_end_date is not None
+        and season.season_end_date < season.season_start_date
+    ):
+        blockers.append("valid_regular_season_dates_required")
+    if (
+        season.playoff_start_date is not None
+        and season.playoff_end_date is not None
+        and season.playoff_end_date < season.playoff_start_date
+    ):
+        blockers.append("valid_playoff_dates_required")
+    return tuple(blockers)
+
+def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLifecycleState:
+    today = _business_today(now)
+    blockers = _publish_blockers(season)
+    if season.status is SeasonStatus.DRAFT:
+        return SeasonLifecycleState(
+            status=SeasonStatus.DRAFT,
+            phase="draft",
+            can_publish=not blockers,
+            publish_blockers=blockers,
+            can_archive=False,
+            auto_archive_due_at=None,
+        )
+    if season.status is SeasonStatus.ARCHIVED:
+        return SeasonLifecycleState(
+            status=SeasonStatus.ARCHIVED,
+            phase="archived",
+            can_publish=False,
+            publish_blockers=("season_already_archived",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        )
+
+    if season.season_start_date is None or season.season_end_date is None:
+        return SeasonLifecycleState(
+            status=season.status,
+            phase="published_incomplete",
+            can_publish=False,
+            publish_blockers=blockers,
+            can_archive=False,
+            auto_archive_due_at=None,
+        )
+
+    playoff_start_date = season.playoff_start_date
+    playoff_end_date = season.playoff_end_date
+    if playoff_start_date is not None and playoff_end_date is None:
+        playoff_end_date = derive_playoff_end_date(
+            playoff_start_date=playoff_start_date,
+            playoff_slots=season.playoff_slots,
+        )
+    auto_archive_due_at = (
+        playoff_end_date + ARCHIVE_GRACE_PERIOD if playoff_end_date is not None else None
+    )
+
+    if today < season.season_start_date:
+        phase = "scheduled"
+        status = SeasonStatus.SCHEDULED
+    elif today <= season.season_end_date:
+        phase = "regular_season"
+        status = SeasonStatus.ACTIVE
+    elif playoff_start_date is not None and today < playoff_start_date:
+        phase = "pre_playoffs"
+        status = SeasonStatus.ACTIVE
+    elif (
+        playoff_start_date is not None
+        and playoff_end_date is not None
+        and today <= playoff_end_date
+    ):
+        phase = "playoffs"
+        status = SeasonStatus.ACTIVE
+    elif auto_archive_due_at is not None and today >= auto_archive_due_at:
+        phase = "archive_overdue"
+        status = SeasonStatus.COMPLETED
+    else:
+        phase = "archive_ready"
+        status = SeasonStatus.COMPLETED
+
+    return SeasonLifecycleState(
+        status=status,
+        phase=phase,
+        can_publish=False,
+        publish_blockers=("season_already_published",),
+        can_archive=phase in {"archive_ready", "archive_overdue"},
+        auto_archive_due_at=auto_archive_due_at,
+    )
+
+async def _load_allowed_set(db: SeasonDbSession, *, set_id: uuid.UUID) -> ScryfallSet | None:
+    result = await db.execute(
+        select(ScryfallSet).where(
+            ScryfallSet.id == set_id,
+            ScryfallSet.is_allowed_for_beta.is_(True),
+        )
+    )
+    return cast(ScryfallSet | None, result.scalars().first())
+
+async def _load_additional_sets(
+    db: SeasonDbSession,
+    *,
+    selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID],
+) -> tuple[ScryfallSet, ...]:
+    if len(set(additional_selected_set_ids)) != len(additional_selected_set_ids):
+        raise SeasonValidationError(
+            code="duplicate_additional_set",
+            message="Additional sets must be unique.",
+        )
+    if selected_set_id is not None and selected_set_id in additional_selected_set_ids:
+        raise SeasonValidationError(
+            code="base_set_is_additional",
+            message="Base set cannot also be an additional set.",
+        )
+
+    records: list[ScryfallSet] = []
+    for set_id in additional_selected_set_ids:
+        set_record = await _load_allowed_set(db, set_id=set_id)
+        if set_record is None:
+            raise SelectedSetNotFoundError()
+        records.append(set_record)
+    return tuple(records)
+
+async def _load_season_additional_sets(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> tuple[ScryfallSet, ...]:
+    result = await db.execute(
+        select(ScryfallSet)
+        .join(SeasonAdditionalSet, SeasonAdditionalSet.set_id == ScryfallSet.id)
+        .where(SeasonAdditionalSet.season_id == season_id)
+        .order_by(SeasonAdditionalSet.position.asc())
+    )
+    return tuple(cast(list[ScryfallSet], result.scalars().all()))
+
+async def _load_season(db: SeasonDbSession, *, season_id: uuid.UUID) -> Season | None:
+    result = await db.execute(
+        select(Season).where(
+            Season.id == season_id,
+            Season.is_hidden_import.is_(False),
+        )
+    )
+    return cast(Season | None, result.scalars().first())
+
+async def _load_season_for_update(db: SeasonDbSession, *, season_id: uuid.UUID) -> Season | None:
+    result = await db.execute(select(Season).where(Season.id == season_id).with_for_update())
+    return cast(Season | None, result.scalars().first())
+
+async def _load_user(db: SeasonDbSession, *, user_id: uuid.UUID) -> User | None:
+    result = await db.execute(select(User).where(User.id == user_id))
+    return cast(User | None, result.scalars().first())
+
+async def _load_active_participants(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> list[SeasonParticipant]:
+    result = await db.execute(
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+    )
+    return list(result.scalars().all())
+
+async def _load_pending_invites(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> list[SeasonInvite]:
+    result = await db.execute(
+        select(SeasonInvite).where(
+            SeasonInvite.season_id == season_id,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+    )
+    return list(result.scalars().all())
+
+async def _load_pending_invite_results(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+) -> list[SeasonInviteMutationResult]:
+    invitee_user = aliased(User)
+    invited_by_user = aliased(User)
+    result = await db.execute(
+        select(SeasonInvite, invitee_user, invited_by_user)
+        .join(invitee_user, SeasonInvite.invitee_user_id == invitee_user.id)
+        .join(invited_by_user, SeasonInvite.invited_by_user_id == invited_by_user.id)
+        .where(
+            SeasonInvite.season_id == season.id,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+        .order_by(SeasonInvite.sent_at.asc(), invitee_user.username.asc())
+    )
+    rows = cast(list[tuple[SeasonInvite, User, User]], result.all())
+    return [
+        SeasonInviteMutationResult(
+            invite=invite,
+            season=season,
+            invitee=invitee,
+            actor=invited_by,
+        )
+        for invite, invitee, invited_by in rows
+    ]
+
+async def _load_active_participant(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> SeasonParticipant | None:
+    result = await db.execute(
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+    )
+    return cast(SeasonParticipant | None, result.scalars().first())
+
+async def _load_participant(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> SeasonParticipant | None:
+    result = await db.execute(
+        select(SeasonParticipant).where(
+            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.user_id == user_id,
+        )
+    )
+    return cast(SeasonParticipant | None, result.scalars().first())
+
+async def _has_pending_invite(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> bool:
+    result = await db.execute(
+        select(SeasonInvite).where(
+            SeasonInvite.season_id == season_id,
+            SeasonInvite.invitee_user_id == user_id,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+    )
+    return result.scalars().first() is not None
+
+async def _load_pending_invite_for_user(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> SeasonInvite | None:
+    result = await db.execute(
+        select(SeasonInvite).where(
+            SeasonInvite.season_id == season_id,
+            SeasonInvite.invitee_user_id == user_id,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+    )
+    return cast(SeasonInvite | None, result.scalars().first())
+
+async def _load_invite(db: SeasonDbSession, *, invite_id: uuid.UUID) -> SeasonInvite | None:
+    result = await db.execute(select(SeasonInvite).where(SeasonInvite.id == invite_id))
+    return cast(SeasonInvite | None, result.scalars().first())
+
+async def _load_invite_by_raw_token(
+    db: SeasonDbSession,
+    *,
+    raw_invite_token: str,
+    now: datetime,
+) -> SeasonInvite | None:
+    token_hash = season_invite_token_hash(raw_invite_token)
+    result = await db.execute(
+        select(SeasonInvite).where(
+            SeasonInvite.token_hash == token_hash,
+            SeasonInvite.status == SeasonInviteStatus.PENDING,
+        )
+    )
+    invite = cast(SeasonInvite | None, result.scalars().first())
+    if invite is None or invite.expires_at <= now:
+        return None
+    if not secrets_match(raw_invite_token, invite.token_hash, purpose=INVITE_TOKEN_HASH_PURPOSE):
+        return None
+    return invite
+
+async def _require_commissioner_or_admin(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+) -> SeasonParticipant | None:
+    actor_participant = await _load_active_participant(
+        db,
+        season_id=season_id,
+        user_id=actor_user_id,
+    )
+    if actor_participant is None and not actor_is_admin:
+        raise SeasonNotFoundError()
+    if (
+        actor_participant is not None
+        and actor_participant.role is not SeasonParticipantRole.COMMISSIONER
+        and not actor_is_admin
+    ):
+        raise SeasonForbiddenError()
+    return actor_participant
+
+def _participant_available_actions(
+    *,
+    participant: SeasonParticipant,
+    actor_is_admin: bool,
+    can_remove_participants: bool,
+) -> tuple[str, ...]:
+    if not can_remove_participants or participant.status is not SeasonParticipantStatus.ACTIVE:
+        return ()
+    if participant.role is SeasonParticipantRole.COMMISSIONER and not actor_is_admin:
+        return ()
+    return ("remove",)
+
+async def _participation_capabilities(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_participant: SeasonParticipant | None,
+    actor_is_admin: bool,
+    now: datetime | None = None,
+) -> SeasonParticipationCapabilities:
+    actor_can_manage = actor_is_admin or (
+        actor_participant is not None
+        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    )
+    participation_window_open = _season_participation_window_open(season, now=now)
+    return SeasonParticipationCapabilities(
+        can_invite_users=actor_can_manage and participation_window_open,
+        can_remove_participants=actor_can_manage
+        and _participant_removal_window_open(season, now=now),
+    )
+
+def _build_invite_action_url(*, invite_base_url: str, raw_invite_token: str) -> str:
+    return f"{invite_base_url.rstrip('/')}#token={quote(raw_invite_token, safe='')}"
+
+def _new_invite_token() -> tuple[str, str]:
+    raw_token = generate_urlsafe_token()
+    return raw_token, season_invite_token_hash(raw_token)
+
+async def _notify_user(
+    db: SeasonDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    notification_type: NotificationType,
+    title: str,
+    body: str | None,
+    resource_type: str | None,
+    resource_id: uuid.UUID | None,
+    metadata: dict[str, object] | None = None,
+) -> Notification:
+    notification = Notification(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        season_id=season_id,
+        actor_user_id=actor_user_id,
+        type=notification_type,
+        status=NotificationStatus.UNREAD,
+        title=title,
+        body=body,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        metadata_json=metadata or {},
+    )
+    db.add(notification)
+    await db.flush()
+    return notification
+
+async def _notify_active_commissioners(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    notification_type: NotificationType,
+    title: str,
+    body: str | None,
+    resource_type: str | None,
+    resource_id: uuid.UUID | None,
+    metadata: dict[str, object] | None = None,
+) -> None:
+    active_participants = await _load_active_participants(db, season_id=season.id)
+    for participant in active_participants:
+        if participant.role is not SeasonParticipantRole.COMMISSIONER:
+            continue
+        await _notify_user(
+            db,
+            user_id=participant.user_id,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            notification_type=notification_type,
+            title=title,
+            body=body,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            metadata=metadata,
+        )
+
+async def _build_detail_result(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    selected_set: ScryfallSet | None,
+    actor_user_id: uuid.UUID,
+) -> SeasonDetailResult:
+    active_participants = await _load_active_participants(db, season_id=season.id)
+    pending_invites = await _load_pending_invites(db, season_id=season.id)
+    additional_selected_sets = await _load_season_additional_sets(db, season_id=season.id)
+    if not additional_selected_sets and season.secondary_selected_set_id is not None:
+        legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+        if legacy_set is None:
+            raise SelectedSetNotFoundError()
+        additional_selected_sets = (legacy_set,)
+    secondary_selected_set = additional_selected_sets[0] if additional_selected_sets else None
+    current_participant = next(
+        (
+            participant
+            for participant in active_participants
+            if participant.user_id == actor_user_id
+        ),
+        None,
+    )
+    return SeasonDetailResult(
+        season=season,
+        selected_set=selected_set,
+        secondary_selected_set=secondary_selected_set,
+        additional_selected_sets=additional_selected_sets,
+        active_participant_count=_count_active_members(season, active_participants),
+        pending_invite_count=len(pending_invites),
+        current_user_role=current_participant.role if current_participant else None,
+        user_is_participant=current_participant is not None,
+        user_has_pending_invite=any(
+            invite.invitee_user_id == actor_user_id for invite in pending_invites
+        ),
+        lifecycle=_lifecycle_state(season),
+    )
+
+def _participant_counts_as_member(
+    season: Season,
+    participant: SeasonParticipant,
+    *,
+    include_commissioner_as_member: bool | None = None,
+) -> bool:
+    include_commissioner = (
+        season.include_commissioner_as_member
+        if include_commissioner_as_member is None
+        else include_commissioner_as_member
+    )
+    return (
+        participant.role is not SeasonParticipantRole.COMMISSIONER
+        or include_commissioner
+    )
+
+def _count_active_members(
+    season: Season,
+    active_participants: Iterable[SeasonParticipant],
+    *,
+    include_commissioner_as_member: bool | None = None,
+) -> int:
+    return sum(
+        1
+        for participant in active_participants
+        if _participant_counts_as_member(
+            season,
+            participant,
+            include_commissioner_as_member=include_commissioner_as_member,
+        )
+    )
+
+def _validate_settings(
+    *,
+    season_start_date: date | None,
+    season_end_date: date | None,
+    playoff_start_date: date | None,
+    playoff_end_date: date | None,
+    playoff_slots: int,
+    participant_limit: int,
+    deck_minimum_size: int,
+    initial_pack_count: int,
+    season_pack_count: int,
+    secondary_selected_set_id: uuid.UUID | None,
+    secondary_season_pack_count: int,
+    max_copies_per_card: int | None,
+    business_timezone: str,
+) -> None:
+    if business_timezone != BUSINESS_TIMEZONE:
+        raise SeasonValidationError(
+            code="invalid_business_timezone",
+            message="Business timezone must be America/New_York.",
+        )
+    if (
+        season_start_date is not None
+        and season_end_date is not None
+        and season_end_date < season_start_date
+    ):
+        raise SeasonValidationError(
+            code="invalid_season_dates",
+            message="Season end date must be on or after season start date.",
+        )
+    if (
+        playoff_start_date is not None
+        and playoff_end_date is not None
+        and playoff_end_date < playoff_start_date
+    ):
+        raise SeasonValidationError(
+            code="invalid_playoff_dates",
+            message="Playoff end date must be on or after playoff start date.",
+        )
+    if (
+        season_end_date is not None
+        and playoff_start_date is not None
+        and playoff_start_date <= season_end_date
+    ):
+        raise SeasonValidationError(
+            code="invalid_lifecycle_dates",
+            message="Playoff start date must be after regular season end date.",
+        )
+    if playoff_slots not in {2, 4, 6, 8}:
+        raise SeasonValidationError(
+            code="invalid_playoff_slots",
+            message="Playoff slots must be 2, 4, 6, or 8.",
+        )
+    if participant_limit < 1:
+        raise SeasonValidationError(
+            code="invalid_participant_limit",
+            message="Participant limit must be greater than zero.",
+        )
+    if deck_minimum_size < 1:
+        raise SeasonValidationError(
+            code="invalid_deck_minimum_size",
+            message="Deck minimum size must be greater than zero.",
+        )
+    if initial_pack_count < 0:
+        raise SeasonValidationError(
+            code="invalid_initial_pack_count",
+            message="Initial pack count cannot be negative.",
+        )
+    if season_pack_count < 0:
+        raise SeasonValidationError(
+            code="invalid_season_pack_count",
+            message="Season pack count cannot be negative.",
+        )
+    if secondary_season_pack_count < 0:
+        raise SeasonValidationError(
+            code="invalid_secondary_season_pack_count",
+            message="Secondary season pack count cannot be negative.",
+        )
+    if secondary_selected_set_id is None and secondary_season_pack_count != 0:
+        raise SeasonValidationError(
+            code="secondary_pack_requires_set",
+            message="Secondary season pack count requires a secondary deck set.",
+        )
+    if initial_pack_count > season_pack_count:
+        raise SeasonValidationError(
+            code="invalid_pack_counts",
+            message="Initial pack count cannot exceed season pack count.",
+        )
+    if max_copies_per_card is not None and max_copies_per_card < 1:
+        raise SeasonValidationError(
+            code="invalid_max_copies_per_card",
+            message="Max copies per card must be greater than zero.",
+        )
+
+def _validate_start_date_not_past(season_start_date: date | None) -> None:
+    if season_start_date is not None and season_start_date < _business_today():
+        raise SeasonValidationError(
+            code="season_start_date_in_past",
+            message="Season start date cannot be before today.",
+        )
+
+def _validate_settings_mutability(
+    season: Season,
+    *,
+    selected_set_id: uuid.UUID | None,
+    secondary_selected_set_id: uuid.UUID | None,
+    additional_selected_set_ids: list[uuid.UUID],
+    current_additional_selected_set_ids: tuple[uuid.UUID, ...],
+    season_start_date: date | None,
+    week_start_day: WeekDay,
+    include_commissioner_as_member: bool,
+    initial_pack_count: int,
+    season_pack_count: int,
+    secondary_season_pack_count: int,
+    season_end_date: date | None,
+    playoff_start_date: date | None,
+    playoff_end_date: date | None,
+    playoff_slots: int,
+) -> None:
+    if season.status is SeasonStatus.ARCHIVED:
+        raise SeasonValidationError(
+            code="season_archived",
+            message="Archived season settings cannot be changed.",
+        )
+
+    if season.status is SeasonStatus.DRAFT:
+        return
+
+    today = _business_today()
+    if selected_set_id != season.selected_set_id:
+        raise SeasonValidationError(
+            code="selected_set_locked",
+            message="Selected set cannot be changed after publish.",
+        )
+    if secondary_selected_set_id != season.secondary_selected_set_id:
+        raise SeasonValidationError(
+            code="secondary_selected_set_locked",
+            message="Secondary selected set cannot be changed after publish.",
+        )
+    if tuple(additional_selected_set_ids) != current_additional_selected_set_ids:
+        raise SeasonValidationError(
+            code="additional_selected_sets_locked",
+            message="Additional sets cannot be changed after publish.",
+        )
+    if (
+        season.season_start_date is not None
+        and today > season.season_start_date
+        and season_start_date != season.season_start_date
+    ):
+        raise SeasonValidationError(
+            code="season_start_date_locked",
+            message="Season start date cannot be changed after it has passed.",
+        )
+    if (
+        season.season_start_date is not None
+        and today > season.season_start_date
+        and week_start_day != season.week_start_day
+    ):
+        raise SeasonValidationError(
+            code="week_start_day_locked",
+            message="Week start day cannot be changed after the season start date has passed.",
+        )
+    if (
+        season.season_start_date is not None
+        and today > season.season_start_date
+        and include_commissioner_as_member != season.include_commissioner_as_member
+    ):
+        raise SeasonValidationError(
+            code="commissioner_member_count_locked",
+            message=(
+                "Commissioner member counting cannot be changed after the season start date "
+                "has passed."
+            ),
+        )
+    if (
+        season.season_start_date is not None
+        and today > season.season_start_date
+        and (
+            initial_pack_count != season.initial_pack_count
+            or season_pack_count != season.season_pack_count
+            or secondary_season_pack_count != season.secondary_season_pack_count
+        )
+    ):
+        raise SeasonValidationError(
+            code="pack_settings_locked",
+            message="Pack settings cannot be changed after the season start date has passed.",
+        )
+    if (
+        season.season_end_date is not None
+        and today > season.season_end_date
+        and season_end_date != season.season_end_date
+    ):
+        raise SeasonValidationError(
+            code="regular_season_end_date_locked",
+            message="Regular season end date cannot be changed after it has passed.",
+        )
+    if season.playoff_start_date is not None and today >= season.playoff_start_date:
+        playoff_settings_changed = (
+            playoff_start_date != season.playoff_start_date
+            or playoff_end_date != season.playoff_end_date
+            or playoff_slots != season.playoff_slots
+        )
+        if playoff_settings_changed:
+            raise SeasonValidationError(
+                code="playoff_settings_locked",
+                message="Playoff settings cannot be changed after playoffs start.",
+            )
+
+__all__ = [
+    "CreatedSeasonResult",
+    "INVITE_TOKEN_HASH_PURPOSE",
+    "INVITE_TOKEN_TTL",
+    "InvalidSeasonInviteTokenError",
+    "NotificationNotFoundError",
+    "NotificationPage",
+    "SeasonCapacityError",
+    "SeasonConflictError",
+    "CommissionerDashboardMemberResult",
+    "CommissionerDashboardResult",
+    "CommissionerSeasonFocusResult",
+    "SeasonCreateDefaultsResult",
+    "SeasonDbSession",
+    "SeasonDetailResult",
+    "SeasonDraftPage",
+    "SeasonForbiddenError",
+    "SeasonInviteCandidatePage",
+    "SeasonInviteCandidateResult",
+    "SeasonInviteCapacityError",
+    "SeasonInviteMutationResult",
+    "SeasonInviteNotFoundError",
+    "SeasonInviteValidationError",
+    "SeasonLifecycleState",
+    "SeasonListPage",
+    "SeasonNotFoundError",
+    "SeasonParticipantResult",
+    "SeasonParticipantRemovalWindowError",
+    "SeasonParticipationCapabilities",
+    "SeasonParticipationWindowError",
+    "SeasonParticipantsPage",
+    "SeasonServiceError",
+    "SeasonValidationError",
+    "SelectedSetNotFoundError",
+    "derive_playoff_end_date",
+    "season_invite_token_hash",
+]
