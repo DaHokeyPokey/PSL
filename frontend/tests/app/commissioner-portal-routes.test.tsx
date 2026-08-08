@@ -1619,6 +1619,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
@@ -1673,6 +1674,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
 
@@ -1716,6 +1718,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
 
@@ -1744,6 +1747,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
 
@@ -1782,6 +1786,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
@@ -1830,6 +1835,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
 
@@ -1898,6 +1904,7 @@ describe("Commissioner portal routes", () => {
 
     const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
     await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
     });
 
