@@ -190,9 +190,11 @@ export function setup() {
     get("/profile/me/decks", member.cookie, "deck_list"),
     "profile deck list",
   );
-  const deck = (deckList.decks || []).find((item) => item.name === "PSL K6 Deck");
+  const decks = Array.isArray(deckList.decks) ? deckList.decks : [];
+  const deck = decks.find((item) => item.name === "PSL K6 Deck");
   if (!deck) {
-    throw new Error("Profile deck fixture missing");
+    const returnedNames = decks.map((item) => item.name || "<unnamed>").join(", ") || "<none>";
+    throw new Error(`Profile deck fixture missing; returned decks: ${returnedNames}`);
   }
 
   const schedule = jsonResponse(
