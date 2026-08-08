@@ -859,6 +859,19 @@ describe("AppShell", () => {
     );
   });
 
+  it("defines lazy feature routes behind a stable loading boundary", () => {
+    const routeSource = readFileSync("src/routes/AppRoutes.tsx", "utf-8");
+
+    expect(routeSource).not.toContain('from "../features/vault/VaultDeckBuilderPage"');
+    expect(routeSource).not.toContain('from "../features/admin/AdminPortalPage"');
+    expect(routeSource).not.toContain('from "../features/commissioner/CommissionerPortalPage"');
+    expect(routeSource).toContain('import("../features/vault/VaultDeckBuilderPage")');
+    expect(routeSource).toContain('import("../features/admin/AdminPortalPage")');
+    expect(routeSource).toContain('import("../features/commissioner/CommissionerPortalPage")');
+    expect(routeSource).toContain("<Suspense");
+    expect(routeSource).toContain('role="status"');
+  });
+
   it("logs out from the demo top navbar", async () => {
     const fetchMock = createProfileRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
