@@ -193,6 +193,14 @@ export function setup() {
   }
   const cardPrintingId = cardSearch.items[0].id;
 
+  const memberSession = jsonResponse(
+    get("/auth/me", member.cookie, "member session lookup"),
+    "member session lookup",
+  );
+  if (!memberSession.user || memberSession.user.id !== member.userId) {
+    throw new Error("K6 member session cookie does not resolve to login user");
+  }
+
   const deckList = jsonResponse(
     get("/profile/me/decks", member.cookie, "deck_list"),
     "profile deck list",
