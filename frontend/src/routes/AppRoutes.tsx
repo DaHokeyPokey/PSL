@@ -1,33 +1,81 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
 import { AppShell } from "../app/AppShell";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
-import { AdminPortalPage } from "../features/admin/AdminPortalPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
-import { CommissionerPortalPage } from "../features/commissioner/CommissionerPortalPage";
-import { SeasonVaultDeckBuilderPage } from "../features/decks/SeasonVaultDeckBuilderPage";
 import { HomePage } from "../features/home/HomePage";
-import { PlayoffBracketPage, RegularSeasonSnapshotPage } from "../features/playoffs/PlayoffViews";
-import { ProfilePage } from "../features/profile/ProfilePage";
-import { SeasonMatchPage } from "../features/schedule/ScheduleViews";
-import { SeasonDetailPage } from "../features/seasons/SeasonDetailPage";
-import { SeasonInvitePage } from "../features/seasons/SeasonInvitePage";
-import { SeasonPage } from "../features/seasons/SeasonPage";
-import { VaultDeckBuilderPage } from "../features/vault/VaultDeckBuilderPage";
 import {
   RedirectAuthenticated,
   RequireAnyPermission,
   RequireAuthenticated
 } from "./RouteGuards";
 
+const AdminPortalPage = lazy(() =>
+  import("../features/admin/AdminPortalPage").then(({ AdminPortalPage }) => ({
+    default: AdminPortalPage
+  }))
+);
+const CommissionerPortalPage = lazy(() =>
+  import("../features/commissioner/CommissionerPortalPage").then(({ CommissionerPortalPage }) => ({
+    default: CommissionerPortalPage
+  }))
+);
+const PlayoffBracketPage = lazy(() =>
+  import("../features/playoffs/PlayoffViews").then(({ PlayoffBracketPage }) => ({
+    default: PlayoffBracketPage
+  }))
+);
+const ProfilePage = lazy(() =>
+  import("../features/profile/ProfilePage").then(({ ProfilePage }) => ({
+    default: ProfilePage
+  }))
+);
+const RegularSeasonSnapshotPage = lazy(() =>
+  import("../features/playoffs/PlayoffViews").then(({ RegularSeasonSnapshotPage }) => ({
+    default: RegularSeasonSnapshotPage
+  }))
+);
+const SeasonDetailPage = lazy(() =>
+  import("../features/seasons/SeasonDetailPage").then(({ SeasonDetailPage }) => ({
+    default: SeasonDetailPage
+  }))
+);
+const SeasonInvitePage = lazy(() =>
+  import("../features/seasons/SeasonInvitePage").then(({ SeasonInvitePage }) => ({
+    default: SeasonInvitePage
+  }))
+);
+const SeasonMatchPage = lazy(() =>
+  import("../features/schedule/ScheduleViews").then(({ SeasonMatchPage }) => ({
+    default: SeasonMatchPage
+  }))
+);
+const SeasonPage = lazy(() =>
+  import("../features/seasons/SeasonPage").then(({ SeasonPage }) => ({
+    default: SeasonPage
+  }))
+);
+const SeasonVaultDeckBuilderPage = lazy(() =>
+  import("../features/decks/SeasonVaultDeckBuilderPage").then(({ SeasonVaultDeckBuilderPage }) => ({
+    default: SeasonVaultDeckBuilderPage
+  }))
+);
+const VaultDeckBuilderPage = lazy(() =>
+  import("../features/vault/VaultDeckBuilderPage").then(({ VaultDeckBuilderPage }) => ({
+    default: VaultDeckBuilderPage
+  }))
+);
+
 export function AppRoutes() {
   return (
-    <Routes>
-      <Route element={<AppShell />}>
+    <Suspense fallback={<RouteLoadingState />}>
+      <Routes>
+        <Route element={<AppShell />}>
         <Route index element={<Navigate replace to="/login" />} />
         <Route element={<RedirectAuthenticated />}>
           <Route path="login" element={<LoginPage />} />
@@ -80,8 +128,19 @@ export function AppRoutes() {
           </Route>
         </Route>
         <Route path="*" element={<AuthStateNotFound />} />
-      </Route>
-    </Routes>
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
+
+function RouteLoadingState() {
+  return (
+    <section aria-busy="true" className="section psl-page-section">
+      <div aria-live="polite" className="notification is-info is-light" role="status">
+        Loading page…
+      </div>
+    </section>
   );
 }
 

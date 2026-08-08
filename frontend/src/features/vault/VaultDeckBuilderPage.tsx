@@ -67,6 +67,17 @@ import {
   type DeckDraftCard
 } from "../decks/deckDrafts";
 import {
+  cloneDeckCards,
+  deckCardsMatch,
+  normalizeSelectedCardQuantity,
+  profileVaultDraftIsDirty,
+  profileVaultSaveItems,
+  removeQuantityKeys,
+  repeatSelectedCard,
+  syncSelectedCardQuantities,
+  updateSelectionIds
+} from "./vaultDeckBuilderState";
+import {
   useVaultCardFilters,
   type VaultCardFilterName,
   type VaultCardFilterSnapshot,
@@ -4273,47 +4284,6 @@ function totalCardCountLabel(totalCardCount: number): string {
   return `${totalCardCount} total card${totalCardCount === 1 ? "" : "s"}`;
 }
 
-function repeatSelectedCard<TCard>(card: TCard, quantity: number): TCard[] {
-  return Array.from({ length: normalizeSelectedCardQuantity(quantity) }, () => card);
-}
-
-function normalizeSelectedCardQuantity(quantity: number | undefined, maxQuantity?: number): number {
-  const normalizedQuantity =
-    typeof quantity === "number" && Number.isFinite(quantity) ? Math.max(1, Math.floor(quantity)) : 1;
-  if (typeof maxQuantity !== "number") {
-    return normalizedQuantity;
-  }
-
-  return Math.min(normalizedQuantity, Math.max(1, Math.floor(maxQuantity)));
-}
-
-function syncSelectedCardQuantities(
-  currentQuantities: Record<string, number>,
-  selectedCardIds: string[],
-  maxQuantitiesBySelectionId?: Map<string, number>
-): Record<string, number> {
-  const nextQuantities: Record<string, number> = {};
-  for (const selectionId of selectedCardIds) {
-    nextQuantities[selectionId] = normalizeSelectedCardQuantity(
-      currentQuantities[selectionId],
-      maxQuantitiesBySelectionId?.get(selectionId)
-    );
-  }
-
-  const currentKeys = Object.keys(currentQuantities);
-  const nextKeys = Object.keys(nextQuantities);
-  if (currentKeys.length === nextKeys.length) {
-    const isUnchanged = nextKeys.every(
-      (selectionId) => currentQuantities[selectionId] === nextQuantities[selectionId]
-    );
-    if (isUnchanged) {
-      return currentQuantities;
-    }
-  }
-
-  return nextQuantities;
-}
-
 function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSummary {
   return {
     id: card.cardId,
@@ -4372,10 +4342,6 @@ function deckCardFromDraftCard(card: DeckDraftCard): DeckCard {
   };
 }
 
-function cloneDeckCards(cards: DeckCard[]): DeckCard[] {
-  return cards.map((card) => ({ ...card }));
-}
-
 function removeOneDeckCardPerStack(cards: DeckCard[], stackKeys: string[]): DeckCard[] {
   const remainingRemovals = new Map<string, number>();
   for (const stackKey of stackKeys) {
@@ -4391,20 +4357,6 @@ function removeOneDeckCardPerStack(cards: DeckCard[], stackKeys: string[]): Deck
 
     remainingRemovals.set(stackKey, remainingRemovalCount - 1);
     return false;
-  });
-}
-
-function deckCardsMatch(firstCards: DeckCard[], secondCards: DeckCard[]): boolean {
-  if (firstCards.length !== secondCards.length) {
-    return false;
-  }
-
-  return firstCards.every((card, index) => {
-    const comparisonCard = secondCards[index];
-    return (
-      comparisonCard?.card.cardId === card.card.cardId &&
-      comparisonCard.selectedCardId === card.selectedCardId
-    );
   });
 }
 
@@ -4597,29 +4549,6 @@ async function loadAllSeasonVaultEntries(seasonId: string, ownerUserId: string):
   return allEntries;
 }
 
-function profileVaultSaveItems(ownedCards: OwnedVaultCard[]) {
-  return [...ownedCards]
-    .sort((firstCard, secondCard) => compareCardNames(firstCard, secondCard))
-    .map((ownedCard) => ({
-      cardPrintingId: ownedCard.cardId,
-      personalQuantity: ownedCard.personalQuantity
-    }));
-}
-
-function profileVaultDraftIsDirty(savedOwnedCards: OwnedVaultCard[], draftOwnedCards: OwnedVaultCard[]): boolean {
-  if (savedOwnedCards.length !== draftOwnedCards.length) {
-    return true;
-  }
-
-  const savedCardMap = new Map(
-    savedOwnedCards.map((ownedCard) => [ownedCard.cardId, ownedCard.personalQuantity])
-  );
-
-  return draftOwnedCards.some(
-    (ownedCard) => savedCardMap.get(ownedCard.cardId) !== ownedCard.personalQuantity
-  );
-}
-
 function colorsFromManaCost(manaCost: string | null): string[] {
   if (!manaCost) {
     return [];
@@ -4785,22 +4714,6 @@ function paginateDeckCardStacks(
 function vaultNumericSelectWidth(maxValue: number) {
   const digitCount = String(maxValue).length;
   return `${Math.max(4.2, digitCount * 0.65 + 2.25).toFixed(2)}rem`;
-}
-
-function updateSelectionIds(selectionIds: string[], selectionId: string, isSelected: boolean): string[] {
-  if (isSelected) {
-    return selectionIds.includes(selectionId) ? selectionIds : [...selectionIds, selectionId];
-  }
-
-  return selectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId);
-}
-
-function removeQuantityKeys(quantities: Record<string, number>, selectionIds: string[]): Record<string, number> {
-  const nextQuantities = { ...quantities };
-  for (const selectionId of selectionIds) {
-    delete nextQuantities[selectionId];
-  }
-  return nextQuantities;
 }
 
 function sourceCardSelectionKey(card: VaultCardSummary): string {
