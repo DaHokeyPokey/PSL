@@ -2,6 +2,10 @@ services:
   PSL:
     image: ${PSL_IMAGE:-ghcr.io/dahokeypokey/psl:latest}
     container_name: PSL
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       # App URLs / storage
       - PSL_FRONTEND_BASE_URL=${PSL_FRONTEND_BASE_URL}
