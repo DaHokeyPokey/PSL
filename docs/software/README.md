@@ -133,6 +133,21 @@ RBAC is backend-authoritative. The frontend uses effective permissions to show/h
 
 Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL. Container bind mounts must remain writable by runtime UID/GID `10001:10001`.
 
+### Existing avatar volume migration
+
+Before first rollout of the non-root image on a Linux host with an existing bind-mounted avatar directory, stop the web service and migrate ownership in place. This preserves existing avatar files:
+
+```bash
+export PSL_AVATAR_HOST_PATH=/app/data/avatars
+
+docker compose stop PSL
+sudo install -d -o 10001 -g 10001 -m 0750 "$PSL_AVATAR_HOST_PATH"
+sudo chown -R 10001:10001 "$PSL_AVATAR_HOST_PATH"
+docker compose up -d PSL
+```
+
+Use the actual host-side path when Compose overrides the default. Do not start the new web container before the ownership migration completes. Hosts without POSIX ownership must apply an equivalent ACL/ownership change before rollout.
+
 The app sets baseline browser hardening headers on all responses. TLS termination, HSTS, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
 
 ## Commissioner portal

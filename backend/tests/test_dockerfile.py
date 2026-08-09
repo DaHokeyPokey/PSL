@@ -244,3 +244,30 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
     assert "push: false" in validation
     assert "docker/login-action@" not in validation
+
+
+def test_pull_requests_run_current_image_runtime_validation() -> None:
+    workflow = _workflow_text("ci.yml")
+    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+
+    for expected in (
+        "load: true",
+        "psl-runtime-validation:ci",
+        "docker network create",
+        "pg_isready",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges:true",
+        "/app/data/avatars",
+        "/readyz",
+        "docker stop \"$postgres\"",
+        "docker start \"$postgres\"",
+    ):
+        assert expected in validation
+
+
+def test_software_docs_document_existing_avatar_ownership_migration() -> None:
+    docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+
+    assert "docker compose stop PSL" in docs
+    assert "chown -R 10001:10001" in docs
+    assert "existing avatar" in docs.casefold()
