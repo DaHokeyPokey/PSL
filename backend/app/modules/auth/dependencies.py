@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import time
 from collections.abc import Awaitable, Callable
-from threading import Lock
+from typing import Protocol
 
 from fastapi import Depends, Request, Response, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
-from app.core.security import hash_correlation_value
-from app.db.session import get_db_session
+from app.core.security import hash_correlation_value, hash_shared_correlation_value
+from app.db.session import get_db_session, get_engine
 from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import EmailSender, LocalEmailPreviewSender, ResendEmailSender
@@ -18,11 +18,6 @@ from app.modules.auth.sessions import SESSION_TTL
 from app.modules.users.models import UserStatus
 
 LOCAL_COOKIE_ENVIRONMENTS = frozenset({"local", "development", "test"})
-AUTH_RATE_LIMIT_MAX_ATTEMPTS = 10
-AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
-AUTH_RATE_LIMIT_MAX_KEYS = 2048
-_AUTH_RATE_LIMIT_ATTEMPTS: dict[tuple[str, str], list[float]] = {}
-_AUTH_RATE_LIMIT_LOCK = Lock()
 _AUTH_RATE_LIMIT_SCOPES = {
     "/auth/login": "auth.login",
     "/auth/register": "auth.register",
@@ -31,6 +26,72 @@ _AUTH_RATE_LIMIT_SCOPES = {
     "/auth/password-reset/confirm": "auth.password_reset_confirm",
     "/auth/password-change": "auth.password_change",
 }
+_AUTH_RATE_LIMIT_CLEANUP_STATEMENT = text(
+    """
+    DELETE FROM auth_rate_limit_counters
+    WHERE expires_at <= CURRENT_TIMESTAMP
+    """
+)
+_AUTH_RATE_LIMIT_INCREMENT_STATEMENT = text(
+    """
+    INSERT INTO auth_rate_limit_counters (
+        scope,
+        client_key_hash,
+        attempt_count,
+        window_started_at,
+        expires_at
+    )
+    VALUES (
+        :scope,
+        :client_key_hash,
+        1,
+        CURRENT_TIMESTAMP,
+        CURRENT_TIMESTAMP
+            + CAST(:window_seconds AS double precision) * INTERVAL '1 second'
+    )
+    ON CONFLICT (scope, client_key_hash) DO UPDATE
+    SET
+        attempt_count = CASE
+            WHEN auth_rate_limit_counters.expires_at <= CURRENT_TIMESTAMP THEN 1
+            WHEN auth_rate_limit_counters.attempt_count < :max_attempts
+                THEN auth_rate_limit_counters.attempt_count + 1
+            ELSE :max_attempts + 1
+        END,
+        window_started_at = CASE
+            WHEN auth_rate_limit_counters.expires_at <= CURRENT_TIMESTAMP
+                THEN CURRENT_TIMESTAMP
+            ELSE auth_rate_limit_counters.window_started_at
+        END,
+        expires_at = CASE
+            WHEN auth_rate_limit_counters.expires_at <= CURRENT_TIMESTAMP
+                THEN CURRENT_TIMESTAMP
+                    + CAST(:window_seconds AS double precision) * INTERVAL '1 second'
+            ELSE auth_rate_limit_counters.expires_at
+        END
+    RETURNING (
+        attempt_count <= :max_attempts
+        AND expires_at > CURRENT_TIMESTAMP
+    ) AS allowed
+    """
+)
+
+
+class AuthRateLimiterUnavailableError(RuntimeError):
+    pass
+
+
+class AuthRateLimiter(Protocol):
+    async def enforce(self, request: Request, *, settings: Settings) -> None:
+        ...
+
+
+class PostgresAuthRateLimiter:
+    async def enforce(self, request: Request, *, settings: Settings) -> None:
+        await _enforce_auth_rate_limit(request, settings=settings)
+
+
+def get_auth_rate_limiter() -> AuthRateLimiter:
+    return PostgresAuthRateLimiter()
 
 
 def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
@@ -57,65 +118,84 @@ def _rate_limit_scope(path: str) -> str | None:
     return None
 
 
-def _auth_rate_limit_key(request: Request, *, scope: str) -> tuple[str, str]:
+def _auth_rate_limit_key(
+    request: Request,
+    *,
+    scope: str,
+    settings: Settings,
+) -> tuple[str, str]:
     client_ip = request.client.host if request.client else None
-    client_hash = hash_correlation_value(
-        client_ip,
-        purpose=f"{scope}-rate-limit-ip",
-    )
+    if settings.auth_rate_limit_key:
+        client_hash = hash_shared_correlation_value(
+            client_ip,
+            purpose=f"{scope}-rate-limit-ip",
+            key=settings.auth_rate_limit_key,
+        )
+    elif settings.environment.strip().casefold() in LOCAL_COOKIE_ENVIRONMENTS:
+        client_hash = hash_correlation_value(
+            client_ip,
+            purpose=f"{scope}-rate-limit-ip",
+        )
+    else:
+        raise AuthRateLimiterUnavailableError()
     return (scope, client_hash or "unknown-client")
 
 
-def _prune_stale_auth_rate_limit_attempts(*, cutoff: float) -> None:
-    for key, attempts in list(_AUTH_RATE_LIMIT_ATTEMPTS.items()):
-        fresh_attempts = [attempt for attempt in attempts if attempt >= cutoff]
-        if fresh_attempts:
-            _AUTH_RATE_LIMIT_ATTEMPTS[key] = fresh_attempts
-        else:
-            del _AUTH_RATE_LIMIT_ATTEMPTS[key]
-
-
-def _enforce_auth_rate_limit(request: Request, settings: Settings | None = None) -> None:
+async def _enforce_auth_rate_limit(
+    request: Request,
+    settings: Settings | None = None,
+) -> None:
     scope = _rate_limit_scope(request.url.path)
     if scope is None:
         return
 
     settings = settings or get_settings()
-    now = time.monotonic()
-    cutoff = now - settings.auth_rate_limit_window_seconds
-    key = _auth_rate_limit_key(request, scope=scope)
+    try:
+        scope, client_key_hash = _auth_rate_limit_key(
+            request,
+            scope=scope,
+            settings=settings,
+        )
+        async with get_engine().begin() as connection:
+            # ponytail: indexed cleanup sweep fits low-volume auth traffic; add a scheduled
+            # bounded janitor if counter volume grows.
+            await connection.execute(_AUTH_RATE_LIMIT_CLEANUP_STATEMENT)
+            result = await connection.execute(
+                _AUTH_RATE_LIMIT_INCREMENT_STATEMENT,
+                {
+                    "scope": scope,
+                    "client_key_hash": client_key_hash,
+                    "max_attempts": settings.auth_rate_limit_max_attempts,
+                    "window_seconds": settings.auth_rate_limit_window_seconds,
+                },
+            )
+            allowed = bool(result.scalar_one())
+    except AuthRateLimiterUnavailableError:
+        raise
+    except Exception as exc:
+        raise AuthRateLimiterUnavailableError() from exc
 
-    with _AUTH_RATE_LIMIT_LOCK:
-        if len(_AUTH_RATE_LIMIT_ATTEMPTS) >= settings.auth_rate_limit_max_keys:
-            _prune_stale_auth_rate_limit_attempts(cutoff=cutoff)
-            if (
-                key not in _AUTH_RATE_LIMIT_ATTEMPTS
-                and len(_AUTH_RATE_LIMIT_ATTEMPTS) >= settings.auth_rate_limit_max_keys
-            ):
-                raise ApiError(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    code="rate_limit_exceeded",
-                    message="Too many requests. Please try again later.",
-                )
+    if not allowed:
+        raise ApiError(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code="rate_limit_exceeded",
+            message="Too many requests. Please try again later.",
+        )
 
-        attempts = [
-            attempt
-            for attempt in _AUTH_RATE_LIMIT_ATTEMPTS.get(key, [])
-            if attempt >= cutoff
-        ]
 
-        if len(attempts) < settings.auth_rate_limit_max_attempts:
-            attempts.append(now)
-            _AUTH_RATE_LIMIT_ATTEMPTS[key] = attempts
-            return
-
-        _AUTH_RATE_LIMIT_ATTEMPTS[key] = attempts
-
-    raise ApiError(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        code="rate_limit_exceeded",
-        message="Too many requests. Please try again later.",
-    )
+async def enforce_auth_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    limiter: AuthRateLimiter = Depends(get_auth_rate_limiter),
+) -> None:
+    try:
+        await limiter.enforce(request, settings=settings)
+    except AuthRateLimiterUnavailableError as exc:
+        raise ApiError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="auth_rate_limiter_unavailable",
+            message="Authentication is temporarily unavailable.",
+        ) from exc
 
 
 def request_context_from_request(
@@ -123,7 +203,7 @@ def request_context_from_request(
     *,
     settings: Settings | None = None,
 ) -> auth_services.AuthRequestContext:
-    _enforce_auth_rate_limit(request, settings=settings)
+    del settings
     return auth_services.AuthRequestContext(
         request_id=request_id_from_request(request),
         ip_address=request.client.host if request.client else None,

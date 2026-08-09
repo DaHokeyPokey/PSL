@@ -26,6 +26,9 @@ Relevant backend settings use the `PSL_` prefix:
 - `PSL_DATABASE_SCHEMA` - PostgreSQL schema name, defaulting to `psl`.
 - `PSL_ENVIRONMENT` - environment mode; local/development/test may load `backend/.env` automatically.
 - `PSL_SQL_ECHO` - optional SQLAlchemy SQL echo.
+- `PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS` - maximum attempts per endpoint/client key; defaults to `10`.
+- `PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS` - fixed-window duration; defaults to `60` seconds.
+- `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value for HMAC client-key generation. Use identical value for every app worker; required in production-like environments.
 
 `backend/.env` is local-only and must not be read, printed, committed, or used as documentation content.
 
@@ -34,6 +37,8 @@ Relevant backend settings use the `PSL_` prefix:
 `compose.yaml` does not start PostgreSQL. It defines the web service plus profiled one-shot operations; all services receive `PSL_DATABASE_URL` through explicit Compose `environment:` lists, and that URL must point at a user-managed PostgreSQL database. The default database schema remains `psl` unless `PSL_DATABASE_SCHEMA` is set outside the Compose template.
 
 The Docker image sets production-mode defaults and does not copy `.env*` files. `compose.yaml` exposes database migration and Admin bootstrap as separate `ops` profile services; the web service runs only Uvicorn. Do not bake credentials, dumps, or seed data into the image. The Admin bootstrap command is not a migration runner: run migration first, then bootstrap only when an initial Admin is needed.
+
+Authentication rate-limit counters live in PostgreSQL table `auth_rate_limit_counters`, created by migration `20260808_0028`. Every web worker must use the same PostgreSQL database and stable `PSL_AUTH_RATE_LIMIT_KEY`; do not use per-container values. PostgreSQL provides durable counters across app-worker restarts. Missing or unavailable limiter configuration/backend fails closed with a safe `503` response on throttled auth endpoints.
 
 `bootstrap-admin-from-env` syncs the RBAC catalog and checks for an active Admin role assignment. If an active Admin already exists, it skips user creation/update. If no active Admin exists, it creates or updates the configured env Admin and grants the Admin role.
 
@@ -149,7 +154,7 @@ Do not edit migration revisions or run migration commands without explicit appro
 Current SQLAlchemy model groups include:
 
 - Audit: `AuditLog`
-- Auth/RBAC/session: `User`, `Role`, `ModulePermission`, `RolePermission`, `UserRole`, `UserSession`, `AccountActionToken`
+- Auth/RBAC/session/rate limiting: `User`, `Role`, `ModulePermission`, `RolePermission`, `UserRole`, `UserSession`, `AccountActionToken`, `AuthRateLimitCounter`
 - Scryfall/card data: `ScryfallSet`, `CardPrinting`, `ScryfallSyncRun`
 - Profile/title data: `Title`, `UserTitle`
 - Profile decks: `ProfileDeck`, `ProfileDeckCard`
@@ -204,7 +209,7 @@ Scryfall persistence should not expose:
 
 PSL stores audit events for security and operational flows. Audit behavior is security-sensitive. Failed login events remain visible in Website Logs but do not count toward Admin Database health recent-error/degraded status.
 
-Account-action tokens and session cookies are stored as hashes in PostgreSQL. Password reset and password change revoke active sessions. Raw reset/invite/session tokens should appear only in the one-time user-facing action URL or cookie value, never in stored DB rows, audit metadata, docs, logs, or committed files.
+Account-action tokens and session cookies are stored as hashes in PostgreSQL. Password reset and password change revoke active sessions. Auth rate-limit client keys use a separate stable HMAC key and store only the resulting hash. Raw reset/invite/session tokens appear only in the one-time user-facing action URL or cookie value where applicable; raw rate-limit keys and secrets never appear in stored DB rows, audit metadata, docs, logs, or committed files.
 
 Sensitive boundaries include:
 

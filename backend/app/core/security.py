@@ -58,6 +58,27 @@ def hash_correlation_value(value: str | None, *, purpose: str) -> str | None:
     return f"hmac-sha256:{digest}"
 
 
+def hash_shared_correlation_value(
+    value: str | None,
+    *,
+    purpose: str,
+    key: str,
+) -> str | None:
+    if value is None:
+        return None
+
+    normalized = value.strip()
+    if not normalized:
+        return None
+
+    digest = hmac.new(
+        key.encode("utf-8"),
+        f"{purpose}:{normalized}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"hmac-sha256:{digest}"
+
+
 def secrets_match(raw_secret: str, stored_hash: str, *, purpose: str) -> bool:
     return hmac.compare_digest(hash_secret(raw_secret, purpose=purpose), stored_hash)
 

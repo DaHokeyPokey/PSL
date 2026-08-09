@@ -11,6 +11,7 @@ from app.db.session import get_db_session
 from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
     delete_session_cookie,
+    enforce_auth_rate_limit,
     get_current_auth_context,
     get_email_sender,
     get_optional_session_token,
@@ -72,6 +73,7 @@ async def _send_account_email(email_sender: EmailSender, preview: EmailPreview) 
     "/register",
     response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
 )
 async def register(
     payload: RegisterRequest,
@@ -101,7 +103,11 @@ async def register(
     )
 
 
-@router.post("/verify-email", response_model=AuthUserEnvelope)
+@router.post(
+    "/verify-email",
+    response_model=AuthUserEnvelope,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 async def verify_email(
     payload: VerifyEmailRequest,
     request: Request,
@@ -124,6 +130,7 @@ async def verify_email(
     "/password-reset/request",
     response_model=MessageResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
 )
 async def request_password_reset(
     payload: PasswordResetRequest,
@@ -154,7 +161,11 @@ async def request_password_reset(
     return MessageResponse(message="If an account exists, reset instructions were sent.")
 
 
-@router.post("/password-reset/confirm", response_model=MessageResponse)
+@router.post(
+    "/password-reset/confirm",
+    response_model=MessageResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 async def confirm_password_reset(
     payload: PasswordResetConfirmRequest,
     request: Request,
@@ -174,7 +185,11 @@ async def confirm_password_reset(
     return MessageResponse(message="Password reset.")
 
 
-@router.post("/password-change", response_model=MessageResponse)
+@router.post(
+    "/password-change",
+    response_model=MessageResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 async def change_password(
     payload: PasswordChangeRequest,
     request: Request,
@@ -196,7 +211,11 @@ async def change_password(
     return MessageResponse(message="Password changed.")
 
 
-@router.post("/login", response_model=AuthUserEnvelope)
+@router.post(
+    "/login",
+    response_model=AuthUserEnvelope,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 async def login(
     payload: LoginRequest,
     request: Request,

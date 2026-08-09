@@ -72,6 +72,14 @@ def test_production_environment_does_not_load_local_env_file(
     assert settings.database_url is None
 
 
+def test_auth_rate_limit_key_loads_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PSL_AUTH_RATE_LIMIT_KEY", "test-only-stable-auth-rate-limit-key")
+
+    settings = get_settings()
+
+    assert settings.auth_rate_limit_key == "test-only-stable-auth-rate-limit-key"
+
+
 def test_bootstrap_admin_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_EMAIL", "owner@example.com")
     monkeypatch.setenv("PSL_BOOTSTRAP_ADMIN_USERNAME", "owner")
