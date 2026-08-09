@@ -268,3 +268,45 @@ def test_auth_rate_limit_is_atomic_and_survives_limiter_restart(
         assert exc_info.value.code == "rate_limit_exceeded"
 
     integration_loop.run_until_complete(check_database())
+
+
+def test_auth_rate_limit_fixed_window_resets_at_boundary(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    settings = Settings(
+        environment="test",
+        auth_rate_limit_max_attempts=2,
+        auth_rate_limit_window_seconds=0.1,
+        auth_rate_limit_key="integration-auth-rate-limit-boundary-key",
+    )
+    request = cast(
+        Any,
+        SimpleNamespace(
+            client=SimpleNamespace(host=f"auth-rate-limit-boundary-{uuid4().hex}"),
+            url=SimpleNamespace(path="/api/v1/auth/login"),
+        ),
+    )
+
+    async def attempt(limiter: auth_dependencies.PostgresAuthRateLimiter) -> bool:
+        try:
+            await limiter.enforce(request, settings=settings)
+        except ApiError as exc:
+            assert exc.code == "rate_limit_exceeded"
+            return False
+        return True
+
+    async def check_database() -> None:
+        limiter = auth_dependencies.PostgresAuthRateLimiter()
+        assert await attempt(limiter)
+        assert await attempt(limiter)
+        assert not await attempt(limiter)
+
+        await asyncio.sleep(0.2)
+
+        assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
+        assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
+        assert not await attempt(auth_dependencies.PostgresAuthRateLimiter())
+
+    integration_loop.run_until_complete(check_database())

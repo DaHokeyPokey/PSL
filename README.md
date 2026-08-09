@@ -56,10 +56,11 @@ Dependency installs, lockfile changes, database writes, migrations, deployment c
 
 This repo includes a single-container beta runtime:
 
-- `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs one `uvicorn app.main:app` worker on container port `8000`. One worker is required while auth throttling remains process-local.
+- `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs one `uvicorn app.main:app` worker on container port `8000`.
 - `compose.yaml` defines service/container `PSL`, image `psl:beta`, loopback-only host port `127.0.0.1:8000`, and restart policy `unless-stopped`.
 - A same-host HTTPS reverse proxy is required for remote access. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable.
-- Scaling beyond one application worker requires shared auth throttling at the trusted proxy or in a shared datastore before deployment.
+- Auth throttling uses PostgreSQL-backed counters. Every web worker must use the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
+- Scaling beyond one application worker requires the same shared PostgreSQL limiter and key across workers.
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
 - FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
 - Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
@@ -71,6 +72,7 @@ Fill the blank Compose environment values before running the container:
 PSL_FRONTEND_BASE_URL=
 FORWARDED_ALLOW_IPS=
 PSL_DATABASE_URL=
+PSL_AUTH_RATE_LIMIT_KEY=
 PSL_EMAIL_PROVIDER=resend
 PSL_EMAIL_FROM=
 PSL_EMAIL_REPLY_TO=

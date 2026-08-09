@@ -12,6 +12,7 @@ services:
       # Database
       - PSL_DATABASE_URL=${PSL_DATABASE_URL}
       - PSL_DATABASE_SCHEMA=${PSL_DATABASE_SCHEMA:-psl}
+      - PSL_AUTH_RATE_LIMIT_KEY=${PSL_AUTH_RATE_LIMIT_KEY:?Set PSL_AUTH_RATE_LIMIT_KEY to one shared secret for all web workers}
 
       # Email
       - PSL_EMAIL_PROVIDER=${PSL_EMAIL_PROVIDER}
