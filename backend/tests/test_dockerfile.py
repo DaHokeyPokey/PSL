@@ -176,3 +176,16 @@ def test_dependabot_schedules_github_action_maintenance() -> None:
     assert "package-ecosystem: github-actions" in config
     assert "directory: /" in config
     assert "interval: weekly" in config
+
+
+def test_pull_requests_validate_image_actions_without_publishing() -> None:
+    workflow = _workflow_text("ci.yml")
+    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+
+    assert "if: github.event_name == 'pull_request'" in validation
+    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
+    assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
+    assert "docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0" in validation
+    assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
+    assert "push: false" in validation
+    assert "docker/login-action@" not in validation
