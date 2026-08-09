@@ -468,7 +468,6 @@ jobs:
           docker run -d \
             --name "$web" \
             --network "$network" \
-            --user 10001:10001 \
             --cap-drop ALL \
             --security-opt no-new-privileges:true \
             --publish 18080:8000 \
@@ -482,6 +481,9 @@ jobs:
             -e PSL_EMAIL_FROM=sender@example.test \
             -e PSL_RESEND_API_KEY=placeholder \
             "$IMAGE_TAG" >/dev/null
+
+          runtime_user="$(docker inspect --format '{{.Config.User}}' "$web")"
+          test "$runtime_user" = '10001:10001'
 
           for attempt in {1..60}; do
             if curl --fail --silent http://127.0.0.1:18080/healthz >/dev/null; then
