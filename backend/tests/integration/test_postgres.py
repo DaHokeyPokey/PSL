@@ -5,6 +5,8 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -14,8 +16,10 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.config import quote_postgres_identifier
+from app.core.config import Settings, quote_postgres_identifier
+from app.core.errors import ApiError
 from app.db import session as db_session
+from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
 from app.modules.users.models import User, UserStatus
 
@@ -222,5 +226,45 @@ def test_postgres_constraints_row_locks_and_rollback(
                 text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_auth_rate_limit_is_atomic_and_survives_limiter_restart(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    settings = Settings(
+        environment="test",
+        auth_rate_limit_max_attempts=3,
+        auth_rate_limit_window_seconds=60.0,
+        auth_rate_limit_key="integration-auth-rate-limit-key",
+    )
+    request = cast(
+        Any,
+        SimpleNamespace(
+            client=SimpleNamespace(host=f"auth-rate-limit-{uuid4().hex}"),
+            url=SimpleNamespace(path="/api/v1/auth/login"),
+        ),
+    )
+
+    async def attempt(limiter: auth_dependencies.PostgresAuthRateLimiter) -> bool:
+        try:
+            await limiter.enforce(request, settings=settings)
+        except ApiError as exc:
+            assert exc.code == "rate_limit_exceeded"
+            return False
+        return True
+
+    async def check_database() -> None:
+        limiters = [auth_dependencies.PostgresAuthRateLimiter() for _ in range(8)]
+        results = await asyncio.gather(*(attempt(limiter) for limiter in limiters))
+        assert sum(results) == settings.auth_rate_limit_max_attempts
+
+        restarted_limiter = auth_dependencies.PostgresAuthRateLimiter()
+        with pytest.raises(ApiError) as exc_info:
+            await restarted_limiter.enforce(request, settings=settings)
+        assert exc_info.value.code == "rate_limit_exceeded"
 
     integration_loop.run_until_complete(check_database())

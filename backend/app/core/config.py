@@ -23,7 +23,12 @@ class Settings(BaseSettings):
     session_cookie_name: str = "psl_session"
     auth_rate_limit_max_attempts: int = Field(default=10, ge=1)
     auth_rate_limit_window_seconds: float = Field(default=60.0, gt=0)
-    auth_rate_limit_max_keys: int = Field(default=2048, ge=1)
+    auth_rate_limit_key: str | None = Field(
+        default=None,
+        min_length=1,
+        repr=False,
+        description="Stable HMAC key for distributed authentication rate-limit client keys.",
+    )
     profile_avatar_storage_dir: Path = _LOCAL_ENV_FILE.parent / "profile-uploads" / "avatars"
     database_url: str | None = Field(
         default=None,

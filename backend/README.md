@@ -371,6 +371,9 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
 - `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
+- `PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS` - maximum attempts per endpoint/client key in one fixed window; defaults to `10`.
+- `PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS` - PostgreSQL counter window length; defaults to `60` seconds.
+- `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value used to HMAC client keys consistently across workers; required in production-like environments.
 - `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
 
 For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. The V2-002 seed users command prompts for its password at runtime and does not require or document a password environment variable. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
@@ -381,7 +384,7 @@ Refined beta backend scope:
 - Verification tokens expire after 1 hour; password reset tokens expire after 15 minutes.
 - Session cookies use HttpOnly, SameSite=Lax, 14-day normal expiration, Secure in production HTTPS, and a localhost non-Secure development exception.
 - Logout revokes the current session; password reset or password change revokes all sessions.
-- Password policy is 12-128 characters with Argon2id hashes, generic login errors, basic throttling/rate limiting where practical, and common-password/context/pattern checks.
+- Password policy is 12-128 characters with Argon2id hashes, generic login errors, PostgreSQL-backed fixed-window throttling for auth endpoints, fail-closed limiter unavailability behavior, and common-password/context/pattern checks.
 - Admin support for marking email verified and resending verification emails.
 - Admin season creation, participant-only season pages, commissioner settings, commissioner-sent invites, and invite-only participation.
 - Draft publish/archive lifecycle behavior with one-current-season conflict checks, Eastern-time week boundaries, and first-week join cutoffs.

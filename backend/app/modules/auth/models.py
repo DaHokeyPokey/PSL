@@ -6,9 +6,11 @@ from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -211,6 +213,28 @@ class UserSession(Base):
     )
 
 
+class AuthRateLimitCounter(Base):
+    __tablename__ = "auth_rate_limit_counters"
+    __table_args__ = (
+        CheckConstraint(
+            "attempt_count > 0",
+            name="auth_rate_limit_counters_attempt_count_ck",
+        ),
+        PrimaryKeyConstraint(
+            "scope",
+            "client_key_hash",
+            name="auth_rate_limit_counters_pk",
+        ),
+        Index("auth_rate_limit_counters_expires_at_idx", "expires_at"),
+    )
+
+    scope: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_key_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class AccountActionToken(Base):
     __tablename__ = "account_action_tokens"
     __table_args__ = (
@@ -257,6 +281,7 @@ class AccountActionToken(Base):
 
 __all__ = [
     "AccountActionToken",
+    "AuthRateLimitCounter",
     "AccountActionTokenType",
     "GlobalRole",
     "ModulePermission",

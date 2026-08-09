@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import threading
-import time
 import uuid
 from collections.abc import Coroutine, Generator
 from datetime import UTC, datetime
-from typing import Any, Never, TypeVar, cast, overload
+from types import SimpleNamespace
+from typing import Any, Never, TypeVar, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -61,26 +60,108 @@ class CapturingEmailSender:
         self.sent.append(preview)
 
 
-class FakeClientAddress:
-    host = "203.0.113.10"
+class FakeAuthRateLimiter:
+    def __init__(self) -> None:
+        self.attempts: dict[tuple[str, str], int] = {}
+
+    async def enforce(self, request: Any, *, settings: Settings) -> None:
+        scope = auth_dependencies._rate_limit_scope(request.url.path)
+        if scope is None:
+            return
+
+        client_ip = request.client.host if request.client else "unknown-client"
+        key = (scope, client_ip)
+        attempts = self.attempts.get(key, 0)
+        if attempts >= settings.auth_rate_limit_max_attempts:
+            raise ApiError(
+                status_code=429,
+                code="rate_limit_exceeded",
+                message="Too many requests. Please try again later.",
+            )
+        self.attempts[key] = attempts + 1
 
 
-class FakeAuthUrl:
-    path = "/api/v1/auth/login"
+@pytest.mark.parametrize(
+    ("path", "expected_scope"),
+    [
+        ("/api/v1/auth/login", "auth.login"),
+        ("/api/v1/auth/register", "auth.register"),
+        ("/api/v1/auth/verify-email", "auth.email_verification"),
+        ("/api/v1/auth/password-reset/request", "auth.password_reset_request"),
+        ("/api/v1/auth/password-reset/confirm", "auth.password_reset_confirm"),
+        ("/api/v1/auth/password-change", "auth.password_change"),
+        ("/api/v1/auth/logout", None),
+    ],
+)
+def test_auth_rate_limit_scopes(path: str, expected_scope: str | None) -> None:
+    assert auth_dependencies._rate_limit_scope(path) == expected_scope
 
 
-class FakeAuthRequest:
-    client = FakeClientAddress()
-    url = FakeAuthUrl()
+def test_production_auth_rate_limiter_requires_shared_key() -> None:
+    request = cast(
+        Any,
+        SimpleNamespace(
+            client=SimpleNamespace(host="203.0.113.10"),
+            url=SimpleNamespace(path="/api/v1/auth/login"),
+        ),
+    )
+
+    with pytest.raises(auth_dependencies.AuthRateLimiterUnavailableError):
+        auth_dependencies._auth_rate_limit_key(
+            request,
+            scope="auth.login",
+            settings=Settings(environment="production"),
+        )
+
+
+def test_auth_rate_limiter_shared_store_simulation_is_atomic() -> None:
+    settings = Settings(auth_rate_limit_max_attempts=3)
+
+    class SharedStore:
+        def __init__(self) -> None:
+            self.attempts = 0
+            self.lock = asyncio.Lock()
+
+        async def increment_if_allowed(self, *, max_attempts: int) -> None:
+            await asyncio.sleep(0)
+            async with self.lock:
+                if self.attempts >= max_attempts:
+                    raise ApiError(
+                        status_code=429,
+                        code="rate_limit_exceeded",
+                        message="Too many requests. Please try again later.",
+                    )
+                self.attempts += 1
+
+    class LimiterClient:
+        def __init__(self, store: SharedStore) -> None:
+            self.store = store
+
+        async def enforce(self, *, max_attempts: int) -> bool:
+            try:
+                await self.store.increment_if_allowed(max_attempts=max_attempts)
+            except ApiError:
+                return False
+            return True
+
+    async def run_concurrent_attempts() -> None:
+        store = SharedStore()
+        clients = [LimiterClient(store), LimiterClient(store)]
+        results = await asyncio.gather(
+            *(client.enforce(max_attempts=settings.auth_rate_limit_max_attempts) for client in clients * 4)
+        )
+        assert sum(results) == settings.auth_rate_limit_max_attempts
+
+    asyncio.run(run_concurrent_attempts())
 
 
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
-    getattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", {}).clear()
+    limiter = FakeAuthRateLimiter()
+    app.dependency_overrides[auth_dependencies.get_auth_rate_limiter] = lambda: limiter
     yield
     app.dependency_overrides.clear()
-    getattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", {}).clear()
 
 
 def make_user(
@@ -485,6 +566,44 @@ def test_login_failure_is_generic_and_does_not_set_cookie(
     assert "set-cookie" not in response.headers
 
 
+def test_auth_rate_limiter_backend_failure_returns_safe_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    calls = 0
+
+    async def fake_login_user(*args: object, **kwargs: object) -> LoginResult:
+        nonlocal calls
+        calls += 1
+        raise InvalidCredentialsError()
+
+    async def fail_enforce(*args: object, **kwargs: object) -> None:
+        raise auth_dependencies.AuthRateLimiterUnavailableError()
+
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
+    monkeypatch.setattr(auth_dependencies, "_enforce_auth_rate_limit", fail_enforce)
+    app.dependency_overrides.pop(auth_dependencies.get_auth_rate_limiter)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "identifier": "missing@example.com",
+            "password": "Wrong1!",
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "auth_rate_limiter_unavailable",
+            "message": "Authentication is temporarily unavailable.",
+        }
+    }
+    assert calls == 0
+
+
 def test_login_rate_limit_uses_configured_attempt_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -544,7 +663,7 @@ def test_register_rate_limit_blocks_repeated_attempts(
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[get_email_sender] = lambda: sender
     client = TestClient(app)
-    limit = auth_dependencies.AUTH_RATE_LIMIT_MAX_ATTEMPTS
+    limit = Settings().auth_rate_limit_max_attempts
     payload = {
         "email": "player@example.com",
         "username": "player",
@@ -579,7 +698,7 @@ def test_verify_email_rate_limit_blocks_repeated_attempts(
     monkeypatch.setattr(auth_services, "verify_email", fake_verify_email)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     client = TestClient(app)
-    limit = auth_dependencies.AUTH_RATE_LIMIT_MAX_ATTEMPTS
+    limit = Settings().auth_rate_limit_max_attempts
     payload = {"token": "verification-token-value"}
 
     for _ in range(limit):
@@ -591,100 +710,6 @@ def test_verify_email_rate_limit_blocks_repeated_attempts(
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "rate_limit_exceeded"
     assert calls == limit
-
-
-def test_auth_rate_limit_serializes_same_key_updates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class RaceyAttempts(dict[tuple[str, str], list[float]]):
-        def __init__(self) -> None:
-            super().__init__()
-            self.get_calls = 0
-            self.second_get_started = threading.Event()
-
-        @overload
-        def get(self, key: tuple[str, str], default: None = None, /) -> list[float] | None:
-            ...
-
-        @overload
-        def get(self, key: tuple[str, str], default: list[float], /) -> list[float]:
-            ...
-
-        @overload
-        def get(self, key: tuple[str, str], default: _T, /) -> list[float] | _T:
-            ...
-
-        def get(
-            self,
-            key: tuple[str, str],
-            default: object = None,
-            /,
-        ) -> object:
-            value = super().get(key, default)
-            if key not in self:
-                self.get_calls += 1
-                if self.get_calls == 1:
-                    self.second_get_started.wait(timeout=0.1)
-                elif self.get_calls == 2:
-                    self.second_get_started.set()
-            return value
-
-    attempts = RaceyAttempts()
-    errors: list[str] = []
-
-    monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
-    settings = Settings(auth_rate_limit_max_attempts=1)
-
-    def enforce_limit() -> None:
-        try:
-            auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
-        except ApiError as exc:
-            errors.append(exc.code)
-
-    threads = [threading.Thread(target=enforce_limit) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert errors == ["rate_limit_exceeded"]
-
-
-def test_auth_rate_limit_prunes_stale_keys_when_bounded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stale_key = ("auth.login", "stale-client")
-    fresh_key = ("auth.login", "fresh-client")
-    attempts = {
-        stale_key: [100.0],
-        fresh_key: [250.0],
-    }
-
-    monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
-    monkeypatch.setattr(time, "monotonic", lambda: 300.0)
-    settings = Settings(auth_rate_limit_max_keys=2)
-
-    auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
-
-    assert stale_key not in attempts
-    assert attempts[fresh_key] == [250.0]
-    assert len(attempts) == 2
-
-
-def test_auth_rate_limit_rejects_new_keys_when_fresh_key_cap_is_full(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    attempts = {("auth.login", "other-fresh-client"): [300.0]}
-
-    monkeypatch.setattr(auth_dependencies, "_AUTH_RATE_LIMIT_ATTEMPTS", attempts)
-    monkeypatch.setattr(time, "monotonic", lambda: 300.0)
-    settings = Settings(auth_rate_limit_max_keys=1)
-
-    with pytest.raises(ApiError) as exc_info:
-        auth_dependencies._enforce_auth_rate_limit(cast(Any, FakeAuthRequest()), settings)
-
-    assert exc_info.value.code == "rate_limit_exceeded"
-    assert attempts == {("auth.login", "other-fresh-client"): [300.0]}
 
 
 def test_auth_error_response_uses_same_sanitized_request_id_as_context(
