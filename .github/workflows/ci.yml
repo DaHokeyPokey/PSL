@@ -379,6 +379,38 @@ jobs:
           grep -F "forced migration failure" "$evidence/migration.log"
           test "$(docker inspect -f '{{.State.ExitCode}}' psl-migrate)" = "42"
 
+  docker-image-validation:
+    if: github.event_name == 'pull_request'
+    needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    env:
+      IMAGE_NAME: ghcr.io/dahokeypokey/psl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Create image metadata
+        id: metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=auto
+          tags: |
+            type=sha
+
+      - name: Build image without publishing
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          push: false
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+
   docker-image:
     if: >-
       (github.event_name == 'push' &&
