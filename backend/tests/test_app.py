@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,39 @@ from app import main as app_main
 from app.core.config import Settings
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
+
+
+class _FakeDatabaseSession:
+    def __init__(self, *, error: Exception | None = None, delay: float = 0.0) -> None:
+        self.error = error
+        self.delay = delay
+        self.statements: list[object] = []
+
+    async def __aenter__(self) -> _FakeDatabaseSession:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: object,
+        exc_value: object,
+        traceback: object,
+    ) -> None:
+        return None
+
+    async def execute(self, statement: object) -> None:
+        self.statements.append(statement)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+
+
+class _FakeSessionmaker:
+    def __init__(self, session: _FakeDatabaseSession) -> None:
+        self.session = session
+
+    def __call__(self) -> _FakeDatabaseSession:
+        return self.session
 
 
 def _dependency_calls(dependant: Dependant) -> set[object]:
@@ -24,6 +58,74 @@ def test_healthz() -> None:
     client = TestClient(app)
 
     response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "service": "Progressive Sealed League API",
+    }
+
+
+def test_readyz_reports_database_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _FakeDatabaseSession()
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+    assert len(session.statements) == 1
+    assert str(session.statements[0]) == "SELECT 1"
+
+
+def test_readyz_reports_database_failure_without_internal_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _FakeDatabaseSession(
+        error=RuntimeError("postgresql+asyncpg://user:secret@db.example.test/psl"),
+    )
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready"}
+    assert "secret" not in response.text
+    assert "db.example.test" not in response.text
+
+
+def test_readyz_without_database_url_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_database_url() -> _FakeSessionmaker:
+        raise RuntimeError("PSL_DATABASE_URL is required for database access.")
+
+    monkeypatch.setattr(app_main, "get_sessionmaker", missing_database_url)
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready"}
+
+
+def test_readyz_timeout_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _FakeDatabaseSession(delay=60.0)
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+    monkeypatch.setattr(app_main, "_DATABASE_READINESS_TIMEOUT_SECONDS", 0.001)
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready"}
+
+
+def test_healthz_does_not_require_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    def database_must_not_be_called() -> _FakeSessionmaker:
+        raise AssertionError("liveness must not access the database")
+
+    monkeypatch.setattr(app_main, "get_sessionmaker", database_must_not_be_called)
+
+    response = TestClient(app).get("/healthz")
 
     assert response.status_code == 200
     assert response.json() == {

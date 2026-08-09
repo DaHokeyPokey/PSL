@@ -82,9 +82,12 @@ The beta Docker runtime is one app container:
 
 - `Dockerfile` uses a Node 22 build stage for `frontend/`, then a Python 3.14/`uv` runtime stage for `backend/`.
 - The frontend build output is copied to `/app/frontend/dist` in the backend image.
-- `backend/app/main.py` serves `/healthz`, mounts `/api/v1/*` API routes first, serves built static files from `frontend/dist` when present, and falls back non-API paths to `index.html` for the SPA. This includes root-level frontend files such as `/psl-symbol.png` and `/favicon-psl.png`.
+- `backend/app/main.py` keeps `/healthz` as lightweight liveness and exposes `/readyz` as bounded PostgreSQL readiness. It mounts `/api/v1/*` API routes first, serves built static files from `/frontend/dist` when present, and falls back non-API paths to `index.html` for the SPA. This includes root-level frontend files such as `/psl-symbol.png` and `/favicon-psl.png`.
 - `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera.
-- `compose.yaml` defines service/container `PSL`, image `psl:beta`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
+- `compose.yaml` defines service/container `PSL`, the configured `PSL_IMAGE`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
+- The runtime process uses fixed UID/GID `10001:10001`. The image owns `/app/data/avatars`; bind-mounted host paths must be pre-created writable by that identity. Compose drops all capabilities and enables `no-new-privileges`; the root filesystem remains writable pending target-specific validation.
+- Dockerfile `HEALTHCHECK` calls `/readyz` through Python's standard library. Compose inherits that image healthcheck; no curl/wget dependency is required.
+- Production deployments must set `PSL_IMAGE` to an immutable digest. `latest` is permitted only for beta/local defaults. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
 
 Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use the local fallback. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
@@ -128,7 +131,7 @@ RBAC is backend-authoritative. The frontend uses effective permissions to show/h
 
 ## Profile uploads and response hardening
 
-Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL.
+Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL. Container bind mounts must remain writable by runtime UID/GID `10001:10001`.
 
 The app sets baseline browser hardening headers on all responses. TLS termination, HSTS, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
 

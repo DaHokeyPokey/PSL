@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -5,14 +6,17 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
+from app.db.session import get_sessionmaker
 
 _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
 
 
 def _normalized_origin(value: str) -> str | None:
@@ -93,6 +97,22 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     @app.get("/healthz", tags=["system"])
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "service": settings.app_name}
+
+    @app.get("/readyz", tags=["system"])
+    async def readyz() -> JSONResponse:
+        try:
+            async with asyncio.timeout(_DATABASE_READINESS_TIMEOUT_SECONDS):
+                async with get_sessionmaker()() as session:
+                    await session.execute(select(1))
+        except Exception:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"status": "not_ready"},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={"status": "ready"},
+        )
 
     index_html = frontend_dist / "index.html"
     if index_html.is_file():

@@ -26,6 +26,51 @@ def test_production_image_pins_uv_to_project_required_version() -> None:
     assert f"COPY --from=ghcr.io/astral-sh/uv:{required_version.group(1)} /uv /uvx /bin/" in dockerfile
 
 
+def test_production_image_uses_fixed_non_root_identity_and_avatar_ownership() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "addgroup --system --gid 10001 psl" in dockerfile
+    assert "adduser --system --uid 10001 --gid 10001 --no-create-home psl" in dockerfile
+    assert "chown -R 10001:10001 /app/data/avatars" in dockerfile
+    assert "USER 10001:10001" in dockerfile
+
+
+def test_non_root_runtime_has_writable_uv_runtime_paths() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "HOME=/tmp" in dockerfile
+    assert "UV_CACHE_DIR=/tmp/uv-cache" in dockerfile
+    assert dockerfile.index("RUN uv sync --frozen --no-dev") < dockerfile.index("HOME=/tmp")
+
+
+def test_production_image_healthcheck_probes_readyz() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert (
+        'HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 '
+        'CMD ["python", "-c",'
+    ) in dockerfile
+    assert "urllib.request" in dockerfile
+    assert "/readyz" in dockerfile
+
+
+def test_compose_web_service_drops_capabilities_without_read_only_root() -> None:
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    web_service = compose.split("  migrate:", 1)[0]
+
+    assert "    cap_drop:\n      - ALL" in web_service
+    assert "    security_opt:\n      - no-new-privileges:true" in web_service
+    assert "read_only: true" not in web_service
+
+
+def test_software_docs_cover_readiness_runtime_identity_and_image_policy() -> None:
+    docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+
+    assert "/readyz" in docs
+    assert "10001:10001" in docs
+    assert "immutable digest" in docs
+
+
 def test_production_image_startup_only_runs_api_server() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
