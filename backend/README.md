@@ -111,7 +111,7 @@ Run commands from the `backend/` directory.
 
 The root `Dockerfile` installs backend dependencies from `pyproject.toml`/`uv.lock`, copies `alembic.ini` and `app/`, and receives the built frontend from the frontend build stage. `app.main:create_app` serves the API under `/api/v1`, `/healthz`, and the built SPA fallback when `/app/frontend/dist/index.html` exists.
 
-The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; bootstrap admin values are only needed when running the bootstrap command. Avatar files persist via `/docker/psl/avatars:/app/data/avatars`.
+The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; the auth-rate-limit key must be identical across web workers. Bootstrap admin values are only needed when running the bootstrap command. Avatar files persist via `/docker/psl/avatars:/app/data/avatars`.
 
 Use `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for focused static-serving regression coverage. Docker build/run, migrations, bootstrap, Scryfall sync, DB writes, and production-credential checks require explicit approval.
 
@@ -191,7 +191,7 @@ Verified current behavior:
 
 Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. The local demo seed command remains available for the existing lower-case local role accounts.
 
-Story 003A task 003 adds a lock-guarded local-process throttle for validated `register`, `verify-email`, and `login` requests, with opportunistic stale-key cleanup once the in-process key map reaches its configured bound. This is a beta abuse-control guard only; it is not a distributed production rate limiter and does not replace the planned Redis-backed production infrastructure. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage. Usernames are checked for declared length after trim/casefold normalization.
+Auth throttling uses PostgreSQL-backed atomic fixed-window counters for validated `register`, `verify-email`, `login`, password-reset, and password-change requests. Every production-like web worker must share the PostgreSQL database and `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use their local fallback. The fixed-window boundary tradeoff is intentional for these low-volume endpoints: requests immediately before and after expiry can receive separate budgets. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage. Usernames are checked for declared length after trim/casefold normalization.
 
 ## Admin Bootstrap Command
 
