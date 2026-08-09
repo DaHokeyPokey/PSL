@@ -249,6 +249,7 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
 def test_pull_requests_run_current_image_runtime_validation() -> None:
     workflow = _workflow_text("ci.yml")
     validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    web_run = validation.split('          docker run -d \\\n            --name "$web"', 1)[1].split('          for attempt in {1..60}; do', 1)[0]
 
     for expected in (
         "load: true",
@@ -261,8 +262,10 @@ def test_pull_requests_run_current_image_runtime_validation() -> None:
         "/readyz",
         "docker stop \"$postgres\"",
         "docker start \"$postgres\"",
+        "{{.Config.User}}",
     ):
         assert expected in validation
+    assert "--user 10001:10001" not in web_run
 
 
 def test_software_docs_document_existing_avatar_ownership_migration() -> None:
