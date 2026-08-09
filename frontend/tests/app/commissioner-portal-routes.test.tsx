@@ -675,8 +675,8 @@ describe("Commissioner portal routes", () => {
     expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
 
     const schedule = await screen.findByLabelText("Current season schedule");
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Open match commish vs embermage" })).toBeTruthy();
   });
