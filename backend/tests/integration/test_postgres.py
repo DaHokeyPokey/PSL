@@ -274,11 +274,10 @@ def test_auth_rate_limit_fixed_window_resets_at_boundary(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
-    del postgres_engine
     settings = Settings(
         environment="test",
         auth_rate_limit_max_attempts=2,
-        auth_rate_limit_window_seconds=0.1,
+        auth_rate_limit_window_seconds=60.0,
         auth_rate_limit_key="integration-auth-rate-limit-boundary-key",
     )
     request = cast(
@@ -303,7 +302,22 @@ def test_auth_rate_limit_fixed_window_resets_at_boundary(
         assert await attempt(limiter)
         assert not await attempt(limiter)
 
-        await asyncio.sleep(0.2)
+        scope, client_key_hash = auth_dependencies._auth_rate_limit_key(
+            request,
+            scope="auth.login",
+            settings=settings,
+        )
+        async with postgres_engine.begin() as connection:
+            await connection.execute(
+                text(
+                    """
+                    UPDATE auth_rate_limit_counters
+                    SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+                    WHERE scope = :scope AND client_key_hash = :client_key_hash
+                    """
+                ),
+                {"scope": scope, "client_key_hash": client_key_hash},
+            )
 
         assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
         assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
