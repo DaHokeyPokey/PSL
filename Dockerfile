@@ -7,7 +7,8 @@ COPY frontend/public ./public
 COPY frontend/src ./src
 RUN npm run build
 
-FROM ghcr.io/astral-sh/uv:0.11.16-python3.14-bookworm-slim
+FROM python:3.14-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /uvx /bin/
 ENV PSL_ENVIRONMENT=production \
     PSL_PROFILE_AVATAR_STORAGE_DIR=/app/data/avatars \
     PYTHONUNBUFFERED=1 \
