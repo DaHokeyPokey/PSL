@@ -16,6 +16,15 @@ def test_production_image_copies_frontend_dist_where_backend_serves_it() -> None
     assert "COPY --from=frontend-build /app/frontend/dist /frontend/dist" in dockerfile
 
 
+def test_production_image_pins_uv_to_project_required_version() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    pyproject = (ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    required_version = re.search(r'required-version = "==([^\"]+)"', pyproject)
+
+    assert required_version is not None
+    assert f"FROM ghcr.io/astral-sh/uv:{required_version.group(1)}-python3.14-bookworm-slim" in dockerfile
+
+
 def test_production_image_startup_only_runs_api_server() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
