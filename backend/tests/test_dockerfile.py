@@ -59,6 +59,7 @@ def test_ci_exercises_migration_failure_rollout_gate() -> None:
     assert 'test ! -e "$evidence/web-started"' in workflow
     assert "docker logs psl-migrate 2>&1 | tee" in workflow
     assert "backend-postgres-integration:" in workflow
+    assert "PSL_AUTH_RATE_LIMIT_KEY: ci-placeholder" in workflow
     assert "image: postgres:16" in workflow
     assert "uv run alembic upgrade head" in workflow
     assert "uv run python -m pytest tests/integration -m integration" in workflow
