@@ -26,6 +26,7 @@ dev = [
 
 [tool.uv]
 package = false
+required-version = "==0.11.16"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

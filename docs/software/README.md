@@ -42,6 +42,13 @@ uv run mypy app tests
 
 Use focused pytest files for scoped changes. The route/test map in `.lazytrails/maps/route-test-map.md` maps backend areas to recommended tests.
 
+### CI reproducibility and maintenance
+
+- CI uses the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version` and reports the installed version before dependency sync.
+- Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
+- Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
+- Pull-request CI cancels superseded runs. Main validation, image publishing, label synchronization, and release publishing are not cancelled by that policy.
+
 ## Frontend
 
 Primary frontend areas:

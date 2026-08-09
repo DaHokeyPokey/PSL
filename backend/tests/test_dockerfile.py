@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -104,3 +105,74 @@ def test_beta_environment_example_contains_placeholders_not_credentials() -> Non
         "PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=<admin-display-name>",
     ):
         _require_placeholder(example, expected_line)
+
+
+def _workflow_text(name: str) -> str:
+    return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
+
+def test_ci_controls_uv_version_and_reports_installed_version() -> None:
+    pyproject = (ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    workflow = _workflow_text("ci.yml")
+
+    assert 'required-version = "==0.11.16"' in pyproject
+    assert workflow.count("version-file: backend/pyproject.toml") == 4
+    assert "id: setup-uv" in workflow
+    assert "steps.setup-uv.outputs.uv-version" in workflow
+    assert "uv --version" in workflow
+    assert "uv sync --frozen" in workflow
+    assert "npm ci" in workflow
+
+
+def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
+    action_pattern = re.compile(
+        r"^\s*(?:-\s+)?uses: (?P<action>[^@\s]+)@(?P<sha>[0-9a-f]{40})\s+# (?P<version>v\d+(?:\.\d+){0,2})$"
+    )
+
+    for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for line_number, line in enumerate(
+            workflow_path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
+            if "uses:" not in line:
+                continue
+            assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
+
+
+def test_workflow_concurrency_cancels_only_superseded_pr_runs() -> None:
+    ci = _workflow_text("ci.yml")
+    release = _workflow_text("release.yml")
+    labeler = _workflow_text("labeler.yml")
+    label_sync = _workflow_text("label-sync.yml")
+
+    assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in ci
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in ci
+    assert "group: release-${{ github.ref }}" in release
+    assert "cancel-in-progress: false" in release
+    assert "group: labeler-${{ github.event.pull_request.number }}" in labeler
+    assert "cancel-in-progress: true" in labeler
+    assert "group: label-sync-${{ github.ref }}" in label_sync
+    assert "cancel-in-progress: false" in label_sync
+
+
+def test_ci_preserves_validation_permissions_and_image_gate() -> None:
+    workflow = _workflow_text("ci.yml")
+
+    assert "permissions:\n  contents: read" in workflow
+    assert "pull_request:" in workflow
+    assert "push:\n    branches: [main]" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "github.event_name == 'push'" in workflow
+    assert "github.ref == 'refs/heads/main'" in workflow
+    assert "inputs.publish_image" in workflow
+    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in workflow
+    assert "packages: write" in workflow
+    assert "secrets.GITHUB_TOKEN" in workflow
+
+
+def test_dependabot_schedules_github_action_maintenance() -> None:
+    config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+
+    assert "version: 2" in config
+    assert "package-ecosystem: github-actions" in config
+    assert "directory: /" in config
+    assert "interval: weekly" in config
