@@ -100,6 +100,7 @@ function params(cookie, workflow) {
 function jsonParams(cookie, workflow) {
   const requestParams = params(cookie, workflow);
   requestParams.headers["Content-Type"] = "application/json";
+  requestParams.headers.Origin = BASE_URL;
   return requestParams;
 }
 
