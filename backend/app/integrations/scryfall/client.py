@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -14,11 +15,46 @@ SCRYFALL_API_BASE_URL = "https://api.scryfall.com"
 SCRYFALL_USER_AGENT = "PSL/0.1 (Progressive Sealed League; local development)"
 SCRYFALL_ACCEPT = "application/json;q=0.9,*/*;q=0.8"
 TRANSIENT_STATUS_CODES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+SCRYFALL_BULK_DATA_HOST = "data.scryfall.io"
+SCRYFALL_BULK_DATA_PATH_PREFIX = "/default-cards/"
+INVALID_BULK_DOWNLOAD_TARGET_MESSAGE = "Scryfall bulk download target is invalid."
 
 
 class ScryfallClientError(RuntimeError):
     def __init__(self, message: str = "Scryfall request failed.") -> None:
         super().__init__(message)
+
+
+def _validate_bulk_download_url(download_uri: str) -> None:
+    try:
+        parsed = urlsplit(download_uri)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ScryfallClientError(INVALID_BULK_DOWNLOAD_TARGET_MESSAGE) from None
+
+    decoded_path = unquote(parsed.path)
+    bulk_filename = decoded_path.removeprefix(SCRYFALL_BULK_DATA_PATH_PREFIX)
+    if (
+        any(ord(character) < 0x20 or ord(character) == 0x7F for character in download_uri)
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in decoded_path)
+        or parsed.scheme.lower() != "https"
+        or hostname is None
+        or hostname.lower() != SCRYFALL_BULK_DATA_HOST
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.netloc.endswith(":")
+        or parsed.query
+        or parsed.fragment
+        or "?" in download_uri
+        or "#" in download_uri
+        or not bulk_filename
+        or "/" in bulk_filename
+        or "\\" in decoded_path
+        or any(part in {".", ".."} for part in decoded_path.split("/"))
+    ):
+        raise ScryfallClientError(INVALID_BULK_DOWNLOAD_TARGET_MESSAGE)
 
 
 class ScryfallClient:
@@ -52,7 +88,8 @@ class ScryfallClient:
 
         download_uri = bulk_payload.get("download_uri")
         if not isinstance(download_uri, str) or not download_uri:
-            raise ScryfallClientError()
+            raise ScryfallClientError(INVALID_BULK_DOWNLOAD_TARGET_MESSAGE)
+        _validate_bulk_download_url(download_uri)
 
         async for card in self._request_json_array_items(download_uri, absolute=True):
             yield card
@@ -67,6 +104,7 @@ class ScryfallClient:
                         "Accept": SCRYFALL_ACCEPT,
                         "User-Agent": SCRYFALL_USER_AGENT,
                     },
+                    follow_redirects=False,
                 )
             except httpx.HTTPError as exc:
                 if attempt < self._max_attempts:
@@ -78,6 +116,8 @@ class ScryfallClient:
                 await self._sleep(_retry_delay(attempt=attempt, response=response))
                 continue
 
+            if 300 <= response.status_code < 400:
+                raise ScryfallClientError()
             if response.is_error:
                 raise ScryfallClientError()
 
@@ -102,7 +142,12 @@ class ScryfallClient:
         for attempt in range(1, self._max_attempts + 1):
             yielded_any = False
             try:
-                async with self._http_client.stream("GET", url, headers=headers) as response:
+                async with self._http_client.stream(
+                    "GET",
+                    url,
+                    headers=headers,
+                    follow_redirects=False,
+                ) as response:
                     if (
                         response.status_code in TRANSIENT_STATUS_CODES
                         and attempt < self._max_attempts
@@ -111,6 +156,8 @@ class ScryfallClient:
                         await self._sleep(_retry_delay(attempt=attempt, response=response))
                         continue
 
+                    if 300 <= response.status_code < 400:
+                        raise ScryfallClientError()
                     if response.is_error:
                         raise ScryfallClientError()
 

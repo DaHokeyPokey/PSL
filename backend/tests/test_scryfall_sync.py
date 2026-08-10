@@ -148,8 +148,11 @@ class StreamingOnlyScryfallClient:
 
 
 class FailingScryfallClient:
+    def __init__(self, error: ScryfallClientError | None = None) -> None:
+        self.error = error or ScryfallClientError()
+
     async def fetch_sets(self) -> list[dict[str, object]]:
-        raise ScryfallClientError()
+        raise self.error
 
     async def fetch_default_cards(self) -> list[dict[str, object]]:
         raise AssertionError("cards should not be fetched after set fetch failure")
@@ -484,7 +487,14 @@ def test_scryfall_client_retries_transient_failures_with_safe_headers() -> None:
     assert sets == [_set_payload(id=sets[0]["id"])]
 
 
-def test_scryfall_client_downloads_default_cards_bulk_file() -> None:
+@pytest.mark.parametrize(
+    "download_uri",
+    [
+        "https://data.scryfall.io/default-cards/default-cards-20260810210522.jsonl.gz",
+        "https://data.scryfall.io:443/default-cards/default-cards-20260810210522.jsonl.gz",
+    ],
+)
+def test_scryfall_client_downloads_default_cards_bulk_file(download_uri: str) -> None:
     seen_paths: list[str] = []
 
     async def no_sleep(delay: float) -> None:
@@ -498,10 +508,10 @@ def test_scryfall_client_downloads_default_cards_bulk_file() -> None:
                 json={
                     "object": "bulk_data",
                     "type": "default_cards",
-                    "download_uri": "https://data.scryfall.test/default-cards.json",
+                    "download_uri": download_uri,
                 },
             )
-        if request.url.path == "/default-cards.json":
+        if request.url.path == "/default-cards/default-cards-20260810210522.jsonl.gz":
             return httpx.Response(200, json=[_card_payload()])
         return httpx.Response(404, json={"details": "not found"})
 
@@ -513,8 +523,100 @@ def test_scryfall_client_downloads_default_cards_bulk_file() -> None:
 
     cards = asyncio.run(run_client())
 
-    assert seen_paths == ["/bulk-data/default-cards", "/default-cards.json"]
+    assert seen_paths == [
+        "/bulk-data/default-cards",
+        "/default-cards/default-cards-20260810210522.jsonl.gz",
+    ]
     assert cards == [_card_payload(id=cards[0]["id"], oracle_id=cards[0]["oracle_id"])]
+
+
+@pytest.mark.parametrize(
+    "download_uri",
+    [
+        "http://data.scryfall.io/default-cards/default-cards.jsonl.gz",
+        "https://127.0.0.1/default-cards/default-cards.jsonl.gz",
+        "https://10.0.0.1/default-cards/default-cards.jsonl.gz",
+        "https://169.254.169.254/default-cards/default-cards.jsonl.gz",
+        "https://[::1]/default-cards/default-cards.jsonl.gz",
+        "https://example.com/default-cards/default-cards.jsonl.gz",
+        "https://data.scryfall.io.example.com/default-cards/default-cards.jsonl.gz",
+        "https://user:secret@data.scryfall.io/default-cards/default-cards.jsonl.gz",
+        "https://data.scryfall.io:8443/default-cards/default-cards.jsonl.gz",
+        "https://data.scryfall.io:not-a-port/default-cards/default-cards.jsonl.gz",
+        "data.scryfall.io/default-cards/default-cards.jsonl.gz",
+        "https://data.scryfall.io/default-cards/default-cards.jsonl.gz?token=secret",
+        "https://data.scryfall.io/default-cards/default-cards.jsonl.gz#fragment",
+        "https://data.scryfall.io/other/default-cards.jsonl.gz",
+    ],
+)
+def test_scryfall_client_rejects_invalid_bulk_download_urls(download_uri: str) -> None:
+    seen_urls: list[str] = []
+
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(200, json={"download_uri": download_uri})
+        pytest.fail("invalid bulk download target was requested")
+
+    async def run_client() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            await client.fetch_default_cards()
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        asyncio.run(run_client())
+
+    assert str(exc_info.value) == "Scryfall bulk download target is invalid."
+    assert "secret" not in str(exc_info.value)
+    assert seen_urls == ["https://api.scryfall.com/bulk-data/default-cards"]
+
+
+def test_scryfall_client_does_not_follow_bulk_download_redirects() -> None:
+    seen_urls: list[str] = []
+
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(
+                200,
+                json={
+                    "download_uri": (
+                        "https://data.scryfall.io/default-cards/"
+                        "default-cards-20260810210522.jsonl.gz"
+                    )
+                },
+            )
+        if request.url.path == "/default-cards/default-cards-20260810210522.jsonl.gz":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://example.com/escaped.jsonl.gz"},
+            )
+        pytest.fail("redirect target was requested")
+
+    async def run_client() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(
+            transport=transport,
+            follow_redirects=True,
+        ) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            await client.fetch_default_cards()
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        asyncio.run(run_client())
+
+    assert "example.com" not in str(exc_info.value)
+    assert seen_urls == [
+        "https://api.scryfall.com/bulk-data/default-cards",
+        "https://data.scryfall.io/default-cards/default-cards-20260810210522.jsonl.gz",
+    ]
 
 
 def test_scryfall_client_errors_hide_raw_provider_payloads() -> None:
@@ -553,6 +655,21 @@ def test_sync_records_safe_failed_status_when_provider_fetch_fails() -> None:
     assert db.deleted == []
     assert db.rollback_count == 1
     assert db.commit_count >= 1
+
+
+def test_sync_preserves_safe_invalid_bulk_target_summary() -> None:
+    db = FakeSession()
+
+    sync_run = _run_sync(
+        db,
+        FailingScryfallClient(
+            ScryfallClientError("Scryfall bulk download target is invalid.")
+        ),
+    )
+
+    assert sync_run.status is ScryfallSyncRunStatus.FAILED
+    assert sync_run.safe_error_summary == "Scryfall bulk download target is invalid."
+    assert "secret" not in sync_run.safe_error_summary
 
 
 def test_sync_hides_unexpected_exception_details_from_safe_status() -> None:
