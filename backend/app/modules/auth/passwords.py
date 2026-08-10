@@ -17,14 +17,33 @@ MISSING_USER_PASSWORD_HASH = (
 COMMON_PASSWORDS = frozenset(
     {
         "123456789012",
-        "password",
+        "abc",
+        "admin",
         "adminpassword",
+        "baseball",
+        "changeme",
         "changeme12345",
+        "default",
+        "dragon",
+        "football",
+        "iloveyou",
+        "letmein",
         "letmein12345",
+        "login",
+        "master",
+        "monkey",
+        "password",
         "password123",
         "password1234",
         "password@123",
+        "princess",
+        "qwerty",
         "qwerty123456",
+        "secret",
+        "sunshine",
+        "trustno1",
+        "whatever",
+        "welcome",
         "welcome12345",
     }
 )
@@ -74,6 +93,13 @@ def _normalize(value: str) -> str:
     return value.strip().casefold()
 
 
+def _is_common_password(normalized: str) -> bool:
+    if normalized in COMMON_PASSWORDS:
+        return True
+    base = re.sub(r"[\W\d_]+$", "", normalized)
+    return base in COMMON_PASSWORDS
+
+
 def _context_tokens(
     *,
     email: str | None,
@@ -107,7 +133,7 @@ def check_password_strength(
         errors.append("password_too_short")
     if len(password) > MAX_PASSWORD_LENGTH:
         errors.append("password_too_long")
-    if normalized in COMMON_PASSWORDS:
+    if _is_common_password(normalized):
         errors.append("password_common")
     if REPEATED_CHAR_RE.search(password):
         errors.append("password_repeated_pattern")
