@@ -504,10 +504,10 @@ async def sync_scryfall_cards(
         await db.flush()
 
         async def record_failed_sync(safe_error_summary: str) -> None:
+            await db.rollback()
             sync_run.status = ScryfallSyncRunStatus.FAILED
             sync_run.finished_at = utc_now()
             sync_run.safe_error_summary = safe_error_summary
-            await db.rollback()
             db.add(sync_run)
             await db.flush()
             await db.commit()
