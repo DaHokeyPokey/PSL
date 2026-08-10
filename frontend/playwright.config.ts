@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const frontendRoot = dirname(fileURLToPath(import.meta.url));
 const backendRoot = resolve(frontendRoot, "../backend");
 const baseURL = process.env.PSL_E2E_BASE_URL ?? "http://127.0.0.1:5173";
+const externalServer = Boolean(process.env.PSL_E2E_BASE_URL);
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 
 export default defineConfig({
@@ -27,7 +28,7 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
-  webServer: [
+  webServer: externalServer ? undefined : [
     {
       command: "uv run python -m uvicorn app.main:app --host 127.0.0.1 --port 8000",
       cwd: backendRoot,

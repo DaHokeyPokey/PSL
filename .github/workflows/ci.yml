@@ -391,6 +391,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install production browser test dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
       - name: Create image metadata
@@ -458,6 +469,13 @@ jobs:
             sleep 1
           done
 
+          docker run --rm \
+            --network "$network" \
+            -e PSL_DATABASE_URL=postgresql+asyncpg://psl_ci:psl_ci_password@${postgres}:5432/psl_runtime \
+            -e PSL_DATABASE_SCHEMA=psl \
+            "$IMAGE_TAG" \
+            uv run --no-sync alembic upgrade head
+
           # Migrate an existing root-owned bind mount before starting the non-root web process.
           docker run --rm \
             --user 0:0 \
@@ -513,6 +531,11 @@ jobs:
           static_headers="$(curl --fail --silent --output /dev/null --write-out '%{http_code} %{content_type}' http://127.0.0.1:18080/psl-symbol.png)"
           test "$static_headers" = '200 image/png'
 
+          (
+            cd frontend
+            PSL_E2E_BASE_URL=http://127.0.0.1:18080 npx playwright test e2e/production-csp.spec.ts
+          )
+
           docker exec "$web" python -c 'from pathlib import Path; path=Path("/app/data/avatars/existing-avatar.txt"); assert path.read_text() == "existing-avatar"; path.write_text("updated-avatar"); assert path.read_text() == "updated-avatar"; path.unlink()'
 
           if docker exec "$web" python -c 'from pathlib import Path; Path("/root/issue25-root-write").write_text("forbidden")'; then
@@ -550,6 +573,15 @@ jobs:
             sleep 1
           done
           test "$(docker inspect --format '{{.Id}}' "$web")" = "$web_id"
+
+      - name: Upload production browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-browser-failure-artifacts
+          path: frontend/test-results
+          if-no-files-found: ignore
+
   docker-image:
     if: >-
       (github.event_name == 'push' &&
