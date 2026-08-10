@@ -125,7 +125,7 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
 
 
 def test_password_policy_rejects_common_password_variants() -> None:
-    for password in ("Password1", "qwerty123", "admin2024"):
+    for password in ("Password1", "qwerty123", "admin2024", "Welcome!"):
         assert "password_common" in check_password_strength(password).errors
 
 
