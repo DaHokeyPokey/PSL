@@ -891,8 +891,8 @@ describe("Commissioner portal routes", () => {
     const schedule = await screen.findByLabelText("Current season schedule");
     expect(standings.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(schedule).getByRole("heading", { name: "Schedule" })).toBeTruthy();
-    expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
-    expect(within(schedule).getByText("No matches this week.")).toBeTruthy();
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    expect(await within(schedule).findByText("No matches this week.")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 2")).toBeTruthy();
     expect(within(schedule).getByText("commish vs embermage")).toBeTruthy();
