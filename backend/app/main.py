@@ -21,8 +21,16 @@ _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
 
 def _normalized_origin(value: str) -> str | None:
     try:
-        parsed = urlsplit(value)
+        parsed = urlsplit(value.strip())
         if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+            return None
+        if (
+            parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
             return None
         port = parsed.port
     except ValueError:
@@ -34,6 +42,16 @@ def _normalized_origin(value: str) -> str | None:
     default_port = 80 if parsed.scheme == "http" else 443
     suffix = f":{port}" if port is not None and port != default_port else ""
     return f"{parsed.scheme}://{host}{suffix}"
+
+
+def _normalized_referer_origin(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.hostname is None:
+            return None
+        return _normalized_origin(f"{parsed.scheme}://{parsed.netloc}")
+    except ValueError:
+        return None
 
 
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
@@ -51,6 +69,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
         trusted_origins = {
             value
             for value in (
@@ -59,21 +78,25 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             )
             if value is not None
         }
-        if (
-            request.method in _UNSAFE_METHODS
-            and request.cookies.get(settings.session_cookie_name)
-            and origin is not None
-            and _normalized_origin(origin) not in trusted_origins
-        ):
-            response: Response = JSONResponse(
-                status_code=status.HTTP_403_FORBIDDEN,
-                content={
-                    "error": {
-                        "code": "csrf_origin_forbidden",
-                        "message": "Request origin is not allowed.",
-                    }
-                },
-            )
+        if request.method in _UNSAFE_METHODS and request.cookies.get(settings.session_cookie_name):
+            if origin is not None:
+                browser_origin = _normalized_origin(origin)
+            elif referer is not None:
+                browser_origin = _normalized_referer_origin(referer)
+            else:
+                browser_origin = None
+            if browser_origin not in trusted_origins:
+                response: Response = JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={
+                        "error": {
+                            "code": "csrf_origin_forbidden",
+                            "message": "Request origin or referer is not allowed.",
+                        }
+                    },
+                )
+            else:
+                response = await call_next(request)
         else:
             response = await call_next(request)
 
@@ -86,7 +109,11 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         )
         response.headers.setdefault(
             "Content-Security-Policy",
-            "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            "default-src 'self'; base-uri 'self'; object-src 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; script-src 'self'; "
+            "script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; "
+            "img-src 'self' data: https://cards.scryfall.io https://svgs.scryfall.io; "
+            "font-src 'self'; connect-src 'self'; frame-src 'none'",
         )
         if settings.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")

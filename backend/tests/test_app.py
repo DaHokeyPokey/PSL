@@ -144,8 +144,13 @@ def test_security_headers_are_set() -> None:
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["permissions-policy"] == "geolocation=(), microphone=(), camera=()"
     assert response.headers["content-security-policy"] == (
-        "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        "default-src 'self'; base-uri 'self'; object-src 'none'; "
+        "frame-ancestors 'none'; form-action 'self'; script-src 'self'; "
+        "script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; "
+        "img-src 'self' data: https://cards.scryfall.io https://svgs.scryfall.io; "
+        "font-src 'self'; connect-src 'self'; frame-src 'none'"
     )
+    assert "unsafe-eval" not in response.headers["content-security-policy"]
 
 
 def test_production_security_headers_include_hsts(
@@ -167,6 +172,50 @@ def test_production_security_headers_include_hsts(
     assert response.headers["strict-transport-security"] == "max-age=31536000"
 
 
+@pytest.mark.parametrize(
+    ("headers", "expected_status"),
+    [
+        ({"Origin": "http://testserver"}, 405),
+        ({"Origin": "http://testserver:80"}, 405),
+        ({"Referer": "http://testserver/season"}, 405),
+        ({"Referer": "http://testserver"}, 405),
+        ({"Origin": "https://attacker.example.test"}, 403),
+        (
+            {
+                "Origin": "https://attacker.example.test",
+                "Referer": "http://testserver/season",
+            },
+            403,
+        ),
+        (
+            {
+                "Origin": "http://testserver",
+                "Referer": "https://attacker.example.test/season",
+            },
+            405,
+        ),
+        ({"Referer": "https://attacker.example.test/season"}, 403),
+        ({"Referer": "not-a-url"}, 403),
+        ({"Origin": "http://testserver/season"}, 403),
+        ({}, 403),
+    ],
+)
+def test_cookie_authenticated_csrf_requires_trusted_browser_source(
+    headers: dict[str, str],
+    expected_status: int,
+) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.post("/healthz", headers=headers)
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        assert response.json()["error"]["code"] == "csrf_origin_forbidden"
+        assert "raw-session-token" not in response.text
+        assert "attacker.example.test" not in response.text
+
+
 def test_cookie_authenticated_mutation_rejects_untrusted_origin() -> None:
     client = TestClient(app, raise_server_exceptions=False)
     client.cookies.set("psl_session", "raw-session-token")
@@ -178,6 +227,62 @@ def test_cookie_authenticated_mutation_rejects_untrusted_origin() -> None:
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "csrf_origin_forbidden"
+    assert "raw-session-token" not in response.text
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_cookie_authenticated_csrf_rejects_missing_browser_source(method: str) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.request(method, "/healthz")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "csrf_origin_forbidden"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Origin": "https://attacker.example.test"}],
+)
+def test_mutation_without_session_cookie_skips_browser_csrf_check(
+    headers: dict[str, str],
+) -> None:
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/healthz",
+        headers=headers,
+    )
+
+    assert response.status_code == 405
+
+
+def test_safe_request_with_session_cookie_skips_browser_csrf_check() -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.get(
+        "/healthz",
+        headers={"Origin": "https://attacker.example.test"},
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("HTTPS://Example.TEST:443/", "https://example.test"),
+        ("http://Example.TEST:8080/", "http://example.test:8080"),
+        ("https://user:password@example.test/", None),
+        ("https://example.test/season", None),
+        ("not-a-url", None),
+    ],
+)
+def test_normalized_origin_rejects_non_origin_values(
+    value: str,
+    expected: str | None,
+) -> None:
+    assert app_main._normalized_origin(value) == expected
 
 
 def test_not_found_error_shape() -> None:
