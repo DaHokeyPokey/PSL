@@ -124,6 +124,11 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
     ).errors
 
 
+def test_password_policy_rejects_common_password_variants() -> None:
+    for password in ("Password1", "qwerty123", "admin2024"):
+        assert "password_common" in check_password_strength(password).errors
+
+
 def _password_pattern(length: int) -> str:
     pattern = "aA1!bB2@"
     return "".join(pattern[index % len(pattern)] for index in range(length))
