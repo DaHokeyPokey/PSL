@@ -358,7 +358,9 @@ class BlockingScryfallClient(EmptyScryfallClient):
 
 
 class FailingScryfallClient(EmptyScryfallClient):
-    async def fetch_sets(self) -> list[dict[str, object]]:
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        if False:
+            yield {}
         raise RuntimeError("provider failure for lock release test")
 
 
@@ -429,12 +431,22 @@ def test_postgres_lock_releases_after_failure_and_cancellation(
         async with postgres_engine.connect() as first_connection:
             async with postgres_engine.connect() as second_connection:
                 async with sessionmaker() as first_db:
-                    failed_run = await sync_scryfall_cards(
+                    await sync_scryfall_cards(
                         first_db,
                         client=FailingScryfallClient(),
                         lock=PostgresScryfallSyncLock(first_connection),
                     )
-                    assert failed_run.status is ScryfallSyncRunStatus.FAILED
+
+                async with sessionmaker() as verification_db:
+                    verification_result = await verification_db.execute(
+                        select(ScryfallSyncRun)
+                        .order_by(ScryfallSyncRun.started_at.desc())
+                        .limit(1)
+                    )
+                    persisted_failed_run = verification_result.scalars().one()
+                    assert persisted_failed_run.status is ScryfallSyncRunStatus.FAILED
+                    assert persisted_failed_run.finished_at is not None
+                    assert persisted_failed_run.safe_error_summary == "Scryfall sync failed."
 
                 second_lock = PostgresScryfallSyncLock(second_connection)
                 assert await second_lock.acquire() is True
