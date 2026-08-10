@@ -17,6 +17,7 @@ MISSING_USER_PASSWORD_HASH = (
 COMMON_PASSWORDS = frozenset(
     {
         "123456789012",
+        "password",
         "adminpassword",
         "changeme12345",
         "letmein12345",
@@ -38,8 +39,6 @@ SEQUENTIAL_PATTERNS = (
 )
 
 REPEATED_CHAR_RE = re.compile(r"(.)\1{7,}", re.IGNORECASE)
-NUMBER_RE = re.compile(r"\d")
-SPECIAL_RE = re.compile(r"[^A-Za-z0-9]")
 
 
 @dataclass(frozen=True)
@@ -104,10 +103,6 @@ def check_password_strength(
         errors.append("password_too_short")
     if len(password) > MAX_PASSWORD_LENGTH:
         errors.append("password_too_long")
-    if not NUMBER_RE.search(password):
-        errors.append("password_missing_number")
-    if not SPECIAL_RE.search(password):
-        errors.append("password_missing_special")
     if normalized in COMMON_PASSWORDS:
         errors.append("password_common")
     if REPEATED_CHAR_RE.search(password):

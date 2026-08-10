@@ -385,7 +385,7 @@ Refined beta backend scope:
 - Verification tokens expire after 1 hour; password reset tokens expire after 15 minutes.
 - Session cookies use HttpOnly, SameSite=Lax, 14-day normal expiration, Secure in production HTTPS, and a localhost non-Secure development exception.
 - Logout revokes the current session; password reset or password change revokes all sessions.
-- Password policy is 8-128 characters, requires a number and special character, and uses Argon2id hashes, generic login errors, PostgreSQL-backed fixed-window throttling for auth endpoints, fail-closed limiter unavailability behavior, and common-password/context/pattern checks.
+- Password policy is 8-128 characters, accepts high-entropy passphrases without composition requirements, and uses Argon2id hashes, generic login errors, PostgreSQL-backed fixed-window throttling for auth endpoints, fail-closed limiter unavailability behavior, and common-password/context/pattern checks.
 - Admin support for marking email verified and resending verification emails.
 - Admin season creation, participant-only season pages, commissioner settings, commissioner-sent invites, and invite-only participation.
 - Draft publish/archive lifecycle behavior with one-current-season conflict checks, Eastern-time week boundaries, and first-week join cutoffs.

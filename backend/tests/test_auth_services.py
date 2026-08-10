@@ -113,6 +113,7 @@ class FakeSession:
 def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
     assert "password_too_short" in check_password_strength("short").errors
     assert "password_blank" in check_password_strength("   ").errors
+    assert "password_common" in check_password_strength("password").errors
     assert "password_common" in check_password_strength("Password@123").errors
     assert "password_contains_account_context" in check_password_strength(
         "alice-strong-passphrase",
@@ -128,7 +129,9 @@ def _password_pattern(length: int) -> str:
 
 def test_password_policy_accepts_minimum_long_and_maximum_but_rejects_over_maximum() -> None:
     assert check_password_strength(_password_pattern(8)).is_valid
-    assert check_password_strength("correct-horse-battery9!").is_valid
+    assert check_password_strength(
+        "correct horse battery staple with additional words"
+    ).is_valid
     assert check_password_strength(_password_pattern(128)).is_valid
     assert check_password_strength(_password_pattern(129)).errors == ("password_too_long",)
 
@@ -494,11 +497,14 @@ def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions
         auth_services.reset_password_with_token(
             cast(AsyncSession, session),
             raw_token="raw-reset-token-value",
-            password="correct-horse-battery9!",
+            password="correct horse battery staple with additional words",
         )
     )
 
-    assert verify_password(user.password_hash, "correct-horse-battery9!")
+    assert verify_password(
+        user.password_hash,
+        "correct horse battery staple with additional words",
+    )
     assert seen["marked_token"] is token
     assert seen["revoked_user_id"] == user.id
     assert seen["audit_action"] == "auth.password_reset"
@@ -596,11 +602,14 @@ def test_change_password_updates_hash_after_current_password_match(
             cast(AsyncSession, session),
             user_id=user.id,
             current_password="Current1!",
-            new_password="correct-horse-battery9!",
+            new_password="correct horse battery staple with additional words",
         )
     )
 
-    assert verify_password(user.password_hash, "correct-horse-battery9!")
+    assert verify_password(
+        user.password_hash,
+        "correct horse battery staple with additional words",
+    )
     assert seen == {
         "audit_action": "auth.password_change",
         "audit_outcome": AuditOutcome.SUCCEEDED,
@@ -784,7 +793,7 @@ def test_login_repairs_missing_member_role_and_preserves_password_on_rehash_fail
         auth_services.login_user(
             cast(AsyncSession, FakeSession()),
             identifier="player@example.com",
-            password="correct-horse-battery9!",
+            password="correct horse battery staple with additional words",
         )
     )
 

@@ -487,7 +487,7 @@ describe("auth route behavior", () => {
     expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
   });
 
-  it("submits invite signup and keeps the invite token out of the page", async () => {
+  it("submits invite signup with a long passphrase", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
@@ -498,11 +498,18 @@ describe("auth route behavior", () => {
     renderAt("/signup#token=signup-invite-token");
 
     expect(await screen.findByRole("img", { name: "PSL league symbol" })).toBeTruthy();
+    expect((screen.getByLabelText("Password") as HTMLInputElement).maxLength).toBe(128);
     expect(screen.queryByLabelText("Email")).toBeNull();
     expect(screen.queryByLabelText("Display name")).toBeNull();
     await user.type(screen.getByLabelText("Username"), "Pending1");
-    await user.type(screen.getByLabelText("Password"), "Passw0rd!");
-    await user.type(screen.getByLabelText("Confirm password"), "Passw0rd!");
+    await user.type(
+      screen.getByLabelText("Password"),
+      "correct horse battery staple with additional words",
+    );
+    await user.type(
+      screen.getByLabelText("Confirm password"),
+      "correct horse battery staple with additional words",
+    );
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(await screen.findByText(/Account created/i)).toBeTruthy();
@@ -512,7 +519,7 @@ describe("auth route behavior", () => {
       expect.objectContaining({
         body: JSON.stringify({
           invite_token: "signup-invite-token",
-          password: "Passw0rd!",
+          password: "correct horse battery staple with additional words",
           username: "Pending1"
         }),
         method: "POST"
