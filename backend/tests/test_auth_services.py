@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -118,6 +119,34 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
         email="alice@example.com",
         username="alice",
     ).errors
+
+
+def _password_pattern(length: int) -> str:
+    pattern = "aA1!bB2@"
+    return "".join(pattern[index % len(pattern)] for index in range(length))
+
+
+def test_password_policy_accepts_minimum_long_and_maximum_but_rejects_over_maximum() -> None:
+    assert check_password_strength(_password_pattern(8)).is_valid
+    assert check_password_strength("correct-horse-battery9!").is_valid
+    assert check_password_strength(_password_pattern(128)).is_valid
+    assert check_password_strength(_password_pattern(129)).errors == ("password_too_long",)
+
+
+def test_password_policy_accepts_generated_password_manager_credential() -> None:
+    credential = "P9!" + "-".join(
+        secrets.choice("aA1!bB2@") for _ in range(60)
+    )
+
+    result = check_password_strength(
+        credential,
+        email="player@example.com",
+        username="player",
+        display_name="Player",
+    )
+
+    assert len(credential) <= 128
+    assert result.is_valid, result.errors
 
 
 def test_password_hashing_uses_argon2id_and_verifies() -> None:
@@ -465,11 +494,11 @@ def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions
         auth_services.reset_password_with_token(
             cast(AsyncSession, session),
             raw_token="raw-reset-token-value",
-            password="Passw0rd!",
+            password="correct-horse-battery9!",
         )
     )
 
-    assert verify_password(user.password_hash, "Passw0rd!")
+    assert verify_password(user.password_hash, "correct-horse-battery9!")
     assert seen["marked_token"] is token
     assert seen["revoked_user_id"] == user.id
     assert seen["audit_action"] == "auth.password_reset"
@@ -567,11 +596,11 @@ def test_change_password_updates_hash_after_current_password_match(
             cast(AsyncSession, session),
             user_id=user.id,
             current_password="Current1!",
-            new_password="Passw0rd!",
+            new_password="correct-horse-battery9!",
         )
     )
 
-    assert verify_password(user.password_hash, "Passw0rd!")
+    assert verify_password(user.password_hash, "correct-horse-battery9!")
     assert seen == {
         "audit_action": "auth.password_change",
         "audit_outcome": AuditOutcome.SUCCEEDED,
@@ -695,10 +724,11 @@ def test_verify_email_grants_member_role_and_returns_rbac_state(
     }
 
 
-def test_login_repairs_missing_member_role_and_returns_rbac_state(
+def test_login_repairs_missing_member_role_and_preserves_password_on_rehash_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = make_user()
+    original_password_hash = user.password_hash
     user.status = UserStatus.ACTIVE
     user.email_verified_at = datetime(2026, 5, 30, 12, 0, tzinfo=UTC)
     session = UserSession(
@@ -729,6 +759,9 @@ def test_login_repairs_missing_member_role_and_returns_rbac_state(
         seen["member_audit"] = kwargs["audit"]
         return True
 
+    def fake_rehash_password(*args: object, **kwargs: object) -> str:
+        raise PasswordValidationError(("password_policy_failed",))
+
     async def fake_rbac_state(*args: object, **kwargs: object) -> auth_rbac.UserRbacState:
         return auth_rbac.UserRbacState(
             roles=("member",),
@@ -738,7 +771,8 @@ def test_login_repairs_missing_member_role_and_returns_rbac_state(
     monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
     monkeypatch.setattr(auth_services, "verify_password", fake_verify_password)
     monkeypatch.setattr(auth_services, "create_user_session", fake_create_session)
-    monkeypatch.setattr(auth_services, "password_hash_needs_rehash", lambda value: False)
+    monkeypatch.setattr(auth_services, "password_hash_needs_rehash", lambda value: True)
+    monkeypatch.setattr(auth_services, "hash_password", fake_rehash_password)
     monkeypatch.setattr(
         auth_rbac,
         "ensure_member_role_for_verified_user",
@@ -750,10 +784,11 @@ def test_login_repairs_missing_member_role_and_returns_rbac_state(
         auth_services.login_user(
             cast(AsyncSession, FakeSession()),
             identifier="player@example.com",
-            password="Passw0rd!",
+            password="correct-horse-battery9!",
         )
     )
 
+    assert user.password_hash == original_password_hash
     assert result.roles == ("member",)
     assert result.permissions == ("user_dashboard.read", "season_vault.write")
     assert result.raw_session_token == "raw-session-token"
