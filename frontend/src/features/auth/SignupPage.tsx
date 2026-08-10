@@ -5,7 +5,8 @@ import { registerUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 
 const USERNAME_HELP = "Username must be 6 to 15 letters or numbers.";
-const PASSWORD_HELP = "Use 8 to 20 characters with at least one number and one special character.";
+const PASSWORD_HELP =
+  "Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.";
 
 export function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -129,7 +130,7 @@ export function SignupPage() {
                 autoComplete="new-password"
                 className="input arcane-input"
                 id="signup-password"
-                maxLength={20}
+                maxLength={128}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Password"
                 type="password"
@@ -148,7 +149,7 @@ export function SignupPage() {
                 autoComplete="new-password"
                 className="input arcane-input"
                 id="signup-confirm-password"
-                maxLength={20}
+                maxLength={128}
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 placeholder="Confirm password"
                 type="password"
@@ -182,7 +183,7 @@ function validateSignup(username: string, password: string, confirmPassword: str
   if (!/^[A-Za-z0-9]{6,15}$/.test(username.trim())) {
     return USERNAME_HELP;
   }
-  if (!/^(?=.*\d)(?=.*[^A-Za-z0-9]).{8,20}$/.test(password)) {
+  if (password.length < 8 || password.length > 128) {
     return PASSWORD_HELP;
   }
   if (password !== confirmPassword) {

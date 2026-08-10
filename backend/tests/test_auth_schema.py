@@ -92,7 +92,7 @@ def _password_pattern(length: int) -> str:
     "password",
     (
         _password_pattern(8),
-        "correct-horse-battery9!",
+        "correct horse battery staple with additional words",
         _password_pattern(128),
     ),
 )
@@ -142,6 +142,30 @@ def test_password_schemas_reject_password_above_maximum() -> None:
         LoginRequest(identifier="player@example.com", password=password)
 
 
+def test_new_password_schemas_enforce_minimum_but_existing_credentials_remain_permissive() -> None:
+    short_password = _password_pattern(7)
+
+    with pytest.raises(ValidationError):
+        PasswordResetConfirmRequest(
+            token="signup-invite-token",
+            password=short_password,
+        )
+    with pytest.raises(ValidationError):
+        PasswordChangeRequest(
+            current_password="Passw0rd!",
+            new_password=short_password,
+        )
+
+    assert PasswordChangeRequest(
+        current_password=short_password,
+        new_password=_password_pattern(8),
+    ).current_password == short_password
+    assert LoginRequest(
+        identifier="player@example.com",
+        password=short_password,
+    ).password == short_password
+
+
 def test_register_request_rejects_password_below_minimum() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
@@ -151,10 +175,10 @@ def test_register_request_rejects_password_below_minimum() -> None:
         )
 
 
-def test_register_request_rejects_password_without_number_or_special_character() -> None:
+def test_register_request_rejects_common_password() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
             invite_token="signup-invite-token",
             username="PlayerOne",
-            password="password",
+            password="Password123",
         )
