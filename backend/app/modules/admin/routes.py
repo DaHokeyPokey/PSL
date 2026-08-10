@@ -57,7 +57,10 @@ from app.modules.auth.dependencies import (
 )
 from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.services import AuthenticatedSessionContext
-from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError
+from app.modules.cards.scryfall_sync import (
+    ScryfallSyncAlreadyRunningError,
+    ScryfallSyncLockUnavailableError,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -420,8 +423,17 @@ async def get_scryfall_sync_status(
     settings: Settings = Depends(get_settings),
 ) -> AdminScryfallSyncStatusResponse:
     latest_run = await admin_services.load_latest_scryfall_sync_run(db)
+    try:
+        is_running = await admin_services.scryfall_sync_is_running()
+    except ScryfallSyncLockUnavailableError as exc:
+        raise ApiError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="scryfall_sync_lock_unavailable",
+            message="Scryfall sync lock is unavailable.",
+        ) from exc
+
     return AdminScryfallSyncStatusResponse(
-        is_running=admin_services.scryfall_sync_is_running(),
+        is_running=is_running,
         sync_mode=settings.scryfall_sync_mode,
         latest_run=(
             AdminScryfallSyncRunResponse.from_run(latest_run)
@@ -442,6 +454,12 @@ async def trigger_scryfall_sync(
             status_code=status.HTTP_409_CONFLICT,
             code="scryfall_sync_already_running",
             message="A Scryfall sync is already running.",
+        ) from exc
+    except ScryfallSyncLockUnavailableError as exc:
+        raise ApiError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="scryfall_sync_lock_unavailable",
+            message="Scryfall sync lock is unavailable.",
         ) from exc
 
     return AdminScryfallSyncRunEnvelope(

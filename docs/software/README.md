@@ -25,7 +25,7 @@ Primary backend areas:
 - `backend/app/modules/decks/` handles profile and season deck APIs.
 - `backend/app/modules/seasons/` handles season creation/settings/lifecycle, invites, notifications, schedules, results, standings, playoffs, dashboard/focus data, and selected-set browsing.
 - `backend/app/modules/vault/` handles season card-pool and profile-vault persistence.
-- `backend/app/integrations/scryfall/` and `backend/app/jobs/scryfall_sync.py` handle Scryfall sync integration and future scheduler boundaries.
+- `backend/app/integrations/scryfall/` and `backend/app/jobs/scryfall_sync.py` handle Scryfall sync integration and scheduler boundaries. Sync coordination uses PostgreSQL rather than process-local state.
 - `backend/app/cli/admin.py` contains local operator commands such as Admin grant and local seed commands.
 
 ### Backend commands
@@ -175,7 +175,7 @@ Failed login audit events remain visible in Website Logs but are excluded from D
 
 ## Scryfall integration
 
-The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, blocks concurrent in-process sync calls, exposes configured sync mode in Admin status/control surfaces, and exposes safe Admin-only status/control endpoints. The browser never receives Scryfall credentials or raw provider payloads.
+The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, and uses fixed-key PostgreSQL session-level advisory lock `16001016` to block concurrent syncs across workers sharing one database. A dedicated connection holds the lock through all batch commits. Manual overlap returns Admin HTTP 409; scheduled overlap is logged and skipped. Lock acquisition failure returns a safe Admin HTTP 503 and starts no provider download. The lock is released on success, provider/database failure, and cancellation; failed unlock invalidates the dedicated connection. The browser never receives Scryfall credentials or raw provider payloads.
 
 ## Known pending product/API work
 

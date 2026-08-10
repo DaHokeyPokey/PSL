@@ -11,7 +11,7 @@ Current status:
 - Task 005 added a backend-local Admin bootstrap command with focused service/CLI tests.
 - Task 008 closeout reran the focused Story 001 backend regression checks.
 - Story 002 task 001 added Scryfall set, card printing, and sync-run SQLAlchemy models plus Alembic revision `20260524_0002`.
-- Story 002 task 002 added the Scryfall HTTP client, mapping/upsert sync service, safe sync-run status/count/error handling, in-process sync coordination, daily sync job helper, and focused sync tests.
+- Story 002 task 002 added the Scryfall HTTP client, mapping/upsert sync service, safe sync-run status/count/error handling, sync job helper, and focused sync tests.
 - Story 002 task 003 added authenticated card and set search APIs.
 - Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control APIs.
 - Story 002 task 005 closeout reran full backend pytest, approved live Scryfall metadata validation, and Alembic current/check.
@@ -265,10 +265,11 @@ Story 002 task 002 added the backend-owned Scryfall sync service:
 - `ScryfallClient.fetch_sets()` requests `/sets`.
 - `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload. `ScryfallClient.fetch_default_cards()` remains a list-returning helper for callers that explicitly need materialized card data.
 - HTTP requests retry transient failures for up to three total attempts.
-- `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `duel_deck`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and rejects concurrent in-process sync calls.
-- `run_scryfall_sync_job()` and `add_daily_scryfall_sync_job()` provide the future scheduler integration boundary.
+- `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `duel_deck`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and holds a fixed-key PostgreSQL session-level advisory lock for the full sync.
+- `run_scryfall_sync_job()` acquires that lock on a dedicated connection before requesting provider data, so multiple workers cannot download or mutate the same bulk sync concurrently. Manual conflicts return HTTP 409; scheduled conflicts are logged as skipped. Lock acquisition failures return a safe HTTP 503 for manual requests and never start provider work.
+- `add_daily_scryfall_sync_job()` provides the scheduler registration boundary; its local `max_instances=1` setting is only an optimization because PostgreSQL is the concurrency authority.
 
-Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation do not exist yet. The frontend Admin sync screen exists as of Story 002 task 004.
+Scheduler startup wiring and cache invalidation implementation remain separate pending work. The frontend Admin sync screen exists as of Story 002 task 004.
 
 ## Card Search API
 
@@ -289,14 +290,14 @@ This route requires a verified authenticated active season participant or global
 
 Story 002 task 004 blocker resolution added Admin-only Scryfall sync status/control routes under the configured API prefix, currently `/api/v1`:
 
-- `GET /api/v1/admin/scryfall-sync` - returns whether an in-process sync is running and the latest safe sync-run status/count/error summary when one exists.
+- `GET /api/v1/admin/scryfall-sync` - probes the shared PostgreSQL advisory lock and returns whether a distributed sync is running, plus the latest safe sync-run status/count/error summary when one exists.
 - `POST /api/v1/admin/scryfall-sync` - triggers the approved manual Scryfall sync path and returns the resulting safe sync-run summary.
 
-These routes require a verified authenticated user with the protected `admin` role. The current frontend gates the route and control with effective permissions (`scryfall_sync.read` and `scryfall_sync.write`) as UX support, but backend authorization remains authoritative. Non-Admin users receive `admin_required`; unauthenticated users receive `unauthenticated`. If a sync is already running, the manual trigger returns `scryfall_sync_already_running` with HTTP 409.
+These routes require a verified authenticated user with the protected `admin` role. The current frontend gates the route and control with effective permissions (`scryfall_sync.read` and `scryfall_sync.write`) as UX support, but backend authorization remains authoritative. Non-Admin users receive `admin_required`; unauthenticated users receive `unauthenticated`. If a sync is already running, the manual trigger returns `scryfall_sync_already_running` with HTTP 409. If PostgreSQL cannot confirm lock ownership, it returns `scryfall_sync_lock_unavailable` with HTTP 503 and does not contact Scryfall. Scheduled overlap is an expected skipped outcome, not an unbounded wait.
 
 The response intentionally omits raw provider payloads, sync metadata JSON, Scryfall credentials, session data, and internal error details. The manual trigger uses the backend-owned Scryfall client; the browser never receives Scryfall credentials.
 
-Scheduler startup wiring, multi-process sync coordination, and cache invalidation implementation are still separate pending work.
+The advisory lock key is fixed at `16001016` and is scoped to the shared PostgreSQL database. It is held on a dedicated connection through all sync commits and released on success, failure, or cancellation. A failed unlock invalidates that connection so a pooled connection cannot retain the lock.
 
 ## Season Persistence
 

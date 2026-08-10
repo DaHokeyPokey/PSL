@@ -18,7 +18,10 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
-from app.modules.cards.scryfall_sync import ScryfallSyncAlreadyRunningError
+from app.modules.cards.scryfall_sync import (
+    ScryfallSyncAlreadyRunningError,
+    ScryfallSyncLockUnavailableError,
+)
 from app.modules.users.models import User, UserStatus
 
 
@@ -93,6 +96,10 @@ def _verified_context(*, roles: tuple[GlobalRole, ...] = ()) -> AuthenticatedSes
     return AuthenticatedSessionContext(user=user, global_roles=roles, session=session)
 
 
+async def _sync_lock_is_not_running() -> bool:
+    return False
+
+
 def _sync_run(**overrides: object) -> ScryfallSyncRun:
     values: dict[str, object] = {
         "id": uuid.uuid4(),
@@ -144,7 +151,7 @@ def test_admin_scryfall_sync_status_returns_latest_safe_run(
         "load_latest_scryfall_sync_run",
         fake_load_latest_scryfall_sync_run,
     )
-    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", lambda: False)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", _sync_lock_is_not_running)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,)
@@ -167,6 +174,42 @@ def test_admin_scryfall_sync_status_returns_latest_safe_run(
     assert "metadata_json" not in response.text
 
 
+def test_admin_scryfall_sync_status_reports_lock_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_load_latest_scryfall_sync_run(db: object) -> None:
+        return None
+
+    async def fake_scryfall_sync_is_running() -> bool:
+        raise ScryfallSyncLockUnavailableError()
+
+    monkeypatch.setattr(
+        admin_services,
+        "load_latest_scryfall_sync_run",
+        fake_load_latest_scryfall_sync_run,
+    )
+    monkeypatch.setattr(
+        admin_services,
+        "scryfall_sync_is_running",
+        fake_scryfall_sync_is_running,
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "scryfall_sync_lock_unavailable",
+            "message": "Scryfall sync lock is unavailable.",
+        }
+    }
+
+
 def test_admin_scryfall_sync_status_includes_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -178,7 +221,7 @@ def test_admin_scryfall_sync_status_includes_mode(
         "load_latest_scryfall_sync_run",
         fake_load_latest_scryfall_sync_run,
     )
-    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", lambda: False)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", _sync_lock_is_not_running)
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[get_settings] = lambda: Settings(scryfall_sync_mode="manual")
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
@@ -243,6 +286,33 @@ def test_admin_scryfall_sync_manual_trigger_reports_conflict_when_running(
         "error": {
             "code": "scryfall_sync_already_running",
             "message": "A Scryfall sync is already running.",
+        }
+    }
+
+
+def test_admin_scryfall_sync_manual_trigger_reports_lock_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_run_scryfall_sync_job(
+        *,
+        started_by_user_id: uuid.UUID | None = None,
+    ) -> ScryfallSyncRun:
+        raise ScryfallSyncLockUnavailableError()
+
+    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    response = client.post("/api/v1/admin/scryfall-sync")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "scryfall_sync_lock_unavailable",
+            "message": "Scryfall sync lock is unavailable.",
         }
     }
 

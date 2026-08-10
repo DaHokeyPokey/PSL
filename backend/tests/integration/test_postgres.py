@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +21,12 @@ from app.core.errors import ApiError
 from app.db import session as db_session
 from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
+from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
+from app.modules.cards.scryfall_sync import (
+    PostgresScryfallSyncLock,
+    ScryfallSyncAlreadyRunningError,
+    sync_scryfall_cards,
+)
 from app.modules.users.models import User, UserStatus
 
 pytestmark = pytest.mark.integration
@@ -324,3 +330,142 @@ def test_auth_rate_limit_fixed_window_resets_at_boundary(
         assert not await attempt(auth_dependencies.PostgresAuthRateLimiter())
 
     integration_loop.run_until_complete(check_database())
+
+
+class EmptyScryfallClient:
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        return []
+
+    async def fetch_default_cards(self) -> list[dict[str, object]]:
+        return []
+
+    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+        if False:
+            yield {}
+
+
+class BlockingScryfallClient(EmptyScryfallClient):
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.fetch_sets_count = 0
+
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        self.fetch_sets_count += 1
+        self.started.set()
+        await self.release.wait()
+        return []
+
+
+class FailingScryfallClient(EmptyScryfallClient):
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        raise RuntimeError("provider failure for lock release test")
+
+
+def test_postgres_advisory_lock_contends_across_connections(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    async def check_lock() -> None:
+        async with postgres_engine.connect() as first_connection:
+            async with postgres_engine.connect() as second_connection:
+                first_lock = PostgresScryfallSyncLock(first_connection)
+                second_lock = PostgresScryfallSyncLock(second_connection)
+
+                assert await first_lock.acquire() is True
+                assert await second_lock.acquire() is False
+
+                await first_lock.release()
+                assert await second_lock.acquire() is True
+                await second_lock.release()
+
+    integration_loop.run_until_complete(check_lock())
+
+
+def test_postgres_lock_prevents_second_sync_from_starting_provider(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def check_sync_contention() -> None:
+        first_client = BlockingScryfallClient()
+        second_client = BlockingScryfallClient()
+        async with postgres_engine.connect() as first_connection:
+            async with postgres_engine.connect() as second_connection:
+                async with sessionmaker() as first_db:
+                    async with sessionmaker() as second_db:
+                        first_task = asyncio.create_task(
+                            sync_scryfall_cards(
+                                first_db,
+                                client=first_client,
+                                lock=PostgresScryfallSyncLock(first_connection),
+                            )
+                        )
+                        await first_client.started.wait()
+
+                        with pytest.raises(ScryfallSyncAlreadyRunningError):
+                            await sync_scryfall_cards(
+                                second_db,
+                                client=second_client,
+                                lock=PostgresScryfallSyncLock(second_connection),
+                            )
+
+                        assert second_client.fetch_sets_count == 0
+                        first_client.release.set()
+                        first_run = await first_task
+                        assert first_run.status is ScryfallSyncRunStatus.SUCCEEDED
+
+    integration_loop.run_until_complete(check_sync_contention())
+
+
+def test_postgres_lock_releases_after_failure_and_cancellation(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def check_release() -> None:
+        async with postgres_engine.connect() as first_connection:
+            async with postgres_engine.connect() as second_connection:
+                async with sessionmaker() as first_db:
+                    failed_run = await sync_scryfall_cards(
+                        first_db,
+                        client=FailingScryfallClient(),
+                        lock=PostgresScryfallSyncLock(first_connection),
+                    )
+                    assert failed_run.status is ScryfallSyncRunStatus.FAILED
+
+                second_lock = PostgresScryfallSyncLock(second_connection)
+                assert await second_lock.acquire() is True
+                await second_lock.release()
+
+                blocking_client = BlockingScryfallClient()
+                async with sessionmaker() as cancelled_db:
+                    cancelled_task = asyncio.create_task(
+                        sync_scryfall_cards(
+                            cancelled_db,
+                            client=blocking_client,
+                            lock=PostgresScryfallSyncLock(first_connection),
+                        )
+                    )
+                    await blocking_client.started.wait()
+                    cancelled_task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await cancelled_task
+
+                    cancelled_result = await cancelled_db.execute(
+                        select(ScryfallSyncRun)
+                        .order_by(ScryfallSyncRun.started_at.desc())
+                        .limit(1)
+                    )
+                    cancelled_run = cancelled_result.scalars().first()
+                    assert cancelled_run is not None
+                    assert cancelled_run.status is ScryfallSyncRunStatus.FAILED
+                    assert cancelled_run.safe_error_summary == "Scryfall sync was cancelled."
+
+                cancellation_lock = PostgresScryfallSyncLock(second_connection)
+                assert await cancellation_lock.acquire() is True
+                await cancellation_lock.release()
+
+    integration_loop.run_until_complete(check_release())
