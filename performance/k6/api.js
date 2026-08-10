@@ -129,7 +129,7 @@ function login(identifier, password, label) {
     endpoint("/auth/login"),
     JSON.stringify({ identifier, password }),
     {
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: BASE_URL },
       jar: http.cookieJar(),
       tags: { workflow: "auth_login" },
     },
