@@ -597,7 +597,7 @@ describe("Commissioner portal routes", () => {
     const standings = await screen.findByLabelText("Current season standings");
     expect(within(standings).getByRole("heading", { name: "Standings" })).toBeTruthy();
     expect(within(standings).getByText("Highlighted rows need card-pool follow-up.")).toBeTruthy();
-    expect(within(standings).getByText("#1")).toBeTruthy();
+    expect(await within(standings).findByText("#1")).toBeTruthy();
     expect(within(standings).getByText("10")).toBeTruthy();
     expect(within(standings).getByText("Card pool")).toBeTruthy();
     expect(within(standings).getByText("Follow-up")).toBeTruthy();
