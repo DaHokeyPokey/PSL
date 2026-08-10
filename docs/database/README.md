@@ -205,6 +205,16 @@ Scryfall persistence should not expose:
 - invite tokens
 - session data
 
+### Distributed Scryfall sync lock
+
+Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.
+
+The sync opens a dedicated PostgreSQL connection, calls non-blocking `pg_try_advisory_lock(bigint)`, and keeps that connection until all sync commits finish. A second manual request receives `scryfall_sync_already_running` / HTTP 409. A scheduled overlap is logged as skipped. The lock path never waits indefinitely and provider downloads begin only after acquisition succeeds.
+
+Connection, query, or lock-confirmation failure stops before provider work and returns safe `scryfall_sync_lock_unavailable` / HTTP 503 for manual requests. Unlock runs in `finally`; on unlock failure the dedicated connection is invalidated so a pooled connection cannot retain the session lock. Sync failure summaries remain safe, and cancellation releases the lock while preserving failed-run state when persistence is available.
+
+The scheduler's local `max_instances=1` setting is only an optimization. PostgreSQL advisory locking is the authority across processes, containers, and workers. PostgreSQL releases session-level advisory locks when a dedicated backend connection terminates.
+
 ## Audit and security-sensitive data
 
 PSL stores audit events for security and operational flows. Audit behavior is security-sensitive. Failed login events remain visible in Website Logs but do not count toward Admin Database health recent-error/degraded status.

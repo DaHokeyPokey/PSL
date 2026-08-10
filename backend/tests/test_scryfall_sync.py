@@ -10,10 +10,18 @@ import httpx
 import pytest
 
 from app.integrations.scryfall.client import ScryfallClient, ScryfallClientError
-from app.jobs.scryfall_sync import add_daily_scryfall_sync_job
-from app.modules.cards.models import CardPrinting, ScryfallSet, ScryfallSyncRunStatus
+from app.jobs import scryfall_sync as scryfall_sync_job
+from app.jobs.scryfall_sync import add_daily_scryfall_sync_job, run_scheduled_scryfall_sync
+from app.modules.cards.models import (
+    CardPrinting,
+    ScryfallSet,
+    ScryfallSyncRun,
+    ScryfallSyncRunStatus,
+)
 from app.modules.cards.scryfall_sync import (
     ScryfallSyncAlreadyRunningError,
+    ScryfallSyncClient,
+    ScryfallSyncLockUnavailableError,
     sync_scryfall_cards,
 )
 
@@ -78,12 +86,39 @@ class FakeSession:
         self.rollback_count += 1
 
 
+class FailingCommitSession(FakeSession):
+    async def commit(self) -> None:
+        raise RuntimeError("database commit failed")
+
+
+class FakeScryfallSyncLock:
+    def __init__(self, *, available: bool = True) -> None:
+        self.available = available
+        self.acquired = False
+        self.release_count = 0
+
+    async def acquire(self) -> bool:
+        if not self.available:
+            raise ScryfallSyncLockUnavailableError()
+        if self.acquired:
+            return False
+        self.acquired = True
+        return True
+
+    async def release(self) -> None:
+        assert self.acquired
+        self.acquired = False
+        self.release_count += 1
+
+
 class FakeScryfallClient:
     def __init__(self, *, sets: list[dict[str, object]], cards: list[dict[str, object]]) -> None:
         self.sets = sets
         self.cards = cards
+        self.fetch_sets_called = False
 
     async def fetch_sets(self) -> list[dict[str, object]]:
+        self.fetch_sets_called = True
         return self.sets
 
     async def fetch_default_cards(self) -> list[dict[str, object]]:
@@ -134,6 +169,22 @@ class UnsafeFailingScryfallClient:
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         raise AssertionError("cards should not be streamed after set fetch failure")
         yield {}
+
+
+def _run_sync(
+    db: FakeSession,
+    client: ScryfallSyncClient,
+    *,
+    card_batch_size: int = 1000,
+) -> ScryfallSyncRun:
+    return asyncio.run(
+        sync_scryfall_cards(
+            db,
+            client=client,
+            lock=FakeScryfallSyncLock(),
+            card_batch_size=card_batch_size,
+        )
+    )
 
 
 def _set_payload(**overrides: object) -> dict[str, object]:
@@ -227,7 +278,7 @@ def test_sync_upserts_allowed_paper_records_without_deleting_existing_data() -> 
         ],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+    sync_run = _run_sync(db, client)
 
     added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
@@ -269,7 +320,7 @@ def test_sync_excludes_non_beta_sets_and_cards() -> None:
         ],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+    sync_run = _run_sync(db, client)
 
     added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
@@ -289,7 +340,7 @@ def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
         cards=[_card_payload(name="Streaming Test Card")],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client, card_batch_size=1))
+    sync_run = _run_sync(db, client, card_batch_size=1)
 
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
     assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
@@ -346,7 +397,7 @@ def test_sync_preserves_face_images_for_transform_cards() -> None:
         ],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+    sync_run = _run_sync(db, client)
 
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
     assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
@@ -395,7 +446,7 @@ def test_sync_commits_card_batches_while_importing_stream() -> None:
         ],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client, card_batch_size=2))
+    sync_run = _run_sync(db, client, card_batch_size=2)
 
     assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
     assert sync_run.cards_seen_count == 3
@@ -492,7 +543,7 @@ def test_scryfall_client_errors_hide_raw_provider_payloads() -> None:
 def test_sync_records_safe_failed_status_when_provider_fetch_fails() -> None:
     db = FakeSession()
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=FailingScryfallClient()))
+    sync_run = _run_sync(db, FailingScryfallClient())
 
     assert sync_run.status is ScryfallSyncRunStatus.FAILED
     assert sync_run.safe_error_summary == "Scryfall request failed."
@@ -507,7 +558,7 @@ def test_sync_records_safe_failed_status_when_provider_fetch_fails() -> None:
 def test_sync_hides_unexpected_exception_details_from_safe_status() -> None:
     db = FakeSession()
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=UnsafeFailingScryfallClient()))
+    sync_run = _run_sync(db, UnsafeFailingScryfallClient())
 
     assert sync_run.status is ScryfallSyncRunStatus.FAILED
     assert sync_run.safe_error_summary == "Scryfall sync failed."
@@ -527,7 +578,7 @@ def test_sync_commits_valid_records_and_marks_run_failed_for_malformed_records()
         ],
     )
 
-    sync_run = asyncio.run(sync_scryfall_cards(db, client=client))
+    sync_run = _run_sync(db, client)
 
     added_sets = [item for item in db.added if isinstance(item, ScryfallSet)]
     added_cards = [item for item in db.added if isinstance(item, CardPrinting)]
@@ -545,10 +596,11 @@ def test_sync_commits_valid_records_and_marks_run_failed_for_malformed_records()
     assert db.rollback_count == 0
 
 
-def test_sync_rejects_concurrent_runs_in_process() -> None:
+def test_sync_rejects_lock_conflict_without_provider_download() -> None:
     async def run_concurrent_syncs() -> None:
         started = asyncio.Event()
         release = asyncio.Event()
+        lock = FakeScryfallSyncLock()
 
         class BlockingClient:
             async def fetch_sets(self) -> list[dict[str, object]]:
@@ -564,18 +616,120 @@ def test_sync_rejects_concurrent_runs_in_process() -> None:
                     yield {}
 
         first_task = asyncio.create_task(
-            sync_scryfall_cards(FakeSession(), client=BlockingClient())
+            sync_scryfall_cards(
+                FakeSession(),
+                client=BlockingClient(),
+                lock=lock,
+            )
         )
         await started.wait()
         with pytest.raises(ScryfallSyncAlreadyRunningError):
             await sync_scryfall_cards(
                 FakeSession(),
                 client=FakeScryfallClient(sets=[], cards=[]),
+                lock=lock,
             )
         release.set()
         await first_task
+        assert lock.release_count == 1
 
     asyncio.run(run_concurrent_syncs())
+
+
+def test_sync_releases_lock_when_provider_fails() -> None:
+    lock = FakeScryfallSyncLock()
+
+    sync_run = asyncio.run(
+        sync_scryfall_cards(
+            FakeSession(),
+            client=FailingScryfallClient(),
+            lock=lock,
+        )
+    )
+
+    assert sync_run.status is ScryfallSyncRunStatus.FAILED
+    assert lock.release_count == 1
+
+
+def test_sync_releases_lock_when_database_commit_fails() -> None:
+    lock = FakeScryfallSyncLock()
+
+    with pytest.raises(RuntimeError, match="database commit failed"):
+        asyncio.run(
+            sync_scryfall_cards(
+                FailingCommitSession(),
+                client=FakeScryfallClient(sets=[], cards=[]),
+                lock=lock,
+            )
+        )
+
+    assert lock.release_count == 1
+
+
+def test_sync_does_not_start_provider_when_lock_is_unavailable() -> None:
+    client = FakeScryfallClient(sets=[], cards=[])
+
+    with pytest.raises(ScryfallSyncLockUnavailableError):
+        asyncio.run(
+            sync_scryfall_cards(
+                FakeSession(),
+                client=client,
+                lock=FakeScryfallSyncLock(available=False),
+            )
+        )
+
+    assert client.fetch_sets_called is False
+
+
+def test_sync_releases_lock_when_cancelled() -> None:
+    async def run_cancelled_sync() -> None:
+        started = asyncio.Event()
+        lock = FakeScryfallSyncLock()
+
+        class BlockingClient:
+            async def fetch_sets(self) -> list[dict[str, object]]:
+                started.set()
+                await asyncio.Event().wait()
+                return []
+
+            async def fetch_default_cards(self) -> list[dict[str, object]]:
+                return []
+
+            async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+                if False:
+                    yield {}
+
+        task = asyncio.create_task(
+            sync_scryfall_cards(
+                FakeSession(),
+                client=BlockingClient(),
+                lock=lock,
+            )
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert lock.release_count == 1
+
+    asyncio.run(run_cancelled_sync())
+
+
+def test_scheduled_scryfall_sync_skips_when_already_running(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def fake_run_scryfall_sync_job() -> ScryfallSyncRun:
+        raise ScryfallSyncAlreadyRunningError()
+
+    monkeypatch.setattr(scryfall_sync_job, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+
+    with caplog.at_level("INFO"):
+        result = asyncio.run(run_scheduled_scryfall_sync())
+
+    assert result is None
+    assert "skipped" in caplog.text
+    assert "already running" in caplog.text
 
 
 def test_daily_scryfall_sync_job_registers_once_per_day() -> None:

@@ -7,9 +7,11 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Protocol, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.security import utc_now
+from app.db.session import get_engine
 from app.integrations.scryfall.client import ScryfallClientError
 from app.modules.cards.models import (
     CardPrinting,
@@ -46,7 +48,7 @@ DISALLOWED_CARD_LAYOUTS = frozenset(
 )
 SAFE_ERROR_MAX_LENGTH = 500
 DEFAULT_CARD_BATCH_SIZE = 1000
-_SYNC_LOCK = asyncio.Lock()
+SCRYFALL_SYNC_LOCK_KEY = 16_001_016
 
 
 class ScryfallSyncClient(Protocol):
@@ -57,6 +59,14 @@ class ScryfallSyncClient(Protocol):
         pass
 
     def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
+        pass
+
+
+class ScryfallSyncLock(Protocol):
+    async def acquire(self) -> bool:
+        pass
+
+    async def release(self) -> None:
         pass
 
 
@@ -82,8 +92,90 @@ class ScryfallSyncAlreadyRunningError(RuntimeError):
         super().__init__("A Scryfall sync is already running.")
 
 
-def scryfall_sync_is_running() -> bool:
-    return _SYNC_LOCK.locked()
+class ScryfallSyncLockUnavailableError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Scryfall sync lock is unavailable.")
+
+
+async def open_scryfall_sync_lock_connection() -> AsyncConnection:
+    connection: AsyncConnection | None = None
+    try:
+        connection = get_engine().connect()
+        await connection.start()
+    except asyncio.CancelledError:
+        if connection is not None:
+            try:
+                await connection.close()
+            except Exception:
+                pass
+        raise
+    except Exception:
+        if connection is not None:
+            try:
+                await connection.close()
+            except Exception:
+                pass
+        raise ScryfallSyncLockUnavailableError() from None
+    if connection is None:
+        raise ScryfallSyncLockUnavailableError()
+    return connection
+
+
+class PostgresScryfallSyncLock:
+    def __init__(self, connection: AsyncConnection) -> None:
+        self._connection = connection
+        self._acquired = False
+
+    async def acquire(self) -> bool:
+        try:
+            acquired = await self._connection.scalar(
+                text("SELECT pg_try_advisory_lock(CAST(:lock_key AS bigint))"),
+                {"lock_key": SCRYFALL_SYNC_LOCK_KEY},
+            )
+        except Exception:
+            raise ScryfallSyncLockUnavailableError() from None
+
+        if acquired is False:
+            return False
+        if acquired is not True:
+            raise ScryfallSyncLockUnavailableError()
+        self._acquired = True
+        return True
+
+    async def release(self) -> None:
+        if not self._acquired:
+            return
+        self._acquired = False
+        try:
+            released = await self._connection.scalar(
+                text("SELECT pg_advisory_unlock(CAST(:lock_key AS bigint))"),
+                {"lock_key": SCRYFALL_SYNC_LOCK_KEY},
+            )
+            if released is not True:
+                raise RuntimeError("Scryfall sync advisory lock release was not confirmed.")
+        except asyncio.CancelledError:
+            await self._invalidate_connection()
+            raise
+        except Exception:
+            await self._invalidate_connection()
+
+    async def _invalidate_connection(self) -> None:
+        try:
+            await self._connection.invalidate()
+        except Exception:
+            pass
+
+
+async def scryfall_sync_is_running() -> bool:
+    connection = await open_scryfall_sync_lock_connection()
+    try:
+        lock = PostgresScryfallSyncLock(connection)
+        try:
+            return not await lock.acquire()
+        finally:
+            await lock.release()
+    finally:
+        await connection.close()
 
 
 def _normalize_code(value: object) -> str:
@@ -383,13 +475,14 @@ async def sync_scryfall_cards(
     db: ScryfallSyncDbSession,
     *,
     client: ScryfallSyncClient,
+    lock: ScryfallSyncLock,
     started_by_user_id: uuid.UUID | None = None,
     card_batch_size: int = DEFAULT_CARD_BATCH_SIZE,
 ) -> ScryfallSyncRun:
-    if _SYNC_LOCK.locked():
+    if not await lock.acquire():
         raise ScryfallSyncAlreadyRunningError()
 
-    async with _SYNC_LOCK:
+    try:
         sync_run = ScryfallSyncRun(
             id=uuid.uuid4(),
             status=ScryfallSyncRunStatus.RUNNING,
@@ -409,6 +502,15 @@ async def sync_scryfall_cards(
         )
         db.add(sync_run)
         await db.flush()
+
+        async def record_failed_sync(safe_error_summary: str) -> None:
+            sync_run.status = ScryfallSyncRunStatus.FAILED
+            sync_run.finished_at = utc_now()
+            sync_run.safe_error_summary = safe_error_summary
+            await db.rollback()
+            db.add(sync_run)
+            await db.flush()
+            await db.commit()
 
         try:
             raw_sets = list(await client.fetch_sets())
@@ -478,22 +580,29 @@ async def sync_scryfall_cards(
 
             await db.flush()
             await db.commit()
+        except asyncio.CancelledError:
+            try:
+                await record_failed_sync("Scryfall sync was cancelled.")
+            except Exception:
+                pass
+            raise
         except Exception as exc:
-            sync_run.status = ScryfallSyncRunStatus.FAILED
-            sync_run.finished_at = utc_now()
-            sync_run.safe_error_summary = _safe_error_summary(exc)
-            await db.rollback()
-            db.add(sync_run)
-            await db.flush()
-            await db.commit()
+            await record_failed_sync(_safe_error_summary(exc))
 
         return sync_run
+    finally:
+        await lock.release()
 
 
 __all__ = [
+    "PostgresScryfallSyncLock",
+    "SCRYFALL_SYNC_LOCK_KEY",
     "ScryfallSyncAlreadyRunningError",
     "ScryfallSyncClient",
     "ScryfallSyncDbSession",
+    "ScryfallSyncLock",
+    "ScryfallSyncLockUnavailableError",
+    "open_scryfall_sync_lock_connection",
     "scryfall_sync_is_running",
     "sync_scryfall_cards",
 ]
