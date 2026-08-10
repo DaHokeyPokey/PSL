@@ -679,12 +679,16 @@ function AccountSettingsPanel({
               autoComplete="new-password"
               className="input"
               id="profile-new-password"
+              maxLength={128}
+              minLength={8}
               onChange={(event) => onNewPasswordChange(event.target.value)}
               type="password"
               value={newPassword}
             />
           </div>
-          <p className="help">Use 12 to 128 characters.</p>
+          <p className="help">
+            Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
+          </p>
         </div>
         {error ? <p className="help is-danger">{error}</p> : null}
         {message ? <p className="help is-success">{message}</p> : null}

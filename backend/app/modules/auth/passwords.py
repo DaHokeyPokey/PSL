@@ -29,13 +29,17 @@ COMMON_PASSWORDS = frozenset(
     }
 )
 
-SEQUENTIAL_PATTERNS = (
-    "0123456789",
-    "9876543210",
-    "abcdefghijklmnopqrstuvwxyz",
-    "zyxwvutsrqponmlkjihgfedcba",
-    "qwertyuiop",
-    "poiuytrewq",
+SEQUENTIAL_PATTERNS = tuple(
+    sequence[index : index + MIN_PASSWORD_LENGTH]
+    for sequence in (
+        "0123456789",
+        "9876543210",
+        "abcdefghijklmnopqrstuvwxyz",
+        "zyxwvutsrqponmlkjihgfedcba",
+        "qwertyuiop",
+        "poiuytrewq",
+    )
+    for index in range(len(sequence) - MIN_PASSWORD_LENGTH + 1)
 )
 
 REPEATED_CHAR_RE = re.compile(r"(.)\1{7,}", re.IGNORECASE)

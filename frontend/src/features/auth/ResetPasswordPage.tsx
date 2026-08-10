@@ -98,12 +98,16 @@ export function ResetPasswordPage() {
                 autoComplete="new-password"
                 className="input"
                 id="reset-new-password"
+                maxLength={128}
+                minLength={8}
                 onChange={(event) => setNewPassword(event.target.value)}
                 type="password"
                 value={newPassword}
               />
             </div>
-            <p className="help">Use 12 to 128 characters.</p>
+            <p className="help">
+              Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
+            </p>
           </div>
 
           {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}

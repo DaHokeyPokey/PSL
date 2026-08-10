@@ -115,6 +115,8 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
     assert "password_blank" in check_password_strength("   ").errors
     assert "password_common" in check_password_strength("password").errors
     assert "password_common" in check_password_strength("Password@123").errors
+    for password in ("12345678", "abcdefgh", "qwertyui"):
+        assert "password_sequential_pattern" in check_password_strength(password).errors
     assert "password_contains_account_context" in check_password_strength(
         "alice-strong-passphrase",
         email="alice@example.com",
