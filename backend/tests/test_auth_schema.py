@@ -2,7 +2,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.db.base import Base
-from app.modules.auth.schemas import RegisterRequest
+from app.modules.auth.schemas import (
+    LoginRequest,
+    PasswordChangeRequest,
+    PasswordResetConfirmRequest,
+    RegisterRequest,
+)
 
 
 def test_auth_and_audit_tables_are_registered() -> None:
@@ -76,6 +81,74 @@ def test_register_request_keeps_valid_cased_username() -> None:
     )
 
     assert payload.username == "PlayerOne"
+
+
+def _password_pattern(length: int) -> str:
+    pattern = "aA1!bB2@"
+    return "".join(pattern[index % len(pattern)] for index in range(length))
+
+
+@pytest.mark.parametrize(
+    "password",
+    (
+        _password_pattern(8),
+        "correct-horse-battery9!",
+        _password_pattern(128),
+    ),
+)
+def test_password_schemas_accept_minimum_long_and_maximum_passwords(
+    password: str,
+) -> None:
+    register = RegisterRequest(
+        invite_token="signup-invite-token",
+        username="PlayerOne",
+        password=password,
+    )
+    assert register.password == password
+    assert PasswordResetConfirmRequest(
+        token="signup-invite-token",
+        password=password,
+    ).password == password
+    assert PasswordChangeRequest(
+        current_password=password,
+        new_password=password,
+    ).new_password == password
+    assert LoginRequest(
+        identifier="player@example.com",
+        password=password,
+    ).password == password
+
+
+def test_password_schemas_reject_password_above_maximum() -> None:
+    password = _password_pattern(129)
+
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            invite_token="signup-invite-token",
+            username="PlayerOne",
+            password=password,
+        )
+    with pytest.raises(ValidationError):
+        PasswordResetConfirmRequest(
+            token="signup-invite-token",
+            password=password,
+        )
+    with pytest.raises(ValidationError):
+        PasswordChangeRequest(
+            current_password="Passw0rd!",
+            new_password=password,
+        )
+    with pytest.raises(ValidationError):
+        LoginRequest(identifier="player@example.com", password=password)
+
+
+def test_register_request_rejects_password_below_minimum() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(
+            invite_token="signup-invite-token",
+            username="PlayerOne",
+            password=_password_pattern(7),
+        )
 
 
 def test_register_request_rejects_password_without_number_or_special_character() -> None:
