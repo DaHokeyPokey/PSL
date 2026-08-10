@@ -780,7 +780,10 @@ def test_logout_revokes_session_when_cookie_exists_and_clears_cookie(
     client = TestClient(app)
     client.cookies.set("psl_session", "raw-session-token")
 
-    response = client.post("/api/v1/auth/logout")
+    response = client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": "http://testserver"},
+    )
 
     assert response.status_code == 204
     assert revoked_tokens == ["raw-session-token"]
