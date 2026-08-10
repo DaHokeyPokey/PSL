@@ -257,6 +257,12 @@ describe("auth route behavior", () => {
     renderAt("/reset-password#token=raw-reset-token", (path) => paths.push(path));
 
     expect(await screen.findByRole("heading", { name: "Set new password" })).toBeTruthy();
+    expect(
+      screen.getByText("Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.")
+    ).toBeTruthy();
+    const newPassword = screen.getByLabelText("New password") as HTMLInputElement;
+    expect(newPassword.minLength).toBe(8);
+    expect(newPassword.maxLength).toBe(128);
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/reset-password");
     });

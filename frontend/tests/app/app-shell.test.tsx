@@ -550,6 +550,12 @@ describe("AppShell", () => {
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Site Settings" }));
     expect(screen.getByRole("heading", { name: "Account settings" })).toBeTruthy();
+    expect(
+      screen.getByText("Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.")
+    ).toBeTruthy();
+    const newPassword = screen.getByLabelText("New password") as HTMLInputElement;
+    expect(newPassword.minLength).toBe(8);
+    expect(newPassword.maxLength).toBe(128);
     await user.type(screen.getByLabelText("Current password"), "Current1!");
     await user.type(screen.getByLabelText("New password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Change password" }));
