@@ -1,6 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Save, Send, Trash2 } from "lucide-react";
-import type { FormEvent, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../../app/AuthSessionContext";

@@ -22,15 +22,13 @@ import {
   loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeasonStandings,
-  setScheduleMainTable
-} from "../../api/seasons";
-import type {
-  CommissionerDashboardResponse,
-  PlayoffBracket,
-  ScheduleMatch,
-  SeasonDetail,
-  SeasonSchedule,
-  StandingRow
+  setScheduleMainTable,
+  type CommissionerDashboardResponse,
+  type PlayoffBracket,
+  type ScheduleMatch,
+  type SeasonDetail,
+  type SeasonSchedule,
+  type StandingRow
 } from "../../api/seasons";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";

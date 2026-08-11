@@ -8,22 +8,17 @@ import {
   loadSeasonParticipants,
   loadSeasonSchedule,
   loadSeasonStandings,
-  loadWeeklySeasonStandings
+  loadWeeklySeasonStandings,
+  type PlayoffBracket,
+  type ScheduleMatch,
+  type SchedulePlayer,
+  type SeasonDetail,
+  type SeasonParticipant,
+  type SeasonSchedule,
+  type SeasonUserSummary,
+  type StandingRow
 } from "../../api/seasons";
-import type {
-  PlayoffBracket,
-  PlayoffMatch,
-  PlayoffSeed,
-  ScheduleMatch,
-  SchedulePlayer,
-  SeasonDetail,
-  SeasonParticipant,
-  SeasonSchedule,
-  SeasonUserSummary,
-  StandingRow
-} from "../../api/seasons";
-import { loadCardPool } from "../../api/vault";
-import type { CardPoolEntry } from "../../api/vault";
+import { loadCardPool, type CardPoolEntry } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
@@ -66,7 +61,7 @@ export function SeasonPage() {
   const session = useAuthSession();
   const [data, setData] = useState<SeasonPageData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [, setIsLoading] = useState(true);
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [selectedWeekId, setSelectedWeekId] = useState("");
   const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
@@ -75,7 +70,7 @@ export function SeasonPage() {
   const [isPoolLoading, setIsPoolLoading] = useState(false);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
   const [leagueTableError, setLeagueTableError] = useState<string | null>(null);
-  const [isLeagueTableLoading, setIsLeagueTableLoading] = useState(false);
+  const [, setIsLeagueTableLoading] = useState(false);
 
   useEffect(() => {
     if (!seasonId) {
@@ -861,100 +856,9 @@ function PoolBreakdownTable({ rows }: { rows: PoolBreakdownRow[] }) {
   );
 }
 
-function PlayoffBracketSummary({
-  bracket,
-  participants,
-  standings
-}: {
-  bracket: PlayoffBracket | null;
-  participants: SeasonParticipant[];
-  standings: StandingRow[];
-}) {
-  if (!bracket) {
-    return (
-      <div className="psl-playoff-bracket-placeholder">
-        <p>No published playoff bracket yet.</p>
-        <p>The bracket will appear here after the commissioner publishes it.</p>
-      </div>
-    );
-  }
 
-  const groupedMatches = groupPlayoffMatchesByRound(bracket.matches);
 
-  return (
-    <>
-      <div className="psl-playoff-bracket-placeholder">
-        <p>{formatLifecyclePhase(bracket.status)} bracket</p>
-        <p>{bracket.size}-player playoff bracket.</p>
-      </div>
 
-      {bracket.seeds.length > 0 ? (
-        <div className="psl-playoff-seed-list" aria-label="Playoff seeds">
-          {sortedSeeds(bracket).map((seed) => (
-            <span className="tag is-light" key={seed.id}>
-              Seed {seed.seedNumber}: {participantName(seed.userId, participants, standings)}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      {groupedMatches.length > 0 ? (
-        <div className="psl-playoff-round-list">
-          {groupedMatches.map(([roundNumber, matches]) => (
-            <article className="psl-playoff-round" key={roundNumber}>
-              <h3 className="title is-6">Round {roundNumber}</h3>
-              <div className="psl-playoff-match-list">
-                {matches.map((match) => (
-                  <PlayoffMatchCard
-                    key={match.id}
-                    match={match}
-                    participants={participants}
-                    standings={standings}
-                  />
-                ))}
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="notification is-light">No playoff matches are published yet.</div>
-      )}
-    </>
-  );
-}
-
-function PlayoffMatchCard({
-  match,
-  participants,
-  standings
-}: {
-  match: PlayoffMatch;
-  participants: SeasonParticipant[];
-  standings: StandingRow[];
-}) {
-  const playerOne = match.playerOneUserId
-    ? participantName(match.playerOneUserId, participants, standings)
-    : placeholderForSeed(match.playerOneSeedNumber);
-  const playerTwo = match.playerTwoUserId
-    ? participantName(match.playerTwoUserId, participants, standings)
-    : placeholderForSeed(match.playerTwoSeedNumber);
-  const winnerName = match.winnerUserId
-    ? participantName(match.winnerUserId, participants, standings)
-    : null;
-
-  return (
-    <article className="psl-playoff-match">
-      <h4>{match.label}</h4>
-      <p className="psl-playoff-match-players">
-        {playerOne} vs {playerTwo}
-      </p>
-      <p>
-        {formatLifecyclePhase(match.bracketStage)}
-        {winnerName ? ` - Winner: ${winnerName}` : " - Result pending"}
-      </p>
-    </article>
-  );
-}
 
 function SeasonRulesModal({
   onClose,
@@ -1147,43 +1051,13 @@ function poolBreakdownFromEntries(entries: CardPoolEntry[]): Omit<PoolBreakdownR
   return breakdown;
 }
 
-function groupPlayoffMatchesByRound(matches: PlayoffMatch[]): Array<[number, PlayoffMatch[]]> {
-  const grouped = new Map<number, PlayoffMatch[]>();
-  for (const match of matches) {
-    grouped.set(match.roundNumber, [...(grouped.get(match.roundNumber) ?? []), match]);
-  }
-  return [...grouped.entries()]
-    .sort(([firstRound], [secondRound]) => firstRound - secondRound)
-    .map(
-      ([roundNumber, roundMatches]) =>
-        [
-          roundNumber,
-          [...roundMatches].sort((first, second) => first.matchNumber - second.matchNumber)
-        ] as [number, PlayoffMatch[]]
-    );
-}
 
-function sortedSeeds(bracket: PlayoffBracket): PlayoffSeed[] {
-  return [...bracket.seeds].sort((first, second) => first.seedNumber - second.seedNumber);
-}
 
-function participantName(
-  userId: string,
-  participants: SeasonParticipant[],
-  standings: StandingRow[]
-): string {
-  const standing = standings.find((row) => row.member.id === userId);
-  if (standing) {
-    return displayUserSummary(standing.member);
-  }
 
-  const participant = participants.find((item) => item.user.id === userId);
-  return participant ? displayUserSummary(participant.user) : "TBD";
-}
 
-function placeholderForSeed(seedNumber: number | null): string {
-  return seedNumber ? `Seed ${seedNumber}` : "TBD";
-}
+
+
+
 
 function displaySchedulePlayer(player: SchedulePlayer | null): string {
   return player ? displayUserSummary(player) : "TBD";

@@ -9,8 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -745,29 +744,32 @@ function AuditSection() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    void loadAuditLogs();
-  }, []);
+  const loadAuditLogs = useCallback(
+    async (requestedQuery: string, requestedOutcome: AdminAuditOutcome | "") => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const response = await listAdminAuditLogs({
+          outcome: requestedOutcome,
+          query: requestedQuery
+        });
+        setAuditLogs(response.items);
+      } catch (caught) {
+        setError(safeAdminPortalError(caught));
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    []
+  );
 
-  async function loadAuditLogs(requestedQuery = searchQuery, requestedOutcome = outcome) {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const response = await listAdminAuditLogs({
-        outcome: requestedOutcome,
-        query: requestedQuery
-      });
-      setAuditLogs(response.items);
-    } catch (caught) {
-      setError(safeAdminPortalError(caught));
-    } finally {
-      setIsLoading(false);
-    }
-  }
+  useEffect(() => {
+    void loadAuditLogs("", "");
+  }, [loadAuditLogs]);
 
   function filterLogs(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void loadAuditLogs();
+    void loadAuditLogs(searchQuery, outcome);
   }
 
   return (

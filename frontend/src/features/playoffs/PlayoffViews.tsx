@@ -8,7 +8,7 @@ import {
   Trophy,
   Wand2
 } from "lucide-react";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";

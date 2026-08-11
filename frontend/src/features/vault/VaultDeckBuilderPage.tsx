@@ -15,8 +15,17 @@ import {
   WalletCards,
   X
 } from "lucide-react";
-import type { CSSProperties, ChangeEvent, DragEvent, FormEvent, MouseEvent, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState
+} from "react";
 
 import {
   type CardSearchItem,
@@ -61,7 +70,6 @@ import {
   buildProfileDeckDraftSummary,
   buildSeasonDeckDraftSummary,
   profileDeckDraftFromDetail,
-  removeGroupFromDraftCards,
   saveDeckCardsFromDraft,
   seasonDeckDraftFromDetail,
   type DeckDraftCard
@@ -392,6 +400,8 @@ export function VaultDeckBuilderPage({
     };
     document.addEventListener("mouseup", finishPointerDrag);
     return () => document.removeEventListener("mouseup", finishPointerDrag);
+  // Drag cleanup reads refs; listener updates only when active selections change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deckDragSelectionIds, sourceDragSelectionIds]);
 
   const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
@@ -493,11 +503,11 @@ export function VaultDeckBuilderPage({
 
   useEffect(() => {
     setSearchPage(1);
-  }, [searchOrder, searchPageSize]);
+  }, [searchOrder, searchPageSize, setSearchPage]);
 
   useEffect(() => {
     setVaultPage(1);
-  }, [vaultOrder, vaultPageSize]);
+  }, [vaultOrder, vaultPageSize, setVaultPage]);
 
   useEffect(() => {
     setSearchSelectedCardQuantities((currentQuantities) =>
@@ -525,7 +535,8 @@ export function VaultDeckBuilderPage({
     deckSelectedManaColors,
     deckSelectedManaValues,
     deckSelectedRarities,
-    deckSelectedSetCodes
+    deckSelectedSetCodes,
+    setDeckPage
   ]);
 
   useEffect(() => {
@@ -611,7 +622,17 @@ export function VaultDeckBuilderPage({
     setDeckExpandedSetGroups([]);
     setDeckSetFilterQuery("");
     setDeckSelectedCardIds([]);
-  }, [activeDeckId]);
+  }, [
+    activeDeckId,
+    setDeckExpandedSetGroups,
+    setDeckSearchQuery,
+    setDeckSelectedManaColors,
+    setDeckSelectedManaValues,
+    setDeckSelectedRarities,
+    setDeckSelectedSetCodes,
+    setDeckSetFilterQuery,
+    setOpenDeckFilter
+  ]);
 
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);

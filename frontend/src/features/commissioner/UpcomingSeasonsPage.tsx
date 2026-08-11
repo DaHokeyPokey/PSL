@@ -182,7 +182,7 @@ export function UpcomingSeasonsPage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedSeason?.id]);
+  }, [selectedSeason]);
 
   const currentEditForm = selectedSeason ? editFormFromSeason(selectedSeason) : emptyEditForm();
   const hasEditedSettings =
@@ -205,7 +205,7 @@ export function UpcomingSeasonsPage() {
         setSchedule(existingSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
-      } catch (caught) {
+      } catch {
         setHasLoadedSchedule(true);
         setError("Schedule could not be loaded.");
       } finally {

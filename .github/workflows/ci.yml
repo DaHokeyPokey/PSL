@@ -119,6 +119,8 @@ jobs:
       - run: npm ci
       - name: Audit frontend dependencies
         run: npm run security:audit
+      - name: Lint frontend
+        run: npm run lint
       - run: npm test
       - run: npm run typecheck
       - run: npm run build

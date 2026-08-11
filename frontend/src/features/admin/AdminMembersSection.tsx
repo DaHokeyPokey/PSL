@@ -1,6 +1,5 @@
 import { Plus, Search, Trash2, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   grantAdminMemberRole,
