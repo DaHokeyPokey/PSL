@@ -43,6 +43,7 @@ Run frontend commands from `frontend/`:
 
 ```text
 npm.cmd install
+npm.cmd run lint
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test
 npm.cmd run typecheck
