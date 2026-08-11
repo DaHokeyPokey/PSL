@@ -1,5 +1,5 @@
 import { Archive, Eye, MailPlus, Rocket, Search, UserMinus } from "lucide-react";
-import { FormEvent, ReactNode, useContext, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -1131,6 +1131,26 @@ function SeasonCardPoolPanel({
   const [error, setError] = useState<string | null>(null);
   const [isLoadingPool, setIsLoadingPool] = useState(false);
 
+  const loadPoolForOwner = useCallback(
+    async (ownerUserId: string) => {
+      if (!ownerUserId) {
+        setError("Select a season participant first.");
+        return;
+      }
+
+      setError(null);
+      setIsLoadingPool(true);
+      try {
+        setPool(await loadCardPool({ ownerUserId, seasonId }));
+      } catch (caught) {
+        setError(safeSeasonError(caught, "We could not load this card pool."));
+      } finally {
+        setIsLoadingPool(false);
+      }
+    },
+    [seasonId]
+  );
+
   useEffect(() => {
     if (!selectedOwnerId) {
       setSelectedOwnerId(currentUserId ?? participants[0]?.user.id ?? "");
@@ -1144,28 +1164,11 @@ function SeasonCardPoolPanel({
 
     setSelectedOwnerId(currentUserId);
     void loadPoolForOwner(currentUserId);
-  }, [currentUserId, reloadKey]);
+  }, [currentUserId, loadPoolForOwner, reloadKey]);
 
   async function handleViewPool(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await loadPoolForOwner(selectedOwnerId);
-  }
-
-  async function loadPoolForOwner(ownerUserId: string) {
-    if (!ownerUserId) {
-      setError("Select a season participant first.");
-      return;
-    }
-
-    setError(null);
-    setIsLoadingPool(true);
-    try {
-      setPool(await loadCardPool({ ownerUserId, seasonId }));
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not load this card pool."));
-    } finally {
-      setIsLoadingPool(false);
-    }
   }
 
   return (

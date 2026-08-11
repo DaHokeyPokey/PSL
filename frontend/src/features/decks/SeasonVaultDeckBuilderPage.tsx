@@ -1,12 +1,14 @@
-import type { FormEvent, MouseEvent } from "react";
-import { useContext, useEffect, useState } from "react";
+import { type FormEvent, type MouseEvent, useContext, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
-import { searchSelectedSetCards } from "../../api/cards";
-import type { CardSearchItem } from "../../api/cards";
+import { searchSelectedSetCards, type CardSearchItem } from "../../api/cards";
 import { loadSeason } from "../../api/seasons";
-import { loadWeeklySubmission, upsertWeeklySubmission } from "../../api/vault";
-import type { CardFinish, WeeklySubmission } from "../../api/vault";
+import {
+  loadWeeklySubmission,
+  upsertWeeklySubmission,
+  type CardFinish,
+  type WeeklySubmission
+} from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
@@ -114,7 +116,7 @@ export function SeasonVaultDeckBuilderPage() {
     return () => {
       isMounted = false;
     };
-  }, [isWeeklyAddOpen, seasonId]);
+  }, [isWeeklyAddOpen, seasonId, weeklySearchQuery]);
 
   if (!seasonId) {
     return (

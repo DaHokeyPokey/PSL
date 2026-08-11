@@ -4,7 +4,6 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { loadCurrentUser, logoutUser } from "../api/auth";
 import { loadProfile, type ProfileCurrentSeason } from "../api/profile";
 import {
-  MagicSymbol,
   type MagicSymbolClass,
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";

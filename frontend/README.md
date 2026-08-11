@@ -51,6 +51,7 @@ Run from `frontend/`. On this Windows/PowerShell setup, use `npm.cmd` because `n
 
 ```powershell
 npm.cmd install
+npm.cmd run lint
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test -- tests/api/auth.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx
 npm.cmd test -- tests/api/auth.test.ts tests/api/cards.test.ts tests/api/admin.test.ts tests/app/app-shell.test.tsx tests/app/auth-routes.test.tsx tests/app/admin-card-routes.test.tsx
