@@ -1,0 +1,918 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.models import GlobalRole
+from app.modules.seasons import schedules as schedule_services
+from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
+from app.modules.seasons.models import (
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
+    SeasonStatus,
+)
+from app.modules.seasons.services import (
+    CommissionerDashboardMemberResult,
+    CommissionerDashboardResult,
+    CommissionerSeasonFocusResult,
+    SeasonDetailResult,
+    SeasonLifecycleState,
+)
+from tests.support.season_api_fixtures import (
+    FakeDb,
+    FakeExecuteResult,
+    FakeSeasonSession,
+    _season,
+    _set_record,
+    _user,
+    _verified_context,
+    clear_dependency_overrides,  # noqa: F401
+)
+
+
+def test_commissioner_draft_list_returns_scoped_drafts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner.id, status=SeasonStatus.DRAFT)
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.DRAFT,
+            phase="draft",
+            can_publish=False,
+            publish_blockers=("regular_season_end_date_required",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_commissioner_draft_seasons(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonDraftPage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonDraftPage(
+            results=[detail],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "list_commissioner_draft_seasons",
+        fake_list_commissioner_draft_seasons,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/drafts")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["id"] == str(season.id)
+    assert response.json()["items"][0]["status"] == "draft"
+    assert response.json()["items"][0]["initial_pack_count"] == 6
+    assert response.json()["items"][0]["season_pack_count"] == 15
+
+def test_commissioner_upcoming_list_returns_scoped_scheduled_future_seasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 7, 4),
+        season_end_date=date(2026, 8, 29),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_list_commissioner_upcoming_seasons(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonListPage:
+        calls.append({"args": args, **kwargs})
+        return season_services.SeasonListPage(
+            results=[detail],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "list_commissioner_upcoming_seasons",
+        fake_list_commissioner_upcoming_seasons,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner/upcoming?limit=25&offset=0")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "limit": 25,
+            "offset": 0,
+        }
+    ]
+    assert response.json()["items"][0]["id"] == str(season.id)
+    assert response.json()["items"][0]["status"] == "scheduled"
+    assert response.json()["items"][0]["active_participant_count"] == 1
+
+def test_commissioner_can_delete_own_draft_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_delete_draft_season(*args: object, **kwargs: object) -> None:
+        calls.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(
+        season_services,
+        "delete_draft_season",
+        fake_delete_draft_season,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_settings.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.delete(f"/api/v1/seasons/{season_id}/draft")
+
+    assert response.status_code == 204
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "request_id": None,
+            "season_id": season_id,
+        }
+    ]
+
+def test_commissioner_can_cancel_own_upcoming_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_cancel_upcoming_season(*args: object, **kwargs: object) -> None:
+        calls.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(
+        season_services,
+        "cancel_upcoming_season",
+        fake_cancel_upcoming_season,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season_id}/cancel")
+
+    assert response.status_code == 204
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "request_id": None,
+            "season_id": season_id,
+        }
+    ]
+
+def test_commissioner_focus_returns_season_for_current_commissioner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 6),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=2,
+        pending_invite_count=1,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_commissioner_season_focus(*args: object, **kwargs: object) -> (
+        CommissionerSeasonFocusResult
+    ):
+        calls.append({"args": args, **kwargs})
+        return CommissionerSeasonFocusResult(focus="upcoming", detail=detail)
+
+    monkeypatch.setattr(
+        season_services,
+        "get_commissioner_season_focus",
+        fake_get_commissioner_season_focus,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner-focus")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+        }
+    ]
+    assert response.json()["focus"] == "upcoming"
+    assert response.json()["season"]["id"] == str(season.id)
+    assert response.json()["season"]["current_user_role"] == "commissioner"
+
+def test_commissioner_focus_passes_admin_flag_for_admin_users(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    admin = _user(username="psl_admin")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        admin.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 6),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=2,
+        pending_invite_count=1,
+        current_user_role=None,
+        user_is_participant=False,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.SCHEDULED,
+            phase="scheduled",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_commissioner_season_focus(*args: object, **kwargs: object) -> (
+        CommissionerSeasonFocusResult
+    ):
+        calls.append({"args": args, **kwargs})
+        return CommissionerSeasonFocusResult(focus="upcoming", detail=detail)
+
+    monkeypatch.setattr(
+        season_services,
+        "get_commissioner_season_focus",
+        fake_get_commissioner_season_focus,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,),
+        permissions=("season_overview.write",),
+        user=admin,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner-focus")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": True,
+            "actor_user_id": admin.id,
+        }
+    ]
+    assert response.json()["focus"] == "upcoming"
+    assert response.json()["season"]["id"] == str(season.id)
+    assert response.json()["season"]["current_user_role"] is None
+
+def test_commissioner_dashboard_returns_current_summary_and_member_cards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", display_name="Ember Mage")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        status=SeasonStatus.ACTIVE,
+        season_start_date=date(2026, 6, 6),
+    )
+    detail = SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=2,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.ACTIVE,
+            phase="regular_season",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_commissioner_dashboard(*args: object, **kwargs: object) -> (
+        CommissionerDashboardResult
+    ):
+        calls.append({"args": args, **kwargs})
+        return CommissionerDashboardResult(
+            focus="current",
+            detail=detail,
+            current_week_label="Week 3",
+            members=(
+                CommissionerDashboardMemberResult(
+                    user=commissioner,
+                    position=1,
+                    match_record="2-0",
+                    total_card_pool_count=52,
+                ),
+                CommissionerDashboardMemberResult(
+                    user=member,
+                    position=2,
+                    match_record="1-1",
+                    total_card_pool_count=48,
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "get_commissioner_dashboard",
+        fake_get_commissioner_dashboard,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner/dashboard")
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+        }
+    ]
+    body = response.json()
+    assert body["focus"] == "current"
+    assert body["season"]["id"] == str(season.id)
+    assert body["current_week_label"] == "Week 3"
+    assert body["members"] == [
+        {
+            "user": {
+                "id": str(commissioner.id),
+                "username": "commish",
+                "display_name": "Player",
+            },
+            "position": 1,
+            "match_record": "2-0",
+            "total_card_pool_count": 52,
+        },
+        {
+            "user": {
+                "id": str(member.id),
+                "username": "embermage",
+                "display_name": "Ember Mage",
+            },
+            "position": 2,
+            "match_record": "1-1",
+            "total_card_pool_count": 48,
+        },
+    ]
+
+def test_commissioner_focus_selects_current_before_upcoming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    current_season = _season(
+        set_record.id,
+        actor.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 6, 30),
+    )
+    upcoming_season = _season(
+        set_record.id,
+        actor.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 6),
+        season_end_date=date(2026, 8, 29),
+    )
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=current_season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [upcoming_season, current_season],
+            [set_record],
+            [participant],
+            [],
+            [],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is current_season
+    assert result.detail.current_user_role is SeasonParticipantRole.COMMISSIONER
+
+def test_commissioner_focus_selects_completed_buffer_before_upcoming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    completed_season = _season(
+        set_record.id,
+        actor.id,
+        name="Completed Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 5, 28),
+        playoff_start_date=date(2026, 5, 29),
+        playoff_end_date=date(2026, 6, 4),
+    )
+    upcoming_season = _season(
+        set_record.id,
+        actor.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 7, 4),
+        season_end_date=date(2026, 8, 29),
+    )
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=completed_season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [upcoming_season, completed_season],
+            [set_record],
+            [participant],
+            [],
+            [],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 6, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == "latest_completed"
+    assert result.detail is not None
+    assert result.detail.season is completed_season
+
+def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", display_name="Ember Mage")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 1),
+        season_end_date=date(2026, 8, 31),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    member_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite_acceptance",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_one = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 6, 6),
+    )
+    round_two = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=2,
+        label="Week 2",
+        round_start_date=date(2026, 6, 13),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_one.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=commissioner_participant.id,
+        player_two_participant_id=member_participant.id,
+        player_one_user_id=commissioner.id,
+        player_two_user_id=member.id,
+    )
+    match_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=commissioner.id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [schedule],
+            [set_record],
+            [commissioner_participant, member_participant],
+            [],
+            [],
+            [(commissioner_participant, commissioner), (member_participant, member)],
+            [round_one, round_two],
+            [match],
+            [match_result],
+            [(commissioner.id, 52), (member.id, 48)],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_dashboard(
+            db,
+            actor_user_id=commissioner.id,
+        )
+    )
+
+    assert result.focus == "current"
+    assert result.current_week_label == "Week 2"
+    assert result.detail is not None
+    assert result.detail.season is season
+    assert [
+        (
+            member.user.username,
+            member.position,
+            member.match_record,
+            member.total_card_pool_count,
+        )
+        for member in result.members
+    ] == [
+        ("commish", 1, "1-0", 52),
+        ("embermage", 2, "0-1", 48),
+    ]
+
+def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", display_name="Ember Mage")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 1),
+        season_end_date=date(2026, 8, 31),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    member_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite_acceptance",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    draft_schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.DRAFT,
+        version=1,
+    )
+    round_one = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=draft_schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 6, 6),
+    )
+    round_two = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=draft_schedule.id,
+        round_number=2,
+        label="Week 2",
+        round_start_date=date(2026, 6, 13),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=draft_schedule.id,
+        round_id=round_one.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=commissioner_participant.id,
+        player_two_participant_id=member_participant.id,
+        player_one_user_id=commissioner.id,
+        player_two_user_id=member.id,
+    )
+    class DashboardAutoPublishSession(FakeSeasonSession):
+        async def execute(self, statement: object) -> FakeExecuteResult:
+            self.executed_statements.append(statement)
+            statement_text = str(statement)
+            if "FROM seasons" in statement_text:
+                return FakeExecuteResult([season])
+            if "FROM scryfall_sets" in statement_text:
+                return FakeExecuteResult([set_record])
+            if "FROM season_participants JOIN users" in statement_text:
+                return FakeExecuteResult(
+                    [(commissioner_participant, commissioner), (member_participant, member)]
+                )
+            if "FROM season_participants" in statement_text:
+                return FakeExecuteResult([commissioner_participant, member_participant])
+            if "FROM season_invites" in statement_text:
+                return FakeExecuteResult([])
+            if "FROM season_schedules" in statement_text:
+                return FakeExecuteResult([])
+            if "FROM season_schedule_rounds" in statement_text:
+                return FakeExecuteResult([round_one, round_two])
+            if "FROM season_matches" in statement_text:
+                return FakeExecuteResult([match])
+            if "FROM season_match_results" in statement_text:
+                return FakeExecuteResult([])
+            if "FROM season_card_pool_entries" in statement_text:
+                return FakeExecuteResult([(commissioner.id, 52), (member.id, 48)])
+            return FakeExecuteResult([])
+
+    db = DashboardAutoPublishSession(execute_results=[])
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+    publish_calls: list[dict[str, object]] = []
+
+    async def fake_publish_schedule(*args: object, **kwargs: object) -> object:
+        publish_calls.append(kwargs)
+        draft_schedule.status = SeasonScheduleStatus.PUBLISHED
+        draft_schedule.published_at = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+
+        class Result:
+            schedule = draft_schedule
+
+        return Result()
+
+    monkeypatch.setattr(schedule_services, "publish_schedule", fake_publish_schedule)
+
+    result = asyncio.run(
+        season_services.get_commissioner_dashboard(
+            db,
+            actor_user_id=commissioner.id,
+        )
+    )
+
+    assert publish_calls == [
+        {
+            "season_id": season.id,
+            "actor_user_id": commissioner.id,
+            "actor_global_roles": (),
+            "request_id": None,
+        }
+    ]
+    assert draft_schedule.status is SeasonScheduleStatus.PUBLISHED
+    assert result.focus == "current"
+    assert result.current_week_label == "Week 2"
+    assert [member.match_record for member in result.members] == ["0-0", "0-0"]
+
+def test_commissioner_focus_selects_season_for_admin_without_commissioner_participation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = _user(username="psl_admin")
+    commissioner = _user(username="commish")
+    set_record = _set_record()
+    current_season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 6, 30),
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=current_season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [current_season],
+            [set_record],
+            [],
+            [],
+            [],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=admin.id,
+            actor_is_admin=True,
+        )
+    )
+
+    assert commissioner_participant.role is SeasonParticipantRole.COMMISSIONER
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is current_season
+    assert result.detail.current_user_role is None
+
