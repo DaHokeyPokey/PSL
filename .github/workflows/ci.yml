@@ -52,7 +52,42 @@ jobs:
         run: uv export --locked --group dev --no-emit-project --format requirements.txt --output-file /tmp/psl-backend-requirements.txt
       - name: Audit Python dependencies
         run: uv run --with pip-audit python scripts/check_dependency_audit.py --requirements-file /tmp/psl-backend-requirements.txt
-      - run: uv run python -m pytest -m "not integration"
+      - name: Run backend tests with coverage
+        run: >-
+          uv run python -m pytest -m "not integration" --cov=app --cov-branch
+          --cov-report=term-missing --cov-report=html:coverage/html
+          --cov-report=xml:coverage/coverage.xml --cov-report=json:coverage/coverage.json
+      - name: Summarize backend coverage
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          coverage_path = Path("coverage/coverage.json")
+          print("## Backend coverage")
+          if not coverage_path.is_file():
+              print("Coverage summary unavailable; inspect uploaded artifacts.")
+          else:
+              totals = json.loads(coverage_path.read_text(encoding="utf-8"))["totals"]
+
+              def percentage(covered: int, total: int) -> str:
+                  return f"{covered / total * 100:.2f}%" if total else "n/a"
+
+              print("| Metric | Covered | Total | Percent |")
+              print("| --- | ---: | ---: | ---: |")
+              print(f"| Lines | {totals['covered_lines']} | {totals['num_statements']} | {percentage(totals['covered_lines'], totals['num_statements'])} |")
+              print(f"| Branches | {totals['covered_branches']} | {totals['num_branches']} | {percentage(totals['covered_branches'], totals['num_branches'])} |")
+          PY
+      - name: Upload backend coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backend-coverage
+          path: backend/coverage
+          if-no-files-found: warn
+          retention-days: 14
       - run: uv run python -m ruff check .
       - run: uv run python -m mypy app tests
 
@@ -125,7 +160,36 @@ jobs:
         run: npm run security:audit
       - name: Lint frontend
         run: npm run lint
-      - run: npm test
+      - name: Run frontend tests with coverage
+        run: npm run test:coverage
+      - name: Summarize frontend coverage
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          coverage_path = Path("coverage/coverage-summary.json")
+          print("## Frontend coverage")
+          if not coverage_path.is_file():
+              print("Coverage summary unavailable; inspect uploaded artifacts.")
+          else:
+              summary = json.loads(coverage_path.read_text(encoding="utf-8"))["total"]
+              print("| Metric | Covered | Total | Percent |")
+              print("| --- | ---: | ---: | ---: |")
+              for name in ("lines", "branches", "functions"):
+                  metric = summary[name]
+                  print(f"| {name.title()} | {metric['covered']} | {metric['total']} | {metric['pct']}% |")
+          PY
+      - name: Upload frontend coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: frontend-coverage
+          path: frontend/coverage
+          if-no-files-found: warn
+          retention-days: 14
       - run: npm run typecheck
       - run: npm run build
 

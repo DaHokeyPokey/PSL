@@ -74,6 +74,7 @@ uv run alembic upgrade head
 uv run python -m app.cli.admin bootstrap-admin-from-env  # initial Admin only
 uv run uvicorn app.main:app --reload
 uv run pytest -m "not integration"
+uv run pytest -m "not integration" --cov=app --cov-branch --cov-report=term-missing
 uv run ruff check .
 uv run mypy app tests
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
@@ -84,10 +85,10 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_admin_bootstrap.py tests/test_auth
 $env:PYTHONPATH='.'; uv run pytest tests/test_scryfall_sync.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_admin_scryfall_sync_api.py tests/test_scryfall_sync.py tests/test_card_search_api.py tests/test_card_schema.py tests/test_admin_bootstrap.py tests/test_auth_api.py tests/test_auth_services.py tests/test_auth_schema.py tests/test_app.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_season_schema.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_invites_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_access_api.py tests/test_season_settings_api.py tests/test_season_commissioner_api.py tests/test_season_participant_api.py tests/test_season_cancellation_api.py tests/test_season_deck_api.py tests/test_season_invites_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_access_api.py tests/test_season_settings_api.py tests/test_season_commissioner_api.py tests/test_season_participant_api.py tests/test_season_cancellation_api.py tests/test_season_deck_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_card_pool_schema.py tests/test_card_pool_api.py
-$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_api.py tests/test_card_pool_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_card_search_api.py tests/test_season_access_api.py tests/test_season_settings_api.py tests/test_season_commissioner_api.py tests/test_season_participant_api.py tests/test_season_cancellation_api.py tests/test_season_deck_api.py tests/test_card_pool_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run pytest tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_admin_bootstrap.py tests/test_rbac_services.py tests/test_auth_services.py
 $env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_schema.py tests/test_profile_services.py tests/test_auth_api.py tests/test_auth_schema.py tests/test_auth_services.py tests/test_app.py
@@ -116,7 +117,7 @@ uv run alembic upgrade head
 $env:PYTHONPATH='.'; uv run pytest tests/integration -m integration
 ```
 
-Run commands from the `backend/` directory.
+Run commands from the `backend/` directory. Coverage commands write local reports under `backend/coverage/`; CI publishes the terminal summary and uploads HTML, XML, and JSON artifacts. Branch coverage is enabled for backend unit tests, without an enforced threshold until the baseline is reviewed.
 
 ## Docker runtime notes
 
@@ -558,7 +559,7 @@ Story V2-003 season-only cleanup validation/docs closeout:
 ```powershell
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic current
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
-$env:PYTHONPATH='.'; uv run pytest tests/test_auth_services.py tests/test_auth_api.py tests/test_season_api.py tests/test_season_schema.py tests/test_card_pool_schema.py tests/test_card_pool_api.py tests/test_card_search_api.py tests/test_app.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_auth_services.py tests/test_auth_api.py tests/test_season_access_api.py tests/test_season_settings_api.py tests/test_season_commissioner_api.py tests/test_season_participant_api.py tests/test_season_cancellation_api.py tests/test_season_deck_api.py tests/test_season_schema.py tests/test_card_pool_schema.py tests/test_card_pool_api.py tests/test_card_search_api.py tests/test_app.py
 $env:UV_CACHE_DIR='uv-cache'; uv run ruff check app tests
 $env:PYTHONPATH='.'; uv run mypy app tests
 ```
@@ -568,7 +569,7 @@ Results: Alembic `current` reported `20260530_0008 (head)`, Alembic `check` foun
 Story V2-004 season structure and portal foundations validation/docs closeout:
 
 ```powershell
-$env:PYTHONPATH='.'; uv run pytest tests/test_season_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
+$env:PYTHONPATH='.'; uv run pytest tests/test_season_access_api.py tests/test_season_settings_api.py tests/test_season_commissioner_api.py tests/test_season_participant_api.py tests/test_season_cancellation_api.py tests/test_season_deck_api.py tests/test_season_schema.py tests/test_season_lifecycle.py tests/test_season_invites_api.py tests/test_rbac_services.py tests/test_admin_rbac_api.py tests/test_auth_services.py tests/test_auth_api.py tests/test_admin_bootstrap.py tests/test_admin_scryfall_sync_api.py
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic current
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run alembic check
 $env:UV_CACHE_DIR='uv-cache'; $env:PYTHONPATH='.'; uv run ruff check app tests

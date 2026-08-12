@@ -31,6 +31,7 @@ Run backend commands from `backend/`:
 uv sync --group dev
 uv run uvicorn app.main:app --reload
 uv run pytest
+uv run pytest -m "not integration" --cov=app --cov-branch --cov-report=term-missing
 uv run ruff check .
 uv run mypy app tests
 $requirements = Join-Path $env:TEMP "psl-backend-requirements.txt"
@@ -46,6 +47,7 @@ npm.cmd install
 npm.cmd run lint
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test
+npm.cmd run test:coverage
 npm.cmd run typecheck
 npm.cmd run build
 npm.cmd run security:audit

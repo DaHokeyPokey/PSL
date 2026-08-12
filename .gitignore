@@ -18,6 +18,9 @@ build/
 *.tar
 *.gz
 *.sha256
+coverage/
+.coverage
+.coverage.*
 __pycache__/
 *.pyc
 .pytest_cache/

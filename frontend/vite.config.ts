@@ -37,6 +37,13 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    exclude: ["e2e/**", "**/node_modules/**", "**/dist/**"]
+    exclude: ["e2e/**", "**/node_modules/**", "**/dist/**"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary", "json", "html", "lcov"],
+      reportsDirectory: "coverage",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/api/generated/**", "src/vite-env.d.ts"]
+    }
   }
 });

@@ -36,11 +36,14 @@ Run from `backend/`:
 uv sync --group dev
 uv run uvicorn app.main:app --reload
 uv run pytest
+uv run pytest -m "not integration" --cov=app --cov-branch --cov-report=term-missing
 uv run ruff check .
 uv run mypy app tests
 ```
 
 Use focused pytest files for scoped changes. The route/test map in `.lazytrails/maps/route-test-map.md` maps backend areas to recommended tests.
+
+Coverage runs with `--cov-branch` for backend unit tests and writes reports under `backend/coverage/`. Frontend coverage uses Vitest's V8 provider and writes reports under `frontend/coverage/`. CI prints line and branch summaries for both suites, includes frontend function coverage, and uploads HTML, XML/LCOV, and JSON artifacts. PostgreSQL integration, Playwright, and k6 jobs remain separate runtime gates.
 
 ### API contract artifact
 
@@ -59,6 +62,8 @@ uv run python scripts/export_openapi.py --check
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
 - Pull-request CI cancels superseded runs and executes a build-only image validation without GHCR login or publishing. Main validation, image publishing, label synchronization, and release publishing are not cancelled by that policy.
+- Issue #23 baseline: backend unit tests measured 77.96% lines and 56.26% branches; frontend tests measured 86.57% lines, 80.44% branches, and 81.91% functions. These are review baselines, not pass/fail thresholds.
+- Coverage is a regression signal. Review changed line/branch coverage against the baseline before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 
 ## Frontend
 
@@ -84,6 +89,7 @@ npm.cmd run api:check
 npm.cmd run lint
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test
+npm.cmd run test:coverage
 npm.cmd run typecheck
 npm.cmd run build
 ```
@@ -205,7 +211,7 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 
 Use the smallest safe validation for the changed area. Examples:
 
-- Backend season work: focused pytest files such as `tests/test_season_api.py`, `tests/test_schedule_api.py`, `tests/test_results_api.py`, or `tests/test_playoff_api.py` as appropriate.
+- Backend season work: focused pytest files such as `tests/test_season_access_api.py`, `tests/test_season_settings_api.py`, `tests/test_season_commissioner_api.py`, `tests/test_season_participant_api.py`, `tests/test_season_cancellation_api.py`, `tests/test_season_deck_api.py`, `tests/test_schedule_api.py`, `tests/test_results_api.py`, or `tests/test_playoff_api.py` as appropriate.
 - Backend Admin/RBAC work: `tests/test_admin_rbac_api.py`, `tests/test_rbac_services.py`, and related auth tests as needed.
 - Frontend route/API work: matching `frontend/tests/api/*` and `frontend/tests/app/*` files plus `npm.cmd run typecheck` when TypeScript contracts or route assembly change.
 - Docker/static-serving/security-header work: `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py` for the FastAPI SPA fallback, route protection, and security headers, plus Docker build/run only when explicitly approved.
