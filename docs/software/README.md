@@ -42,6 +42,17 @@ uv run mypy app tests
 
 Use focused pytest files for scoped changes. The route/test map in `.lazytrails/maps/route-test-map.md` maps backend areas to recommended tests.
 
+### API contract artifact
+
+FastAPI and Pydantic schemas are the API source of truth. From `backend/`, export deterministic `openapi.json` without database access or live services:
+
+```text
+uv run python scripts/export_openapi.py
+uv run python scripts/export_openapi.py --check
+```
+
+`backend/openapi.json` and `frontend/src/api/generated/openapi.ts` are checked-in generated artifacts. Never edit them manually. CI checks both artifacts for drift; hand-written frontend wrappers remain responsible for auth, errors, request serialization, and ergonomic domain types.
+
 ### CI reproducibility and maintenance
 
 - CI and production image use the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version`; CI reports the installed version before dependency sync.
@@ -68,6 +79,8 @@ Run from `frontend/` on Windows/PowerShell:
 
 ```text
 npm.cmd install
+npm.cmd run api:generate
+npm.cmd run api:check
 npm.cmd run lint
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd test

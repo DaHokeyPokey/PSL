@@ -1,0 +1,70 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.main import app
+
+
+def test_api_error_envelope_is_documented() -> None:
+    schema = app.openapi()
+    operation = schema["paths"]["/api/v1/seasons"]["post"]
+
+    assert schema["components"]["schemas"]["ApiErrorResponse"] == {
+        "properties": {
+            "error": {
+                "$ref": "#/components/schemas/ApiErrorDetail",
+            }
+        },
+        "type": "object",
+        "required": ["error"],
+        "title": "ApiErrorResponse",
+    }
+    assert operation["responses"]["422"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ApiErrorResponse"
+    }
+
+
+def test_export_openapi_is_deterministic_without_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.main as main_module
+    from scripts.export_openapi import render_openapi
+
+    def fail_if_database_is_used() -> None:
+        raise AssertionError("OpenAPI export must not access the database.")
+
+    monkeypatch.setattr(main_module, "get_sessionmaker", fail_if_database_is_used)
+    monkeypatch.delenv("PSL_DATABASE_URL", raising=False)
+
+    first = render_openapi()
+    second = render_openapi()
+
+    assert first == second
+    assert '"ApiErrorResponse"' in first
+
+
+def test_checked_in_openapi_artifact_matches_export() -> None:
+    from scripts.export_openapi import OPENAPI_OUTPUT_PATH, render_openapi
+
+    assert OPENAPI_OUTPUT_PATH.read_text(encoding="utf-8") == render_openapi()
+
+
+def test_export_script_runs_without_pythonpath() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    environment.pop("PYTHONPATH", None)
+    environment["PSL_ENVIRONMENT"] = "production"
+
+    result = subprocess.run(
+        [sys.executable, str(backend_root / "scripts" / "export_openapi.py"), "--check"],
+        cwd=backend_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

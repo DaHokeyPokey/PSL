@@ -1,5 +1,10 @@
+import type { components } from "./generated/openapi";
+
 const DEFAULT_ERROR_MESSAGE = "We could not load your session. Please try again.";
 const DEFAULT_API_BASE_PATH = "/api/v1";
+
+export type ApiErrorResponse = components["schemas"]["ApiErrorResponse"];
+export type ApiErrorDetail = ApiErrorResponse["error"];
 
 type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null;
 
@@ -11,17 +16,20 @@ export interface ApiFetchOptions extends Omit<RequestInit, "body" | "credentials
 export class ApiClientError extends Error {
   readonly body: unknown;
   readonly code: string | null;
+  readonly error: ApiErrorDetail | null;
   readonly status: number;
   readonly userMessage: string;
 
   constructor(status: number, body: unknown) {
-    const code = readStringField(body, "code");
+    const error = readApiError(body);
+    const code = error?.code ?? readStringField(body, "code");
     const userMessage = safeErrorMessage(status, code);
 
     super(userMessage);
     this.name = "ApiClientError";
     this.body = body;
     this.code = code;
+    this.error = error;
     this.status = status;
     this.userMessage = userMessage;
   }
@@ -136,6 +144,18 @@ function safeErrorMessage(status: number, code: string | null): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readApiError(value: unknown): ApiErrorDetail | null {
+  if (!isRecord(value) || !isRecord(value.error)) {
+    return null;
+  }
+
+  if (typeof value.error.code !== "string" || typeof value.error.message !== "string") {
+    return null;
+  }
+
+  return value.error as ApiErrorDetail;
 }
 
 function readStringField(value: unknown, field: string): string | null {

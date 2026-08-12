@@ -3,6 +3,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.security import normalize_request_id
@@ -10,6 +11,38 @@ from app.core.security import normalize_request_id
 type ErrorDetail = dict[str, Any]
 type ErrorDetails = ErrorDetail | list[ErrorDetail] | None
 REQUEST_ID_STATE_ATTR = "psl_request_id"
+
+
+class ApiErrorDetail(BaseModel):
+    code: str
+    message: str
+    request_id: str | None = None
+    details: Any | None = None
+
+
+class ApiErrorResponse(BaseModel):
+    error: ApiErrorDetail
+
+
+API_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status_code: {
+        "model": ApiErrorResponse,
+        "description": "PSL error envelope.",
+    }
+    for status_code in (
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+        status.HTTP_409_CONFLICT,
+        status.HTTP_413_CONTENT_TOO_LARGE,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        status.HTTP_502_BAD_GATEWAY,
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+}
 
 
 class ApiError(Exception):

@@ -68,4 +68,29 @@ describe("apiFetch base URL contract", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("exposes structured API error envelopes", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "permission_required",
+            message: "Permission required.",
+            details: { permission: "season_overview.read" }
+          }
+        },
+        { status: 403 }
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(apiFetch("/seasons/season-1")).rejects.toMatchObject({
+      status: 403,
+      code: "permission_required",
+      error: {
+        code: "permission_required",
+        message: "Permission required."
+      }
+    });
+  });
 });
