@@ -1,7 +1,35 @@
 import { apiFetch } from "./client";
-import type { components } from "./generated/openapi";
+import type { components, paths } from "./generated/openapi";
 
 type ApiSchema<Name extends keyof components["schemas"]> = components["schemas"][Name];
+
+type SuccessStatus = 200 | 201 | 202 | 204;
+
+type JsonResponseBody<Responses> = Responses extends object
+  ? {
+      [Status in keyof Responses & SuccessStatus]: Responses[Status] extends {
+        content: { "application/json": infer Body };
+      }
+        ? Body
+        : undefined;
+    }[keyof Responses & SuccessStatus]
+  : never;
+
+export type ApiOperationResponse<
+  Path extends keyof paths,
+  Method extends keyof paths[Path]
+> = paths[Path][Method] extends { responses: infer Responses }
+  ? JsonResponseBody<Responses>
+  : never;
+
+export type ApiOperationRequestBody<
+  Path extends keyof paths,
+  Method extends keyof paths[Path]
+> = paths[Path][Method] extends { requestBody: infer RequestBody }
+  ? RequestBody extends { content: { "application/json": infer Body } }
+    ? Body
+    : never
+  : never;
 
 export type SeasonStatus = "archived" | "draft" | "scheduled" | "active" | "completed";
 export type SeasonRole = "commissioner" | "member";
@@ -483,7 +511,7 @@ export interface NotificationListRequest extends PagedRequest {
 }
 
 export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonFocusResponse> {
-  const response = await apiFetch<ApiSchema<"CommissionerSeasonFocusResponse">>("/seasons/commissioner-focus");
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/commissioner-focus", "get">>("/seasons/commissioner-focus");
   const body = requireRecord(response, "Invalid commissioner season focus response.");
   return {
     focus: readString(
@@ -496,7 +524,7 @@ export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonF
 }
 
 export async function loadCommissionerDashboard(): Promise<CommissionerDashboardResponse> {
-  const response = await apiFetch<ApiSchema<"CommissionerDashboardResponse">>("/seasons/commissioner/dashboard");
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/commissioner/dashboard", "get">>("/seasons/commissioner/dashboard");
   const body = requireRecord(response, "Invalid commissioner dashboard response.");
   return {
     focus: readString(
@@ -511,7 +539,7 @@ export async function loadCommissionerDashboard(): Promise<CommissionerDashboard
 }
 
 export async function loadCreateSeasonDefaults(): Promise<CreateSeasonDefaults> {
-  const response = await apiFetch<ApiSchema<"SeasonCreateDefaultsResponse">>("/seasons/defaults/create");
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/defaults/create", "get">>("/seasons/defaults/create");
   const body = requireRecord(response, "Invalid Create Season defaults response.");
   return {
     seasonStartDate: readString(body, "season_start_date", "Invalid Create Season defaults response."),
@@ -527,7 +555,7 @@ export async function listCommissionerDraftSeasons({
     limit: String(limit),
     offset: String(offset)
   });
-  const response = await apiFetch<ApiSchema<"SeasonDraftListResponse">>(`/seasons/drafts?${params.toString()}`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/drafts", "get">>(`/seasons/drafts?${params.toString()}`);
   const body = requireRecord(response, "Invalid commissioner draft seasons response.");
   return {
     items: readArray(body, "items").map(normalizeSeasonDetail),
@@ -543,7 +571,7 @@ export async function listCommissionerUpcomingSeasons({
     limit: String(limit),
     offset: String(offset)
   });
-  const response = await apiFetch<ApiSchema<"SeasonListResponse">>(`/seasons/commissioner/upcoming?${params.toString()}`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/commissioner/upcoming", "get">>(`/seasons/commissioner/upcoming?${params.toString()}`);
   const body = requireRecord(response, "Invalid commissioner upcoming seasons response.");
   return {
     items: readArray(body, "items").map(normalizeSeasonDetail),
@@ -552,19 +580,19 @@ export async function listCommissionerUpcomingSeasons({
 }
 
 export async function deleteSeasonDraft(seasonId: string): Promise<void> {
-  await apiFetch<undefined>(`/seasons/${encodeURIComponent(seasonId)}/draft`, {
+  await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/draft", "delete">>(`/seasons/${encodeURIComponent(seasonId)}/draft`, {
     method: "DELETE"
   });
 }
 
 export async function loadSeason(seasonId: string): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}", "get">>(`/seasons/${encodeURIComponent(seasonId)}`);
   return normalizeSeasonEnvelope(response);
 }
 
 export async function createSeason(payload: SeasonCreatePayload): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>("/seasons", {
-    body: createSeasonRequestBody(payload),
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons", "post">>("/seasons", {
+    body: createSeasonRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons", "post">,
     method: "POST"
   });
   return normalizeSeasonEnvelope(response);
@@ -574,8 +602,8 @@ export async function updateSeasonDraft(
   seasonId: string,
   payload: SeasonCreatePayload
 ): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
-    body: createSeasonRequestBody(payload),
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/settings", "put">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
+    body: createSeasonRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
     method: "PUT"
   });
   return normalizeSeasonEnvelope(response);
@@ -585,29 +613,29 @@ export async function updateSeasonSettings(
   seasonId: string,
   payload: SeasonSettingsPayload
 ): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
-    body: settingsRequestBody(payload),
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/settings", "put">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
+    body: settingsRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
     method: "PUT"
   });
   return normalizeSeasonEnvelope(response);
 }
 
 export async function publishSeason(seasonId: string): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/publish`, {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/publish", "post">>(`/seasons/${encodeURIComponent(seasonId)}/publish`, {
     method: "POST"
   });
   return normalizeSeasonEnvelope(response);
 }
 
 export async function archiveSeason(seasonId: string): Promise<SeasonDetail> {
-  const response = await apiFetch<ApiSchema<"SeasonEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/archive`, {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/archive", "post">>(`/seasons/${encodeURIComponent(seasonId)}/archive`, {
     method: "POST"
   });
   return normalizeSeasonEnvelope(response);
 }
 
 export async function cancelSeason(seasonId: string): Promise<void> {
-  await apiFetch<undefined>(`/seasons/${encodeURIComponent(seasonId)}/cancel`, {
+  await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/cancel", "post">>(`/seasons/${encodeURIComponent(seasonId)}/cancel`, {
     method: "POST"
   });
 }
@@ -620,7 +648,7 @@ export async function loadSeasonSchedule(
   seasonId: string,
   view: SeasonScheduleView = "published"
 ): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiSchema<"ScheduleEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule?view=${encodeURIComponent(view)}`
   );
   return normalizeScheduleEnvelope(response);
@@ -630,7 +658,7 @@ export async function replaceDraftSchedule(
   seasonId: string,
   payload: ReplaceDraftSchedulePayload
 ): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiSchema<"ScheduleEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/schedule/draft`, {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/draft", "put">>(`/seasons/${encodeURIComponent(seasonId)}/schedule/draft`, {
     body: {
       byes: payload.byes.map((bye) => ({
         round_number: bye.roundNumber,
@@ -642,7 +670,7 @@ export async function replaceDraftSchedule(
         round_number: match.roundNumber
       })),
       replace_existing: payload.replaceExisting
-    } satisfies ApiSchema<"ScheduleDraftReplaceRequest">,
+    } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/draft", "put">,
     method: "PUT"
   });
   return normalizeScheduleEnvelope(response);
@@ -652,10 +680,10 @@ export async function generateDraftSchedule(
   seasonId: string,
   replaceExisting = false
 ): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiSchema<"ScheduleEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/draft/generate", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/generate`,
     {
-      body: { replace_existing: replaceExisting } satisfies ApiSchema<"ScheduleDraftGenerationRequest">,
+      body: { replace_existing: replaceExisting } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/draft/generate", "post">,
       method: "POST"
     }
   );
@@ -666,10 +694,10 @@ export async function shuffleDraftSchedule(
   seasonId: string,
   replaceExisting = false
 ): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiSchema<"ScheduleEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/draft/shuffle", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/shuffle`,
     {
-      body: { replace_existing: replaceExisting } satisfies ApiSchema<"ScheduleDraftGenerationRequest">,
+      body: { replace_existing: replaceExisting } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/draft/shuffle", "post">,
       method: "POST"
     }
   );
@@ -677,7 +705,7 @@ export async function shuffleDraftSchedule(
 }
 
 export async function validateDraftSchedule(seasonId: string): Promise<ScheduleValidation> {
-  const response = await apiFetch<ApiSchema<"ScheduleValidationEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/draft/validation", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/draft/validation`
   );
   const body = requireRecord(response, "Invalid schedule validation response.");
@@ -685,7 +713,7 @@ export async function validateDraftSchedule(seasonId: string): Promise<ScheduleV
 }
 
 export async function publishSeasonSchedule(seasonId: string): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiSchema<"ScheduleEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/schedule/publish`, {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/publish", "post">>(`/seasons/${encodeURIComponent(seasonId)}/schedule/publish`, {
     method: "POST"
   });
   return normalizeScheduleEnvelope(response);
@@ -696,12 +724,12 @@ export async function setScheduleMainTable(
   matchId: string,
   isMainTable: boolean
 ): Promise<ScheduleMatch> {
-  const response = await apiFetch<ApiSchema<"ScheduleMatchEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/main-table", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(
       matchId
     )}/main-table`,
     {
-      body: { is_main_table: isMainTable } satisfies ApiSchema<"ScheduleMainTableRequest">,
+      body: { is_main_table: isMainTable } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/main-table", "put">,
       method: "PUT"
     }
   );
@@ -714,12 +742,12 @@ export async function setScheduleAgreedTime(
   matchId: string,
   agreedMatchTimeAt: string | null
 ): Promise<ScheduleMatch> {
-  const response = await apiFetch<ApiSchema<"ScheduleMatchEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/agreed-time", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(
       matchId
     )}/agreed-time`,
     {
-      body: { agreed_match_time_at: agreedMatchTimeAt } satisfies ApiSchema<"ScheduleAgreedMatchTimeRequest">,
+      body: { agreed_match_time_at: agreedMatchTimeAt } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/agreed-time", "put">,
       method: "PUT"
     }
   );
@@ -732,14 +760,14 @@ export async function editPublishedMatch(
   matchId: string,
   payload: EditPublishedMatchPayload
 ): Promise<ScheduleMatch> {
-  const response = await apiFetch<ApiSchema<"ScheduleMatchEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(matchId)}`,
     {
       body: {
         player_one_user_id: payload.playerOneUserId,
         player_two_user_id: payload.playerTwoUserId,
         round_number: payload.roundNumber
-      } satisfies ApiSchema<"SchedulePublishedMatchEditRequest">,
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}", "put">,
       method: "PUT"
     }
   );
@@ -748,7 +776,7 @@ export async function editPublishedMatch(
 }
 
 export async function loadMatchResult(seasonId: string, matchId: string): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(matchId)}/result`
   );
   return normalizeMatchResultEnvelope(response);
@@ -759,7 +787,7 @@ export async function submitMatchResult(
   matchId: string,
   payload: SubmitMatchResultPayload
 ): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
       matchId
     )}/result-submissions`,
@@ -776,7 +804,7 @@ export async function resolveMatchResult(
   matchId: string,
   payload: ResolveMatchResultPayload
 ): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/resolve", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
       matchId
     )}/result/resolve`,
@@ -786,7 +814,7 @@ export async function resolveMatchResult(
         winner_user_id: payload.winnerUserId,
         player_one_game_wins: payload.playerOneGameWins,
         player_two_game_wins: payload.playerTwoGameWins
-      } satisfies ApiSchema<"ResultResolutionRequest">,
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result/resolve", "post">,
       method: "POST"
     }
   );
@@ -794,7 +822,7 @@ export async function resolveMatchResult(
 }
 
 export async function resetMatchResult(seasonId: string, matchId: string): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/reset", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(matchId)}/result/reset`,
     { method: "POST" }
   );
@@ -806,12 +834,12 @@ export async function forfeitMatch(
   matchId: string,
   payload: ForfeitMatchPayload
 ): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/forfeit", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
       matchId
     )}/result/forfeit`,
     {
-      body: { winner_user_id: payload.winnerUserId } satisfies ApiSchema<"ResultForfeitRequest">,
+      body: { winner_user_id: payload.winnerUserId } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result/forfeit", "post">,
       method: "POST"
     }
   );
@@ -819,7 +847,7 @@ export async function forfeitMatch(
 }
 
 export async function cancelMatch(seasonId: string, matchId: string): Promise<MatchResult> {
-  const response = await apiFetch<ApiSchema<"MatchResultEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/cancel", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(matchId)}/result/cancel`,
     { method: "POST" }
   );
@@ -827,7 +855,7 @@ export async function cancelMatch(seasonId: string, matchId: string): Promise<Ma
 }
 
 export async function loadSeasonStandings(seasonId: string): Promise<StandingRow[]> {
-  const response = await apiFetch<ApiSchema<"StandingsResponse">>(`/seasons/${encodeURIComponent(seasonId)}/standings`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/standings", "get">>(`/seasons/${encodeURIComponent(seasonId)}/standings`);
   const body = requireRecord(response, "Invalid standings response.");
   return readArray(body, "standings").map(normalizeStandingRow);
 }
@@ -836,7 +864,7 @@ export async function loadWeeklySeasonStandings(
   seasonId: string,
   weekNumber: number
 ): Promise<StandingRow[]> {
-  const response = await apiFetch<ApiSchema<"StandingsResponse">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/standings", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/standings?week=${encodeURIComponent(String(weekNumber))}`
   );
   const body = requireRecord(response, "Invalid standings response.");
@@ -844,7 +872,7 @@ export async function loadWeeklySeasonStandings(
 }
 
 export async function loadPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/playoffs`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs", "get">>(`/seasons/${encodeURIComponent(seasonId)}/playoffs`);
   return normalizePlayoffBracketEnvelope(response);
 }
 
@@ -852,7 +880,7 @@ export async function loadPlayoffBracketById(
   seasonId: string,
   playoffId: string
 ): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/{playoff_id}", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}`
   );
   return normalizePlayoffBracketEnvelope(response);
@@ -862,17 +890,17 @@ export async function loadRegularSeasonSnapshotForPlayoff(
   seasonId: string,
   playoffId: string
 ): Promise<RegularSeasonSnapshot> {
-  const response = await apiFetch<ApiSchema<"RegularSeasonSnapshotEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/{playoff_id}/regular-season", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
   );
   return normalizeRegularSeasonSnapshotEnvelope(response);
 }
 
 export async function generatePlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/generate", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/generate`,
     {
-      body: {} satisfies ApiSchema<"PlayoffGenerateRequest">,
+      body: {} satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/playoffs/generate", "post">,
       method: "POST"
     }
   );
@@ -883,10 +911,10 @@ export async function adjustDraftPlayoffSeeds(
   seasonId: string,
   seedUserIds: string[]
 ): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/draft/seeds", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/draft/seeds`,
     {
-      body: { seed_user_ids: seedUserIds } satisfies ApiSchema<"PlayoffSeedAdjustmentRequest">,
+      body: { seed_user_ids: seedUserIds } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/playoffs/draft/seeds", "put">,
       method: "PUT"
     }
   );
@@ -894,7 +922,7 @@ export async function adjustDraftPlayoffSeeds(
 }
 
 export async function publishPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/publish", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/publish`,
     { method: "POST" }
   );
@@ -902,7 +930,7 @@ export async function publishPlayoffBracket(seasonId: string): Promise<PlayoffBr
 }
 
 export async function finalizePlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/finalize", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/finalize`,
     { method: "POST" }
   );
@@ -910,7 +938,7 @@ export async function finalizePlayoffBracket(seasonId: string): Promise<PlayoffB
 }
 
 export async function reopenPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
-  const response = await apiFetch<ApiSchema<"PlayoffBracketEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/reopen", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/reopen`,
     { method: "POST" }
   );
@@ -922,7 +950,7 @@ export async function loadSeasonParticipants(
   { limit = 50, offset = 0 }: PagedRequest = {}
 ): Promise<SeasonParticipantsResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  const response = await apiFetch<ApiSchema<"SeasonParticipantsResponse">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/participants", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/participants?${params.toString()}`
   );
   const body = requireRecord(response, "Invalid season participants response.");
@@ -945,7 +973,7 @@ export async function searchSeasonInviteCandidates(
   }
   params.set("limit", String(limit));
   params.set("offset", String(offset));
-  const response = await apiFetch<ApiSchema<"SeasonInviteCandidateSearchResponse">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/invites/search", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/invites/search?${params.toString()}`
   );
   const body = requireRecord(response, "Invalid season invite candidate response.");
@@ -959,7 +987,7 @@ export async function removeSeasonParticipant(
   seasonId: string,
   participantUserId: string
 ): Promise<void> {
-  await apiFetch<undefined>(
+  await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/participants/{participant_user_id}", "delete">>(
     `/seasons/${encodeURIComponent(seasonId)}/participants/${encodeURIComponent(
       participantUserId
     )}`,
@@ -971,8 +999,8 @@ export async function sendSeasonInvite(
   seasonId: string,
   inviteeUserId: string
 ): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>(`/seasons/${encodeURIComponent(seasonId)}/invites`, {
-    body: { invitee_user_id: inviteeUserId.trim() } satisfies ApiSchema<"SeasonInviteCreateRequest">,
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/invites", "post">>(`/seasons/${encodeURIComponent(seasonId)}/invites`, {
+    body: { invitee_user_id: inviteeUserId.trim() } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/invites", "post">,
     method: "POST"
   });
   return normalizeInviteEnvelope(response);
@@ -982,7 +1010,7 @@ export async function cancelSeasonInvite(
   seasonId: string,
   inviteId: string
 ): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/invites/{invite_id}/cancel", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/invites/${encodeURIComponent(inviteId)}/cancel`,
     { method: "POST" }
   );
@@ -990,15 +1018,15 @@ export async function cancelSeasonInvite(
 }
 
 export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>("/seasons/invites/accept", {
-    body: { token: token.trim() } satisfies ApiSchema<"SeasonInviteTokenRequest">,
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/invites/accept", "post">>("/seasons/invites/accept", {
+    body: { token: token.trim() } satisfies ApiOperationRequestBody<"/api/v1/seasons/invites/accept", "post">,
     method: "POST"
   });
   return normalizeInviteEnvelope(response);
 }
 
 export async function acceptSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/invites/{invite_id}/accept", "post">>(
     `/seasons/invites/${encodeURIComponent(inviteId)}/accept`,
     { method: "POST" }
   );
@@ -1006,15 +1034,15 @@ export async function acceptSeasonInviteById(inviteId: string): Promise<SeasonIn
 }
 
 export async function declineSeasonInvite(token: string): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>("/seasons/invites/decline", {
-    body: { token: token.trim() } satisfies ApiSchema<"SeasonInviteTokenRequest">,
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/invites/decline", "post">>("/seasons/invites/decline", {
+    body: { token: token.trim() } satisfies ApiOperationRequestBody<"/api/v1/seasons/invites/decline", "post">,
     method: "POST"
   });
   return normalizeInviteEnvelope(response);
 }
 
 export async function declineSeasonInviteById(inviteId: string): Promise<SeasonInvite> {
-  const response = await apiFetch<ApiSchema<"SeasonInviteEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/invites/{invite_id}/decline", "post">>(
     `/seasons/invites/${encodeURIComponent(inviteId)}/decline`,
     { method: "POST" }
   );
@@ -1031,7 +1059,7 @@ export async function listNotifications({
     limit: String(limit),
     offset: String(offset)
   });
-  const response = await apiFetch<ApiSchema<"NotificationsResponse">>(`/seasons/notifications?${params.toString()}`);
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/notifications", "get">>(`/seasons/notifications?${params.toString()}`);
   const body = requireRecord(response, "Invalid notification response.");
   return {
     items: readArray(body, "items").map(normalizeNotification),
@@ -1040,7 +1068,7 @@ export async function listNotifications({
 }
 
 export async function markNotificationRead(notificationId: string): Promise<SeasonNotification> {
-  const response = await apiFetch<ApiSchema<"NotificationEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/notifications/{notification_id}/read", "post">>(
     `/seasons/notifications/${encodeURIComponent(notificationId)}/read`,
     { method: "POST" }
   );
@@ -1048,7 +1076,7 @@ export async function markNotificationRead(notificationId: string): Promise<Seas
 }
 
 export async function archiveNotification(notificationId: string): Promise<SeasonNotification> {
-  const response = await apiFetch<ApiSchema<"NotificationEnvelope">>(
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/notifications/{notification_id}/archive", "post">>(
     `/seasons/notifications/${encodeURIComponent(notificationId)}/archive`,
     { method: "POST" }
   );
@@ -1057,7 +1085,7 @@ export async function archiveNotification(notificationId: string): Promise<Seaso
 
 function settingsRequestBody(
   payload: SeasonSettingsPayload
-): Omit<ApiSchema<"SeasonUpdateRequest">, "name"> {
+): Omit<ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">, "name"> {
   const body = {
     selected_set_id: payload.selectedSetId || null,
     secondary_selected_set_id:
@@ -1085,7 +1113,7 @@ function settingsRequestBody(
 
 function createSeasonRequestBody(
   payload: SeasonCreatePayload
-): ApiSchema<"SeasonCreateRequest"> {
+): ApiOperationRequestBody<"/api/v1/seasons", "post"> {
   const body = {
     name: payload.name.trim(),
     ...settingsRequestBody(payload)
@@ -1093,17 +1121,15 @@ function createSeasonRequestBody(
   return body;
 }
 
-function normalizeSeasonEnvelope(response: unknown): SeasonDetail {
+function normalizeSeasonEnvelope(response: ApiSchema<"SeasonEnvelope">): SeasonDetail {
   const body = requireRecord(response, "Invalid season response.");
   return normalizeSeasonDetail(body.season);
 }
 
-function normalizeSeasonDetail(value: unknown): SeasonDetail {
+function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): SeasonDetail {
   const season = requireRecord(value, "Invalid season response.");
-  const selectedSet = isRecord(season.selected_set) ? season.selected_set : null;
-  const secondarySelectedSet = isRecord(season.secondary_selected_set)
-    ? season.secondary_selected_set
-    : null;
+  const selectedSet = readNullableRecord(season.selected_set);
+  const secondarySelectedSet = readNullableRecord(season.secondary_selected_set);
   const additionalSelectedSets = Array.isArray(season.additional_selected_sets)
     ? season.additional_selected_sets.map((set) => {
         const record = requireRecord(set, "Invalid season response.");
@@ -1187,7 +1213,9 @@ function normalizeSeasonDetail(value: unknown): SeasonDetail {
   };
 }
 
-function normalizeCommissionerDashboardMember(value: unknown): CommissionerDashboardMember {
+function normalizeCommissionerDashboardMember(
+  value: ApiSchema<"CommissionerDashboardMemberResponse">
+): CommissionerDashboardMember {
   const member = requireRecord(value, "Invalid commissioner dashboard response.");
   return {
     user: normalizeUserSummary(member.user, "Invalid commissioner dashboard response."),
@@ -1201,7 +1229,7 @@ function normalizeCommissionerDashboardMember(value: unknown): CommissionerDashb
   };
 }
 
-function normalizeSeasonParticipant(value: unknown): SeasonParticipant {
+function normalizeSeasonParticipant(value: ApiSchema<"SeasonParticipantResponse">): SeasonParticipant {
   const participant = requireRecord(value, "Invalid season participants response.");
   return {
     id: readString(participant, "id", "Invalid season participants response."),
@@ -1219,7 +1247,9 @@ function normalizeSeasonParticipant(value: unknown): SeasonParticipant {
   };
 }
 
-function normalizeInviteCandidate(value: unknown): SeasonInviteCandidate {
+function normalizeInviteCandidate(
+  value: ApiSchema<"SeasonInviteCandidateResponse">
+): SeasonInviteCandidate {
   const candidate = requireRecord(value, "Invalid season invite candidate response.");
   return {
     userId: readString(candidate, "user_id", "Invalid season invite candidate response."),
@@ -1234,7 +1264,9 @@ function normalizeInviteCandidate(value: unknown): SeasonInviteCandidate {
   };
 }
 
-function normalizeParticipationCapabilities(value: unknown): SeasonParticipationCapabilities {
+function normalizeParticipationCapabilities(
+  value: ApiSchema<"SeasonParticipationCapabilitiesResponse">
+): SeasonParticipationCapabilities {
   const capabilities = requireRecord(value, "Invalid season participants response.");
   return {
     canInviteUsers: readBoolean(capabilities, "can_invite_users"),
@@ -1242,12 +1274,12 @@ function normalizeParticipationCapabilities(value: unknown): SeasonParticipation
   };
 }
 
-function normalizeInviteEnvelope(response: unknown): SeasonInvite {
+function normalizeInviteEnvelope(response: ApiSchema<"SeasonInviteEnvelope">): SeasonInvite {
   const body = requireRecord(response, "Invalid season invite response.");
   return normalizeInvite(body.invite);
 }
 
-function normalizeInvite(value: unknown): SeasonInvite {
+function normalizeInvite(value: ApiSchema<"SeasonInviteResponse">): SeasonInvite {
   const invite = requireRecord(value, "Invalid season invite response.");
   return {
     id: readString(invite, "id", "Invalid season invite response."),
@@ -1265,12 +1297,14 @@ function normalizeInvite(value: unknown): SeasonInvite {
   };
 }
 
-function normalizeNotificationEnvelope(response: unknown): SeasonNotification {
+function normalizeNotificationEnvelope(
+  response: ApiSchema<"NotificationEnvelope">
+): SeasonNotification {
   const body = requireRecord(response, "Invalid notification response.");
   return normalizeNotification(body.notification);
 }
 
-function normalizeNotification(value: unknown): SeasonNotification {
+function normalizeNotification(value: ApiSchema<"NotificationResponse">): SeasonNotification {
   const notification = requireRecord(value, "Invalid notification response.");
   return {
     id: readString(notification, "id", "Invalid notification response."),
@@ -1291,7 +1325,7 @@ function normalizeNotification(value: unknown): SeasonNotification {
 
 function resultScoreRequestBody(
   payload: SubmitMatchResultPayload
-): ApiSchema<"ResultSubmissionRequest"> {
+): ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions", "post"> {
   return {
     winner_user_id: payload.winnerUserId,
     player_one_game_wins: payload.playerOneGameWins,
@@ -1301,12 +1335,12 @@ function resultScoreRequestBody(
   };
 }
 
-function normalizeScheduleEnvelope(response: unknown): SeasonSchedule {
+function normalizeScheduleEnvelope(response: ApiSchema<"ScheduleEnvelope">): SeasonSchedule {
   const body = requireRecord(response, "Invalid schedule response.");
   return normalizeSchedule(body.schedule);
 }
 
-function normalizeSchedule(value: unknown): SeasonSchedule {
+function normalizeSchedule(value: ApiSchema<"ScheduleResponse">): SeasonSchedule {
   const schedule = requireRecord(value, "Invalid schedule response.");
   return {
     id: readString(schedule, "id", "Invalid schedule response."),
@@ -1321,7 +1355,7 @@ function normalizeSchedule(value: unknown): SeasonSchedule {
   };
 }
 
-function normalizeScheduleRound(value: unknown): ScheduleRound {
+function normalizeScheduleRound(value: ApiSchema<"ScheduleRoundResponse">): ScheduleRound {
   const round = requireRecord(value, "Invalid schedule response.");
   return {
     id: readString(round, "id", "Invalid schedule response."),
@@ -1331,7 +1365,7 @@ function normalizeScheduleRound(value: unknown): ScheduleRound {
   };
 }
 
-function normalizeScheduleMatch(value: unknown): ScheduleMatch {
+function normalizeScheduleMatch(value: ApiSchema<"ScheduleMatchResponse">): ScheduleMatch {
   const match = requireRecord(value, "Invalid schedule response.");
   return {
     id: readString(match, "id", "Invalid schedule response."),
@@ -1350,7 +1384,9 @@ function normalizeScheduleMatch(value: unknown): ScheduleMatch {
   };
 }
 
-function normalizeNullableScheduleResultSummary(value: unknown): ScheduleResultSummary | null {
+function normalizeNullableScheduleResultSummary(
+  value: ApiSchema<"ScheduleResultSummaryResponse"> | null
+): ScheduleResultSummary | null {
   if (value === null || value === undefined) {
     return null;
   }
@@ -1364,12 +1400,12 @@ function normalizeNullableScheduleResultSummary(value: unknown): ScheduleResultS
   };
 }
 
-function normalizeMatchResultEnvelope(response: unknown): MatchResult {
+function normalizeMatchResultEnvelope(response: ApiSchema<"MatchResultEnvelope">): MatchResult {
   const body = requireRecord(response, "Invalid match result response.");
   return normalizeMatchResult(body.result);
 }
 
-function normalizeMatchResult(value: unknown): MatchResult {
+function normalizeMatchResult(value: ApiSchema<"MatchResultResponse">): MatchResult {
   const result = requireRecord(value, "Invalid match result response.");
   return {
     id: readString(result, "id", "Invalid match result response."),
@@ -1383,7 +1419,7 @@ function normalizeMatchResult(value: unknown): MatchResult {
   };
 }
 
-function normalizeResultSubmission(value: unknown): ResultSubmission {
+function normalizeResultSubmission(value: ApiSchema<"ResultSubmissionResponse">): ResultSubmission {
   const submission = requireRecord(value, "Invalid match result response.");
   return {
     id: readString(submission, "id", "Invalid match result response."),
@@ -1407,7 +1443,9 @@ function normalizeResultSubmission(value: unknown): ResultSubmission {
   };
 }
 
-function normalizeNullableSubmittedDeck(value: unknown): SubmittedDeck | null {
+function normalizeNullableSubmittedDeck(
+  value: ApiSchema<"SubmittedDeckResponse"> | null
+): SubmittedDeck | null {
   if (value === null || value === undefined) {
     return null;
   }
@@ -1427,7 +1465,7 @@ function normalizeNullableSubmittedDeck(value: unknown): SubmittedDeck | null {
   };
 }
 
-function normalizeStandingRow(value: unknown): StandingRow {
+function normalizeStandingRow(value: ApiSchema<"StandingRowResponse">): StandingRow {
   const row = requireRecord(value, "Invalid standings response.");
   return {
     rank: readNumber(row, "rank", "Invalid standings response."),
@@ -1439,12 +1477,14 @@ function normalizeStandingRow(value: unknown): StandingRow {
   };
 }
 
-function normalizePlayoffBracketEnvelope(response: unknown): PlayoffBracket {
+function normalizePlayoffBracketEnvelope(
+  response: ApiSchema<"PlayoffBracketEnvelope">
+): PlayoffBracket {
   const body = requireRecord(response, "Invalid playoff bracket response.");
   return normalizePlayoffBracket(body.playoff_bracket);
 }
 
-function normalizePlayoffBracket(value: unknown): PlayoffBracket {
+function normalizePlayoffBracket(value: ApiSchema<"PlayoffBracketResponse">): PlayoffBracket {
   const bracket = requireRecord(value, "Invalid playoff bracket response.");
   return {
     id: readString(bracket, "id", "Invalid playoff bracket response."),
@@ -1475,7 +1515,7 @@ function normalizePlayoffBracket(value: unknown): PlayoffBracket {
   };
 }
 
-function normalizePlayoffSchedule(value: unknown): PlayoffSchedule {
+function normalizePlayoffSchedule(value: ApiSchema<"PlayoffScheduleResponse">): PlayoffSchedule {
   const schedule = requireRecord(value, "Invalid playoff bracket response.");
   return {
     id: readString(schedule, "id", "Invalid playoff bracket response."),
@@ -1491,7 +1531,7 @@ function normalizePlayoffSchedule(value: unknown): PlayoffSchedule {
   };
 }
 
-function normalizePlayoffSeed(value: unknown): PlayoffSeed {
+function normalizePlayoffSeed(value: ApiSchema<"PlayoffSeedResponse">): PlayoffSeed {
   const seed = requireRecord(value, "Invalid playoff bracket response.");
   return {
     id: readString(seed, "id", "Invalid playoff bracket response."),
@@ -1507,7 +1547,7 @@ function normalizePlayoffSeed(value: unknown): PlayoffSeed {
   };
 }
 
-function normalizePlayoffMatch(value: unknown): PlayoffMatch {
+function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): PlayoffMatch {
   const match = requireRecord(value, "Invalid playoff bracket response.");
   return {
     id: readString(match, "id", "Invalid playoff bracket response."),
@@ -1527,7 +1567,9 @@ function normalizePlayoffMatch(value: unknown): PlayoffMatch {
   };
 }
 
-function normalizeRegularSeasonSnapshotEnvelope(response: unknown): RegularSeasonSnapshot {
+function normalizeRegularSeasonSnapshotEnvelope(
+  response: ApiSchema<"RegularSeasonSnapshotEnvelope">
+): RegularSeasonSnapshot {
   const body = requireRecord(response, "Invalid regular season snapshot response.");
   return {
     capturedAt: readString(body, "captured_at", "Invalid regular season snapshot response."),
@@ -1636,18 +1678,23 @@ function normalizeRegularSeasonSnapshotMatches(value: unknown): RegularSeasonSna
   });
 }
 
-function normalizeNullableSchedulePlayer(value: unknown): SchedulePlayer | null {
-  if (!isRecord(value)) {
+function normalizeNullableSchedulePlayer(
+  value: ApiSchema<"SchedulePlayerResponse"> | null
+): SchedulePlayer | null {
+  const player = readNullableRecord(value);
+  if (player === null) {
     return null;
   }
   return {
-    id: readString(value, "id", "Invalid schedule response."),
-    username: readString(value, "username", "Invalid schedule response."),
-    displayName: readNullableString(value, "display_name")
+    id: readString(player, "id", "Invalid schedule response."),
+    username: readString(player, "username", "Invalid schedule response."),
+    displayName: readNullableString(player, "display_name")
   };
 }
 
-function normalizeScheduleValidation(value: unknown): ScheduleValidation {
+function normalizeScheduleValidation(
+  value: ApiSchema<"ScheduleValidationResponse">
+): ScheduleValidation {
   const validation = requireRecord(value, "Invalid schedule validation response.");
   return {
     isValid: readBoolean(validation, "is_valid"),
@@ -1661,7 +1708,10 @@ function normalizeScheduleValidation(value: unknown): ScheduleValidation {
   };
 }
 
-function normalizeUserSummary(value: unknown, errorMessage: string): SeasonUserSummary {
+function normalizeUserSummary(
+  value: ApiSchema<"SeasonUserSummary">,
+  errorMessage: string
+): SeasonUserSummary {
   const user = requireRecord(value, errorMessage);
   return {
     id: readString(user, "id", errorMessage),
@@ -1670,7 +1720,7 @@ function normalizeUserSummary(value: unknown, errorMessage: string): SeasonUserS
   };
 }
 
-function normalizePagination(value: unknown): SearchPagination {
+function normalizePagination(value: ApiSchema<"SearchPagination">): SearchPagination {
   const pagination = requireRecord(value, "Invalid pagination response.");
   return {
     limit: readNumber(pagination, "limit", "Invalid pagination response."),
@@ -1693,31 +1743,42 @@ function snakeToCamel(value: string): string {
   return value.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
-function requireRecord(value: unknown, errorMessage: string): Record<string, unknown> {
+function readNullableRecord<T>(value: T | null | undefined): T | null {
+  return isRecord(value) ? (value as T) : null;
+}
+
+function requireRecord<T>(
+  value: T,
+  errorMessage: string
+): T extends object ? T : Record<string, unknown> {
   if (!isRecord(value)) {
     throw new Error(errorMessage);
   }
-  return value;
+  return value as T extends object ? T : Record<string, unknown>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readArray(value: Record<string, unknown>, field: string): unknown[] {
+type ArrayValue<T, Field extends keyof T> = Extract<T[Field], readonly unknown[]> extends never
+  ? unknown[]
+  : Extract<T[Field], readonly unknown[]>;
+
+function readArray<T, Field extends keyof T>(value: T, field: Field): ArrayValue<T, Field> {
   const fieldValue = value[field];
-  return Array.isArray(fieldValue) ? fieldValue : [];
+  return (Array.isArray(fieldValue) ? fieldValue : []) as ArrayValue<T, Field>;
 }
 
-function readStringArray(value: Record<string, unknown>, field: string): string[] {
-  return readArray(value, field).filter((item): item is string => typeof item === "string");
+function readStringArray<T, Field extends keyof T>(value: T, field: Field): string[] {
+  return readArray(value, field).filter((item): item is string => typeof item === "string") as string[];
 }
 
-function readOptionalStringArray(value: Record<string, unknown>, field: string): string[] {
+function readOptionalStringArray<T, Field extends keyof T>(value: T, field: Field): string[] {
   return readStringArray(value, field);
 }
 
-function readString(value: Record<string, unknown>, field: string, errorMessage: string): string {
+function readString<T, Field extends keyof T>(value: T, field: Field, errorMessage: string): string {
   const fieldValue = value[field];
   if (typeof fieldValue !== "string") {
     throw new Error(errorMessage);
@@ -1725,17 +1786,17 @@ function readString(value: Record<string, unknown>, field: string, errorMessage:
   return fieldValue;
 }
 
-function readNullableString(value: Record<string, unknown>, field: string): string | null {
+function readNullableString<T, Field extends keyof T>(value: T, field: Field): string | null {
   const fieldValue = value[field];
   return typeof fieldValue === "string" ? fieldValue : null;
 }
 
-function readNullableNumber(value: Record<string, unknown>, field: string): number | null {
+function readNullableNumber<T, Field extends keyof T>(value: T, field: Field): number | null {
   const fieldValue = value[field];
   return typeof fieldValue === "number" ? fieldValue : null;
 }
 
-function readNumber(value: Record<string, unknown>, field: string, errorMessage: string): number {
+function readNumber<T, Field extends keyof T>(value: T, field: Field, errorMessage: string): number {
   const fieldValue = value[field];
   if (typeof fieldValue !== "number") {
     throw new Error(errorMessage);
@@ -1743,6 +1804,6 @@ function readNumber(value: Record<string, unknown>, field: string, errorMessage:
   return fieldValue;
 }
 
-function readBoolean(value: Record<string, unknown>, field: string): boolean {
+function readBoolean<T, Field extends keyof T>(value: T, field: Field): boolean {
   return value[field] === true;
 }
