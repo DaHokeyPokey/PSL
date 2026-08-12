@@ -93,6 +93,17 @@ $env:PYTHONPATH='.'; uv run pytest tests/test_local_seed_users.py tests/test_adm
 $env:PYTHONPATH='.'; uv run pytest tests/test_profile_api.py tests/test_profile_schema.py tests/test_profile_services.py tests/test_auth_api.py tests/test_auth_schema.py tests/test_auth_services.py tests/test_app.py
 ```
 
+### OpenAPI contract artifact
+
+FastAPI and Pydantic schemas are the API source of truth. `scripts/export_openapi.py` builds the app without database access or live services and writes deterministic `backend/openapi.json`.
+
+```powershell
+uv run python scripts/export_openapi.py
+uv run python scripts/export_openapi.py --check
+```
+
+`openapi.json` is generated output. Do not edit it manually. The frontend generator consumes this artifact.
+
 ### Real PostgreSQL integration suite
 
 Use a throwaway local PostgreSQL database and isolated schema. Never point this command at production credentials or data. The suite drops its test schema during teardown.

@@ -103,6 +103,19 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 `VITE_API_BASE_URL` is optional and must be a same-origin path such as `/api/v1` or another reviewed relative path. Absolute URLs and protocol-relative URLs are rejected before fetch is called, because auth, registration, verification, invite, and session requests use cookie credentials and can contain sensitive request bodies. Hosted split-origin deployment and production CORS policy remain deferred deployment-planning decisions.
 
+## API contract types
+
+FastAPI and Pydantic schemas are the API source of truth. The backend exports deterministic `../backend/openapi.json`; `openapi-typescript@7.13.0` generates `src/api/generated/openapi.ts` from that artifact.
+
+From `frontend/`:
+
+```powershell
+npm.cmd run api:generate
+npm.cmd run api:check
+```
+
+`src/api/generated/openapi.ts` is generated output with a tool-owned header. Do not edit it manually. Hand-written API modules keep request/auth/error wrappers and may expose ergonomic camelCase domain types; wire payloads must use generated contract types.
+
 ## Docker runtime notes
 
 The root `Dockerfile` builds the frontend with Node 22 and copies `frontend/dist` into the backend image. In the beta Compose runtime, FastAPI serves the built SPA and `/api/v1` from the same origin on container port `8000`, so browser API calls keep the same-origin `/api/v1` contract. `frontend/dist/` remains generated output and is not committed or edited directly.

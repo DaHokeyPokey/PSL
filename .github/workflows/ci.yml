@@ -46,6 +46,8 @@ jobs:
           test "$actual" = "$expected"
 
       - run: uv sync --frozen --group dev
+      - name: Verify OpenAPI artifact
+        run: uv run python scripts/export_openapi.py --check
       - name: Export locked Python dependencies
         run: uv export --locked --group dev --no-emit-project --format requirements.txt --output-file /tmp/psl-backend-requirements.txt
       - name: Audit Python dependencies
@@ -117,6 +119,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci
+      - name: Verify generated API types
+        run: npm run api:check
       - name: Audit frontend dependencies
         run: npm run security:audit
       - name: Lint frontend
