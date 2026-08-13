@@ -512,3 +512,16 @@ def test_ci_exercises_documented_compose_deployment_sequence() -> None:
         "http://127.0.0.1:18081/readyz",
     ):
         assert expected in workflow
+
+
+def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
+    workflow = _workflow_text("ci-validation.yml")
+
+    for expected in (
+        "avatar-recreation.txt",
+        "docker compose exec -T PSL python -c",
+        'path.read_text() == "before-recreation"',
+        "docker compose up -d --force-recreate PSL",
+        'path.read_text() == "after-recreation"',
+    ):
+        assert expected in workflow
