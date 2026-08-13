@@ -61,7 +61,7 @@ uv run python scripts/export_openapi.py --check
 - CI and production image use the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version`; CI reports the installed version before dependency sync.
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
-- Pull request CI cancels superseded validation runs and executes a build-only image validation without GHCR login or publishing. Main validation, label synchronization, and release publishing are not cancelled; image publication uses separate per-channel concurrency and cancels only superseded publisher jobs.
+- Pull request CI cancels superseded validation runs and executes a build-only image validation without GHCR login or publishing. Main/latest and feature/beta workflows share channel concurrency groups from workflow start, so superseded validation and publication runs are cancelled before a stale publisher can become eligible. Label synchronization and release publishing remain separate.
 - Issue #23 baseline: backend unit tests measured 77.96% lines and 56.26% branches; frontend tests measured 86.57% lines, 80.44% branches, and 81.91% functions. These are review baselines, not pass/fail thresholds.
 - Coverage is a regression signal. Review changed line/branch coverage against the baseline before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 

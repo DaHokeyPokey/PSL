@@ -193,16 +193,15 @@ def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
             assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
 
 
-def test_workflow_concurrency_cancels_only_superseded_pr_runs() -> None:
+def test_workflow_concurrency_cancels_superseded_channel_runs_from_start() -> None:
     ci = _workflow_text("ci.yml")
     release = _workflow_text("release.yml")
     labeler = _workflow_text("labeler.yml")
     label_sync = _workflow_text("label-sync.yml")
 
-    assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in ci
-    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in ci
-    assert "group: image-publication-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}" in ci
-    assert "cancel-in-progress: true" in ci
+    assert "group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'latest' || startsWith(github.ref, 'refs/heads/feature/') && 'beta' || github.ref) }}" in ci
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') }}" in ci
+    assert "group: image-publication-" not in ci
     assert "group: release-${{ github.ref }}" in release
     assert "cancel-in-progress: false" in release
     assert "group: labeler-${{ github.event.pull_request.number }}" in labeler
@@ -222,6 +221,8 @@ def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "inputs.publish_image" in workflow
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in workflow
+    publication = workflow.split("  docker-image:\n", 1)[1]
+    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in publication
     for gate in ("backend:", "backend-postgres-integration:", "frontend:", "e2e:", "k6-smoke:", "docker-migration-gate:"):
         assert gate in workflow
     assert "packages: write" in workflow
@@ -294,11 +295,11 @@ def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
         assert forbidden not in workflow
 
 
-def test_image_publication_cancels_superseded_publishers_and_reports_digest() -> None:
+def test_image_publication_reports_digest_after_all_gates() -> None:
     workflow = _workflow_text("ci.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
 
-    assert "concurrency:\n      group: image-publication-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}\n      cancel-in-progress: true" in publication
+    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in publication
     assert "id: build" in publication
     assert "IMAGE_DIGEST: ${{ steps.build.outputs.digest }}" in publication
     assert "GITHUB_STEP_SUMMARY" in publication

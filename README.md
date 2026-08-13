@@ -64,7 +64,7 @@ CI publishes two moving GHCR channels after the backend, PostgreSQL integration,
 - A trusted manual dispatch with `publish_image` enabled uses the same branch-to-channel mapping.
 - Pull request validation builds and tests the image locally with `push: false`; it does not log in to GHCR or publish a persistent image.
 
-`beta` is shared pre-release feature-channel deployment. `latest` is the current main-channel deployment. Neither moving tag is an immutable rollback identifier. CI prints the published digest and immutable reference in its job output and GitHub Step Summary. Failed builds do not publish; superseded publishers are cancelled independently per moving channel so stale runs do not replace newer channel images.
+`beta` is shared pre-release feature-channel deployment. `latest` is the current main-channel deployment. Neither moving tag is an immutable rollback identifier. CI prints the published digest and immutable reference in its job output and GitHub Step Summary. Publication waits for all required validation gates. Failed builds do not publish; superseded workflows are cancelled from workflow start per moving channel so stale runs do not replace newer channel images.
 
 Deployment selection:
 
