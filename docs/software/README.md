@@ -61,7 +61,7 @@ uv run python scripts/export_openapi.py --check
 - CI and production image use the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version`; CI reports the installed version before dependency sync.
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
-- Pull request CI cancels superseded validation runs and executes a build-only image validation without GHCR login or publishing. Main/latest and feature/beta workflows share channel concurrency groups from workflow start, so superseded validation and publication runs are cancelled before a stale publisher can become eligible. Label synchronization and release publishing remain separate.
+- Pull request CI cancels superseded validation runs. For trusted same-repository `feature/**` pull requests, the feature-branch `push` is authoritative: backend, PostgreSQL integration, frontend, Playwright E2E, k6, and Docker migration validation run there once. The pull-request workflow uses one fork-only gate and does not create duplicate full-suite check names. Fork pull requests invoke the full validation suite through `pull_request` without GHCR login or publishing. Main/latest and feature/beta workflows share channel concurrency groups from workflow start, so superseded validation and publication runs are cancelled before a stale publisher can become eligible. Label synchronization and release publishing remain separate.
 - Issue #23 baseline: backend unit tests measured 77.96% lines and 56.26% branches; frontend tests measured 86.57% lines, 80.44% branches, and 81.91% functions. These are review baselines, not pass/fail thresholds.
 - Coverage is a regression signal. Review changed line/branch coverage against the baseline before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 
@@ -70,7 +70,7 @@ uv run python scripts/export_openapi.py --check
 - Successful `feature/*` pushes publish only `ghcr.io/dahokeypokey/psl:beta`.
 - Successful `main` pushes publish only `ghcr.io/dahokeypokey/psl:latest`.
 - Trusted manual dispatch is opt-in through `publish_image` and follows the same branch mapping.
-- Pull request validation builds/tests without persistent GHCR publication, registry login, or package-write permission.
+- Fork pull request validation builds/tests without persistent GHCR publication, registry login, or package-write permission.
 - `beta` and `latest` are moving deployment selectors, not immutable rollback references. CI exposes the image digest in output and `$GITHUB_STEP_SUMMARY`; operators should deploy `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` for a pinned rollout or rollback.
 - No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup; it is not implemented by this workflow.
 

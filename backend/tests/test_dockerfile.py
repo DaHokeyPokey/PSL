@@ -107,7 +107,7 @@ def test_deployment_docs_gate_web_start_on_migration_success() -> None:
 
 
 def test_ci_exercises_migration_failure_rollout_gate() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ci-validation.yml").read_text(encoding="utf-8")
 
     assert "docker-migration-gate:" in workflow
     assert "run --name psl-migrate migrate" in workflow
@@ -189,6 +189,8 @@ def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
         ):
             if "uses:" not in line:
                 continue
+            if "uses: ./.github/workflows/" in line:
+                continue
             assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
 
 
@@ -211,26 +213,29 @@ def test_workflow_concurrency_cancels_superseded_channel_runs_from_start() -> No
 
 def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     workflow = _workflow_text("ci.yml")
+    validation_workflow = _workflow_text("ci-validation.yml")
 
-    assert "permissions:\n  contents: read" in workflow
-    assert "pull_request:" in workflow
+    assert "permissions:\n      contents: read" in workflow
+    assert "workflow_call:" not in workflow
+    assert "workflow_call:" in validation_workflow
     assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
     assert "workflow_dispatch:" in workflow
     assert "github.event_name == 'push'" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "inputs.publish_image" in workflow
-    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in workflow
-    publication = workflow.split("  docker-image:\n", 1)[1]
-    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in publication
+    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in workflow
+    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation_workflow
     for gate in ("backend:", "backend-postgres-integration:", "frontend:", "e2e:", "k6-smoke:", "docker-migration-gate:"):
         assert gate in workflow
+        assert gate in validation_workflow
     assert "packages: write" in workflow
-    assert "secrets.GITHUB_TOKEN" in workflow
+    assert "packages: write" not in validation_workflow
+    assert "password: ${{ github.token }}" in workflow
 
 
 def test_ci_limits_package_write_to_image_publication() -> None:
     workflow = _workflow_text("ci.yml")
-    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    validation = _workflow_text("ci-validation.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
 
     assert workflow.count("packages: write") == 1
@@ -266,10 +271,9 @@ def test_dependabot_schedules_github_action_maintenance() -> None:
 
 
 def test_pull_requests_validate_image_actions_without_publishing() -> None:
-    workflow = _workflow_text("ci.yml")
-    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    validation = _workflow_text("ci-validation.yml")
 
-    assert "if: github.event_name == 'pull_request'" in validation
+    assert "always() &&" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
     assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
@@ -280,6 +284,47 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     assert "docker/login-action@" not in validation
 
 
+def test_fork_pull_request_validation_has_no_package_write_ceiling() -> None:
+    pull_request_workflow = _workflow_text("ci-pr.yml")
+    assert "packages: none" in pull_request_workflow
+    assert "packages: write" not in pull_request_workflow
+    validation_workflow = _workflow_text("ci-validation.yml")
+    assert "packages: write" not in validation_workflow
+    assert "docker/login-action@" not in validation_workflow
+
+
+def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
+    workflow = _workflow_text("ci.yml")
+    pull_request_workflow = _workflow_text("ci-pr.yml")
+    validation_workflow = _workflow_text("ci-validation.yml")
+
+    trigger = workflow.split("permissions:\n", 1)[0]
+    assert "  pull_request:\n" not in trigger
+    assert "  workflow_call:" not in trigger
+    assert "  pull_request:\n" in pull_request_workflow.split("permissions:\n", 1)[0]
+    assert "  fork-validation:\n" in pull_request_workflow
+    assert "github.event.pull_request.head.repo.full_name != github.repository" in pull_request_workflow
+    assert "uses: ./.github/workflows/ci-validation.yml" in pull_request_workflow
+    assert "packages: none" in pull_request_workflow
+    assert "packages: write" not in pull_request_workflow
+
+    for job in (
+        "backend",
+        "backend-postgres-integration",
+        "frontend",
+        "e2e",
+        "k6-smoke",
+        "docker-migration-gate",
+    ):
+        assert f"  {job}:\n    if:" not in workflow
+        assert f"  {job}:\n    runs-on:" in validation_workflow
+
+    validation = validation_workflow.split("  docker-image-validation:\n", 1)[1]
+    assert "if: >-\n      always() &&" in validation
+    assert "contains(needs.*.result, 'failure')" in validation
+    assert "contains(needs.*.result, 'skipped')" in validation
+
+
 def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     workflow = _workflow_text("ci.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
@@ -288,7 +333,8 @@ def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     assert "type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/heads/feature/') }}" in publication
     assert "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}" in publication
     assert "github.repository == 'DaHokeyPokey/PSL'" in publication
-    assert "github.event_name == 'pull_request'" not in publication
+    publication_condition = publication.split("    if: >-\n", 1)[1].split("    needs:", 1)[0]
+    assert "github.event_name == 'pull_request'" not in publication_condition
     assert "latest=false" in publication
     for forbidden in ("type=raw,value=edge", "type=ref,event=branch", "type=sha"):
         assert forbidden not in workflow
@@ -306,8 +352,7 @@ def test_image_publication_reports_digest_after_all_gates() -> None:
 
 
 def test_pull_requests_run_current_image_runtime_validation() -> None:
-    workflow = _workflow_text("ci.yml")
-    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    validation = _workflow_text("ci-validation.yml")
     web_run = validation.split('          docker run -d \\\n            --name "$web"', 1)[1].split('          for attempt in {1..60}; do', 1)[0]
 
     for expected in (
@@ -403,7 +448,7 @@ def test_beta_deployment_docs_cover_pull_migrate_bootstrap_and_web_start() -> No
 
 
 def test_ci_exercises_documented_compose_deployment_sequence() -> None:
-    workflow = _workflow_text("ci.yml")
+    workflow = _workflow_text("ci-validation.yml")
 
     for expected in (
         "Exercise documented Compose deployment sequence",
