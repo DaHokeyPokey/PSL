@@ -385,7 +385,7 @@ def test_image_publication_reports_digest_after_all_gates() -> None:
     workflow = _workflow_text("ci.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
 
-    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in publication
+    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]" in publication
     assert "id: build" in publication
     assert "IMAGE_DIGEST: ${{ steps.build.outputs.digest }}" in publication
     assert "GITHUB_STEP_SUMMARY" in publication
@@ -515,13 +515,18 @@ def test_ci_exercises_documented_compose_deployment_sequence() -> None:
 
 
 def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
-    workflow = _workflow_text("ci-validation.yml")
+    for workflow_name in ("ci.yml", "ci-validation.yml"):
+        workflow = _workflow_text(workflow_name)
 
-    for expected in (
-        "avatar-recreation.txt",
-        "docker compose exec -T PSL python -c",
-        'path.read_text() == "before-recreation"',
-        "docker compose up -d --force-recreate PSL",
-        'path.read_text() == "after-recreation"',
-    ):
-        assert expected in workflow
+        for expected in (
+            "avatar-recreation.txt",
+            "docker compose exec -T PSL python -c",
+            'path.read_text() == "before-recreation"',
+            "docker compose up -d --force-recreate PSL",
+            'path.read_text() == "after-recreation"',
+        ):
+            assert expected in workflow
+
+    workflow = _workflow_text("ci.yml")
+    assert "  docker-avatar-volume-validation:\n" in workflow
+    assert "docker-avatar-volume-validation" in workflow.split("  docker-image:\n", 1)[1]

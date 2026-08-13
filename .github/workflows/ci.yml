@@ -458,7 +458,7 @@ jobs:
           grep -F "forced migration failure" "$evidence/migration.log"
           test "$(docker inspect -f '{{.State.ExitCode}}' psl-migrate)" = "42"
 
-  docker-image:
+  docker-avatar-volume-validation:
     if: >-
       github.repository == 'DaHokeyPokey/PSL' &&
       (
@@ -471,6 +471,96 @@ jobs:
       startsWith(github.ref, 'refs/heads/feature/')))
       )
     needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Build image without publishing
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: psl-runtime-validation:avatar
+
+      - name: Verify named avatar volume survives container recreation
+        shell: bash
+        env:
+          IMAGE_TAG: psl-runtime-validation:avatar
+        run: |
+          set -Eeuo pipefail
+          project="psl-avatar-volume-${GITHUB_RUN_ID}"
+          override="${RUNNER_TEMP}/psl-avatar-volume-${GITHUB_RUN_ID}.yaml"
+
+          cleanup() {
+            COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}" \
+              docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+            rm -f "$override"
+          }
+          trap cleanup EXIT
+
+          cat > "$override" <<EOF
+          services:
+            PSL:
+              image: ${IMAGE_TAG}
+              ports:
+                - "127.0.0.1:18082:8000"
+          EOF
+
+          export COMPOSE_PROJECT_NAME="$project"
+          export COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}"
+          export PSL_IMAGE="$IMAGE_TAG"
+          export PSL_ENVIRONMENT=production
+          export PSL_DATABASE_URL='postgresql+asyncpg://user:password@localhost/db'
+          export PSL_DATABASE_SCHEMA=psl
+          export PSL_FRONTEND_BASE_URL=https://example.test
+          export FORWARDED_ALLOW_IPS=127.0.0.1
+          export PSL_AUTH_RATE_LIMIT_KEY=ci-placeholder
+          export PSL_EMAIL_PROVIDER=local
+          export PSL_EMAIL_FROM=sender@example.test
+          export PSL_RESEND_API_KEY=placeholder
+
+          docker compose up -d PSL
+          docker volume inspect psl_avatars >/dev/null
+
+          wait_healthz() {
+            for attempt in {1..60}; do
+              if curl --fail --silent http://127.0.0.1:18082/healthz >/dev/null; then
+                return
+              fi
+              if (( attempt == 60 )); then
+                docker compose logs PSL
+                exit 1
+              fi
+              sleep 1
+            done
+          }
+
+          wait_healthz
+          before_id="$(docker inspect --format '{{.Id}}' PSL)"
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); path.write_text("before-recreation"); assert path.read_text() == "before-recreation"'
+          docker compose up -d --force-recreate PSL
+          after_id="$(docker inspect --format '{{.Id}}' PSL)"
+          test "$before_id" != "$after_id"
+          wait_healthz
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); assert path.read_text() == "before-recreation"; path.write_text("after-recreation"); assert path.read_text() == "after-recreation"'
+
+  docker-image:
+    if: >-
+      github.repository == 'DaHokeyPokey/PSL' &&
+      (
+      (github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, 'refs/heads/feature/'))) ||
+      (github.event_name == 'workflow_dispatch' &&
+      inputs.publish_image == true &&
+      (github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, 'refs/heads/feature/')))
+      )
+    needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]
     runs-on: ubuntu-latest
     permissions:
       contents: read
