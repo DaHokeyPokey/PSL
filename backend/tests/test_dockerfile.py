@@ -371,3 +371,10 @@ def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
     assert "https://github.com/DaHokeyPokey/PSL/issues/32" in root_readme
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in root_readme
+
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    assert "https://github.com/DaHokeyPokey/PSL/issues/9" in software_docs
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in software_docs
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in database_docs

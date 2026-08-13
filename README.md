@@ -71,7 +71,7 @@ Deployment selection:
 - Use `PSL_IMAGE=ghcr.io/dahokeypokey/psl:latest` for the current main-channel image.
 - For rollout and rollback, use the CI digest as `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` and run the documented migration sequence for that exact image. Rollback requires a known-good digest whose application code supports the database revision.
 
-CI does not create persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases. GitHub release publication remains separate from container image channel publication. Issue #41 owns GHCR retention and cleanup; this channel policy does not delete or expire images.
+CI does not create persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases. GitHub release publication remains separate from container image channel publication. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup; this channel policy does not delete or expire images.
 
 ## Container / beta Compose runtime
 

@@ -99,7 +99,7 @@ docker compose --profile ops run --name psl-migrate migrate \
 - A successful `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
 - Pull request validation builds/tests without GHCR login or persistent publication.
 - `beta` and `latest` are moving deployment selectors. CI reports the digest for each successful publication; use that immutable digest for deployment and rollback.
-- Issue #41 owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
+- [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
 
 ### Production
 
