@@ -123,7 +123,7 @@ Run commands from the `backend/` directory. Coverage commands write local report
 
 The root `Dockerfile` installs backend dependencies from `pyproject.toml`/`uv.lock`, copies `alembic.ini` and `app/`, and receives the built frontend from the frontend build stage. `app.main:create_app` serves the API under `/api/v1`, `/healthz`, and the built SPA fallback when `/app/frontend/dist/index.html` exists.
 
-The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; the auth-rate-limit key must be identical across web workers. The web image starts Uvicorn only; run the profiled `migrate` service before `PSL`, then run `bootstrap-admin` only when an initial Admin is needed. Avatar files persist via `/app/data/avatars:/app/data/avatars`.
+The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; optional `PSL_EMAIL_REPLY_TO` reaches the Resend sender when configured. The auth-rate-limit key must be identical across web workers. The web image starts Uvicorn only; run the profiled `migrate` service before `PSL`, then run `bootstrap-admin` only when an initial Admin is needed. Avatar files persist via named volume `psl_avatars:/app/data/avatars`.
 
 Use `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for focused static-serving regression coverage. Docker build/run, migrations, bootstrap, Scryfall sync, DB writes, and production-credential checks require explicit approval.
 
@@ -387,7 +387,17 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS` - maximum attempts per endpoint/client key in one fixed window; defaults to `10`.
 - `PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS` - PostgreSQL counter window length; defaults to `60` seconds.
 - `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value used to HMAC client keys consistently across workers; required in production-like environments.
+- `PSL_PROFILE_AVATAR_STORAGE_DIR` - avatar storage directory; the Dockerfile defaults it to `/app/data/avatars`, matching the Compose volume target.
+- `PSL_SCRYFALL_SYNC_MODE` - `manual` or reserved `worker` sync mode; beta defaults to `manual`.
+- `PSL_EMAIL_PROVIDER` - `local` preview or `resend` delivery provider.
+- `PSL_EMAIL_FROM` - sender address for production-like delivery.
+- `PSL_EMAIL_REPLY_TO` - optional reply-to address passed to Resend.
+- `PSL_RESEND_API_KEY` - runtime-supplied Resend API key; never commit it.
+- `PSL_BOOTSTRAP_ADMIN_EMAIL`, `PSL_BOOTSTRAP_ADMIN_USERNAME`, `PSL_BOOTSTRAP_ADMIN_PASSWORD`, `PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME` - optional runtime values for the profiled Admin bootstrap command.
+- `FORWARDED_ALLOW_IPS` - Uvicorn trusted proxy address/network; Compose requires it and it is not a Pydantic `PSL_` setting.
 - `PSL_LOCAL_PLAYTEST_PASSWORD` - local-only shared password reference for the fake playtest users created for Story 004A walkthrough testing.
+
+The beta template and Compose contract are checked against Pydantic settings. The only Pydantic settings intentionally absent from the beta template are default-only `PSL_APP_NAME` and Dockerfile-supplied `PSL_PROFILE_AVATAR_STORAGE_DIR`.
 
 For local development, `backend/.env` may define `PSL_DATABASE_URL` and local walkthrough-only values such as `PSL_LOCAL_PLAYTEST_PASSWORD`. Keep real credential values local and out of docs. The V2-002 seed users command prompts for its password at runtime and does not require or document a password environment variable. Backend app startup and Alembic commands load this file automatically when `PSL_ENVIRONMENT` is unset or set to `local`, `development`, or `test`.
 

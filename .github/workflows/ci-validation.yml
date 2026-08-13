@@ -491,7 +491,6 @@ jobs:
           postgres="psl-compose-postgres-${run_id}"
           registry="psl-compose-registry-${run_id}"
           compose_image="localhost:5000/psl-runtime-validation:ci"
-          avatar_dir="${RUNNER_TEMP}/psl-compose-avatars-${run_id}"
           override="${RUNNER_TEMP}/psl-compose-override-${run_id}.yaml"
 
           cleanup() {
@@ -499,7 +498,8 @@ jobs:
               docker compose --profile ops down --remove-orphans >/dev/null 2>&1 || true
             docker rm -f "$registry" "$postgres" >/dev/null 2>&1 || true
             docker network rm "$network" >/dev/null 2>&1 || true
-            sudo rm -rf "$avatar_dir" "$override"
+            docker volume rm psl_avatars >/dev/null 2>&1 || true
+            rm -f "$override"
           }
           trap cleanup EXIT
 
@@ -508,15 +508,12 @@ jobs:
             PSL:
               ports:
                 - "127.0.0.1:18081:8000"
-              volumes:
-                - "${avatar_dir}:/app/data/avatars"
           networks:
             default:
               external: true
               name: ${network}
           EOF
 
-          mkdir -p "$avatar_dir"
           docker network create "$network" >/dev/null
 
           docker run -d \
@@ -603,6 +600,25 @@ jobs:
           done
 
           docker compose ps
+
+          before_id="$(docker inspect --format '{{.Id}}' PSL)"
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); path.write_text("before-recreation"); assert path.read_text() == "before-recreation"'
+          docker compose up -d --force-recreate PSL
+          after_id="$(docker inspect --format '{{.Id}}' PSL)"
+          test "$before_id" != "$after_id"
+
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:18081/healthz >/dev/null; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); assert path.read_text() == "before-recreation"; path.write_text("after-recreation"); assert path.read_text() == "after-recreation"'
 
       - name: Exercise hardened image with PostgreSQL outage recovery
         shell: bash
