@@ -5,8 +5,6 @@ This is the Progressive Sealed League React/Vite frontend.
 Current status:
 
 - Current architecture and app-surface documentation is reconciled in `docs/software/README.md`.
-- `.lazytrails/implementation-plan-v2.md` is the active remaining-roadmap planning reference.
-- `.lazytrails/execution-plan-v2.md` is the active frontend/session routing reference.
 - Task 006 created the frontend package/tooling foundation, app shell, typed API client, router foundation, Bulma/app CSS, and focused tests.
 - Task 007 created login, signup, verification-required and `/verify-email` routes, protected/public route guards, logout behavior, auth API mutation methods, protected `/home`, and focused route/form tests.
 - Task 008 closeout reran the focused Story 001 frontend auth/app route tests.

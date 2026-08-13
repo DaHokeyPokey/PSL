@@ -45,8 +45,8 @@ Current status:
 - Redis is planned for production cache/session infrastructure, but is not required for beta.
 - Cloudflare Email Service REST API is planned for beta outbound email, with local/development logged-email fallback that redacts token query values before logging.
 - No DBML planning artifact is present in this checkout; current schema documentation is reconciled from SQLAlchemy models, Alembic migrations, and `docs/database/README.md`.
-- The local development database has been migrated through `20260625_0021` when the latest local migration validation is run.
-- A beta Docker/Compose runtime exists at the repo root. It builds the frontend into the backend image, runs FastAPI on port `8000`, keeps secrets out of the image, and exposes migration/Admin bootstrap as explicit one-shot services. Full production deployment topology and scheduler startup wiring remain deferred.
+- Local development databases should be migrated to Alembic `head` before running the app or database-backed tests.
+- A beta Docker/Compose runtime exists at the repo root. The web image starts Uvicorn only; Compose exposes migration/Admin bootstrap as explicit one-shot services. Full production deployment topology and scheduler startup wiring remain deferred.
 
 ## Layout
 
@@ -123,7 +123,7 @@ Run commands from the `backend/` directory. Coverage commands write local report
 
 The root `Dockerfile` installs backend dependencies from `pyproject.toml`/`uv.lock`, copies `alembic.ini` and `app/`, and receives the built frontend from the frontend build stage. `app.main:create_app` serves the API under `/api/v1`, `/healthz`, and the built SPA fallback when `/app/frontend/dist/index.html` exists.
 
-The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; the auth-rate-limit key must be identical across web workers. Bootstrap admin values are only needed when running the bootstrap command. Avatar files persist via `/docker/psl/avatars:/app/data/avatars`.
+The root `compose.yaml` supplies runtime values through explicit `environment:` entries instead of copying `backend/.env`. Required deployment values include `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; the auth-rate-limit key must be identical across web workers. The web image starts Uvicorn only; run the profiled `migrate` service before `PSL`, then run `bootstrap-admin` only when an initial Admin is needed. Avatar files persist via `/docker/psl/avatars:/app/data/avatars`.
 
 Use `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py -k "frontend_static"` for focused static-serving regression coverage. Docker build/run, migrations, bootstrap, Scryfall sync, DB writes, and production-credential checks require explicit approval.
 

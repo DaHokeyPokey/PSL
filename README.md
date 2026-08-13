@@ -7,8 +7,8 @@ Progressive Sealed League (PSL) is a season-first Magic: The Gathering league ap
 ```text
 backend/      FastAPI app, SQLAlchemy async models, Alembic migrations, pytest coverage
 frontend/     React 19 + Vite 6 app, route/API tests, PSL UI surfaces
-.lazytrails/  Local-only workflow state and planning artifacts
 docs/         Project documentation
+.serena/      Tracked Serena project configuration and memories
 ```
 
 Deep-dive docs:
@@ -53,7 +53,6 @@ npm.cmd run build
 npm.cmd run security:audit
 ```
 
-Dependency installs, lockfile changes, database writes, migrations, deployment changes, and Git operations require explicit approval in the LazyTrails workflow.
 
 ## GHCR image channels and deployment
 
@@ -86,7 +85,7 @@ This repo includes a single-container runtime suitable for local and beta use:
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
 - FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
 - Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
-- `compose.yaml` keeps the web service separate from profiled one-shot `migrate` and `bootstrap-admin` operator services. PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, and secrets remain external.
+- The web image starts Uvicorn only. `migrate` and `bootstrap-admin` are explicit one-shot services under Compose's `ops` profile; PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, and secrets remain external.
 
 Fill the blank Compose environment values before running the container:
 
@@ -97,7 +96,6 @@ PSL_DATABASE_URL=
 PSL_AUTH_RATE_LIMIT_KEY=
 PSL_EMAIL_PROVIDER=resend
 PSL_EMAIL_FROM=
-PSL_EMAIL_REPLY_TO=
 PSL_RESEND_API_KEY=
 PSL_BOOTSTRAP_ADMIN_EMAIL=
 PSL_BOOTSTRAP_ADMIN_USERNAME=
@@ -105,7 +103,7 @@ PSL_BOOTSTRAP_ADMIN_PASSWORD=
 PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=
 ```
 
-Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Rotate any credential that was ever stored in a tracked example or shared log. Initial setup is explicit: run Alembic migrations first, then run `python -m app.cli.admin bootstrap-admin-from-env` only when an initial Admin is needed. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
+Do not commit real database URLs, Resend keys, bootstrap passwords, `.env*`, or production secrets. Rotate any credential that was ever stored in a tracked example or shared log. The Docker `CMD` starts Uvicorn only. Run `migrate` first and `bootstrap-admin` only when an initial Admin is needed; these Compose `ops` services are not run by ordinary `docker compose up`. Bootstrap syncs roles/permissions and skips user creation/update when an active Admin already exists.
 
 Local, beta, production, and migration-recovery sequences: [database deployment operations](docs/database/README.md#deployment-sequence-and-recovery).
 
@@ -118,18 +116,9 @@ Local, beta, production, and migration-recovery sequences: [database deployment 
 - Admin portal: live member summaries, role assignment/removal with refreshed backend state, effective-permission display, database health summary, Website Logs/audit feed, and Scryfall sync controls.
 - Scryfall integration: backend-owned sync of allowed set/card data with safe Admin status/control endpoints.
 
-## Local database baseline
+## Local database setup
 
-Local development uses a user-managed `backend/.env`. The current local baseline carried in LazyTrails handoff notes is:
-
-- Database: `dev_db`
-- Schema/search path: `psl`
-- Alembic revision: `20260706_0025`
-- Local seed users: 12
-- Scryfall sync: run locally
-- Local active test season: `PSL Local Active Test Season` with 9 participants, 45 schedule rows, and 2 confirmed results
-
-Do not commit local credentials, generated artifacts, `.env*`, or database dumps.
+Use a user-managed `backend/.env` or process environment. From `backend/`, run `uv run alembic upgrade head` before database-backed app or test commands. Do not commit local credentials, generated artifacts, `.env*`, or database dumps.
 
 ## Current known product follow-ups
 
@@ -137,14 +126,5 @@ Do not commit local credentials, generated artifacts, `.env*`, or database dumps
 - Completed Seasons/history behavior is still pending product definition.
 - Additional sets currently have a multi-select frontend picker, but backend/API persistence still uses the existing single secondary-set contract.
 - Backend-defined card-pool compliance rules are still pending beyond current frontend count-based cues.
-- Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, Scryfall sync, migrations/admin bootstrap, and secrets management.
-- Resend live invite delivery still needs operator-side API key/domain/sender/recipient verification if `POST /api/v1/admin/account-invites` returns `502` from a Resend `403`.
-
-## Workflow rules
-
-This repo is maintained with local LazyTrails workflow artifacts. Important standing rules:
-
-- Codex must not run Git commands; the user handles Git.
-- Do not edit source code, tests, migrations, lockfiles, env files, dependencies, deployment config, generated files, or DB state without explicit approved scope.
-- Use focused validation selected from the affected backend/frontend area.
-- Treat auth, permissions, season lifecycle, migrations, secrets, and database writes as protected boundaries.
+- Beta storage portability and complete runtime environment wiring are tracked in [Issue #32](https://github.com/DaHokeyPokey/PSL/issues/32).
+- Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, Scryfall sync, and secrets management.

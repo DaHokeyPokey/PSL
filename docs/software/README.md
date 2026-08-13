@@ -41,7 +41,7 @@ uv run ruff check .
 uv run mypy app tests
 ```
 
-Use focused pytest files for scoped changes. The route/test map in `.lazytrails/maps/route-test-map.md` maps backend areas to recommended tests.
+Use focused pytest files for scoped changes, choosing tests that match the affected backend area.
 
 Coverage runs with `--cov-branch` for backend unit tests and writes reports under `backend/coverage/`. Frontend coverage uses Vitest's V8 provider and writes reports under `frontend/coverage/`. CI prints line and branch summaries for both suites, includes frontend function coverage, and uploads HTML, XML/LCOV, and JSON artifacts. PostgreSQL integration, Playwright, and k6 jobs remain separate runtime gates.
 
@@ -123,9 +123,9 @@ The beta Docker runtime is one app container:
 
 Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use the local fallback. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
 
-Initial setup remains explicit: run Alembic migrations first, then run `bootstrap-admin-from-env` if an initial Admin is needed. The bootstrap command syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
+The web image starts Uvicorn only. Run the profiled `migrate` service before starting `PSL`, then run `bootstrap-admin` only when an initial Admin is needed; ordinary `docker compose up` does not run these one-shot services. Bootstrap syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
 
-The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, LazyTrails workflow artifacts, and docs from the build context.
+The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and docs from the build context.
 
 ## Routes
 
@@ -214,7 +214,7 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 - Completed Seasons/history: placeholder behavior still needs product definition.
 - Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
 - Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
-- Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling.
+- Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling. Beta storage portability and complete runtime environment wiring are tracked in [Issue #32](https://github.com/DaHokeyPokey/PSL/issues/32).
 
 ## Validation guidance
 
