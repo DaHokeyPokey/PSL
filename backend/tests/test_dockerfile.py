@@ -227,7 +227,7 @@ def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     for gate in ("backend:", "backend-postgres-integration:", "frontend:", "e2e:", "k6-smoke:", "docker-migration-gate:"):
         assert gate in workflow
     assert "packages: write" in workflow
-    assert "secrets.GITHUB_TOKEN" in workflow
+    assert "password: ${{ github.token }}" in workflow
 
 
 def test_ci_limits_package_write_to_image_publication() -> None:
