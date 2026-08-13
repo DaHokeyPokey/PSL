@@ -201,6 +201,8 @@ def test_workflow_concurrency_cancels_only_superseded_pr_runs() -> None:
 
     assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in ci
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in ci
+    assert "group: image-publication-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}" in ci
+    assert "cancel-in-progress: true" in ci
     assert "group: release-${{ github.ref }}" in release
     assert "cancel-in-progress: false" in release
     assert "group: labeler-${{ github.event.pull_request.number }}" in labeler
@@ -214,14 +216,44 @@ def test_ci_preserves_validation_permissions_and_image_gate() -> None:
 
     assert "permissions:\n  contents: read" in workflow
     assert "pull_request:" in workflow
-    assert "push:\n    branches: [main]" in workflow
+    assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
     assert "workflow_dispatch:" in workflow
     assert "github.event_name == 'push'" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "inputs.publish_image" in workflow
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in workflow
+    for gate in ("backend:", "backend-postgres-integration:", "frontend:", "e2e:", "k6-smoke:", "docker-migration-gate:"):
+        assert gate in workflow
     assert "packages: write" in workflow
     assert "secrets.GITHUB_TOKEN" in workflow
+
+
+def test_ci_limits_package_write_to_image_publication() -> None:
+    workflow = _workflow_text("ci.yml")
+    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    publication = workflow.split("  docker-image:\n", 1)[1]
+
+    assert workflow.count("packages: write") == 1
+    assert "packages: write" not in validation
+    assert "packages: write" in publication
+    assert "docker/login-action@" not in validation
+
+
+def test_deploy_docs_define_channels_digest_rollback_and_retention_owner() -> None:
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    docs = "\n".join((root_readme, software_docs, database_docs))
+
+    for expected in (
+        "ghcr.io/dahokeypokey/psl:beta",
+        "ghcr.io/dahokeypokey/psl:latest",
+        "feature/*",
+        "pull request",
+        "immutable digest",
+        "Issue #41",
+    ):
+        assert expected in docs
 
 
 def test_dependabot_schedules_github_action_maintenance() -> None:
@@ -240,10 +272,37 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     assert "if: github.event_name == 'pull_request'" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
     assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
-    assert "docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
     assert "push: false" in validation
+    assert "tags: |\n            psl-runtime-validation:ci" in validation
+    assert "docker/metadata-action@" not in validation
+    assert "type=sha" not in validation
     assert "docker/login-action@" not in validation
+
+
+def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
+    workflow = _workflow_text("ci.yml")
+    publication = workflow.split("  docker-image:\n", 1)[1]
+
+    assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
+    assert "type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/heads/feature/') }}" in publication
+    assert "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}" in publication
+    assert "github.repository == 'DaHokeyPokey/PSL'" in publication
+    assert "github.event_name == 'pull_request'" not in publication
+    assert "latest=false" in publication
+    for forbidden in ("type=raw,value=edge", "type=ref,event=branch", "type=sha"):
+        assert forbidden not in workflow
+
+
+def test_image_publication_cancels_superseded_publishers_and_reports_digest() -> None:
+    workflow = _workflow_text("ci.yml")
+    publication = workflow.split("  docker-image:\n", 1)[1]
+
+    assert "concurrency:\n      group: image-publication-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}\n      cancel-in-progress: true" in publication
+    assert "id: build" in publication
+    assert "IMAGE_DIGEST: ${{ steps.build.outputs.digest }}" in publication
+    assert "GITHUB_STEP_SUMMARY" in publication
+    assert "Immutable reference" in publication
 
 
 def test_pull_requests_run_current_image_runtime_validation() -> None:

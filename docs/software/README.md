@@ -61,9 +61,18 @@ uv run python scripts/export_openapi.py --check
 - CI and production image use the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version`; CI reports the installed version before dependency sync.
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
-- Pull-request CI cancels superseded runs and executes a build-only image validation without GHCR login or publishing. Main validation, image publishing, label synchronization, and release publishing are not cancelled by that policy.
+- Pull request CI cancels superseded validation runs and executes a build-only image validation without GHCR login or publishing. Main validation, label synchronization, and release publishing are not cancelled; image publication uses separate per-channel concurrency and cancels only superseded publisher jobs.
 - Issue #23 baseline: backend unit tests measured 77.96% lines and 56.26% branches; frontend tests measured 86.57% lines, 80.44% branches, and 81.91% functions. These are review baselines, not pass/fail thresholds.
 - Coverage is a regression signal. Review changed line/branch coverage against the baseline before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
+
+### GHCR publication channels
+
+- Successful `feature/*` pushes publish only `ghcr.io/dahokeypokey/psl:beta`.
+- Successful `main` pushes publish only `ghcr.io/dahokeypokey/psl:latest`.
+- Trusted manual dispatch is opt-in through `publish_image` and follows the same branch mapping.
+- Pull request validation builds/tests without persistent GHCR publication, registry login, or package-write permission.
+- `beta` and `latest` are moving deployment selectors, not immutable rollback references. CI exposes the image digest in output and `$GITHUB_STEP_SUMMARY`; operators should deploy `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` for a pinned rollout or rollback.
+- No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. Issue #41 owns GHCR retention and cleanup; it is not implemented by this workflow.
 
 ## Frontend
 
@@ -109,7 +118,7 @@ The beta Docker runtime is one app container:
 - `compose.yaml` defines service/container `PSL`, the configured `PSL_IMAGE`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
 - The runtime process uses fixed UID/GID `10001:10001`. The image owns `/app/data/avatars`; bind-mounted host paths must be pre-created writable by that identity. Compose drops all capabilities and enables `no-new-privileges`; the root filesystem remains writable pending target-specific validation.
 - Dockerfile `HEALTHCHECK` calls `/readyz` through Python's standard library. Compose inherits that image healthcheck; no curl/wget dependency is required.
-- Production deployments must set `PSL_IMAGE` to an immutable digest. `latest` is permitted only for beta/local defaults. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
+- `beta` and `latest` are moving GHCR channel tags selected by branch; production-like deployments must set `PSL_IMAGE` to an immutable digest from the successful publication summary. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
 
 Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use the local fallback. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.

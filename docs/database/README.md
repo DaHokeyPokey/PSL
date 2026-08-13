@@ -93,9 +93,17 @@ docker compose --profile ops run --name psl-migrate migrate \
 
 `docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
+### GHCR image channels
+
+- A successful `feature/*` push publishes only `ghcr.io/dahokeypokey/psl:beta`.
+- A successful `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
+- Pull request validation builds/tests without GHCR login or persistent publication.
+- `beta` and `latest` are moving deployment selectors. CI reports the digest for each successful publication; use that immutable digest for deployment and rollback.
+- Issue #41 owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
+
 ### Production
 
-Pin `PSL_IMAGE` to immutable release tag or digest. Run same image's migration service against target database, verify success, then start web service:
+Resolve the selected `beta` or `latest` channel from CI, then pin `PSL_IMAGE` to its immutable digest. Run same image's migration service against target database, verify success, then start web service:
 
 ```text
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
@@ -121,7 +129,7 @@ Keep bootstrap credentials in the deployment secret store. Do not pass them to w
 2. Capture failed migration output while the named container remains (`docker logs psl-migrate`) and inspect database state (`uv run alembic current` and `uv run alembic history`).
 3. Take or verify a database backup before repair. Remove the failed container with `docker rm -f psl-migrate`, fix migration or image, then rerun the one-shot migration service.
 4. Do not blindly run `alembic downgrade` or restore production data. Use a migration-specific recovery plan and explicit operator approval; restore a verified backup when forward repair is unsafe.
-5. After migration succeeds, start the pinned web image. Roll back application image only after confirming older code supports migrated schema.
+5. After migration succeeds, start the pinned web image. Roll back by setting `PSL_IMAGE` to a known-good `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` and rerunning this sequence only after confirming older code supports the current migrated schema.
 
 
 Avatar image files are not stored in PostgreSQL. The default Dockerfile avatar storage path is `/app/data/avatars`, and the current Compose file maps host `/app/data/avatars` to that container path. Operators may change the host-side path for their deployment.
