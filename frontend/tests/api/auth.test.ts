@@ -140,10 +140,21 @@ describe("loadCurrentUser", () => {
     await expect(loadCurrentUser()).resolves.toEqual({ status: "unauthenticated" });
   });
 
-  it("returns a safe generic error state for unexpected failures", async () => {
+  it("retains session-specific messaging for unexpected session failures", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ detail: "database unavailable" }, { status: 500 })
     ) as unknown as typeof fetch;
+
+    await expect(loadCurrentUser()).resolves.toEqual({
+      message: "We could not load your session. Please try again.",
+      status: "error"
+    });
+  });
+
+  it("retains session-specific messaging when session loading cannot reach the server", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
 
     await expect(loadCurrentUser()).resolves.toEqual({
       message: "We could not load your session. Please try again.",

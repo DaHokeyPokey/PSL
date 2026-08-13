@@ -1,7 +1,17 @@
 import type { components } from "./generated/openapi";
 
-const DEFAULT_ERROR_MESSAGE = "We could not load your session. Please try again.";
+const DEFAULT_ERROR_MESSAGE = "The request could not be completed. Please try again.";
 const DEFAULT_API_BASE_PATH = "/api/v1";
+
+export type ApiErrorKind =
+  | "authentication"
+  | "authorization"
+  | "validation"
+  | "network"
+  | "timeout"
+  | "server"
+  | "structured"
+  | "unknown";
 
 export type ApiErrorResponse = components["schemas"]["ApiErrorResponse"];
 export type ApiErrorDetail = ApiErrorResponse["error"];
@@ -17,21 +27,28 @@ export class ApiClientError extends Error {
   readonly body: unknown;
   readonly code: string | null;
   readonly error: ApiErrorDetail | null;
-  readonly status: number;
+  readonly kind: ApiErrorKind;
+  readonly status: number | null;
   readonly userMessage: string;
 
-  constructor(status: number, body: unknown) {
+  constructor(status: number | null, body: unknown, kind?: ApiErrorKind) {
     const error = readApiError(body);
     const code = error?.code ?? readStringField(body, "code");
-    const userMessage = safeErrorMessage(status, code);
+    const normalizedKind = kind ?? classifyApiError(status, code, error);
+    const userMessage = safeErrorMessage(status, code, error, normalizedKind);
 
     super(userMessage);
     this.name = "ApiClientError";
     this.body = body;
     this.code = code;
     this.error = error;
+    this.kind = normalizedKind;
     this.status = status;
     this.userMessage = userMessage;
+  }
+
+  static fromTransport(error: unknown): ApiClientError {
+    return new ApiClientError(null, null, isAbortError(error) ? "timeout" : "network");
   }
 }
 
@@ -40,12 +57,21 @@ export async function apiFetch<TResponse>(
   options: ApiFetchOptions = {}
 ): Promise<TResponse> {
   const headers = buildHeaders(options);
-  const response = await fetch(buildApiUrl(path), {
+  const url = buildApiUrl(path);
+  const request: RequestInit = {
     ...options,
     body: serializeBody(options.body),
     credentials: "include",
     headers
-  });
+  };
+  let response: Response;
+
+  try {
+    response = await fetch(url, request);
+  } catch (error) {
+    throw ApiClientError.fromTransport(error);
+  }
+
   const body = await readResponseBody(response);
 
   if (!response.ok) {
@@ -114,7 +140,12 @@ async function readResponseBody(response: Response): Promise<unknown> {
   return undefined;
 }
 
-function safeErrorMessage(status: number, code: string | null): string {
+function safeErrorMessage(
+  status: number | null,
+  code: string | null,
+  error: ApiErrorDetail | null,
+  kind: ApiErrorKind
+): string {
   if (code === "invalid_credentials") {
     return "Invalid email/username or password.";
   }
@@ -139,7 +170,43 @@ function safeErrorMessage(status: number, code: string | null): string {
     return "You do not have access to that PSL area.";
   }
 
+  if (kind === "structured" && error?.message.trim()) {
+    return error.message;
+  }
+
   return DEFAULT_ERROR_MESSAGE;
+}
+
+function classifyApiError(
+  status: number | null,
+  code: string | null,
+  error: ApiErrorDetail | null
+): ApiErrorKind {
+  if (status === 401 || code === "invalid_credentials" || code === "auth.unauthenticated") {
+    return "authentication";
+  }
+
+  if (status === 403) {
+    return "authorization";
+  }
+
+  if (status === 422 || code === "validation_error") {
+    return "validation";
+  }
+
+  if (status !== null && status >= 500) {
+    return "server";
+  }
+
+  if (error) {
+    return "structured";
+  }
+
+  return "unknown";
+}
+
+function isAbortError(error: unknown): boolean {
+  return isRecord(error) && error.name === "AbortError";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

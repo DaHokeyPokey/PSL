@@ -296,6 +296,19 @@ describe("profile API", () => {
     expect(profile.avatarUrl).toBe("/api/v1/profile/me/avatar");
   });
 
+  it("normalizes avatar network failures through shared API transport", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+
+    const file = new File(["avatar"], "avatar.png", { type: "image/png" });
+
+    await expect(uploadProfileAvatar(file)).rejects.toMatchObject({
+      kind: "network",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
   it("removes the current avatar through the profile avatar delete endpoint", async () => {
     const fetchMock = vi.fn(async () => jsonResponse(profileEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
