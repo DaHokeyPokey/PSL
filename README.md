@@ -55,12 +55,31 @@ npm.cmd run security:audit
 
 Dependency installs, lockfile changes, database writes, migrations, deployment changes, and Git operations require explicit approval in the LazyTrails workflow.
 
+## GHCR image channels and deployment
+
+CI publishes two moving GHCR channels after the backend, PostgreSQL integration, frontend, and Docker migration gates required by the image job succeed; separate Playwright E2E and k6 validation jobs remain intact:
+
+- A `feature/*` branch push publishes only `ghcr.io/dahokeypokey/psl:beta`.
+- A `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
+- A trusted manual dispatch with `publish_image` enabled uses the same branch-to-channel mapping.
+- Pull request validation builds and tests the image locally with `push: false`; it does not log in to GHCR or publish a persistent image.
+
+`beta` is shared pre-release feature-channel deployment. `latest` is the current main-channel deployment. Neither moving tag is an immutable rollback identifier. CI prints the published digest and immutable reference in its job output and GitHub Step Summary. Publication waits for all required validation gates. Failed builds do not publish; superseded workflows are cancelled from workflow start per moving channel so stale runs do not replace newer channel images.
+
+Deployment selection:
+
+- Use `PSL_IMAGE=ghcr.io/dahokeypokey/psl:beta` for beta evaluation.
+- Use `PSL_IMAGE=ghcr.io/dahokeypokey/psl:latest` for the current main-channel image.
+- For rollout and rollback, use the CI digest as `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` and run the documented migration sequence for that exact image. Rollback requires a known-good digest whose application code supports the database revision.
+
+CI does not create persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases. GitHub release publication remains separate from container image channel publication. Issue #41 owns GHCR retention and cleanup; this channel policy does not delete or expire images.
+
 ## Container / beta Compose runtime
 
-This repo includes a single-container beta runtime:
+This repo includes a single-container runtime suitable for local and beta use:
 
 - `Dockerfile` builds the React frontend, builds the FastAPI backend, copies `frontend/dist` into the backend image, and runs one `uvicorn app.main:app` worker on container port `8000`.
-- `compose.yaml` defines service/container `PSL`, image `psl:beta`, loopback-only host port `127.0.0.1:8000`, and restart policy `unless-stopped`.
+- `compose.yaml` defines service/container `PSL`, selects `PSL_IMAGE` (default `ghcr.io/dahokeypokey/psl:latest`), uses loopback-only host port `127.0.0.1:8000`, and sets restart policy `unless-stopped`. Set `PSL_IMAGE` to `ghcr.io/dahokeypokey/psl:beta` for beta-channel evaluation.
 - A same-host HTTPS reverse proxy is required for remote access. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable.
 - Auth throttling uses PostgreSQL-backed counters. Every web worker must use the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
 - Scaling beyond one application worker requires the same shared PostgreSQL limiter and key across workers.
