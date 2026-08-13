@@ -269,7 +269,7 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     workflow = _workflow_text("ci.yml")
     validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
 
-    assert "if: github.event_name == 'pull_request'" in validation
+    assert "github.event_name == 'pull_request'" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
     assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
@@ -280,6 +280,34 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     assert "docker/login-action@" not in validation
 
 
+def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
+    workflow = _workflow_text("ci.yml")
+    trusted_feature_pr_guard = (
+        "if: >-\n"
+        "      github.event_name != 'pull_request' ||\n"
+        "      github.event.pull_request.head.repo.full_name != github.repository ||\n"
+        "      !startsWith(github.event.pull_request.head.ref, 'feature/')"
+    )
+
+    for job in (
+        "backend",
+        "backend-postgres-integration",
+        "frontend",
+        "e2e",
+        "k6-smoke",
+        "docker-migration-gate",
+    ):
+        assert f"  {job}:\n    {trusted_feature_pr_guard}" in workflow
+
+    validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
+    assert "if: >-\n      always() &&" in validation
+    assert "github.event_name == 'pull_request'" in validation
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in validation
+    assert "startsWith(github.event.pull_request.head.ref, 'feature/')" in validation
+    assert "contains(needs.*.result, 'failure')" in validation
+    assert "contains(needs.*.result, 'skipped')" in validation
+
+
 def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     workflow = _workflow_text("ci.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
@@ -288,7 +316,8 @@ def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     assert "type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/heads/feature/') }}" in publication
     assert "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}" in publication
     assert "github.repository == 'DaHokeyPokey/PSL'" in publication
-    assert "github.event_name == 'pull_request'" not in publication
+    publication_condition = publication.split("    if: >-\n", 1)[1].split("    needs:", 1)[0]
+    assert "github.event_name == 'pull_request'" not in publication_condition
     assert "latest=false" in publication
     for forbidden in ("type=raw,value=edge", "type=ref,event=branch", "type=sha"):
         assert forbidden not in workflow

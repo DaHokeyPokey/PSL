@@ -24,6 +24,10 @@ concurrency:
 
 jobs:
   backend:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -94,6 +98,10 @@ jobs:
       - run: uv run python -m mypy app tests
 
   backend-postgres-integration:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       PSL_ENVIRONMENT: test
@@ -140,6 +148,10 @@ jobs:
         run: uv run python -m pytest tests/integration -m integration
 
   frontend:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       TZ: America/Chicago
@@ -196,6 +208,10 @@ jobs:
       - run: npm run build
 
   e2e:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       TZ: America/Chicago
@@ -262,6 +278,10 @@ jobs:
           if-no-files-found: ignore
 
   k6-smoke:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       PSL_ENVIRONMENT: test
@@ -394,6 +414,10 @@ jobs:
           retention-days: 14
 
   docker-migration-gate:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
 
     steps:
@@ -452,7 +476,20 @@ jobs:
           test "$(docker inspect -f '{{.State.ExitCode}}' psl-migrate)" = "42"
 
   docker-image-validation:
-    if: github.event_name == 'pull_request'
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      (
+      (
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'feature/')
+      ) ||
+      (
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') &&
+      !contains(needs.*.result, 'skipped')
+      )
+      )
     needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]
     runs-on: ubuntu-latest
     permissions:
