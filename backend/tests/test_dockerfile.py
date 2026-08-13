@@ -214,7 +214,7 @@ def test_workflow_concurrency_cancels_superseded_channel_runs_from_start() -> No
 def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     workflow = _workflow_text("ci.yml")
 
-    assert "permissions:\n  contents: read" in workflow
+    assert "permissions:\n      contents: read" in workflow
     assert "workflow_call:" in workflow
     assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
     assert "workflow_dispatch:" in workflow
