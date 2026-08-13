@@ -1,0 +1,22 @@
+name: Pull request validation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  packages: none
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fork-validation:
+    if: >-
+      github.event.pull_request.head.repo.full_name != github.repository
+    permissions:
+      contents: read
+      packages: none
+    uses: ./.github/workflows/ci-validation.yml

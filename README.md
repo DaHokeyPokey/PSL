@@ -61,7 +61,9 @@ CI publishes two moving GHCR channels only after the backend, PostgreSQL integra
 - A `feature/*` branch push publishes only `ghcr.io/dahokeypokey/psl:beta`.
 - A `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
 - A trusted manual dispatch with `publish_image` enabled uses the same branch-to-channel mapping.
-- Pull request validation builds and tests the image locally with `push: false`; it does not log in to GHCR or publish a persistent image.
+- Fork pull request validation builds and tests the image locally with `push: false`; it does not log in to GHCR or publish a persistent image.
+- For trusted same-repository `feature/**` pull requests, the feature-branch `push` is authoritative: backend, PostgreSQL integration, frontend, Playwright E2E, k6, and Docker migration validation run there once. The pull-request workflow uses one fork-only gate and does not create duplicate full-suite check names.
+- Fork pull requests invoke the full validation suite through `pull_request`; they never use GHCR credentials or publish persistent images.
 
 `beta` is shared pre-release feature-channel deployment. `latest` is the current main-channel deployment. Neither moving tag is an immutable rollback identifier. CI prints the published digest and immutable reference in its job output and GitHub Step Summary. Publication waits for all required validation gates. Failed builds do not publish; superseded workflows are cancelled from workflow start per moving channel so stale runs do not replace newer channel images.
 
