@@ -366,6 +366,14 @@ def test_documentation_uses_current_layout_and_deployment_contract() -> None:
     assert 'command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]' in compose
     assert 'command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.admin",' in compose
 
+    assert "/app/data/avatars:/app/data/avatars" in backend_readme
+    assert "/docker/psl/avatars:/app/data/avatars" not in backend_readme
+    assert "Cloudflare Email Service REST API is planned" not in backend_readme
+    assert "PSL_EMAIL_PROVIDER=resend" in backend_readme
+    assert "Resend REST API" in backend_readme
+    assert "Playwright E2E" in root_readme
+    assert "k6" in root_readme
+
 
 def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -378,3 +386,32 @@ def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
     assert "https://github.com/DaHokeyPokey/PSL/issues/9" in software_docs
     assert "https://github.com/DaHokeyPokey/PSL/issues/41" in software_docs
     assert "https://github.com/DaHokeyPokey/PSL/issues/41" in database_docs
+
+
+def test_beta_deployment_docs_cover_pull_migrate_bootstrap_and_web_start() -> None:
+    docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+
+    for expected in (
+        "docker compose --profile ops pull",
+        "docker compose --profile ops run --name psl-migrate migrate",
+        "docker compose --profile ops run --rm bootstrap-admin",
+        "docker compose up -d PSL",
+        "docker logs psl-migrate",
+        "Do not run `docker compose up -d PSL` after migration failure.",
+    ):
+        assert expected in docs
+
+
+def test_ci_exercises_documented_compose_deployment_sequence() -> None:
+    workflow = _workflow_text("ci.yml")
+
+    for expected in (
+        "Exercise documented Compose deployment sequence",
+        "docker compose --profile ops pull",
+        "docker compose --profile ops run --name psl-migrate migrate",
+        "docker compose --profile ops run --rm bootstrap-admin",
+        "docker compose up -d PSL",
+        "http://127.0.0.1:18081/healthz",
+        "http://127.0.0.1:18081/readyz",
+    ):
+        assert expected in workflow

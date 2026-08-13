@@ -56,7 +56,7 @@ npm.cmd run security:audit
 
 ## GHCR image channels and deployment
 
-CI publishes two moving GHCR channels after the backend, PostgreSQL integration, frontend, and Docker migration gates required by the image job succeed; separate Playwright E2E and k6 validation jobs remain intact:
+CI publishes two moving GHCR channels only after the backend, PostgreSQL integration, frontend, Playwright E2E, k6, and Docker migration gates required by the image job succeed:
 
 - A `feature/*` branch push publishes only `ghcr.io/dahokeypokey/psl:beta`.
 - A `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
