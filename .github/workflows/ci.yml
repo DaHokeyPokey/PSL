@@ -1,6 +1,13 @@
 name: CI and container image
 
 on:
+  workflow_call:
+    inputs:
+      pull_request_validation:
+        description: Run nonpublishing image validation for fork pull requests
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       publish_image:
@@ -8,8 +15,6 @@ on:
         required: false
         default: false
         type: boolean
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
     branches:
       - main
@@ -24,10 +29,6 @@ concurrency:
 
 jobs:
   backend:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -98,10 +99,6 @@ jobs:
       - run: uv run python -m mypy app tests
 
   backend-postgres-integration:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       PSL_ENVIRONMENT: test
@@ -148,10 +145,6 @@ jobs:
         run: uv run python -m pytest tests/integration -m integration
 
   frontend:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       TZ: America/Chicago
@@ -208,10 +201,6 @@ jobs:
       - run: npm run build
 
   e2e:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       TZ: America/Chicago
@@ -278,10 +267,6 @@ jobs:
           if-no-files-found: ignore
 
   k6-smoke:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
     env:
       PSL_ENVIRONMENT: test
@@ -414,10 +399,6 @@ jobs:
           retention-days: 14
 
   docker-migration-gate:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name != github.repository ||
-      !startsWith(github.event.pull_request.head.ref, 'feature/')
     runs-on: ubuntu-latest
 
     steps:
@@ -478,18 +459,10 @@ jobs:
   docker-image-validation:
     if: >-
       always() &&
-      github.event_name == 'pull_request' &&
-      (
-      (
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'feature/')
-      ) ||
-      (
+      inputs.pull_request_validation == true &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled') &&
       !contains(needs.*.result, 'skipped')
-      )
-      )
     needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]
     runs-on: ubuntu-latest
     permissions:

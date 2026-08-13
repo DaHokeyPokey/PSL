@@ -189,6 +189,8 @@ def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
         ):
             if "uses:" not in line:
                 continue
+            if "uses: ./.github/workflows/" in line:
+                continue
             assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
 
 
@@ -213,7 +215,7 @@ def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     workflow = _workflow_text("ci.yml")
 
     assert "permissions:\n  contents: read" in workflow
-    assert "pull_request:" in workflow
+    assert "workflow_call:" in workflow
     assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
     assert "workflow_dispatch:" in workflow
     assert "github.event_name == 'push'" in workflow
@@ -269,7 +271,7 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
     workflow = _workflow_text("ci.yml")
     validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
 
-    assert "github.event_name == 'pull_request'" in validation
+    assert "inputs.pull_request_validation == true" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
     assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
@@ -282,12 +284,16 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
 
 def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     workflow = _workflow_text("ci.yml")
-    trusted_feature_pr_guard = (
-        "if: >-\n"
-        "      github.event_name != 'pull_request' ||\n"
-        "      github.event.pull_request.head.repo.full_name != github.repository ||\n"
-        "      !startsWith(github.event.pull_request.head.ref, 'feature/')"
-    )
+    pull_request_workflow = _workflow_text("ci-pr.yml")
+
+    trigger = workflow.split("permissions:\n", 1)[0]
+    assert "  pull_request:\n" not in trigger
+    assert "  workflow_call:" in trigger
+    assert "  pull_request:\n" in pull_request_workflow.split("permissions:\n", 1)[0]
+    assert "  fork-validation:\n" in pull_request_workflow
+    assert "github.event.pull_request.head.repo.full_name != github.repository" in pull_request_workflow
+    assert "uses: ./.github/workflows/ci.yml" in pull_request_workflow
+    assert "pull_request_validation: true" in pull_request_workflow
 
     for job in (
         "backend",
@@ -297,13 +303,11 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
         "k6-smoke",
         "docker-migration-gate",
     ):
-        assert f"  {job}:\n    {trusted_feature_pr_guard}" in workflow
+        assert f"  {job}:\n    if:" not in workflow
 
     validation = workflow.split("  docker-image-validation:\n", 1)[1].split("  docker-image:\n", 1)[0]
     assert "if: >-\n      always() &&" in validation
-    assert "github.event_name == 'pull_request'" in validation
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in validation
-    assert "startsWith(github.event.pull_request.head.ref, 'feature/')" in validation
+    assert "inputs.pull_request_validation == true" in validation
     assert "contains(needs.*.result, 'failure')" in validation
     assert "contains(needs.*.result, 'skipped')" in validation
 
