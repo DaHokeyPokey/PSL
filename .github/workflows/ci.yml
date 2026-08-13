@@ -482,6 +482,131 @@ jobs:
           tags: |
             psl-runtime-validation:ci
 
+      - name: Exercise documented Compose deployment sequence
+        shell: bash
+        env:
+          IMAGE_TAG: psl-runtime-validation:ci
+        run: |
+          set -Eeuo pipefail
+          run_id="${GITHUB_RUN_ID:-local}"
+          project="psl-compose-deployment-${run_id}"
+          network="psl-compose-network-${run_id}"
+          postgres="psl-compose-postgres-${run_id}"
+          registry="psl-compose-registry-${run_id}"
+          compose_image="localhost:5000/psl-runtime-validation:ci"
+          avatar_dir="${RUNNER_TEMP}/psl-compose-avatars-${run_id}"
+          override="${RUNNER_TEMP}/psl-compose-override-${run_id}.yaml"
+
+          cleanup() {
+            COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}" \
+              docker compose --profile ops down --remove-orphans >/dev/null 2>&1 || true
+            docker rm -f "$registry" "$postgres" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+            sudo rm -rf "$avatar_dir" "$override"
+          }
+          trap cleanup EXIT
+
+          cat > "$override" <<EOF
+          services:
+            PSL:
+              ports:
+                - "127.0.0.1:18081:8000"
+              volumes:
+                - "${avatar_dir}:/app/data/avatars"
+          networks:
+            default:
+              external: true
+              name: ${network}
+          EOF
+
+          mkdir -p "$avatar_dir"
+          docker network create "$network" >/dev/null
+
+          docker run -d \
+            --name "$registry" \
+            --publish 5000:5000 \
+            registry:2 >/dev/null
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:5000/v2/ >/dev/null; then
+              break
+            fi
+            if (( attempt == 30 )); then
+              echo 'Local registry did not become ready.'
+              exit 1
+            fi
+            sleep 1
+          done
+          docker tag "$IMAGE_TAG" "$compose_image"
+          docker push "$compose_image"
+
+          docker run -d \
+            --name "$postgres" \
+            --network "$network" \
+            --network-alias postgres \
+            -e POSTGRES_DB=psl_runtime \
+            -e POSTGRES_USER=psl_ci \
+            -e POSTGRES_PASSWORD=psl_ci_password \
+            postgres:16 >/dev/null
+          for attempt in {1..60}; do
+            if docker exec "$postgres" pg_isready -U psl_ci -d psl_runtime >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              echo 'PostgreSQL did not become ready.'
+              exit 1
+            fi
+            sleep 1
+          done
+
+          export COMPOSE_PROJECT_NAME="$project"
+          export COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}"
+          export PSL_IMAGE="$compose_image"
+          export PSL_DATABASE_URL='postgresql+asyncpg://psl_ci:psl_ci_password@postgres:5432/psl_runtime'
+          export PSL_DATABASE_SCHEMA=psl
+          export PSL_FRONTEND_BASE_URL=https://example.test
+          export FORWARDED_ALLOW_IPS=127.0.0.1
+          export PSL_AUTH_RATE_LIMIT_KEY=ci-placeholder
+          export PSL_EMAIL_PROVIDER=local
+          export PSL_EMAIL_FROM=sender@example.test
+          export PSL_RESEND_API_KEY=placeholder
+          export PSL_BOOTSTRAP_ADMIN_EMAIL=admin@example.test
+          export PSL_BOOTSTRAP_ADMIN_USERNAME=admin
+          export PSL_BOOTSTRAP_ADMIN_PASSWORD=placeholder
+          export PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=Admin
+
+          # Keep commands identical to docs/database/README.md.
+          docker compose --profile ops pull
+          docker compose --profile ops run --name psl-migrate migrate
+          docker compose --profile ops run --rm bootstrap-admin
+          docker rm psl-migrate
+          docker compose up -d PSL
+
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:18081/healthz >/dev/null; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+          healthz="$(curl --fail --silent http://127.0.0.1:18081/healthz)"
+          test "$healthz" = '{"status":"ok","service":"Progressive Sealed League API"}'
+
+          for attempt in {1..60}; do
+            if readyz="$(curl --silent http://127.0.0.1:18081/readyz)" && [[ "$readyz" == '{"status":"ready"}' ]]; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker compose ps
+
       - name: Exercise hardened image with PostgreSQL outage recovery
         shell: bash
         env:

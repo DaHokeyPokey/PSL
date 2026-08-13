@@ -152,7 +152,6 @@ def test_beta_environment_example_contains_placeholders_not_credentials() -> Non
         "PSL_DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>:5432/<database>",
         "FORWARDED_ALLOW_IPS=<trusted-local-proxy-ip-or-network>",
         "PSL_EMAIL_FROM=<sender-email>",
-        "PSL_EMAIL_REPLY_TO=<reply-to-email>",
         "PSL_RESEND_API_KEY=<resend-api-key>",
         "PSL_BOOTSTRAP_ADMIN_EMAIL=<admin-email>",
         "PSL_BOOTSTRAP_ADMIN_USERNAME=<admin-username>",
@@ -334,3 +333,85 @@ def test_software_docs_document_existing_avatar_ownership_migration() -> None:
     assert "docker compose stop PSL" in docs
     assert "chown -R 10001:10001" in docs
     assert "existing avatar" in docs.casefold()
+
+
+def test_documentation_uses_current_layout_and_deployment_contract() -> None:
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    backend_readme = (ROOT / "backend" / "README.md").read_text(encoding="utf-8")
+    frontend_readme = (ROOT / "frontend" / "README.md").read_text(encoding="utf-8")
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+
+    docs = "\\n".join((root_readme, backend_readme, frontend_readme, software_docs, database_docs))
+
+    assert "20260706_0025" not in docs
+    assert "current local handoff baseline records" not in docs
+    assert "uv run alembic upgrade head" in docs
+    assert "web image starts Uvicorn only" in docs
+    assert "`migrate` and `bootstrap-admin` are explicit one-shot services" in docs
+
+    assert ".lazytrails/" not in root_readme
+    assert ".lazytrails/" not in frontend_readme
+    assert ".lazytrails/" not in software_docs
+    assert ".serena/" in root_readme
+
+    assert "PSL_EMAIL_REPLY_TO" not in root_readme
+    assert "PSL_EMAIL_REPLY_TO" not in docs
+    assert "PSL_EMAIL_REPLY_TO" not in compose
+
+    assert 'CMD ["uv", "run", "--no-sync", "uvicorn"' in dockerfile
+    assert 'profiles: ["ops"]' in compose
+    assert 'command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]' in compose
+    assert 'command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.admin",' in compose
+
+    assert "/app/data/avatars:/app/data/avatars" in backend_readme
+    assert "/docker/psl/avatars:/app/data/avatars" not in backend_readme
+    assert "Cloudflare Email Service REST API is planned" not in backend_readme
+    assert "PSL_EMAIL_PROVIDER=resend" in backend_readme
+    assert "Resend REST API" in backend_readme
+    assert "Playwright E2E" in root_readme
+    assert "k6" in root_readme
+
+
+def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert "https://github.com/DaHokeyPokey/PSL/issues/32" in root_readme
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in root_readme
+
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    assert "https://github.com/DaHokeyPokey/PSL/issues/9" in software_docs
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in software_docs
+    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in database_docs
+
+
+def test_beta_deployment_docs_cover_pull_migrate_bootstrap_and_web_start() -> None:
+    docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+
+    for expected in (
+        "docker compose --profile ops pull",
+        "docker compose --profile ops run --name psl-migrate migrate",
+        "docker compose --profile ops run --rm bootstrap-admin",
+        "docker compose up -d PSL",
+        "docker logs psl-migrate",
+        "Do not run `docker compose up -d PSL` after migration failure.",
+    ):
+        assert expected in docs
+
+
+def test_ci_exercises_documented_compose_deployment_sequence() -> None:
+    workflow = _workflow_text("ci.yml")
+
+    for expected in (
+        "Exercise documented Compose deployment sequence",
+        "docker compose --profile ops pull",
+        "docker compose --profile ops run --name psl-migrate migrate",
+        "docker compose --profile ops run --rm bootstrap-admin",
+        "docker compose up -d PSL",
+        "http://127.0.0.1:18081/healthz",
+        "http://127.0.0.1:18081/readyz",
+    ):
+        assert expected in workflow

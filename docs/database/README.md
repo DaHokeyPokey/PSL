@@ -99,7 +99,7 @@ docker compose --profile ops run --name psl-migrate migrate \
 - A successful `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
 - Pull request validation builds/tests without GHCR login or persistent publication.
 - `beta` and `latest` are moving deployment selectors. CI reports the digest for each successful publication; use that immutable digest for deployment and rollback.
-- Issue #41 owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
+- [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
 
 ### Production
 
@@ -142,7 +142,7 @@ Alembic configuration:
 - Migration environment: `backend/app/db/migrations/env.py`
 - Migration revisions: `backend/app/db/migrations/versions/`
 
-The current local handoff baseline records Alembic revision `20260706_0025`.
+Local deployments and validation target Alembic `head`; use `uv run alembic current` to inspect the database revision.
 
 Recent active migration topics include:
 
@@ -186,19 +186,6 @@ uv run python -m app.cli.admin seed-local-active-season --confirm-local-seed
 ```
 
 `seed-local-users` creates/reconciles deterministic local accounts such as `psl_admin`, `psl_commissioner`, and member users. It prompts for a shared local password at runtime; do not put seed passwords in command arguments, `.env*`, docs, logs, migrations, tests, or committed files.
-
-The current local handoff baseline records:
-
-- Database: `dev_db`
-- Schema/search path: `psl`
-- Alembic revision: `20260706_0025`
-- Seeded users: 12
-- Scryfall sync: run locally
-- Local active test season: `PSL Local Active Test Season`
-- Local active season participants: 9
-- Local active season schedule rows: 45 total, including 36 pairings and 9 byes
-- Confirmed results: 2
-- Fallback set: not created
 
 ## Scryfall persistence
 
