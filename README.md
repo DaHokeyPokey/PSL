@@ -84,7 +84,7 @@ This repo includes a single-container runtime suitable for local and beta use:
 - Scaling beyond one application worker requires the same shared PostgreSQL limiter and key across workers.
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
 - FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
-- Avatar uploads persist through the Compose volume `/app/data/avatars:/app/data/avatars`; operators may change the host path for their deployment.
+- Avatar uploads persist in named Docker volume `psl_avatars`, mounted at `/app/data/avatars`; the volume survives container recreation. Do not run `docker compose down --volumes` unless intentionally deleting avatar data.
 - The web image starts Uvicorn only. `migrate` and `bootstrap-admin` are explicit one-shot services under Compose's `ops` profile; PostgreSQL, HTTPS proxy, email authorization, Scryfall sync, and secrets remain external.
 
 Fill the blank Compose environment values before running the container:
@@ -96,6 +96,7 @@ PSL_DATABASE_URL=
 PSL_AUTH_RATE_LIMIT_KEY=
 PSL_EMAIL_PROVIDER=resend
 PSL_EMAIL_FROM=
+PSL_EMAIL_REPLY_TO=
 PSL_RESEND_API_KEY=
 PSL_BOOTSTRAP_ADMIN_EMAIL=
 PSL_BOOTSTRAP_ADMIN_USERNAME=

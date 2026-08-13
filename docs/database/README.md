@@ -132,7 +132,40 @@ Keep bootstrap credentials in the deployment secret store. Do not pass them to w
 5. After migration succeeds, start the pinned web image. Roll back by setting `PSL_IMAGE` to a known-good `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` and rerunning this sequence only after confirming older code supports the current migrated schema.
 
 
-Avatar image files are not stored in PostgreSQL. The default Dockerfile avatar storage path is `/app/data/avatars`, and the current Compose file maps host `/app/data/avatars` to that container path. Operators may change the host-side path for their deployment.
+### Avatar volume backup and restore
+
+Avatar image files are not stored in PostgreSQL. Compose stores them in named Docker volume `psl_avatars`, mounted at `/app/data/avatars`. The volume survives container recreation; `docker compose down --volumes` deletes it and must not be used for ordinary rollouts.
+
+Inspect volume metadata without reading avatar contents:
+
+```text
+docker volume inspect psl_avatars
+```
+
+From a POSIX shell, back up the volume to `backups/psl-avatars.tar.gz`:
+
+```text
+mkdir -p backups
+docker run --rm \
+  --mount source=psl_avatars,target=/source,readonly \
+  --mount type=bind,src="$PWD/backups",target=/backup \
+  busybox:1.36 \
+  tar czf /backup/psl-avatars.tar.gz -C /source .
+```
+
+Restore after stopping the web service. Restore writes files as the runtime UID/GID so uploads remain writable:
+
+```text
+docker compose stop PSL
+docker run --rm \
+  --mount source=psl_avatars,target=/target \
+  --mount type=bind,src="$PWD/backups",target=/backup \
+  busybox:1.36 \
+  sh -c 'find /target -mindepth 1 -exec rm -rf {} + && tar xzf /backup/psl-avatars.tar.gz -C /target && chown -R 10001:10001 /target'
+docker compose up -d PSL
+```
+
+If upgrading from the old host bind mount, copy that existing avatar directory into `psl_avatars` before starting the new Compose service. Stop `PSL`, use the old host path as a read-only bind mount at `/source`, copy into `/target`, then run `chown -R 10001:10001 /target`.
 
 ## Migrations
 

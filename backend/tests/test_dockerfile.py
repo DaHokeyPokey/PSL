@@ -1,6 +1,8 @@
 import re
 from pathlib import Path
 
+from app.core.config import Settings
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -144,6 +146,44 @@ def test_beta_runtime_is_reachable_only_through_local_host_proxy() -> None:
     assert '"127.0.0.1:8000:8000"' in compose
 
 
+def test_beta_runtime_uses_portable_named_avatar_volume() -> None:
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+
+    assert "      - psl_avatars:/app/data/avatars" in compose
+    assert "  psl_avatars:\n    name: psl_avatars" in compose
+    assert "/app/data/avatars:/app/data/avatars" not in compose
+
+
+def _environment_assignment_names(text: str) -> set[str]:
+    return set(re.findall(r"^\s*(?:-\s*)?([A-Z][A-Z0-9_]*)=", text, re.MULTILINE))
+
+
+def test_beta_environment_is_complete_across_template_compose_and_settings() -> None:
+    example = (ROOT / "backend" / ".env.beta-test.example").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+
+    template_names = _environment_assignment_names(example)
+    compose_names = _environment_assignment_names(compose)
+    settings_names = {f"PSL_{name.upper()}" for name in Settings.model_fields}
+
+    assert template_names - compose_names == set()
+    assert template_names - settings_names == {"FORWARDED_ALLOW_IPS"}
+    assert settings_names - template_names == {
+        "PSL_APP_NAME",
+        "PSL_PROFILE_AVATAR_STORAGE_DIR",
+    }
+    assert ".env\n" in dockerignore and ".env.*" in dockerignore
+    for secret_name in (
+        "PSL_DATABASE_URL",
+        "PSL_AUTH_RATE_LIMIT_KEY",
+        "PSL_RESEND_API_KEY",
+        "PSL_BOOTSTRAP_ADMIN_PASSWORD",
+    ):
+        assert secret_name not in dockerfile
+
+
 def test_beta_environment_example_contains_placeholders_not_credentials() -> None:
     example = (ROOT / "backend" / ".env.beta-test.example").read_text(encoding="utf-8")
 
@@ -152,6 +192,7 @@ def test_beta_environment_example_contains_placeholders_not_credentials() -> Non
         "PSL_DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>:5432/<database>",
         "FORWARDED_ALLOW_IPS=<trusted-local-proxy-ip-or-network>",
         "PSL_EMAIL_FROM=<sender-email>",
+        "PSL_EMAIL_REPLY_TO=<reply-to-email>",
         "PSL_RESEND_API_KEY=<resend-api-key>",
         "PSL_BOOTSTRAP_ADMIN_EMAIL=<admin-email>",
         "PSL_BOOTSTRAP_ADMIN_USERNAME=<admin-username>",
@@ -357,22 +398,33 @@ def test_documentation_uses_current_layout_and_deployment_contract() -> None:
     assert ".lazytrails/" not in software_docs
     assert ".serena/" in root_readme
 
-    assert "PSL_EMAIL_REPLY_TO" not in root_readme
-    assert "PSL_EMAIL_REPLY_TO" not in docs
-    assert "PSL_EMAIL_REPLY_TO" not in compose
+    assert "PSL_EMAIL_REPLY_TO" in docs
+    assert "PSL_EMAIL_REPLY_TO=${PSL_EMAIL_REPLY_TO:-}" in compose
 
     assert 'CMD ["uv", "run", "--no-sync", "uvicorn"' in dockerfile
     assert 'profiles: ["ops"]' in compose
     assert 'command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]' in compose
     assert 'command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.admin",' in compose
 
-    assert "/app/data/avatars:/app/data/avatars" in backend_readme
+    assert "psl_avatars:/app/data/avatars" in backend_readme
+    assert "/app/data/avatars:/app/data/avatars" not in backend_readme
     assert "/docker/psl/avatars:/app/data/avatars" not in backend_readme
     assert "Cloudflare Email Service REST API is planned" not in backend_readme
     assert "PSL_EMAIL_PROVIDER=resend" in backend_readme
     assert "Resend REST API" in backend_readme
     assert "Playwright E2E" in root_readme
     assert "k6" in root_readme
+
+
+def test_avatar_backup_and_safe_configuration_docs_cover_named_volume() -> None:
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+
+    assert "docker volume inspect psl_avatars" in database_docs
+    assert "psl-avatars.tar.gz" in database_docs
+    assert "docker compose exec PSL python -c" in software_docs
+    assert "set/unset" in software_docs
+    assert "PSL_RESEND_API_KEY" in software_docs
 
 
 def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:

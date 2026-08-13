@@ -115,17 +115,27 @@ The beta Docker runtime is one app container:
 - `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera.
 - Cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests require a trusted `Origin`; when `Origin` is absent, a trusted `Referer` origin is accepted. Missing, malformed, privacy-fully-stripped, or untrusted browser signals are rejected. Trust uses `PSL_FRONTEND_BASE_URL` and the request origin, with case-insensitive hosts and default-port normalization. Requests without the session cookie remain outside this browser-CSRF check.
 - The enforced Content Security Policy defaults resources to same-origin, permits only same-origin scripts and connections, blocks objects and framing, restricts form actions, allows local fonts/styles, and permits card/set images from `cards.scryfall.io` and `svgs.scryfall.io` plus generated `data:` avatars. `style-src-attr 'unsafe-inline'` is limited to existing React inline style attributes; scripts never allow `unsafe-inline` or `unsafe-eval`.
-- `compose.yaml` defines service/container `PSL`, the configured `PSL_IMAGE`, port `8000:8000`, and `/app/data/avatars:/app/data/avatars` for avatar persistence. Operators may change the host-side path.
+- `compose.yaml` defines service/container `PSL`, the configured `PSL_IMAGE`, loopback-only port `127.0.0.1:8000:8000`, and named volume `psl_avatars:/app/data/avatars` for avatar persistence.
 - The runtime process uses fixed UID/GID `10001:10001`. The image owns `/app/data/avatars`; bind-mounted host paths must be pre-created writable by that identity. Compose drops all capabilities and enables `no-new-privileges`; the root filesystem remains writable pending target-specific validation.
 - Dockerfile `HEALTHCHECK` calls `/readyz` through Python's standard library. Compose inherits that image healthcheck; no curl/wget dependency is required.
 - `beta` and `latest` are moving GHCR channel tags selected by branch; production-like deployments must set `PSL_IMAGE` to an immutable digest from the successful publication summary. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
-- Runtime configuration is supplied through explicit Compose `environment:` entries. Default-only backend settings are left to application defaults or Dockerfile defaults.
+- Runtime configuration is supplied through explicit Compose `environment:` entries. The beta template is audited against Compose and Pydantic settings. Default-only backend settings are `PSL_APP_NAME` and Dockerfile-supplied `PSL_PROFILE_AVATAR_STORAGE_DIR=/app/data/avatars`.
 
-Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, `PSL_RESEND_API_KEY`, and the optional bootstrap admin values when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use the local fallback. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
+Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; `PSL_EMAIL_REPLY_TO` is optional and reaches Resend when configured. Optional bootstrap admin values are supplied only when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use the local fallback. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
 
 The web image starts Uvicorn only. Run the profiled `migrate` service before starting `PSL`, then run `bootstrap-admin` only when an initial Admin is needed; ordinary `docker compose up` does not run these one-shot services. Bootstrap syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
 
-The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and docs from the build context.
+The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and docs from the build context. Secrets remain process/Compose inputs and are not baked into the image.
+
+### Safe effective configuration check
+
+`docker compose config` and `docker inspect` can print interpolated secret values. After `PSL` is running, inspect only `set/unset` status:
+
+```bash
+docker compose exec PSL python -c 'import os; names=("PSL_ENVIRONMENT","PSL_FRONTEND_BASE_URL","PSL_DATABASE_URL","PSL_AUTH_RATE_LIMIT_KEY","PSL_EMAIL_PROVIDER","PSL_EMAIL_FROM","PSL_EMAIL_REPLY_TO","PSL_RESEND_API_KEY","FORWARDED_ALLOW_IPS"); print("\\n".join(name + ("=set" if os.getenv(name) else "=unset") for name in names))'
+```
+
+This verifies effective runtime wiring without printing secret values.
 
 ## Routes
 
@@ -162,22 +172,25 @@ RBAC is backend-authoritative. The frontend uses effective permissions to show/h
 
 ## Profile uploads and response hardening
 
-Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL. Container bind mounts must remain writable by runtime UID/GID `10001:10001`.
+Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL, in named volume `psl_avatars`. The volume is writable by runtime UID/GID `10001:10001`.
 
-### Existing avatar volume migration
+### Existing avatar bind migration
 
-Before first rollout of the non-root image on a Linux host with an existing bind-mounted avatar directory, stop the web service and migrate ownership in place. This preserves existing avatar files:
+Before switching an existing avatar bind-mount deployment to the named volume, stop the web service and copy existing avatar files into `psl_avatars`:
 
 ```bash
-export PSL_AVATAR_HOST_PATH=/app/data/avatars
+export PSL_LEGACY_AVATAR_HOST_PATH=/path/to/old/avatar-directory
 
 docker compose stop PSL
-sudo install -d -o 10001 -g 10001 -m 0750 "$PSL_AVATAR_HOST_PATH"
-sudo chown -R 10001:10001 "$PSL_AVATAR_HOST_PATH"
+docker run --rm \
+  --mount type=bind,src="$PSL_LEGACY_AVATAR_HOST_PATH",target=/source,readonly \
+  --mount source=psl_avatars,target=/target \
+  busybox:1.36 \
+  sh -c 'cp -a /source/. /target/ && chown -R 10001:10001 /target'
 docker compose up -d PSL
 ```
 
-Use the actual host-side path when Compose overrides the default. Do not start the new web container before the ownership migration completes. Hosts without POSIX ownership must apply an equivalent ACL/ownership change before rollout.
+Do not start the new web container before migration completes. Hosts without POSIX ownership must apply an equivalent ACL/ownership change before rollout.
 
 The app sets baseline browser hardening headers on all responses. TLS termination, HSTS, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
 
