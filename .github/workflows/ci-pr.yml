@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  packages: none
 
 concurrency:
   group: ci-pr-${{ github.event.pull_request.number }}
