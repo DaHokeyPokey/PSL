@@ -99,7 +99,24 @@ docker compose --profile ops run --name psl-migrate migrate \
 - A successful `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
 - Pull request validation builds/tests without GHCR login or persistent publication.
 - `beta` and `latest` are moving deployment selectors. CI reports the digest for each successful publication; use that immutable digest for deployment and rollback.
-- [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR image retention and cleanup. This issue does not delete, expire, or otherwise retain images.
+
+### GHCR history cleanup
+
+`cleanup-container-images.yml` performs a weekly Sunday 03:17 UTC dry-run. Start it manually from **Actions → GHCR container image cleanup** to verify decisions; manual runs default to dry-run. A destructive run requires `dry_run=false` and the exact confirmation `DELETE_GHCR_HISTORY`.
+
+Default retention is 20 newest eligible untagged versions. Set `retention_count` to change `N`. All tagged versions remain protected, including `beta`, `latest`, future release/semantic-version tags, and any explicit rollback or incident tag. Supply `deployed_digest` when deployment metadata identifies an image no longer selected by a moving tag. Supply `protected_digests` for temporary operational protection.
+
+Cleanup protects OCI indexes and child manifests, attestations, provenance, SBOM-related referrers, and other related objects required by protected images. It refreshes package metadata and protection state before each deletion. Incomplete pagination, metadata, tag resolution, deployment metadata, or OCI relationship scans cause `SKIP`, never deletion. Scheduled runs cannot delete versions.
+
+The cleanup job uses repository `contents: read` and package `packages: write` only. It does not change Git tags or releases. For rollback, use the immutable publication digest:
+
+```text
+export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
+```
+
+Do not rely on `beta` or `latest` as rollback identifiers; they move after later successful publications.
+
+[Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns this retention policy.
 
 ### Production
 

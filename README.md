@@ -75,6 +75,18 @@ Deployment selection:
 
 CI does not create persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases. GitHub release publication remains separate from container image channel publication. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup; this channel policy does not delete or expire images.
 
+### GHCR history retention and cleanup
+
+`.github/workflows/cleanup-container-images.yml` checks GHCR every Sunday at 03:17 UTC. Scheduled runs are always non-destructive dry runs. Manual runs also default to dry-run; deletion requires `dry_run=false` and typing `DELETE_GHCR_HISTORY`.
+
+The cleanup retains the newest 20 eligible untagged historical versions by default. Change `retention_count` in the manual workflow dispatch input; tagged versions are never counted as historical candidates. Cleanup does not parse or depend on old `edge`, `main`, branch-name, or SHA tags.
+
+Cleanup always keeps `beta`, `latest`, every other tag (including future release/semantic-version tags), manually supplied rollback or incident digests, and an optional currently deployed digest. OCI index children, manifests, referrers, provenance, attestations, SBOM-related objects, configs, and layers reachable from protected roots are retained. A version is deleted only when it is untagged, outside the retention window, not operationally protected, and every OCI/API safety check succeeds.
+
+Before each destructive deletion, cleanup refreshes the complete paginated version list, re-resolves moving tags, rechecks metadata and the retention window, and rescans OCI relationships. Pagination, metadata, tag resolution, deployment metadata, or OCI relationship failures produce `SKIP` and never deletion. Output reports `KEEP`, `DELETE`, and `SKIP` decisions plus auditable counts without credentials. The job uses `contents: read` and `packages: write` only; no application or repository write permission is granted.
+
+For rollback, record the immutable digest printed by image publication and set `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>`. Protect that digest through the cleanup dispatch input when incident response requires it. `beta` and `latest` remain convenience selectors, not immutable history.
+
 ## Container / beta Compose runtime
 
 This repo includes a single-container runtime suitable for local and beta use:

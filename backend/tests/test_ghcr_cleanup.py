@@ -1,0 +1,447 @@
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E402
+    DEFAULT_RETENTION_COUNT,
+    CleanupError,
+    DecisionAction,
+    PackageVersion,
+    _snapshot,
+    classify_versions,
+    collect_protected_oci_digests,
+    format_decision,
+    paginate_versions,
+    parse_package_version,
+    resolve_current_tag_digests,
+    revalidate_candidate,
+)
+
+
+def digest(char: str) -> str:
+    return f"sha256:{hashlib.sha256(char.encode()).hexdigest()}"
+
+
+def version(
+    version_id: int,
+    day: int,
+    *,
+    tags: tuple[str, ...] = (),
+    image_digest: str | None = None,
+    metadata_complete: bool = True,
+) -> PackageVersion:
+    return PackageVersion(
+        id=version_id,
+        digest=image_digest or digest(chr(97 + version_id % 26)),
+        tags=tags,
+        created_at=f"2026-01-{day:02d}T00:00:00+00:00",
+        metadata_complete=metadata_complete,
+    )
+
+
+def test_tagged_versions_are_always_retained() -> None:
+    tagged = version(1, 1, tags=("v1.0.0",))
+
+    plan = classify_versions([tagged], retention_count=0)
+
+    assert plan.decision_for(tagged.id).action is DecisionAction.KEEP
+    assert "tagged" in plan.decision_for(tagged.id).reason
+
+
+def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> None:
+    beta = version(1, 1, image_digest=digest("b"))
+    latest = version(2, 2, image_digest=digest("l"))
+
+    plan = classify_versions(
+        [beta, latest],
+        retention_count=0,
+        current_tag_digests={beta.digest, latest.digest},
+    )
+
+    assert plan.decision_for(beta.id).action is DecisionAction.KEEP
+    assert plan.decision_for(latest.id).action is DecisionAction.KEEP
+    assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
+
+
+def test_default_retention_count_is_twenty() -> None:
+    history = [version(index, index) for index in range(1, 22)]
+
+    plan = classify_versions(history)
+
+    assert DEFAULT_RETENTION_COUNT == 20
+    assert len(plan.historical_retained) == 20
+    assert len(plan.deletion_candidates) == 1
+    assert plan.deletion_candidates[0].id == 1
+
+
+def test_configurable_retention_count_keeps_newest_eligible_history() -> None:
+    history = [version(index, index) for index in range(1, 6)]
+
+    plan = classify_versions(history, retention_count=2)
+
+    assert [item.id for item in plan.historical_retained] == [5, 4]
+    assert [item.id for item in plan.deletion_candidates] == [3, 2, 1]
+
+
+def test_history_order_is_deterministic_when_created_at_ties() -> None:
+    first = version(1, 1, image_digest=digest("a"))
+    second = version(2, 1, image_digest=digest("b"))
+
+    plan = classify_versions([first, second], retention_count=1)
+
+    assert [item.id for item in plan.historical_retained] == [2]
+    assert [item.id for item in plan.deletion_candidates] == [1]
+
+
+def test_package_metadata_fixture_resolves_moving_tags_by_digest() -> None:
+    beta = parse_package_version(
+        {
+            "id": 1,
+            "name": digest("b"),
+            "created_at": "2026-01-01T00:00:00Z",
+            "metadata": {"container": {"tags": ["beta"]}},
+        }
+    )
+    latest = parse_package_version(
+        {
+            "id": 2,
+            "name": digest("l"),
+            "created_at": "2026-01-02T00:00:00Z",
+            "metadata": {"container": {"tags": ["latest"]}},
+        }
+    )
+
+    resolution = resolve_current_tag_digests([beta, latest])
+
+    assert resolution.complete
+    assert resolution.digests == frozenset({beta.digest, latest.digest})
+    assert all(item.metadata_complete for item in (beta, latest))
+
+
+def test_package_metadata_without_tags_fails_safe() -> None:
+    parsed = parse_package_version(
+        {
+            "id": 1,
+            "name": digest("u"),
+            "created_at": "2026-01-01T00:00:00Z",
+            "metadata": {"container": {}},
+        }
+    )
+
+    assert not parsed.metadata_complete
+
+
+def test_package_version_pagination_fetches_every_page() -> None:
+    first_page = [
+        {"id": index, "name": digest("a"), "created_at": "2026-01-01T00:00:00Z"}
+        for index in range(100)
+    ]
+    second_page = [{"id": 101, "name": digest("b"), "created_at": "2026-01-02T00:00:00Z"}]
+    calls: list[int] = []
+
+    def fetch(page: int, per_page: int) -> list[dict[str, object]]:
+        calls.append(page)
+        return {1: first_page, 2: second_page}[page]
+
+    pages = list(paginate_versions(fetch, per_page=100))
+
+    assert calls == [1, 2]
+    assert len(pages) == 101
+
+
+def test_pagination_failure_is_not_treated_as_empty_history() -> None:
+    def fetch(page: int, per_page: int) -> list[dict[str, object]]:
+        raise CleanupError("GitHub API unavailable")
+
+    with pytest.raises(CleanupError, match="GitHub API unavailable"):
+        list(paginate_versions(fetch))
+
+
+def test_ambiguous_metadata_fails_safe() -> None:
+    ambiguous = version(1, 1, metadata_complete=False)
+
+    plan = classify_versions(
+        [ambiguous],
+        retention_count=0,
+        safety_complete=False,
+        safety_reason="package metadata incomplete",
+    )
+
+    assert plan.decision_for(ambiguous.id).action is DecisionAction.SKIP
+    assert not plan.deletion_candidates
+
+
+def test_ambiguous_current_tag_resolution_blocks_deletion() -> None:
+    beta_one = version(1, 1, tags=("beta",))
+    beta_two = version(2, 2, tags=("beta",))
+    old = version(3, 3)
+    resolution = resolve_current_tag_digests([beta_one, beta_two, old])
+
+    plan = classify_versions(
+        [beta_one, beta_two, old],
+        retention_count=0,
+        current_tag_digests=resolution.digests,
+        safety_complete=resolution.complete,
+        safety_reason=resolution.reason,
+    )
+
+    assert not resolution.complete
+    assert plan.decision_for(old.id).action is DecisionAction.SKIP
+    assert not plan.deletion_candidates
+
+
+class FakePackages:
+    def __init__(self, versions: tuple[PackageVersion, ...]) -> None:
+        self.versions = versions
+
+    def list_versions(self) -> tuple[PackageVersion, ...]:
+        return self.versions
+
+
+class SnapshotRegistry:
+    def __init__(self, root: str, child: str) -> None:
+        self.root = root
+        self.child = child
+
+    def resolve_tag(self, tag: str) -> str | None:
+        return self.root if tag == "latest" else None
+
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        if image_digest == self.root:
+            return {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [{"digest": self.child}],
+            }
+        return {
+            "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+            "blobs": [],
+        }
+
+    def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+        return []
+
+
+def test_snapshot_uses_registry_tag_digest_and_protects_oci_child() -> None:
+    root = digest("r")
+    child = digest("c")
+    old = version(3, 3, image_digest=digest("o"))
+    versions = (
+        version(1, 1, tags=("latest",), image_digest=root),
+        version(2, 2, image_digest=child),
+        old,
+    )
+
+    snapshot = _snapshot(
+        FakePackages(versions),
+        SnapshotRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.safety_complete
+    assert snapshot.plan.decision_for(2).action is DecisionAction.KEEP
+    assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [3]
+
+
+class FailingRelationshipRegistry(SnapshotRegistry):
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        raise CleanupError("OCI relationship scan failed")
+
+
+def test_explicit_protected_root_scans_oci_children_even_when_root_is_not_listed() -> None:
+    root = digest("r")
+    child = digest("c")
+    child_version = version(2, 2, image_digest=child)
+
+    class ExplicitRegistry(SnapshotRegistry):
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
+
+    snapshot = _snapshot(
+        FakePackages((child_version,)),
+        ExplicitRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset({root}),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.safety_complete
+    assert snapshot.plan.decision_for(child_version.id).action is DecisionAction.KEEP
+
+
+def test_oci_relationship_failure_skips_deletion_candidates() -> None:
+    root = digest("r")
+    old = version(2, 2, image_digest=digest("o"))
+    versions = (version(1, 1, tags=("latest",), image_digest=root), old)
+
+    snapshot = _snapshot(
+        FakePackages(versions),
+        FailingRelationshipRegistry(root, digest("c")),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert not snapshot.safety_complete
+    assert snapshot.plan.decision_for(old.id).action is DecisionAction.SKIP
+    assert not snapshot.plan.deletion_candidates
+
+
+class FakeRegistry:
+    def __init__(self) -> None:
+        self.manifests: dict[str, dict[str, object]] = {
+            digest("r"): {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [{"digest": digest("c")}],
+            },
+            digest("c"): {
+                "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+                "blobs": [],
+            },
+            digest("a"): {
+                "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+                "blobs": [],
+                "subject": {"digest": digest("r")},
+            },
+        }
+        self.referrers: dict[str, list[dict[str, str]]] = {
+            digest("r"): [{"digest": digest("a")}],
+            digest("c"): [],
+            digest("a"): [],
+        }
+
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        return self.manifests[image_digest]
+
+    def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+        return self.referrers[image_digest]
+
+
+def test_oci_index_children_and_attestations_are_protected() -> None:
+    protected = collect_protected_oci_digests(FakeRegistry(), {digest("r")})
+
+    assert protected == {digest("r"), digest("c"), digest("a")}
+
+    history = [
+        version(1, 1, tags=("latest",), image_digest=digest("r")),
+        version(2, 2, image_digest=digest("c")),
+        version(3, 3, image_digest=digest("a")),
+    ]
+    plan = classify_versions(history, retention_count=0, related_digests=protected)
+
+    assert plan.decision_for(2).action is DecisionAction.KEEP
+    assert plan.decision_for(3).action is DecisionAction.KEEP
+
+
+def test_unknown_oci_manifest_fails_safe() -> None:
+    class UnknownRegistry:
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            return {"mediaType": "application/vnd.example.unknown+json"}
+
+        def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+            return []
+
+    with pytest.raises(CleanupError, match="unsupported"):
+        collect_protected_oci_digests(UnknownRegistry(), {digest("r")})
+
+
+def test_deployed_digest_is_protected() -> None:
+    deployed = version(1, 1, image_digest=digest("d"))
+
+    plan = classify_versions([deployed], retention_count=0, deployed_digests={deployed.digest})
+
+    assert plan.decision_for(deployed.id).action is DecisionAction.KEEP
+    assert "deployed" in plan.decision_for(deployed.id).reason
+
+
+def test_candidate_revalidation_skips_new_tag() -> None:
+    original = version(1, 1, image_digest=digest("x"))
+    refreshed = version(1, 1, tags=("latest",), image_digest=original.digest)
+
+    decision = revalidate_candidate(
+        original,
+        refreshed,
+        deletion_digests={original.digest},
+        current_tag_digests={original.digest},
+        protected_digests=set(),
+        related_digests=set(),
+        relationships_complete=True,
+    )
+
+    assert decision.action is DecisionAction.SKIP
+    assert "tagged" in decision.reason or "current" in decision.reason
+
+
+def test_candidate_revalidation_skips_when_retention_window_changes() -> None:
+    original = version(1, 1, image_digest=digest("x"))
+    refreshed = version(1, 1, image_digest=original.digest)
+
+    decision = revalidate_candidate(
+        original,
+        refreshed,
+        deletion_digests=set(),
+        current_tag_digests=set(),
+        protected_digests=set(),
+        related_digests=set(),
+        relationships_complete=True,
+    )
+
+    assert decision.action is DecisionAction.SKIP
+    assert "retention" in decision.reason
+
+
+def test_candidate_revalidation_skips_relationship_failure() -> None:
+    original = version(1, 1, image_digest=digest("x"))
+    refreshed = version(1, 1, image_digest=original.digest)
+
+    decision = revalidate_candidate(
+        original,
+        refreshed,
+        deletion_digests={original.digest},
+        current_tag_digests=set(),
+        protected_digests=set(),
+        related_digests=set(),
+        relationships_complete=False,
+        relationship_reason="OCI relationship scan incomplete",
+    )
+
+    assert decision.action is DecisionAction.SKIP
+    assert decision.reason == "OCI relationship scan incomplete"
+
+
+def test_dry_run_output_is_explicit() -> None:
+    candidate = version(1, 1)
+    plan = classify_versions([candidate], retention_count=0)
+
+    output = format_decision(plan.decision_for(candidate.id), suffix="dry-run")
+
+    assert output.startswith("DELETE")
+    assert "dry-run" in output
+    assert candidate.digest in output
+
+
+def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_gate() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "cleanup-container-images.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "workflow_dispatch:" in workflow
+    assert 'cron: "17 3 * * 0"' in workflow
+    assert 'default: "20"' in workflow
+    assert "default: true" in workflow
+    assert "DELETE_GHCR_HISTORY" in workflow
+    assert '"$GITHUB_EVENT_NAME" == "workflow_dispatch"' in workflow
+    assert "args+=(--dry-run)" in workflow
+    assert "GITHUB_TOKEN: ${{ github.token }}" in workflow
+    assert "packages: none" in workflow
+    assert "packages: write" in workflow
+    assert "contents: write" not in workflow
+    assert "DELETE" in workflow or "--allow-delete" in workflow

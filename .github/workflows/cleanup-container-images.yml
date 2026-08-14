@@ -1,0 +1,76 @@
+name: GHCR container image cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention_count:
+        description: Number of newest eligible untagged history versions to retain
+        required: false
+        default: "20"
+        type: string
+      dry_run:
+        description: Report DELETE candidates without deleting versions
+        required: false
+        default: true
+        type: boolean
+      confirm_deletion:
+        description: Type DELETE_GHCR_HISTORY only for an explicit destructive run
+        required: false
+        default: ""
+        type: string
+      protected_digests:
+        description: Optional comma- or space-separated rollback or incident digests to protect
+        required: false
+        default: ""
+        type: string
+      deployed_digest:
+        description: Optional currently deployed image digest to protect
+        required: false
+        default: ""
+        type: string
+  # Weekly scheduled runs are always dry-run verification. Destructive cleanup requires
+  # workflow_dispatch with dry_run=false and the exact confirmation above.
+  schedule:
+    - cron: "17 3 * * 0"
+
+permissions:
+  contents: read
+  packages: none
+
+concurrency:
+  group: ghcr-cleanup-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '20' }}
+      GHCR_DRY_RUN_INPUT: ${{ inputs.dry_run }}
+      GHCR_DELETE_CONFIRMATION: ${{ inputs.confirm_deletion }}
+      GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }}
+      GHCR_DEPLOYED_DIGEST: ${{ inputs.deployed_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run safe GHCR retention cleanup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          args=(
+            --retention-count "$GHCR_HISTORY_RETENTION_COUNT"
+            --protected-digests "$GHCR_PROTECTED_DIGESTS"
+            --deployed-digest "$GHCR_DEPLOYED_DIGEST"
+          )
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" \
+            && "$GHCR_DRY_RUN_INPUT" == "false" \
+            && "$GHCR_DELETE_CONFIRMATION" == "DELETE_GHCR_HISTORY" ]]; then
+            args+=(--allow-delete)
+          else
+            args+=(--dry-run)
+          fi
+          python scripts/ghcr_cleanup.py "${args[@]}"

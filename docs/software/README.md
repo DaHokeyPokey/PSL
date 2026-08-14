@@ -72,7 +72,17 @@ uv run python scripts/export_openapi.py --check
 - Trusted manual dispatch is opt-in through `publish_image` and follows the same branch mapping.
 - Fork pull request validation builds/tests without persistent GHCR publication, registry login, or package-write permission.
 - `beta` and `latest` are moving deployment selectors, not immutable rollback references. CI exposes the image digest in output and `$GITHUB_STEP_SUMMARY`; operators should deploy `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` for a pinned rollout or rollback.
-- No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup; it is not implemented by this workflow.
+- No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup.
+
+### GHCR retention workflow
+
+`.github/workflows/cleanup-container-images.yml` runs a documented weekly Sunday 03:17 UTC schedule. Schedule runs are dry-run only. Manual dispatch exposes `retention_count` (default `20`), `dry_run` (default `true`), optional `protected_digests`, and optional `deployed_digest`. Deletion requires manual `dry_run=false` plus exact confirmation `DELETE_GHCR_HISTORY`.
+
+The cleanup engine classifies every package version as `KEEP`, `DELETE`, or `SKIP`. It keeps current `beta`/`latest`, every tagged version by default, explicit rollback/incident digests, deployed digests, and OCI child/related manifests, indexes, referrers, attestations, provenance, SBOM artifacts, configs, and layers. It sorts only known untagged history by `created_at`, retains newest `N`, and considers older versions for deletion.
+
+Each deletion candidate is revalidated using a fresh complete paginated API snapshot: metadata must still prove untagged status, moving tags must resolve safely, the candidate must remain outside the retention window, and OCI relationship scanning must complete. API, pagination, metadata, deployment, tag, or OCI ambiguity produces `SKIP` and preserves the version. Cleanup logs auditable counts without credentials and uses only `contents: read` plus `packages: write` on its cleanup job.
+
+Use the immutable digest printed by publication for rollout and rollback. Pass that digest through `deployed_digest` or `protected_digests` during an operational event; `beta` and `latest` are not immutable rollback references.
 
 ## Frontend
 

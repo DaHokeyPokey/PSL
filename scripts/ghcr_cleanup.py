@@ -1,0 +1,900 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+DEFAULT_RETENTION_COUNT = 20
+PACKAGE_OWNER = "dahokeypokey"
+PACKAGE_NAME = "psl"
+REGISTRY_REPOSITORY = "dahokeypokey/psl"
+REGISTRY_HOST = "ghcr.io"
+DELETE_CONFIRMATION = "DELETE_GHCR_HISTORY"
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_INDEX_MEDIA_TYPES = frozenset(
+    {
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+    }
+)
+_IMAGE_MEDIA_TYPES = frozenset(
+    {
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    }
+)
+_ARTIFACT_MEDIA_TYPES = frozenset({"application/vnd.oci.artifact.manifest.v1+json"})
+
+
+class CleanupError(RuntimeError):
+    """Safe-to-report cleanup failure without response bodies or credentials."""
+
+
+class DecisionAction(Enum):
+    KEEP = "KEEP"
+    DELETE = "DELETE"
+    SKIP = "SKIP"
+
+
+@dataclass(frozen=True)
+class PackageVersion:
+    id: int
+    digest: str
+    tags: tuple[str, ...]
+    created_at: str
+    metadata_complete: bool = True
+
+
+@dataclass(frozen=True)
+class Decision:
+    version: PackageVersion
+    action: DecisionAction
+    reason: str
+
+
+@dataclass(frozen=True)
+class RetentionPlan:
+    decisions: tuple[Decision, ...]
+    eligible_untagged: tuple[PackageVersion, ...]
+    historical_retained: tuple[PackageVersion, ...]
+    deletion_candidates: tuple[PackageVersion, ...]
+
+    def decision_for(self, version_id: int) -> Decision:
+        for decision in self.decisions:
+            if decision.version.id == version_id:
+                return decision
+        raise KeyError(version_id)
+
+
+@dataclass(frozen=True)
+class TagResolution:
+    digests: frozenset[str]
+    complete: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    versions: tuple[PackageVersion, ...]
+    plan: RetentionPlan
+    current_tag_digests: frozenset[str]
+    protected_digests: frozenset[str]
+    deployed_digests: frozenset[str]
+    related_digests: frozenset[str]
+    relationships_complete: bool
+    safety_complete: bool
+    safety_reason: str
+
+
+@dataclass(frozen=True)
+class HttpJsonResponse:
+    body: Any
+    headers: Mapping[str, str]
+    status: int = 200
+
+
+class HttpRequestError(CleanupError):
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def normalize_digest(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if "@" in candidate:
+        candidate = candidate.rsplit("@", 1)[-1]
+    candidate = candidate.lower()
+    return candidate if _DIGEST_RE.fullmatch(candidate) else None
+
+
+def parse_digest_values(value: str) -> frozenset[str]:
+    digests: set[str] = set()
+    for item in re.split(r"[\s,]+", value.strip()):
+        if not item:
+            continue
+        digest = normalize_digest(item)
+        if digest is None:
+            raise CleanupError("protected digest metadata is invalid")
+        digests.add(digest)
+    return frozenset(digests)
+
+
+def _created_key(version: PackageVersion) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(version.created_at.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _version_usable(version: PackageVersion) -> bool:
+    return (
+        version.metadata_complete
+        and bool(version.digest)
+        and _created_key(version) is not None
+    )
+
+
+def _join_safety_reasons(reasons: Iterable[str]) -> str:
+    return "; ".join(dict.fromkeys(reason for reason in reasons if reason))
+
+
+def resolve_current_tag_digests(
+    versions: Iterable[PackageVersion],
+    required_tags: Sequence[str] = ("beta", "latest"),
+) -> TagResolution:
+    matches: dict[str, list[PackageVersion]] = {tag: [] for tag in required_tags}
+    for version in versions:
+        for tag in required_tags:
+            if tag in version.tags:
+                matches[tag].append(version)
+
+    digests: set[str] = set()
+    reasons: list[str] = []
+    complete = True
+    for tag, tagged_versions in matches.items():
+        if len(tagged_versions) > 1:
+            complete = False
+            reasons.append(f"current {tag} tag resolves to multiple versions")
+        for version in tagged_versions:
+            if not version.digest:
+                complete = False
+                reasons.append(f"current {tag} tag has no digest")
+            else:
+                digests.add(version.digest)
+    return TagResolution(frozenset(digests), complete, _join_safety_reasons(reasons))
+
+
+def classify_versions(
+    versions: Iterable[PackageVersion],
+    retention_count: int = DEFAULT_RETENTION_COUNT,
+    *,
+    current_tag_digests: Iterable[str] = (),
+    protected_digests: Iterable[str] = (),
+    deployed_digests: Iterable[str] = (),
+    related_digests: Iterable[str] = (),
+    safety_complete: bool = True,
+    safety_reason: str = "",
+) -> RetentionPlan:
+    if not isinstance(retention_count, int) or retention_count < 0:
+        raise ValueError("retention count must be a non-negative integer")
+
+    current = set(current_tag_digests)
+    protected = set(protected_digests)
+    deployed = set(deployed_digests)
+    related = set(related_digests)
+    decisions: list[Decision] = []
+    eligible: list[PackageVersion] = []
+
+    for version in versions:
+        if version.digest in current:
+            decisions.append(Decision(version, DecisionAction.KEEP, "current beta/latest digest"))
+        elif version.tags and version.metadata_complete:
+            tags = ", ".join(version.tags)
+            decisions.append(Decision(version, DecisionAction.KEEP, f"tagged: {tags}"))
+        elif version.digest in deployed:
+            decisions.append(Decision(version, DecisionAction.KEEP, "currently deployed digest"))
+        elif version.digest in protected:
+            decisions.append(Decision(version, DecisionAction.KEEP, "explicitly protected digest"))
+        elif version.digest in related:
+            decisions.append(Decision(version, DecisionAction.KEEP, "required by protected OCI object"))
+        elif not _version_usable(version):
+            decisions.append(Decision(version, DecisionAction.SKIP, "ambiguous package metadata"))
+        elif version.tags:
+            decisions.append(Decision(version, DecisionAction.SKIP, "tag metadata is ambiguous"))
+        else:
+            eligible.append(version)
+
+    eligible.sort(
+        key=lambda version: (_created_key(version), version.id, version.digest),
+        reverse=True,
+    )
+    historical_retained = tuple(eligible[:retention_count])
+    retained_ids = {version.id for version in historical_retained}
+    deletion_candidates: list[PackageVersion] = []
+    historical_index = {version.id: index + 1 for index, version in enumerate(historical_retained)}
+
+    for version in eligible:
+        if version.id in retained_ids:
+            decisions.append(
+                Decision(
+                    version,
+                    DecisionAction.KEEP,
+                    f"historical rollback {historical_index[version.id]}/{retention_count}",
+                )
+            )
+        elif safety_complete:
+            deletion_candidates.append(version)
+            decisions.append(
+                Decision(version, DecisionAction.DELETE, "untagged history beyond retention limit")
+            )
+        else:
+            decisions.append(
+                Decision(
+                    version,
+                    DecisionAction.SKIP,
+                    safety_reason or "cleanup safety checks incomplete",
+                )
+            )
+
+    order = {version.id: index for index, version in enumerate(versions)}
+    decisions.sort(key=lambda decision: order.get(decision.version.id, decision.version.id))
+    return RetentionPlan(
+        decisions=tuple(decisions),
+        eligible_untagged=tuple(eligible),
+        historical_retained=historical_retained,
+        deletion_candidates=tuple(deletion_candidates),
+    )
+
+
+def revalidate_candidate(
+    original: PackageVersion,
+    refreshed: PackageVersion | None,
+    *,
+    deletion_digests: Iterable[str],
+    current_tag_digests: Iterable[str],
+    protected_digests: Iterable[str],
+    related_digests: Iterable[str],
+    relationships_complete: bool,
+    relationship_reason: str = "",
+) -> Decision:
+    if refreshed is None:
+        return Decision(original, DecisionAction.SKIP, "metadata refresh failed")
+    if refreshed.id != original.id or refreshed.digest != original.digest:
+        return Decision(original, DecisionAction.SKIP, "metadata changed during revalidation")
+    if not _version_usable(refreshed):
+        return Decision(original, DecisionAction.SKIP, "ambiguous metadata during revalidation")
+    if refreshed.tags:
+        return Decision(original, DecisionAction.SKIP, "candidate became tagged")
+    if refreshed.digest in set(current_tag_digests):
+        return Decision(original, DecisionAction.SKIP, "candidate is current beta/latest digest")
+    if refreshed.digest in set(protected_digests):
+        return Decision(original, DecisionAction.SKIP, "candidate became explicitly protected")
+    if refreshed.digest in set(related_digests):
+        return Decision(original, DecisionAction.SKIP, "candidate became required by protected OCI object")
+    if not relationships_complete:
+        return Decision(
+            original,
+            DecisionAction.SKIP,
+            relationship_reason or "OCI relationship scan incomplete",
+        )
+    if refreshed.digest not in set(deletion_digests):
+        return Decision(original, DecisionAction.SKIP, "retention window changed")
+    return Decision(original, DecisionAction.DELETE, "revalidated outside retention window")
+
+
+def paginate_versions(
+    fetch_page: Callable[[int, int], Sequence[Mapping[str, object]]],
+    *,
+    per_page: int = 100,
+    max_pages: int = 1000,
+) -> Iterable[Mapping[str, object]]:
+    if per_page <= 0 or max_pages <= 0:
+        raise ValueError("pagination limits must be positive")
+    for page in range(1, max_pages + 1):
+        items = fetch_page(page, per_page)
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
+            raise CleanupError("GitHub Packages pagination returned invalid data")
+        for item in items:
+            if not isinstance(item, Mapping):
+                raise CleanupError("GitHub Packages pagination returned invalid metadata")
+            yield item
+        if len(items) < per_page:
+            return
+    raise CleanupError("GitHub Packages pagination limit reached before completion")
+
+
+def _container_tags(payload: Mapping[str, object]) -> tuple[str, ...] | None:
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    container = metadata.get("container")
+    if not isinstance(container, Mapping):
+        container = metadata.get("container_metadata")
+    if not isinstance(container, Mapping) or "tags" not in container:
+        return None
+    tags = container.get("tags")
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        return None
+    return tuple(sorted(set(tag.strip() for tag in tags if tag.strip())))
+
+
+def parse_package_version(payload: Mapping[str, object]) -> PackageVersion:
+    version_id = payload.get("id")
+    if not isinstance(version_id, (int, str)):
+        raise CleanupError("GitHub Packages version metadata has no valid id")
+    try:
+        parsed_id = int(version_id)
+    except ValueError as error:
+        raise CleanupError("GitHub Packages version metadata has no valid id") from error
+
+    metadata = payload.get("metadata")
+    metadata_digest: object = None
+    if isinstance(metadata, Mapping):
+        container = metadata.get("container")
+        if not isinstance(container, Mapping):
+            container = metadata.get("container_metadata")
+        if isinstance(container, Mapping):
+            metadata_digest = container.get("digest")
+    digest = normalize_digest(payload.get("name")) or normalize_digest(metadata_digest) or ""
+    tags = _container_tags(payload)
+    created_at = payload.get("created_at")
+    metadata_complete = (
+        bool(digest)
+        and tags is not None
+        and isinstance(created_at, str)
+        and _created_key(
+            PackageVersion(parsed_id, digest, tags or (), created_at or "", True)
+        )
+        is not None
+    )
+    return PackageVersion(
+        id=parsed_id,
+        digest=digest,
+        tags=tags or (),
+        created_at=created_at if isinstance(created_at, str) else "",
+        metadata_complete=metadata_complete,
+    )
+
+
+def _descriptor_digest(descriptor: object) -> str:
+    if not isinstance(descriptor, Mapping):
+        raise CleanupError("OCI descriptor metadata is ambiguous")
+    digest = normalize_digest(descriptor.get("digest"))
+    if digest is None:
+        raise CleanupError("OCI descriptor has no valid digest")
+    return digest
+
+
+def _manifest_descriptors(manifest: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
+    descriptors = manifest.get(key, [])
+    if not isinstance(descriptors, list):
+        raise CleanupError(f"OCI {key} metadata is ambiguous")
+    result: list[Mapping[str, object]] = []
+    for descriptor in descriptors:
+        if not isinstance(descriptor, Mapping):
+            raise CleanupError(f"OCI {key} descriptor metadata is ambiguous")
+        result.append(descriptor)
+    return result
+
+
+def collect_protected_oci_digests(
+    registry: Any,
+    roots: Iterable[str],
+    *,
+    max_objects: int = 1000,
+) -> frozenset[str]:
+    protected: set[str] = set()
+    queue: list[str] = []
+    for root in roots:
+        normalized = normalize_digest(root)
+        if normalized is None:
+            raise CleanupError("protected OCI root has no valid digest")
+        protected.add(normalized)
+        queue.append(normalized)
+
+    visited: set[str] = set()
+    while queue:
+        if len(visited) >= max_objects:
+            raise CleanupError("OCI relationship scan exceeded safety limit")
+        image_digest = queue.pop(0)
+        if image_digest in visited:
+            continue
+        visited.add(image_digest)
+        try:
+            manifest = registry.get_manifest(image_digest)
+            referrers = registry.get_referrers(image_digest)
+        except CleanupError:
+            raise
+        except Exception as error:
+            raise CleanupError("OCI relationship scan failed") from error
+        if not isinstance(manifest, Mapping) or not isinstance(referrers, Sequence):
+            raise CleanupError("OCI relationship response is ambiguous")
+        if not isinstance(manifest.get("mediaType"), str):
+            raise CleanupError("OCI manifest media type is missing")
+
+        media_type = manifest["mediaType"].lower()
+        if media_type not in _INDEX_MEDIA_TYPES | _IMAGE_MEDIA_TYPES | _ARTIFACT_MEDIA_TYPES:
+            raise CleanupError("OCI manifest media type is unsupported")
+
+        child_descriptors = _manifest_descriptors(manifest, "manifests")
+        if media_type in _INDEX_MEDIA_TYPES:
+            if not child_descriptors:
+                raise CleanupError("OCI index has no readable child metadata")
+            for descriptor in child_descriptors:
+                child_digest = _descriptor_digest(descriptor)
+                protected.add(child_digest)
+                queue.append(child_digest)
+
+        if media_type in _IMAGE_MEDIA_TYPES:
+            if "config" not in manifest or not isinstance(manifest["config"], Mapping):
+                raise CleanupError("OCI image manifest config is missing")
+            if "layers" not in manifest or not isinstance(manifest["layers"], list):
+                raise CleanupError("OCI image manifest layers are missing")
+            for descriptor in _manifest_descriptors(manifest, "layers"):
+                protected.add(_descriptor_digest(descriptor))
+            protected.add(_descriptor_digest(manifest["config"]))
+
+        if media_type in _ARTIFACT_MEDIA_TYPES:
+            if "blobs" not in manifest or not isinstance(manifest["blobs"], list):
+                raise CleanupError("OCI artifact manifest blobs are missing")
+            for descriptor in _manifest_descriptors(manifest, "blobs"):
+                protected.add(_descriptor_digest(descriptor))
+            if "config" in manifest:
+                protected.add(_descriptor_digest(manifest["config"]))
+
+        subject = manifest.get("subject")
+        if subject is not None:
+            subject_digest = _descriptor_digest(subject)
+            protected.add(subject_digest)
+            queue.append(subject_digest)
+
+        annotations = manifest.get("annotations", {})
+        if annotations is not None and not isinstance(annotations, Mapping):
+            raise CleanupError("OCI annotations are ambiguous")
+        if isinstance(annotations, Mapping):
+            for key, value in annotations.items():
+                annotation_digest = normalize_digest(value)
+                if annotation_digest is not None:
+                    protected.add(annotation_digest)
+                elif isinstance(key, str) and key.endswith("reference.digest"):
+                    raise CleanupError("OCI reference annotation is ambiguous")
+
+        for descriptor in referrers:
+            referrer_digest = _descriptor_digest(descriptor)
+            protected.add(referrer_digest)
+            queue.append(referrer_digest)
+
+    return frozenset(protected)
+
+
+class GitHubPackagesClient:
+    def __init__(
+        self,
+        token: str,
+        *,
+        owner: str = PACKAGE_OWNER,
+        package_name: str = PACKAGE_NAME,
+        api_base: str = "https://api.github.com",
+        opener: Callable[..., Any] = urllib.request.urlopen,
+        timeout: float = 30.0,
+    ) -> None:
+        if not token:
+            raise CleanupError("GITHUB_TOKEN is unavailable")
+        self.token = token
+        self.owner = owner
+        self.package_name = package_name
+        self.api_base = api_base.rstrip("/")
+        self.opener = opener
+        self.timeout = timeout
+        encoded_name = urllib.parse.quote(package_name, safe="")
+        self.versions_url = (
+            f"{self.api_base}/users/{urllib.parse.quote(owner, safe='')}"
+            f"/packages/container/{encoded_name}/versions"
+        )
+
+    def _request(self, url: str, method: str = "GET") -> HttpJsonResponse:
+        request = urllib.request.Request(url, method=method)
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("Authorization", f"Bearer {self.token}")
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        try:
+            with self.opener(request, timeout=self.timeout) as response:
+                body_bytes = response.read()
+                body = json.loads(body_bytes.decode("utf-8")) if body_bytes else None
+                headers = {key.lower(): value for key, value in response.headers.items()}
+                return HttpJsonResponse(body, headers, int(response.status))
+        except urllib.error.HTTPError as error:
+            raise HttpRequestError(f"GitHub Packages API request failed ({error.code})", error.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+            raise CleanupError("GitHub Packages API request failed") from error
+
+    def list_versions(self) -> tuple[PackageVersion, ...]:
+        def fetch(page: int, per_page: int) -> Sequence[Mapping[str, object]]:
+            query = urllib.parse.urlencode({"page": page, "per_page": per_page})
+            response = self._request(f"{self.versions_url}?{query}")
+            if not isinstance(response.body, list):
+                raise CleanupError("GitHub Packages API returned invalid version list")
+            return response.body
+
+        raw_versions = paginate_versions(fetch)
+        versions = tuple(parse_package_version(payload) for payload in raw_versions)
+        ids = [version.id for version in versions]
+        if len(ids) != len(set(ids)):
+            raise CleanupError("GitHub Packages API returned duplicate version ids")
+        digests = [version.digest for version in versions if version.digest]
+        if len(digests) != len(set(digests)):
+            raise CleanupError("GitHub Packages API returned duplicate version digests")
+        return versions
+
+    def get_version(self, version_id: int) -> PackageVersion:
+        response = self._request(f"{self.versions_url}/{version_id}")
+        if not isinstance(response.body, Mapping):
+            raise CleanupError("GitHub Packages API returned invalid version metadata")
+        return parse_package_version(response.body)
+
+    def delete_version(self, version_id: int) -> None:
+        self._request(f"{self.versions_url}/{version_id}", method="DELETE")
+
+
+class GHCRRegistryClient:
+    def __init__(
+        self,
+        token: str,
+        actor: str,
+        *,
+        repository: str = REGISTRY_REPOSITORY,
+        registry_host: str = REGISTRY_HOST,
+        opener: Callable[..., Any] = urllib.request.urlopen,
+        timeout: float = 30.0,
+    ) -> None:
+        if not token:
+            raise CleanupError("GITHUB_TOKEN is unavailable")
+        if not actor:
+            raise CleanupError("GITHUB_ACTOR is unavailable")
+        self.token = token
+        self.actor = actor
+        self.repository = repository
+        self.registry_host = registry_host
+        self.opener = opener
+        self.timeout = timeout
+        self._bearer: str | None = None
+
+    def _open(self, request: urllib.request.Request) -> Any:
+        return self.opener(request, timeout=self.timeout)
+
+    def _fetch_bearer(self) -> str:
+        query = urllib.parse.urlencode(
+            {"service": self.registry_host, "scope": f"repository:{self.repository}:pull"}
+        )
+        request = urllib.request.Request(f"https://{self.registry_host}/token?{query}")
+        credentials = base64.b64encode(f"{self.actor}:{self.token}".encode()).decode()
+        request.add_header("Authorization", f"Basic {credentials}")
+        try:
+            with self._open(request) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+            raise CleanupError("GHCR authentication failed") from error
+        bearer = body.get("token") or body.get("access_token") if isinstance(body, Mapping) else None
+        if not isinstance(bearer, str) or not bearer:
+            raise CleanupError("GHCR authentication response is ambiguous")
+        return bearer
+
+    def _request(self, path: str, accept: str) -> HttpJsonResponse:
+        if self._bearer is None:
+            self._bearer = self._fetch_bearer()
+        request = urllib.request.Request(f"https://{self.registry_host}{path}")
+        request.add_header("Accept", accept)
+        request.add_header("Authorization", f"Bearer {self._bearer}")
+        try:
+            with self._open(request) as response:
+                body = json.loads(response.read().decode("utf-8"))
+                headers = {key.lower(): value for key, value in response.headers.items()}
+                return HttpJsonResponse(body, headers, int(response.status))
+        except urllib.error.HTTPError as error:
+            raise HttpRequestError(f"GHCR registry request failed ({error.code})", error.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+            raise CleanupError("GHCR registry request failed") from error
+
+    def resolve_tag(self, tag: str) -> str | None:
+        if not tag or "/" in tag or "\n" in tag:
+            raise CleanupError("GHCR tag metadata is invalid")
+        path = f"/v2/{self.repository}/manifests/{urllib.parse.quote(tag, safe='')}"
+        try:
+            response = self._request(
+                path,
+                "application/vnd.oci.image.index.v1+json,"
+                "application/vnd.docker.distribution.manifest.list.v2+json,"
+                "application/vnd.oci.image.manifest.v1+json,"
+                "application/vnd.docker.distribution.manifest.v2+json",
+            )
+        except HttpRequestError as error:
+            if error.status == 404:
+                return None
+            raise
+        digest = normalize_digest(response.headers.get("docker-content-digest"))
+        if digest is None:
+            raise CleanupError(f"GHCR tag {tag} has no readable digest")
+        return digest
+
+    def get_manifest(self, image_digest: str) -> Mapping[str, object]:
+        digest = normalize_digest(image_digest)
+        if digest is None:
+            raise CleanupError("GHCR manifest digest is invalid")
+        path = f"/v2/{self.repository}/manifests/{urllib.parse.quote(digest, safe=':')}"
+        response = self._request(
+            path,
+            "application/vnd.oci.image.index.v1+json,"
+            "application/vnd.docker.distribution.manifest.list.v2+json,"
+            "application/vnd.oci.image.manifest.v1+json,"
+            "application/vnd.docker.distribution.manifest.v2+json",
+        )
+        if not isinstance(response.body, Mapping):
+            raise CleanupError("GHCR manifest response is ambiguous")
+        return response.body
+
+    def get_referrers(self, image_digest: str) -> list[Mapping[str, object]]:
+        digest = normalize_digest(image_digest)
+        if digest is None:
+            raise CleanupError("GHCR referrer digest is invalid")
+        path = f"/v2/{self.repository}/referrers/{urllib.parse.quote(digest, safe=':')}"
+        try:
+            response = self._request(
+                path,
+                "application/vnd.oci.image.index.v1+json,"
+                "application/vnd.docker.distribution.manifest.list.v2+json",
+            )
+        except HttpRequestError as error:
+            if error.status == 404:
+                raise CleanupError("OCI referrer discovery is unavailable") from None
+            raise
+        if not isinstance(response.body, Mapping):
+            raise CleanupError("OCI referrer response is ambiguous")
+        if response.headers.get("link"):
+            raise CleanupError("OCI referrer pagination is incomplete")
+        manifests = response.body.get("manifests")
+        if not isinstance(manifests, list) or not all(isinstance(item, Mapping) for item in manifests):
+            raise CleanupError("OCI referrer list is ambiguous")
+        return manifests
+
+
+def _snapshot(
+    packages: GitHubPackagesClient,
+    registry: GHCRRegistryClient,
+    retention_count: int,
+    protected_digests: frozenset[str],
+    deployed_digests: frozenset[str],
+) -> Snapshot:
+    versions = packages.list_versions()
+    metadata_reasons = [
+        "package metadata incomplete"
+        for version in versions
+        if not _version_usable(version)
+    ]
+    resolution = resolve_current_tag_digests(versions)
+    registry_tag_digests: set[str] = set()
+    tag_reasons: list[str] = []
+    for tag in ("beta", "latest"):
+        metadata_matches = [version for version in versions if tag in version.tags]
+        try:
+            registry_digest = registry.resolve_tag(tag)
+        except CleanupError as error:
+            registry_digest = None
+            tag_reasons.append(str(error))
+        if registry_digest is not None:
+            registry_tag_digests.add(registry_digest)
+            if len(metadata_matches) != 1 or metadata_matches[0].digest != registry_digest:
+                tag_reasons.append(f"current {tag} tag metadata does not match registry digest")
+        elif metadata_matches:
+            tag_reasons.append(f"current {tag} tag metadata is not resolvable")
+    current_tag_digests = frozenset(set(resolution.digests) | registry_tag_digests)
+    roots = {
+        version.digest
+        for version in versions
+        if version.digest and (version.tags or version.digest in protected_digests or version.digest in deployed_digests)
+    }
+    roots.update(current_tag_digests)
+    roots.update(protected_digests)
+    roots.update(deployed_digests)
+    relationship_reasons: list[str] = []
+    related_digests: frozenset[str] = frozenset()
+    relationships_complete = True
+    if roots:
+        try:
+            related_digests = collect_protected_oci_digests(registry, roots)
+        except CleanupError as error:
+            relationships_complete = False
+            relationship_reasons.append(str(error))
+
+    safety_reasons = metadata_reasons + [resolution.reason] + tag_reasons
+    if not relationships_complete:
+        safety_reasons.extend(relationship_reasons)
+    safety_reason = _join_safety_reasons(safety_reasons)
+    safety_complete = not safety_reason
+    plan = classify_versions(
+        versions,
+        retention_count,
+        current_tag_digests=current_tag_digests,
+        protected_digests=protected_digests,
+        deployed_digests=deployed_digests,
+        related_digests=related_digests,
+        safety_complete=safety_complete,
+        safety_reason=safety_reason,
+    )
+    return Snapshot(
+        versions=versions,
+        plan=plan,
+        current_tag_digests=current_tag_digests,
+        protected_digests=protected_digests,
+        deployed_digests=deployed_digests,
+        related_digests=related_digests,
+        relationships_complete=relationships_complete,
+        safety_complete=safety_complete,
+        safety_reason=safety_reason,
+    )
+
+
+def format_decision(decision: Decision, *, suffix: str = "") -> str:
+    target = decision.version.digest or f"version-{decision.version.id}"
+    tail = f"  {suffix}" if suffix else ""
+    return f"{decision.action.value:<8} {target}  {decision.reason}{tail}"
+
+
+def _print_summary(
+    plan: RetentionPlan,
+    retention_count: int,
+    deployed_digests: frozenset[str],
+    deleted_count: int,
+    skipped_count: int,
+) -> None:
+    tagged_count = sum(bool(version.tags) for version in (decision.version for decision in plan.decisions))
+    protected_count = sum(
+        decision.action is DecisionAction.KEEP
+        and "historical rollback" not in decision.reason
+        for decision in plan.decisions
+    )
+    deployed_count = sum(
+        decision.version.digest in deployed_digests for decision in plan.decisions
+    )
+    print("\nCleanup summary")
+    print(f"configured retention count: {retention_count}")
+    print(f"total versions discovered: {len(plan.decisions)}")
+    print(f"tagged versions: {tagged_count}")
+    print(f"protected versions: {protected_count}")
+    print(f"deployed versions: {deployed_count}")
+    print(f"eligible untagged history: {len(plan.eligible_untagged)}")
+    print(f"retained historical versions: {len(plan.historical_retained)}")
+    print(f"deletion candidates: {len(plan.deletion_candidates)}")
+    print(f"deleted versions: {deleted_count}")
+    print(f"skipped/ambiguous versions: {skipped_count}")
+
+
+def _authorized_deletion(args: argparse.Namespace) -> bool:
+    return (
+        args.allow_delete
+        and os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+        and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        and os.environ.get("GHCR_DELETE_CONFIRMATION") == DELETE_CONFIRMATION
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Safely retain and clean PSL GHCR history")
+    parser.add_argument("--retention-count", type=int, default=DEFAULT_RETENTION_COUNT)
+    parser.add_argument("--protected-digests", default="")
+    parser.add_argument("--deployed-digest", default="")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--allow-delete", action="store_true")
+    return parser
+
+
+def run(args: argparse.Namespace) -> int:
+    try:
+        if args.retention_count < 0:
+            raise CleanupError("retention count must be non-negative")
+        protected_digests = parse_digest_values(args.protected_digests)
+        deployed_digests = parse_digest_values(args.deployed_digest)
+        token = os.environ.get("GITHUB_TOKEN", "")
+        packages = GitHubPackagesClient(token)
+        registry = GHCRRegistryClient(token, os.environ.get("GITHUB_ACTOR", PACKAGE_OWNER))
+        initial = _snapshot(
+            packages,
+            registry,
+            args.retention_count,
+            protected_digests,
+            deployed_digests,
+        )
+    except (CleanupError, ValueError) as error:
+        print(f"SKIP     all versions  {error}")
+        print("\nCleanup summary")
+        print(f"configured retention count: {getattr(args, 'retention_count', DEFAULT_RETENTION_COUNT)}")
+        print("total versions discovered: unavailable")
+        print("deletion candidates: 0")
+        print("deleted versions: 0")
+        print("skipped/ambiguous versions: unavailable")
+        return 1
+
+    authorized = _authorized_deletion(args)
+    dry_run = args.dry_run or not authorized
+    for decision in initial.plan.decisions:
+        if decision.action is DecisionAction.DELETE:
+            suffix = "dry-run" if dry_run else "pending revalidation"
+            print(format_decision(decision, suffix=suffix))
+        else:
+            print(format_decision(decision))
+
+    deleted_count = 0
+    skipped_count = sum(
+        decision.action is DecisionAction.SKIP for decision in initial.plan.decisions
+    )
+    if not dry_run:
+        for candidate in initial.plan.deletion_candidates:
+            try:
+                refreshed_snapshot = _snapshot(
+                    packages,
+                    registry,
+                    args.retention_count,
+                    protected_digests,
+                    deployed_digests,
+                )
+                refreshed = next(
+                    (
+                        version
+                        for version in refreshed_snapshot.versions
+                        if version.id == candidate.id
+                    ),
+                    None,
+                )
+                revalidated = revalidate_candidate(
+                    candidate,
+                    refreshed,
+                    deletion_digests=(
+                        version.digest for version in refreshed_snapshot.plan.deletion_candidates
+                    ),
+                    current_tag_digests=refreshed_snapshot.current_tag_digests,
+                    protected_digests=refreshed_snapshot.protected_digests,
+                    related_digests=refreshed_snapshot.related_digests,
+                    relationships_complete=refreshed_snapshot.safety_complete,
+                    relationship_reason=refreshed_snapshot.safety_reason,
+                )
+                if revalidated.action is not DecisionAction.DELETE:
+                    print(format_decision(revalidated))
+                    skipped_count += 1
+                    continue
+                packages.delete_version(candidate.id)
+                deleted_count += 1
+                print(format_decision(revalidated, suffix="deleted"))
+            except CleanupError as error:
+                print(format_decision(Decision(candidate, DecisionAction.SKIP, str(error))))
+                skipped_count += 1
+
+    _print_summary(
+        initial.plan,
+        args.retention_count,
+        deployed_digests,
+        deleted_count,
+        skipped_count,
+    )
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run(_parser().parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
