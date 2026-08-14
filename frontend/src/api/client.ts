@@ -47,8 +47,9 @@ export class ApiClientError extends Error {
     this.userMessage = userMessage;
   }
 
-  static fromTransport(error: unknown): ApiClientError {
-    return new ApiClientError(null, null, isAbortError(error) ? "timeout" : "network");
+  static fromTransport(error: unknown, status: number | null = null): ApiClientError {
+    const kind = isAbortError(error) ? "timeout" : isNetworkError(error) ? "network" : "unknown";
+    return new ApiClientError(status, null, kind);
   }
 }
 
@@ -72,7 +73,12 @@ export async function apiFetch<TResponse>(
     throw ApiClientError.fromTransport(error);
   }
 
-  const body = await readResponseBody(response);
+  let body: unknown;
+  try {
+    body = await readResponseBody(response);
+  } catch (error) {
+    throw ApiClientError.fromTransport(error, response.status);
+  }
 
   if (!response.ok) {
     throw new ApiClientError(response.status, body);
@@ -203,6 +209,10 @@ function classifyApiError(
   }
 
   return "unknown";
+}
+
+function isNetworkError(error: unknown): boolean {
+  return error instanceof TypeError || (isRecord(error) && error.name === "TypeError");
 }
 
 function isAbortError(error: unknown): boolean {

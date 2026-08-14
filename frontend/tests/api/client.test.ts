@@ -179,4 +179,60 @@ describe("apiFetch base URL contract", () => {
       userMessage: "The request could not be completed. Please try again."
     });
   });
+
+  it("normalizes network failures while reading a response body", async () => {
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "network",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("normalizes aborts while reading a response body as timeouts", async () => {
+    const abortError = new Error("The operation was aborted.");
+    abortError.name = "AbortError";
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw abortError;
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "timeout",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("keeps malformed response failures neutral", async () => {
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw new SyntaxError("Unexpected token");
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "unknown",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
 });
