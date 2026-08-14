@@ -178,6 +178,7 @@ def test_beta_environment_is_complete_across_template_compose_and_settings() -> 
     for secret_name in (
         "PSL_DATABASE_URL",
         "PSL_AUTH_RATE_LIMIT_KEY",
+        "PSL_AUDIT_CORRELATION_KEY",
         "PSL_RESEND_API_KEY",
         "PSL_BOOTSTRAP_ADMIN_PASSWORD",
     ):

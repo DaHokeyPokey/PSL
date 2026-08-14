@@ -1,11 +1,25 @@
+import logging
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.core import config
 from app.core.config import Settings, get_settings
+
+
+def _audit_test_key() -> str:
+    return "test-audit-correlation-config-key"
+
+
+def _audit_test_secret() -> SecretStr:
+    return SecretStr(_audit_test_key())
+
+
+def _assert_not_exposed(value: str, output: str) -> None:
+    if value in output:
+        raise AssertionError("sensitive value exposed")
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +67,27 @@ def test_os_environment_overrides_local_env_file(
 @pytest.mark.parametrize("unsafe_flag", ["debug", "sql_echo"])
 def test_production_environment_rejects_diagnostic_flags(unsafe_flag: str) -> None:
     with pytest.raises(ValidationError):
-        Settings(environment="production", **cast(dict[str, Any], {unsafe_flag: True}))
+        Settings(
+            environment="production",
+            audit_correlation_key=_audit_test_secret(),
+            **cast(dict[str, Any], {unsafe_flag: True}),
+        )
+
+
+def test_production_environment_requires_audit_correlation_key() -> None:
+    with pytest.raises(ValidationError):
+        Settings(environment="production")
+
+
+@pytest.mark.parametrize("audit_key", [None, "   "])
+def test_production_environment_rejects_missing_or_blank_audit_correlation_key(
+    audit_key: str | None,
+) -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            audit_correlation_key=SecretStr(audit_key) if audit_key is not None else None,
+        )
 
 
 def test_production_environment_does_not_load_local_env_file(
@@ -64,12 +98,46 @@ def test_production_environment_does_not_load_local_env_file(
     _write_env_file(env_file, "postgresql+asyncpg://local-db/psl")
     monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
     monkeypatch.setenv("PSL_ENVIRONMENT", "production")
+    monkeypatch.setenv("PSL_AUDIT_CORRELATION_KEY", _audit_test_key())
     monkeypatch.delenv("PSL_DATABASE_URL", raising=False)
 
     settings = get_settings()
 
     assert settings.environment == "production"
     assert settings.database_url is None
+
+
+def test_local_and_test_environments_use_ephemeral_audit_correlation_keys() -> None:
+    local_settings = Settings(environment="local")
+    test_settings = Settings(environment="test")
+
+    assert local_settings.audit_correlation_key is None
+    assert test_settings.audit_correlation_key is None
+    assert local_settings.resolved_audit_correlation_key
+    assert test_settings.resolved_audit_correlation_key
+    assert local_settings.resolved_audit_correlation_key != test_settings.resolved_audit_correlation_key
+
+
+def test_audit_correlation_key_is_redacted_from_diagnostics_logs_and_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = Settings(
+        environment="production",
+        audit_correlation_key=_audit_test_secret(),
+    )
+
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("test.config").info("settings=%r", settings)
+
+    try:
+        raise RuntimeError(str(settings))
+    except RuntimeError as exc:
+        _assert_not_exposed(_audit_test_key(), str(exc))
+
+    _assert_not_exposed(_audit_test_key(), caplog.text)
+    _assert_not_exposed(_audit_test_key(), repr(settings))
+    _assert_not_exposed(_audit_test_key(), repr(settings.model_dump()))
+    _assert_not_exposed(_audit_test_key(), settings.model_dump_json())
 
 
 def test_auth_rate_limit_key_loads_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

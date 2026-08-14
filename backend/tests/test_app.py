@@ -5,6 +5,7 @@ import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app import main as app_main
 from app.core.config import Settings
@@ -162,6 +163,7 @@ def test_production_security_headers_include_hsts(
         "get_settings",
         lambda: Settings(
             environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
             frontend_base_url="https://psl.example.test",
         ),
     )

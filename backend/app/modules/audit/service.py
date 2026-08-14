@@ -4,7 +4,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, Protocol, cast
 
-from app.core.security import hash_correlation_value, normalize_request_id
+from app.core.config import Settings, get_settings
+from app.core.security import hash_shared_correlation_value, normalize_request_id
 from app.modules.audit.models import AuditLog, AuditOutcome
 
 ALLOWED_AUDIT_PREFIXES = frozenset(
@@ -105,8 +106,11 @@ async def write_audit_event(
     user_agent: str | None = None,
     metadata: Mapping[str, Any] | None = None,
     fail_closed: bool = True,
+    settings: Settings | None = None,
 ) -> AuditLog | None:
     validate_audit_action(action)
+    audit_settings = settings if settings is not None else get_settings()
+    audit_correlation_key = audit_settings.resolved_audit_correlation_key
     audit_log = AuditLog(
         id=uuid.uuid4(),
         actor_user_id=actor_user_id,
@@ -116,8 +120,16 @@ async def write_audit_event(
         resource_id=resource_id,
         season_id=season_id,
         request_id=normalize_request_id(request_id),
-        ip_hash=hash_correlation_value(ip_address, purpose="audit-ip"),
-        user_agent_hash=hash_correlation_value(user_agent, purpose="audit-user-agent"),
+        ip_hash=hash_shared_correlation_value(
+            ip_address,
+            purpose="audit-ip",
+            key=audit_correlation_key,
+        ),
+        user_agent_hash=hash_shared_correlation_value(
+            user_agent,
+            purpose="audit-user-agent",
+            key=audit_correlation_key,
+        ),
         metadata_json=redact_metadata_mapping(metadata or {}),
     )
     try:
