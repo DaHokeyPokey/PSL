@@ -22,7 +22,7 @@ describe("apiFetch base URL contract", () => {
     const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await apiFetch("/auth/me");
+    await expect(apiFetch<{ ok: boolean }>("/auth/me")).resolves.toEqual({ ok: true });
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/me",
@@ -86,11 +86,153 @@ describe("apiFetch base URL contract", () => {
 
     await expect(apiFetch("/seasons/season-1")).rejects.toMatchObject({
       status: 403,
+      kind: "authorization",
+      userMessage: "You do not have access to that PSL area.",
       code: "permission_required",
       error: {
         code: "permission_required",
         message: "Permission required."
       }
+    });
+  });
+
+  it("normalizes validation errors while preserving structured details", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "validation_error",
+            message: "Request validation failed.",
+            details: [{ loc: ["body", "username"], msg: "Required.", type: "missing" }]
+          }
+        },
+        { status: 422 }
+      )
+    ) as unknown as typeof fetch;
+
+    await expect(apiFetch("/auth/register")).rejects.toMatchObject({
+      status: 422,
+      kind: "validation",
+      userMessage: "Check the highlighted fields and try again.",
+      error: {
+        code: "validation_error",
+        message: "Request validation failed.",
+        details: [{ loc: ["body", "username"], msg: "Required.", type: "missing" }]
+      }
+    });
+  });
+
+  it("preserves safe structured messages for non-server API errors", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        { error: { code: "season_not_found", message: "Season not found." } },
+        { status: 404 }
+      )
+    ) as unknown as typeof fetch;
+
+    await expect(apiFetch("/seasons/missing")).rejects.toMatchObject({
+      status: 404,
+      kind: "structured",
+      userMessage: "Season not found.",
+      code: "season_not_found",
+      error: { code: "season_not_found", message: "Season not found." }
+    });
+  });
+
+  it("uses neutral messaging for unexpected server failures", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        { error: { code: "internal_error", message: "Internal server error." } },
+        { status: 500 }
+      )
+    ) as unknown as typeof fetch;
+
+    await expect(apiFetch("/profile/me")).rejects.toMatchObject({
+      status: 500,
+      kind: "server",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("normalizes unreachable network failures without session wording", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: null,
+      kind: "network",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("normalizes aborted requests as timeouts", async () => {
+    const abortError = new Error("The operation was aborted.");
+    abortError.name = "AbortError";
+    globalThis.fetch = vi.fn(async () => {
+      throw abortError;
+    }) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: null,
+      kind: "timeout",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("normalizes network failures while reading a response body", async () => {
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "network",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("normalizes aborts while reading a response body as timeouts", async () => {
+    const abortError = new Error("The operation was aborted.");
+    abortError.name = "AbortError";
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw abortError;
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "timeout",
+      userMessage: "The request could not be completed. Please try again."
+    });
+  });
+
+  it("keeps malformed response failures neutral", async () => {
+    const response = {
+      headers: { get: () => "application/json" },
+      json: vi.fn(async () => {
+        throw new SyntaxError("Unexpected token");
+      }),
+      ok: true,
+      status: 200
+    } as unknown as Response;
+    globalThis.fetch = vi.fn(async () => response) as unknown as typeof fetch;
+
+    await expect(apiFetch("/cards/search")).rejects.toMatchObject({
+      status: 200,
+      kind: "unknown",
+      userMessage: "The request could not be completed. Please try again."
     });
   });
 });

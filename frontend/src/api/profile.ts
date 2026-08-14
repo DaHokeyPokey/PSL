@@ -1,6 +1,5 @@
-import { ApiClientError, apiFetch } from "./client";
+import { apiFetch } from "./client";
 
-const DEFAULT_API_BASE_PATH = "/api/v1";
 const INVALID_PROFILE_RESPONSE = "Invalid profile response.";
 
 export type ProfileCurrentSeasonState = "current" | "upcoming" | "not_participating" | "none";
@@ -164,22 +163,13 @@ export async function saveProfileVault(items: SaveProfileVaultItem[]): Promise<P
 }
 
 export async function uploadProfileAvatar(file: File): Promise<ProfileDetail> {
-  const response = await fetch(buildApiUrl("/profile/me/avatar"), {
+  const response = await apiFetch<unknown>("/profile/me/avatar", {
     body: file,
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": file.type || "application/octet-stream"
-    },
+    headers: { "Content-Type": file.type || "application/octet-stream" },
     method: "PUT"
   });
-  const body = await readResponseBody(response);
 
-  if (!response.ok) {
-    throw new ApiClientError(response.status, body);
-  }
-
-  return normalizeProfileEnvelope(body);
+  return normalizeProfileEnvelope(response);
 }
 
 export async function removeProfileAvatar(): Promise<ProfileDetail> {
@@ -347,30 +337,6 @@ function normalizeVaultSummary(value: unknown): ProfileVaultSummary {
       INVALID_PROFILE_RESPONSE
     )
   };
-}
-
-function buildApiUrl(path: string): string {
-  const configuredBasePath = import.meta.env.VITE_API_BASE_URL?.trim();
-  if (configuredBasePath && (!configuredBasePath.startsWith("/") || configuredBasePath.startsWith("//"))) {
-    throw new Error("VITE_API_BASE_URL must be a same-origin path.");
-  }
-
-  const basePath = configuredBasePath || DEFAULT_API_BASE_PATH;
-
-  return `${basePath.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
-}
-
-async function readResponseBody(response: Response): Promise<unknown> {
-  if (response.status === 204) {
-    return undefined;
-  }
-
-  const contentType = response.headers.get("Content-Type") ?? "";
-  if (contentType.includes("application/json")) {
-    return response.json();
-  }
-
-  return undefined;
 }
 
 function readCurrentSeasonState(
