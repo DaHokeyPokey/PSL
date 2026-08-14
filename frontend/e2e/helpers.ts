@@ -29,3 +29,27 @@ export async function loginAs(page: Page, user: E2EUser): Promise<void> {
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("navigation", { name: "main navigation" })).toBeVisible();
 }
+
+export async function expectGridLayout(page: Page, selector: string): Promise<void> {
+  const locator = page.locator(selector).first();
+  await expect(locator, selector).toBeVisible();
+  await expect(locator).toHaveCSS("display", "grid");
+  const box = await locator.boundingBox();
+  expect(box?.width ?? 0, `${selector} width`).toBeGreaterThan(0);
+  expect(box?.height ?? 0, `${selector} height`).toBeGreaterThan(0);
+}
+
+export async function expectFlexLayout(page: Page, selector: string): Promise<void> {
+  const locator = page.locator(selector).first();
+  await expect(locator, selector).toBeVisible();
+  await expect(locator).toHaveCSS("display", "flex");
+  const box = await locator.boundingBox();
+  expect(box?.width ?? 0, `${selector} width`).toBeGreaterThan(0);
+  expect(box?.height ?? 0, `${selector} height`).toBeGreaterThan(0);
+}
+
+export async function expectComputedDisplay(page: Page, selector: string, display: string): Promise<void> {
+  const locator = page.locator(selector).first();
+  await expect(locator, selector).toHaveCount(1);
+  await expect(locator).toHaveCSS("display", display);
+}

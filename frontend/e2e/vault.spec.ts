@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs, users } from "./helpers";
+import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpers";
 
 const deckName = "Issue 11 E2E Deck";
 
@@ -10,6 +10,16 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
   await mainNavigation.getByRole("link", { name: "Go to Vault / Deck Builder" }).click();
   await expect(page).toHaveURL(/\/vault$/);
+  await expectGridLayout(page, ".psl-vault-deck-workspace");
+  await expectComputedDisplay(page, ".psl-vault-mobile-pane-switcher", "none");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/vault");
+  await expectGridLayout(page, ".psl-vault-mobile-pane-switcher");
+  await expectGridLayout(page, ".psl-vault-deck-workspace");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/vault");
   await expect(page.getByRole("region", { name: "Left pane" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Vault / Deck Builder" })).toBeVisible();
 

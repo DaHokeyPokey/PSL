@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs, users } from "./helpers";
+import { expectGridLayout, loginAs, users } from "./helpers";
 
 const editableTitle = "Issue 11 Tester";
 
@@ -10,6 +10,7 @@ test("loads profile and persists a safe editable title update", async ({ page })
   try {
     await page.goto("/profile");
     await expect(page.getByRole("heading", { name: users.member.username })).toBeVisible();
+    await expectGridLayout(page, ".psl-profile-workspace");
 
     await page.getByRole("button", { name: "Edit profile summary" }).click();
     await page.getByLabel("Title").selectOption({ label: editableTitle });
