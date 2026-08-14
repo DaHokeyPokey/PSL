@@ -1,33 +1,28 @@
-# Local environment and secrets
+# Environment and secrets
 .env
 .env.*
 !.env.example
 !.env.sample
+# Placeholder-only beta test template remains trackable.
 !backend/.env.beta-test.example
 
-# Logs and temporary files
-*.log
-logs/
-tmp/
-temp/
-
-# Build and release artifacts
-dist/
-build/
-*.zip
-*.tar
-*.gz
-*.sha256
-coverage/
-.coverage
-.coverage.*
+# Python
+.venv/
+venv/
+env/
 __pycache__/
 *.pyc
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 
-# OS files
+# Node
+node_modules/
+.vite/
+frontend/test-results/
+frontend/playwright-report/
+
+# IDE and editor
 .DS_Store
 .AppleDouble
 .LSOverride
@@ -40,59 +35,42 @@ $RECYCLE.BIN/
 .Spotlight-V100
 .Trashes
 .fseventsd
-
-# Editor and local machine files
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-frontend/.vite/*
-frontend/node_modules/*
-frontend/test-results/
-frontend/playwright-report/
+
+# Runtime data
+*.log
+logs/
+tmp/
+temp/
 local-data/
-specs/*
+*.sqlite
+*.db
 
-# Local-only Codex and LazyTrails prompts/instructions
-prompts/
-AGENTS.md
-**/AGENTS.md
-.lazytrails/*
-.agents/*
-skills-lock.json
-.pi-subagents/*
-PSL_UI_UX_Codex_Implementation_Plan.md
-backend/import_templates/*
-.interface-design/*
-
-# Local Codex agent generated output
-.lazytrails/output/
-
-# Local LazyTrails planning and session artifacts
-.lazytrails/design-doc.md
-.lazytrails/repo-map.md
-.lazytrails/existing-repo-assessment.md
-.lazytrails/existing-repo-risk-audit.md
-.lazytrails/legacy-modernization-plan.md
-.lazytrails/work-intake.md
-.lazytrails/implementation-plan.md
-.lazytrails/execution-plan.md
-.lazytrails/pr_summary.md
-.lazytrails/state/workflow-state.md
-.lazytrails/state/context-scope-changes.md
-.lazytrails/sessions/
-# LazyTrails source-maintenance release artifacts
+# Build and release output
 dist/
 build/
+coverage/
+.coverage
+.coverage.*
 *.zip
 *.tar
 *.gz
 *.sha256
-__pycache__/
-*.pyc
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
 
-graphify-out/*
+# Project tooling
+prompts/
+AGENTS.md
+**/AGENTS.md
+.lazytrails/
+.agents/
+skills-lock.json
+.pi-subagents/
+PSL_UI_UX_Codex_Implementation_Plan.md
+backend/import_templates/
+.interface-design/
+specs/
+graphify-out/
