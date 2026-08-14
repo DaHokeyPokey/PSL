@@ -105,18 +105,4 @@ test.describe("CSS layout smoke checks", () => {
     await page.goto("/commissioner");
     await expectLayout(page, ".psl-commissioner-workspace", "grid");
   });
-
-  test("keeps Admin desktop and mobile workspaces structured", async ({ page }) => {
-    test.skip(!process.env.PSL_E2E_PASSWORD, "PSL_E2E_PASSWORD is required for authenticated layout checks.");
-    await loginAs(page, users.admin);
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/admin");
-    await expect(page.getByRole("heading", { name: "Admin portal" })).toBeVisible();
-    await expectLayout(page, ".psl-admin-workspace", "grid");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/admin");
-    await expectLayout(page, ".psl-admin-workspace", "grid");
-  });
 });

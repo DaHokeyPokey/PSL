@@ -28,9 +28,19 @@ test.describe("authorization", () => {
   test("Admin can open Admin and Commissioner routes", async ({ page }) => {
     await loginAs(page, users.admin);
 
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Admin portal" })).toBeVisible();
+    const adminWorkspace = page.locator(".psl-admin-workspace");
+    await expect(adminWorkspace).toHaveCSS("display", "grid");
+    expect((await adminWorkspace.boundingBox())?.width ?? 0).toBeGreaterThan(0);
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/admin");
+    await expect(adminWorkspace).toHaveCSS("display", "grid");
+    expect((await adminWorkspace.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/commissioner");
     await expect(page.getByRole("heading", { name: "Commissioner portal" })).toBeVisible();
   });
