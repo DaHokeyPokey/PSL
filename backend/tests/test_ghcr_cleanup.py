@@ -277,6 +277,66 @@ def test_explicit_protected_root_scans_oci_children_even_when_root_is_not_listed
     assert snapshot.plan.decision_for(child_version.id).action is DecisionAction.KEEP
 
 
+class HistoricalRegistry:
+    def __init__(self, root: str, child: str, attestation: str, old_root: str) -> None:
+        self.root = root
+        self.child = child
+        self.attestation = attestation
+        self.old_root = old_root
+
+    def resolve_tag(self, tag: str) -> str | None:
+        return None
+
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        if image_digest == self.root:
+            return {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [{"digest": self.child}],
+            }
+        if image_digest == self.attestation:
+            return {
+                "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+                "blobs": [],
+                "subject": {"digest": self.root},
+            }
+        return {
+            "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+            "blobs": [],
+        }
+
+    def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+        if image_digest == self.root:
+            return [{"digest": self.attestation}]
+        return []
+
+
+def test_retained_historical_root_keeps_untagged_oci_closure() -> None:
+    root = digest("r")
+    child = digest("c")
+    attestation = digest("a")
+    old_root = digest("o")
+    versions = (
+        version(1, 10, image_digest=root),
+        version(2, 1, image_digest=child),
+        version(3, 2, image_digest=attestation),
+        version(4, 9, image_digest=old_root),
+    )
+
+    snapshot = _snapshot(
+        FakePackages(versions),
+        HistoricalRegistry(root, child, attestation, old_root),
+        retention_count=1,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.safety_complete
+    assert [item.digest for item in snapshot.plan.historical_retained] == [root]
+    assert snapshot.plan.decision_for(2).action is DecisionAction.KEEP
+    assert snapshot.plan.decision_for(3).action is DecisionAction.KEEP
+    assert [item.digest for item in snapshot.plan.deletion_candidates] == [old_root]
+
+
 def test_oci_relationship_failure_skips_deletion_candidates() -> None:
     root = digest("r")
     old = version(2, 2, image_digest=digest("o"))

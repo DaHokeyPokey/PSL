@@ -189,16 +189,25 @@ def classify_versions(
     related_digests: Iterable[str] = (),
     safety_complete: bool = True,
     safety_reason: str = "",
+    historical_root_digests: Iterable[str] | None = None,
+    historical_retained_root_digests: Iterable[str] = (),
+    historical_retained_related_digests: Iterable[str] = (),
 ) -> RetentionPlan:
     if not isinstance(retention_count, int) or retention_count < 0:
         raise ValueError("retention count must be a non-negative integer")
 
+    versions = tuple(versions)
     current = set(current_tag_digests)
     protected = set(protected_digests)
     deployed = set(deployed_digests)
     related = set(related_digests)
+    root_mode = historical_root_digests is not None
+    historical_roots = set(historical_root_digests or ())
+    retained_roots = set(historical_retained_root_digests)
+    retained_related = set(historical_retained_related_digests)
     decisions: list[Decision] = []
-    eligible: list[PackageVersion] = []
+    eligible_roots: list[PackageVersion] = []
+    eligible_records: list[PackageVersion] = []
 
     for version in versions:
         if version.digest in current:
@@ -216,19 +225,30 @@ def classify_versions(
             decisions.append(Decision(version, DecisionAction.SKIP, "ambiguous package metadata"))
         elif version.tags:
             decisions.append(Decision(version, DecisionAction.SKIP, "tag metadata is ambiguous"))
+        elif root_mode and version.digest in retained_related:
+            if version.digest in retained_roots:
+                eligible_roots.append(version)
+            else:
+                decisions.append(
+                    Decision(version, DecisionAction.KEEP, "required by retained historical root")
+                )
+        elif root_mode and version.digest in historical_roots:
+            eligible_roots.append(version)
+        elif root_mode:
+            eligible_records.append(version)
         else:
-            eligible.append(version)
+            eligible_roots.append(version)
 
-    eligible.sort(
+    eligible_roots.sort(
         key=lambda version: (_created_key(version), version.id, version.digest),
         reverse=True,
     )
-    historical_retained = tuple(eligible[:retention_count])
+    historical_retained = tuple(eligible_roots[:retention_count])
     retained_ids = {version.id for version in historical_retained}
-    deletion_candidates: list[PackageVersion] = []
     historical_index = {version.id: index + 1 for index, version in enumerate(historical_retained)}
+    deletion_candidates: list[PackageVersion] = []
 
-    for version in eligible:
+    for version in eligible_roots:
         if version.id in retained_ids:
             decisions.append(
                 Decision(
@@ -251,11 +271,41 @@ def classify_versions(
                 )
             )
 
+    for version in eligible_records:
+        if safety_complete:
+            deletion_candidates.append(version)
+            decisions.append(
+                Decision(
+                    version,
+                    DecisionAction.DELETE,
+                    "untagged OCI object outside retained historical root closure",
+                )
+            )
+        else:
+            decisions.append(
+                Decision(
+                    version,
+                    DecisionAction.SKIP,
+                    safety_reason or "cleanup safety checks incomplete",
+                )
+            )
+
+    eligible_untagged = tuple(
+        sorted(
+            (*eligible_roots, *eligible_records),
+            key=lambda version: (_created_key(version), version.id, version.digest),
+            reverse=True,
+        )
+    )
+    deletion_candidates.sort(
+        key=lambda version: (_created_key(version), version.id, version.digest),
+        reverse=True,
+    )
     order = {version.id: index for index, version in enumerate(versions)}
     decisions.sort(key=lambda decision: order.get(decision.version.id, decision.version.id))
     return RetentionPlan(
         decisions=tuple(decisions),
-        eligible_untagged=tuple(eligible),
+        eligible_untagged=eligible_untagged,
         historical_retained=historical_retained,
         deletion_candidates=tuple(deletion_candidates),
     )
@@ -392,19 +442,26 @@ def _manifest_descriptors(manifest: Mapping[str, object], key: str) -> list[Mapp
     return result
 
 
-def collect_protected_oci_digests(
+@dataclass(frozen=True)
+class OCIReport:
+    dependencies: Mapping[str, frozenset[str]]
+    parent_edges: Mapping[str, frozenset[str]]
+    scanned_manifests: frozenset[str]
+
+
+def _scan_oci_graph(
     registry: Any,
     roots: Iterable[str],
     *,
     max_objects: int = 1000,
-) -> frozenset[str]:
-    protected: set[str] = set()
+) -> OCIReport:
+    dependencies: dict[str, set[str]] = {}
+    parent_edges: dict[str, set[str]] = {}
     queue: list[str] = []
     for root in roots:
         normalized = normalize_digest(root)
         if normalized is None:
             raise CleanupError("protected OCI root has no valid digest")
-        protected.add(normalized)
         queue.append(normalized)
 
     visited: set[str] = set()
@@ -424,20 +481,25 @@ def collect_protected_oci_digests(
             raise CleanupError("OCI relationship scan failed") from error
         if not isinstance(manifest, Mapping) or not isinstance(referrers, Sequence):
             raise CleanupError("OCI relationship response is ambiguous")
-        if not isinstance(manifest.get("mediaType"), str):
+        if isinstance(referrers, (str, bytes)):
+            raise CleanupError("OCI referrer response is ambiguous")
+        media_type = manifest.get("mediaType")
+        if not isinstance(media_type, str):
             raise CleanupError("OCI manifest media type is missing")
-
-        media_type = manifest["mediaType"].lower()
+        media_type = media_type.lower()
         if media_type not in _INDEX_MEDIA_TYPES | _IMAGE_MEDIA_TYPES | _ARTIFACT_MEDIA_TYPES:
             raise CleanupError("OCI manifest media type is unsupported")
 
+        direct: set[str] = set()
+        child_edges = parent_edges.setdefault(image_digest, set())
         child_descriptors = _manifest_descriptors(manifest, "manifests")
         if media_type in _INDEX_MEDIA_TYPES:
             if not child_descriptors:
                 raise CleanupError("OCI index has no readable child metadata")
             for descriptor in child_descriptors:
                 child_digest = _descriptor_digest(descriptor)
-                protected.add(child_digest)
+                direct.add(child_digest)
+                child_edges.add(child_digest)
                 queue.append(child_digest)
 
         if media_type in _IMAGE_MEDIA_TYPES:
@@ -445,22 +507,31 @@ def collect_protected_oci_digests(
                 raise CleanupError("OCI image manifest config is missing")
             if "layers" not in manifest or not isinstance(manifest["layers"], list):
                 raise CleanupError("OCI image manifest layers are missing")
+            config_digest = _descriptor_digest(manifest["config"])
+            direct.add(config_digest)
+            child_edges.add(config_digest)
             for descriptor in _manifest_descriptors(manifest, "layers"):
-                protected.add(_descriptor_digest(descriptor))
-            protected.add(_descriptor_digest(manifest["config"]))
+                layer_digest = _descriptor_digest(descriptor)
+                direct.add(layer_digest)
+                child_edges.add(layer_digest)
 
         if media_type in _ARTIFACT_MEDIA_TYPES:
             if "blobs" not in manifest or not isinstance(manifest["blobs"], list):
                 raise CleanupError("OCI artifact manifest blobs are missing")
             for descriptor in _manifest_descriptors(manifest, "blobs"):
-                protected.add(_descriptor_digest(descriptor))
+                blob_digest = _descriptor_digest(descriptor)
+                direct.add(blob_digest)
+                child_edges.add(blob_digest)
             if "config" in manifest:
-                protected.add(_descriptor_digest(manifest["config"]))
+                config_digest = _descriptor_digest(manifest["config"])
+                direct.add(config_digest)
+                child_edges.add(config_digest)
 
         subject = manifest.get("subject")
         if subject is not None:
             subject_digest = _descriptor_digest(subject)
-            protected.add(subject_digest)
+            direct.add(subject_digest)
+            parent_edges.setdefault(subject_digest, set()).add(image_digest)
             queue.append(subject_digest)
 
         annotations = manifest.get("annotations", {})
@@ -470,16 +541,67 @@ def collect_protected_oci_digests(
             for key, value in annotations.items():
                 annotation_digest = normalize_digest(value)
                 if annotation_digest is not None:
-                    protected.add(annotation_digest)
+                    direct.add(annotation_digest)
+                    if isinstance(key, str) and key.endswith("reference.digest"):
+                        parent_edges.setdefault(annotation_digest, set()).add(image_digest)
+                    else:
+                        child_edges.add(annotation_digest)
                 elif isinstance(key, str) and key.endswith("reference.digest"):
                     raise CleanupError("OCI reference annotation is ambiguous")
 
         for descriptor in referrers:
             referrer_digest = _descriptor_digest(descriptor)
-            protected.add(referrer_digest)
+            direct.add(referrer_digest)
+            child_edges.add(referrer_digest)
             queue.append(referrer_digest)
+        dependencies[image_digest] = direct
 
-    return frozenset(protected)
+    return OCIReport(
+        dependencies={digest: frozenset(items) for digest, items in dependencies.items()},
+        parent_edges={digest: frozenset(items) for digest, items in parent_edges.items()},
+        scanned_manifests=frozenset(visited),
+    )
+
+
+def _oci_closure(report: OCIReport, roots: Iterable[str]) -> frozenset[str]:
+    closure: set[str] = set()
+    queue: list[str] = []
+    for root in roots:
+        normalized = normalize_digest(root)
+        if normalized is None:
+            raise CleanupError("protected OCI root has no valid digest")
+        queue.append(normalized)
+    while queue:
+        image_digest = queue.pop(0)
+        if image_digest in closure:
+            continue
+        closure.add(image_digest)
+        queue.extend(report.dependencies.get(image_digest, ()))
+    return frozenset(closure)
+
+
+def _historical_root_digests(
+    eligible_versions: Iterable[PackageVersion],
+    report: OCIReport,
+) -> frozenset[str]:
+    incoming: set[str] = set()
+    for parent, children in report.parent_edges.items():
+        incoming.update(child for child in children if child != parent)
+    return frozenset(
+        version.digest
+        for version in eligible_versions
+        if version.digest not in incoming
+    )
+
+
+def collect_protected_oci_digests(
+    registry: Any,
+    roots: Iterable[str],
+    *,
+    max_objects: int = 1000,
+) -> frozenset[str]:
+    report = _scan_oci_graph(registry, roots, max_objects=max_objects)
+    return _oci_closure(report, roots)
 
 
 class GitHubPackagesClient:
@@ -702,38 +824,79 @@ def _snapshot(
         elif metadata_matches:
             tag_reasons.append(f"current {tag} tag metadata is not resolvable")
     current_tag_digests = frozenset(set(resolution.digests) | registry_tag_digests)
-    roots = {
+    protected_roots = {
+        version.digest for version in versions if version.tags and version.digest
+    }
+    protected_roots.update(current_tag_digests)
+    protected_roots.update(protected_digests)
+    protected_roots.update(deployed_digests)
+    scan_roots = {
         version.digest
         for version in versions
-        if version.digest and (version.tags or version.digest in protected_digests or version.digest in deployed_digests)
+        if version.digest and _version_usable(version)
     }
-    roots.update(current_tag_digests)
-    roots.update(protected_digests)
-    roots.update(deployed_digests)
+    scan_roots.update(protected_roots)
+
     relationship_reasons: list[str] = []
-    related_digests: frozenset[str] = frozenset()
+    report = OCIReport({}, {}, frozenset())
     relationships_complete = True
-    if roots:
+    if scan_roots:
         try:
-            related_digests = collect_protected_oci_digests(registry, roots)
+            report = _scan_oci_graph(registry, scan_roots)
         except CleanupError as error:
             relationships_complete = False
             relationship_reasons.append(str(error))
 
+    protected_related_digests = _oci_closure(report, protected_roots)
     safety_reasons = metadata_reasons + [resolution.reason] + tag_reasons
     if not relationships_complete:
         safety_reasons.extend(relationship_reasons)
     safety_reason = _join_safety_reasons(safety_reasons)
     safety_complete = not safety_reason
+
+    base_plan = classify_versions(
+        versions,
+        retention_count=0,
+        current_tag_digests=current_tag_digests,
+        protected_digests=protected_digests,
+        deployed_digests=deployed_digests,
+        related_digests=protected_related_digests,
+        safety_complete=safety_complete,
+        safety_reason=safety_reason,
+    )
+    historical_root_digests = _historical_root_digests(
+        base_plan.eligible_untagged,
+        report,
+    )
+    ordered_historical_roots = sorted(
+        (
+            version
+            for version in base_plan.eligible_untagged
+            if version.digest in historical_root_digests
+        ),
+        key=lambda version: (_created_key(version), version.id, version.digest),
+        reverse=True,
+    )
+    retained_historical_roots = tuple(ordered_historical_roots[:retention_count])
+    retained_root_digests = frozenset(
+        version.digest for version in retained_historical_roots
+    )
+    retained_historical_related_digests = _oci_closure(
+        report,
+        retained_root_digests,
+    )
     plan = classify_versions(
         versions,
         retention_count,
         current_tag_digests=current_tag_digests,
         protected_digests=protected_digests,
         deployed_digests=deployed_digests,
-        related_digests=related_digests,
+        related_digests=protected_related_digests,
         safety_complete=safety_complete,
         safety_reason=safety_reason,
+        historical_root_digests=historical_root_digests,
+        historical_retained_root_digests=retained_root_digests,
+        historical_retained_related_digests=retained_historical_related_digests,
     )
     return Snapshot(
         versions=versions,
@@ -741,7 +904,9 @@ def _snapshot(
         current_tag_digests=current_tag_digests,
         protected_digests=protected_digests,
         deployed_digests=deployed_digests,
-        related_digests=related_digests,
+        related_digests=frozenset(
+            set(protected_related_digests) | set(retained_historical_related_digests)
+        ),
         relationships_complete=relationships_complete,
         safety_complete=safety_complete,
         safety_reason=safety_reason,

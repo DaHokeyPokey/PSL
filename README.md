@@ -79,7 +79,7 @@ CI does not create persistent `edge`, branch-name, SHA, `main`, cross-channel, o
 
 `.github/workflows/cleanup-container-images.yml` checks GHCR every Sunday at 03:17 UTC. Scheduled runs are always non-destructive dry runs. Manual runs also default to dry-run; deletion requires `dry_run=false` and typing `DELETE_GHCR_HISTORY`.
 
-The cleanup retains the newest 20 eligible untagged historical versions by default. Change `retention_count` in the manual workflow dispatch input; tagged versions are never counted as historical candidates. Cleanup does not parse or depend on old `edge`, `main`, branch-name, or SHA tags.
+The cleanup retains the newest 20 eligible untagged historical image roots by default. Change `retention_count` in the manual workflow dispatch input; `N` counts roots, not OCI child/referrer records. Each retained root keeps its complete OCI closure. Cleanup does not parse or depend on old `edge`, `main`, branch-name, or SHA tags.
 
 Cleanup always keeps `beta`, `latest`, every other tag (including future release/semantic-version tags), manually supplied rollback or incident digests, and an optional currently deployed digest. OCI index children, manifests, referrers, provenance, attestations, SBOM-related objects, configs, and layers reachable from protected roots are retained. A version is deleted only when it is untagged, outside the retention window, not operationally protected, and every OCI/API safety check succeeds.
 

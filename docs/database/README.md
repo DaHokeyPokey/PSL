@@ -104,7 +104,7 @@ docker compose --profile ops run --name psl-migrate migrate \
 
 `cleanup-container-images.yml` performs a weekly Sunday 03:17 UTC dry-run. Start it manually from **Actions → GHCR container image cleanup** to verify decisions; manual runs default to dry-run. A destructive run requires `dry_run=false` and the exact confirmation `DELETE_GHCR_HISTORY`.
 
-Default retention is 20 newest eligible untagged versions. Set `retention_count` to change `N`. All tagged versions remain protected, including `beta`, `latest`, future release/semantic-version tags, and any explicit rollback or incident tag. Supply `deployed_digest` when deployment metadata identifies an image no longer selected by a moving tag. Supply `protected_digests` for temporary operational protection.
+Default retention is 20 newest eligible untagged historical image roots. Set `retention_count` to change `N`; child manifests, indexes, attestations, and referrers do not consume separate slots. Each retained root keeps its complete OCI closure. All tagged versions remain protected, including `beta`, `latest`, future release/semantic-version tags, and any explicit rollback or incident tag. Supply `deployed_digest` when deployment metadata identifies an image no longer selected by a moving tag. Supply `protected_digests` for temporary operational protection.
 
 Cleanup protects OCI indexes and child manifests, attestations, provenance, SBOM-related referrers, and other related objects required by protected images. It refreshes package metadata and protection state before each deletion. Incomplete pagination, metadata, tag resolution, deployment metadata, or OCI relationship scans cause `SKIP`, never deletion. Scheduled runs cannot delete versions.
 
