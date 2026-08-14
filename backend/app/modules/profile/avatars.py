@@ -1,14 +1,29 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import warnings
+from dataclasses import dataclass, replace
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import Settings
 
 PROFILE_AVATAR_MAX_BYTES = 5 * 1024 * 1024
 PROFILE_AVATAR_MAX_DIMENSION = 4096
+PROFILE_AVATAR_MAX_PIXELS = PROFILE_AVATAR_MAX_DIMENSION * PROFILE_AVATAR_MAX_DIMENSION
 PROFILE_AVATAR_MIN_DIMENSION = 64
 PROFILE_AVATAR_URL = "/api/v1/profile/me/avatar"
+
+_AVATAR_JPEG_QUALITY = 90
+_AVATAR_WEBP_QUALITY = 90
+_PIL_FORMATS = {
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/webp": "WEBP",
+}
+
+Image.MAX_IMAGE_PIXELS = PROFILE_AVATAR_MAX_PIXELS
 
 _ALLOWED_UPLOAD_CONTENT_TYPES = {None, "image/png", "image/jpeg", "image/webp"}
 _STORED_AVATAR_CONTENT_TYPES = {
@@ -94,6 +109,123 @@ def _validation_error(code: str, message: str) -> AvatarValidationError:
     return AvatarValidationError(code=code, message=message)
 
 
+def _validate_decoded_image(
+    image: Image.Image,
+    *,
+    inspection: AvatarInspection,
+    expected_format: str,
+) -> None:
+    if image.format != expected_format:
+        raise _validation_error(
+            code="avatar_invalid_image",
+            message="Profile image content does not match the uploaded type.",
+        )
+    if getattr(image, "is_animated", False) or getattr(image, "n_frames", 1) > 1:
+        raise _validation_error(
+            code="avatar_animated_not_allowed",
+            message="Animated profile images are not allowed.",
+        )
+    if (image.width, image.height) != (inspection.width, inspection.height):
+        raise _validation_error(
+            code="avatar_invalid_image",
+            message="Profile image is invalid.",
+        )
+
+
+def _normalize_decoded_image(
+    data: bytes,
+    *,
+    inspection: AvatarInspection,
+) -> tuple[AvatarInspection, bytes]:
+    expected_format = _PIL_FORMATS[inspection.content_type]
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as image:
+                _validate_decoded_image(
+                    image,
+                    inspection=inspection,
+                    expected_format=expected_format,
+                )
+                image.verify()
+
+            with Image.open(BytesIO(data)) as image:
+                _validate_decoded_image(
+                    image,
+                    inspection=inspection,
+                    expected_format=expected_format,
+                )
+                image.load()
+                oriented = ImageOps.exif_transpose(image)
+                try:
+                    width, height = oriented.size
+                    if (
+                        width < PROFILE_AVATAR_MIN_DIMENSION
+                        or height < PROFILE_AVATAR_MIN_DIMENSION
+                    ):
+                        raise _validation_error(
+                            code="avatar_too_small",
+                            message="Profile image is too small.",
+                        )
+                    if (
+                        width > PROFILE_AVATAR_MAX_DIMENSION
+                        or height > PROFILE_AVATAR_MAX_DIMENSION
+                    ):
+                        raise _validation_error(
+                            code="avatar_dimensions_too_large",
+                            message="Profile image dimensions are too large.",
+                        )
+
+                    if expected_format == "JPEG":
+                        clean = oriented.convert("RGB")
+                        save_kwargs: dict[str, object] = {
+                            "quality": _AVATAR_JPEG_QUALITY,
+                            "optimize": True,
+                            "progressive": False,
+                        }
+                    else:
+                        has_alpha = "A" in oriented.getbands() or "transparency" in oriented.info
+                        mode = "RGBA" if has_alpha else "RGB"
+                        clean = oriented.convert(mode)
+                        save_kwargs = (
+                            {"optimize": True, "compress_level": 9}
+                            if expected_format == "PNG"
+                            else {"quality": _AVATAR_WEBP_QUALITY, "method": 6}
+                        )
+                    try:
+                        clean.info.clear()
+                        output = BytesIO()
+                        clean.save(output, format=expected_format, **save_kwargs)
+                        normalized_data = output.getvalue()
+                    finally:
+                        clean.close()
+                finally:
+                    if oriented is not image:
+                        oriented.close()
+
+        return (
+            replace(inspection, width=width, height=height),
+            normalized_data,
+        )
+    except AvatarValidationError:
+        raise
+    except (
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+        MemoryError,
+    ) as exc:
+        raise _validation_error(
+            code="avatar_dimensions_too_large",
+            message="Profile image dimensions are too large.",
+        ) from exc
+    except (EOFError, OSError, SyntaxError, UnidentifiedImageError, ValueError) as exc:
+        raise _validation_error(
+            code="avatar_invalid_image",
+            message="Profile image is invalid.",
+        ) from exc
+
+
 def _inspect_png(data: bytes) -> AvatarInspection | None:
     if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return None
@@ -136,31 +268,58 @@ def _inspect_jpeg(data: bytes) -> AvatarInspection | None:
         0xCE,
         0xCF,
     }
+    inspection: AvatarInspection | None = None
 
     while index < len(data):
+        if data[index] != 0xFF:
+            return None
         while index < len(data) and data[index] == 0xFF:
             index += 1
         if index >= len(data):
-            break
+            return None
         marker = data[index]
         index += 1
+        if marker == 0xD9:
+            return inspection if inspection is not None and index == len(data) else None
         if marker in {0xD8, 0xD9} or 0xD0 <= marker <= 0xD7 or marker == 0x01:
             continue
         if index + 2 > len(data):
-            break
+            return None
         segment_length = int.from_bytes(data[index : index + 2], "big")
         if segment_length < 2 or index + segment_length > len(data):
-            break
+            return None
         if marker in sof_markers and segment_length >= 7:
             height = int.from_bytes(data[index + 3 : index + 5], "big")
             width = int.from_bytes(data[index + 5 : index + 7], "big")
-            return AvatarInspection(
+            inspection = AvatarInspection(
                 extension="jpg",
                 content_type="image/jpeg",
                 width=width,
                 height=height,
             )
         index += segment_length
+        if marker != 0xDA:
+            continue
+
+        while index < len(data):
+            if data[index] != 0xFF:
+                index += 1
+                continue
+            marker_start = index
+            index += 1
+            while index < len(data) and data[index] == 0xFF:
+                index += 1
+            if index >= len(data):
+                return None
+            scan_marker = data[index]
+            index += 1
+            if scan_marker == 0x00 or 0xD0 <= scan_marker <= 0xD7:
+                continue
+            index = marker_start
+            break
+        else:
+            return None
+
     return None
 
 
@@ -264,10 +423,24 @@ def inspect_avatar_upload(
     return inspection
 
 
+def normalize_avatar_upload(
+    *,
+    data: bytes,
+    declared_content_type: str | None,
+) -> tuple[AvatarInspection, bytes]:
+    inspection = inspect_avatar_upload(
+        data=data,
+        declared_content_type=declared_content_type,
+    )
+    return _normalize_decoded_image(data, inspection=inspection)
+
+
 __all__ = [
     "AvatarInspection",
     "AvatarValidationError",
     "PROFILE_AVATAR_MAX_BYTES",
+    "PROFILE_AVATAR_MAX_DIMENSION",
+    "PROFILE_AVATAR_MAX_PIXELS",
     "PROFILE_AVATAR_MIN_DIMENSION",
     "PROFILE_AVATAR_URL",
     "avatar_file_exists",
@@ -277,5 +450,6 @@ __all__ = [
     "delete_avatar_file",
     "ensure_avatar_storage_dir",
     "inspect_avatar_upload",
+    "normalize_avatar_upload",
     "stored_avatar_file",
 ]

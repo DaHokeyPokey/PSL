@@ -163,9 +163,11 @@ The current profile backend surface adds these current-user routes under `/api/v
 - `GET /api/v1/profile/me/vault` - returns the current user's saved profile vault with owner metadata, exact card-printing identity, personal quantity, season-floor quantity, and effective total quantity.
 - `PUT /api/v1/profile/me/vault` - replaces the current user's saved profile vault through an explicit all-or-nothing save payload keyed by exact card printing.
 - `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
-- `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as raw image bytes with `image/png`, `image/jpeg`, or `image/webp` content type.
+- `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as image bytes with `image/png`, `image/jpeg`, or `image/webp` content type; accepted images are decoded and deterministically re-encoded server-side with display metadata stripped, EXIF orientation applied, and animation rejected.
 - `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
 - `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
+
+The 5 MB avatar limit applies to uploaded request bytes before normalization; server-generated output remains bounded by the existing pixel-dimension and decoder protections.
 
 Story V2-006 keeps `/vault` as the user's long-lived main collection. `GET/PUT /profile/me/vault` expose explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
 
