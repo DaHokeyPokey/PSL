@@ -48,8 +48,9 @@ def hash_correlation_value(value: str | None, *, purpose: str) -> str | None:
     if not normalized:
         return None
 
-    # Correlation values such as IPs and user agents are low entropy, so use a
-    # process-local HMAC key instead of a deterministic unkeyed digest.
+    # Callers that do not require cross-process stability use a process-local
+    # HMAC key instead of a deterministic unkeyed digest. Persisted audit values
+    # use a configured dedicated key.
     digest = hmac.new(
         _CORRELATION_HASH_KEY,
         f"{purpose}:{normalized}".encode(),

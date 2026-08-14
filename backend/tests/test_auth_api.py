@@ -9,6 +9,7 @@ from typing import Any, Never, TypeVar, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
@@ -110,7 +111,10 @@ def test_production_auth_rate_limiter_requires_shared_key() -> None:
         auth_dependencies._auth_rate_limit_key(
             request,
             scope="auth.login",
-            settings=Settings(environment="production"),
+            settings=Settings(
+                environment="production",
+                audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+            ),
         )
 
 
@@ -263,6 +267,7 @@ def test_email_sender_dependency_uses_resend_when_configured_for_production() ->
     sender = get_email_sender(
         Settings(
             environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
             email_provider="resend",
             email_from="PSL <noreply@example.com>",
             resend_api_key="resend-secret",
@@ -274,7 +279,13 @@ def test_email_sender_dependency_uses_resend_when_configured_for_production() ->
 
 def test_email_sender_dependency_rejects_incomplete_production_config() -> None:
     with pytest.raises(ApiError) as exc_info:
-        get_email_sender(Settings(environment="production", email_provider="resend"))
+        get_email_sender(
+            Settings(
+                environment="production",
+                audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+                email_provider="resend",
+            )
+        )
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.code == "email_sender_unavailable"
@@ -521,7 +532,10 @@ def test_login_uses_secure_cookie_outside_local_environment(
 
     monkeypatch.setattr(auth_services, "login_user", fake_login_user)
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[get_settings] = lambda: Settings(environment="production")
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        environment="production",
+        audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+    )
     client = TestClient(app)
 
     response = client.post(

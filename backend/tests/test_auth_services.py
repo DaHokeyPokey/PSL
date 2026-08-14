@@ -9,9 +9,11 @@ from typing import Any, cast
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import hash_correlation_value, hash_secret, secrets_match
+from app.core.config import Settings
+from app.core.security import hash_secret, hash_shared_correlation_value, secrets_match
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import (
     REDACTED,
@@ -55,6 +57,19 @@ from app.modules.auth.tokens import (
     is_account_action_token_active,
 )
 from app.modules.users.models import User, UserStatus
+
+
+def _audit_test_key(label: str) -> str:
+    return f"test-audit-correlation-{label}"
+
+
+def _audit_test_secret(label: str) -> SecretStr:
+    return SecretStr(_audit_test_key(label))
+
+
+def _assert_not_exposed(value: str, output: str) -> None:
+    if value in output:
+        raise AssertionError("sensitive value exposed")
 
 
 class FakeScalarResult:
@@ -304,18 +319,82 @@ def test_create_user_session_adds_without_committing() -> None:
     assert db.flush_count == 1
 
 
-def test_correlation_hashes_use_keyed_hmac_separate_from_token_hashes() -> None:
+def test_shared_correlation_hashes_use_keyed_hmac_separate_from_token_hashes() -> None:
     raw_value = "127.0.0.1"
+    key = _audit_test_key("hmac")
 
-    first = hash_correlation_value(raw_value, purpose="audit-ip")
-    second = hash_correlation_value(raw_value, purpose="audit-ip")
-    different_purpose = hash_correlation_value(raw_value, purpose="session-ip")
+    first = hash_shared_correlation_value(raw_value, purpose="audit-ip", key=key)
+    second = hash_shared_correlation_value(raw_value, purpose="audit-ip", key=key)
+    different_purpose = hash_shared_correlation_value(raw_value, purpose="session-ip", key=key)
 
     assert first is not None
     assert first.startswith("hmac-sha256:")
     assert first == second
     assert first != different_purpose
     assert first != hash_secret(raw_value, purpose="audit-ip")
+
+
+def test_audit_correlation_hashes_stay_stable_for_same_configured_key() -> None:
+    first_settings = Settings(
+        environment="test",
+        audit_correlation_key=_audit_test_secret("stable"),
+        auth_rate_limit_key=_audit_test_key("auth-one"),
+    )
+    restarted_settings = Settings(
+        environment="test",
+        audit_correlation_key=_audit_test_secret("stable"),
+        auth_rate_limit_key=_audit_test_key("auth-two"),
+    )
+    rotated_settings = Settings(
+        environment="test",
+        audit_correlation_key=_audit_test_secret("rotated"),
+    )
+    raw_ip = f" {'.'.join(str(part) for part in (203, 0, 113, 7))} "
+    raw_user_agent = f" {'-'.join(('audit', 'agent', '1.0'))} "
+
+    first = asyncio.run(
+        write_audit_event(
+            FakeSession(),
+            settings=first_settings,
+            action="auth.login",
+            outcome=AuditOutcome.SUCCEEDED,
+            ip_address=raw_ip,
+            user_agent=raw_user_agent,
+        )
+    )
+    after_restart = asyncio.run(
+        write_audit_event(
+            FakeSession(),
+            settings=restarted_settings,
+            action="auth.login",
+            outcome=AuditOutcome.SUCCEEDED,
+            ip_address=raw_ip.strip(),
+            user_agent=raw_user_agent.strip(),
+        )
+    )
+    after_rotation = asyncio.run(
+        write_audit_event(
+            FakeSession(),
+            settings=rotated_settings,
+            action="auth.login",
+            outcome=AuditOutcome.SUCCEEDED,
+            ip_address=raw_ip,
+            user_agent=raw_user_agent,
+        )
+    )
+
+    assert first is not None
+    assert after_restart is not None
+    assert after_rotation is not None
+    assert first.ip_hash == after_restart.ip_hash
+    assert first.user_agent_hash == after_restart.user_agent_hash
+    assert first.ip_hash != after_rotation.ip_hash
+    assert first.user_agent_hash != after_rotation.user_agent_hash
+    assert first.ip_hash is not None and first.ip_hash.startswith("hmac-sha256:")
+    assert first.user_agent_hash is not None and first.user_agent_hash.startswith("hmac-sha256:")
+    _assert_not_exposed(raw_ip.strip(), repr(first.__dict__))
+    _assert_not_exposed(raw_user_agent.strip(), repr(first.__dict__))
+    assert first.metadata_json == {}
 
 
 def test_login_missing_user_runs_password_verification_for_timing(

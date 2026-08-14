@@ -83,6 +83,7 @@ This repo includes a single-container runtime suitable for local and beta use:
 - `compose.yaml` defines service/container `PSL`, selects `PSL_IMAGE` (default `ghcr.io/dahokeypokey/psl:latest`), uses loopback-only host port `127.0.0.1:8000`, and sets restart policy `unless-stopped`. Set `PSL_IMAGE` to `ghcr.io/dahokeypokey/psl:beta` for beta-channel evaluation.
 - A same-host HTTPS reverse proxy is required for remote access. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable.
 - Auth throttling uses PostgreSQL-backed counters. Every web worker must use the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
+- Persisted audit IP/user-agent correlation uses separate stable `PSL_AUDIT_CORRELATION_KEY`; every production worker must share it across restarts and replicas.
 - Scaling beyond one application worker requires the same shared PostgreSQL limiter and key across workers.
 - FastAPI serves `/healthz`, `/api/v1/*`, and the built frontend SPA fallback from `frontend/dist` when present.
 - FastAPI adds baseline security headers plus production HSTS. HSTS is effective only when the reverse proxy serves the response over HTTPS and preserves the header.
@@ -96,6 +97,7 @@ PSL_FRONTEND_BASE_URL=
 FORWARDED_ALLOW_IPS=
 PSL_DATABASE_URL=
 PSL_AUTH_RATE_LIMIT_KEY=
+PSL_AUDIT_CORRELATION_KEY=
 PSL_EMAIL_PROVIDER=resend
 PSL_EMAIL_FROM=
 PSL_EMAIL_REPLY_TO=

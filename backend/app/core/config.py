@@ -1,10 +1,11 @@
 import re
+import secrets
 from functools import lru_cache
 from os import environ
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -28,6 +29,14 @@ class Settings(BaseSettings):
         min_length=1,
         repr=False,
         description="Stable HMAC key for distributed authentication rate-limit client keys.",
+    )
+    audit_correlation_key: SecretStr | None = Field(
+        default=None,
+        repr=False,
+        description="Dedicated stable HMAC key for persisted audit IP and user-agent correlation.",
+    )
+    _ephemeral_audit_correlation_key: str = PrivateAttr(
+        default_factory=lambda: secrets.token_urlsafe(32),
     )
     profile_avatar_storage_dir: Path = _LOCAL_ENV_FILE.parent / "profile-uploads" / "avatars"
     database_url: str | None = Field(
@@ -79,11 +88,28 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def reject_unsafe_diagnostics_outside_local_environments(self) -> Settings:
-        if self.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS and (
-            self.debug or self.sql_echo
-        ):
+        environment = self.environment.strip().casefold()
+        if environment not in _LOCAL_ENVIRONMENTS and (self.debug or self.sql_echo):
             raise ValueError("Debug and SQL echo are allowed only in local environments.")
+
+        configured_key = (
+            self.audit_correlation_key.get_secret_value()
+            if self.audit_correlation_key is not None
+            else None
+        )
+        if configured_key is not None and not configured_key.strip():
+            raise ValueError("PSL_AUDIT_CORRELATION_KEY must not be blank.")
+        if environment not in _LOCAL_ENVIRONMENTS and configured_key is None:
+            raise ValueError("PSL_AUDIT_CORRELATION_KEY is required outside local environments.")
         return self
+
+    @property
+    def resolved_audit_correlation_key(self) -> str:
+        if self.audit_correlation_key is not None:
+            return self.audit_correlation_key.get_secret_value()
+        if self.environment.strip().casefold() in _LOCAL_ENVIRONMENTS:
+            return self._ephemeral_audit_correlation_key
+        raise RuntimeError("PSL_AUDIT_CORRELATION_KEY is not configured.")
 
 
 def _should_load_local_env_file() -> bool:

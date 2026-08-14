@@ -8,6 +8,7 @@ from datetime import date, datetime
 from typing import cast
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import admin as admin_cli
@@ -306,7 +307,14 @@ def test_seed_local_users_cli_rejects_non_local_environment_before_prompt(
     def fail_prompt(prompt: str) -> str:
         raise AssertionError(f"unexpected prompt: {prompt}")
 
-    monkeypatch.setattr(admin_cli, "get_settings", lambda: Settings(environment="production"))
+    monkeypatch.setattr(
+        admin_cli,
+        "get_settings",
+        lambda: Settings(
+            environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+        ),
+    )
     monkeypatch.setattr(getpass_module, "getpass", fail_prompt)
 
     exit_code = admin_cli.main(["seed-local-users", "--confirm-local-seed"])
