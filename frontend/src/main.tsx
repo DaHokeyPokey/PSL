@@ -1,4 +1,4 @@
-import "bulma/css/bulma.min.css";
+import "./styles/bulma-subset.css";
 import "./styles/app.css";
 
 import { StrictMode } from "react";
