@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs, users } from "./helpers";
+import { expectFlexLayout, expectGridLayout, loginAs, users } from "./helpers";
 
 const activeSeasonName = "PSL Local Active Test Season";
 
 test.describe("season journeys", () => {
   test("member opens season detail from the authenticated home route", async ({ page }) => {
     await loginAs(page, users.member);
+    await expectGridLayout(page, ".psl-home-hero");
+    await expectFlexLayout(page, ".psl-home-card-row");
 
     const seasonLink = page.getByRole("link", {
       name: new RegExp(`Continue ${activeSeasonName}`, "i"),
@@ -18,6 +20,7 @@ test.describe("season journeys", () => {
     await page.goto(`${seasonHref}/details`);
     await expect(page.locator("main").getByRole("heading", { name: activeSeasonName })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Current season overview" })).toBeVisible();
+    await expectGridLayout(page, ".psl-season-overview");
     await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
   });
 

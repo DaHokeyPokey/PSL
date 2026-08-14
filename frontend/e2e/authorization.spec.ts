@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs, users } from "./helpers";
+import { expectGridLayout, loginAs, users } from "./helpers";
 
 const deniedMessage = "You do not have permission to view this page.";
 
@@ -20,7 +20,13 @@ test.describe("authorization", () => {
 
     await page.goto("/commissioner");
     await expect(page.getByRole("heading", { name: "Commissioner portal" })).toBeVisible();
+    await expectGridLayout(page, ".psl-commissioner-workspace");
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/commissioner");
+    await expectGridLayout(page, ".psl-commissioner-workspace");
+
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/admin");
     await expect(page.getByText(deniedMessage)).toBeVisible();
   });
@@ -31,14 +37,11 @@ test.describe("authorization", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Admin portal" })).toBeVisible();
-    const adminWorkspace = page.locator(".psl-admin-workspace");
-    await expect(adminWorkspace).toHaveCSS("display", "grid");
-    expect((await adminWorkspace.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+    await expectGridLayout(page, ".psl-admin-workspace");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/admin");
-    await expect(adminWorkspace).toHaveCSS("display", "grid");
-    expect((await adminWorkspace.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+    await expectGridLayout(page, ".psl-admin-workspace");
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/commissioner");
