@@ -15,6 +15,7 @@ _EXPORT_ENVIRONMENT = {
     "PSL_APP_NAME": "Progressive Sealed League API",
     "PSL_API_V1_PREFIX": "/api/v1",
     "PSL_FRONTEND_BASE_URL": "http://localhost:5173",
+    "PSL_AUDIT_CORRELATION_KEY": "openapi-export-placeholder",
 }
 _EXPORT_UNSET_ENVIRONMENT = ("PSL_DATABASE_URL", "PSL_DEBUG", "PSL_SQL_ECHO")
 
