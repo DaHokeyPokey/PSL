@@ -39,6 +39,7 @@ from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
 
 PROFILE_AVATAR_MAX_BYTES = avatars.PROFILE_AVATAR_MAX_BYTES
+PROFILE_AVATAR_MAX_DIMENSION = avatars.PROFILE_AVATAR_MAX_DIMENSION
 PROFILE_AVATAR_MIN_DIMENSION = avatars.PROFILE_AVATAR_MIN_DIMENSION
 PROFILE_AVATAR_URL = avatars.PROFILE_AVATAR_URL
 AvatarInspection = avatars.AvatarInspection
@@ -189,6 +190,24 @@ def inspect_avatar_upload(
 ) -> AvatarInspection:
     try:
         return avatars.inspect_avatar_upload(
+            data=data,
+            declared_content_type=declared_content_type,
+        )
+    except avatars.AvatarValidationError as exc:
+        raise ProfileValidationError(
+            code=exc.code,
+            message=exc.message,
+            details=exc.details,
+        ) from exc
+
+
+def normalize_avatar_upload(
+    *,
+    data: bytes,
+    declared_content_type: str | None,
+) -> tuple[AvatarInspection, bytes]:
+    try:
+        return avatars.normalize_avatar_upload(
             data=data,
             declared_content_type=declared_content_type,
         )
@@ -932,7 +951,10 @@ async def upload_avatar(
     declared_content_type: str | None,
     request_id: str | None = None,
 ) -> ProfileView:
-    inspection = inspect_avatar_upload(data=data, declared_content_type=declared_content_type)
+    inspection, normalized_data = normalize_avatar_upload(
+        data=data,
+        declared_content_type=declared_content_type,
+    )
     storage_dir = avatars.ensure_avatar_storage_dir(settings)
     new_avatar_path: Path | None = None
 
@@ -944,7 +966,7 @@ async def upload_avatar(
         previous_avatar_path = user.avatar_path
         new_filename = f"{user.id}-{uuid.uuid4().hex}.{inspection.extension}"
         new_avatar_path = storage_dir / new_filename
-        new_avatar_path.write_bytes(data)
+        new_avatar_path.write_bytes(normalized_data)
         user.avatar_path = new_filename
         await db.flush()
         await write_audit_event(
@@ -1039,6 +1061,7 @@ __all__ = [
     "CurrentSeasonSummary",
     "LeagueStatsSummary",
     "PROFILE_AVATAR_MAX_BYTES",
+    "PROFILE_AVATAR_MAX_DIMENSION",
     "PROFILE_AVATAR_MIN_DIMENSION",
     "PROFILE_AVATAR_URL",
     "PlayoffStatsSummary",
@@ -1058,6 +1081,7 @@ __all__ = [
     "get_profile",
     "get_profile_vault",
     "inspect_avatar_upload",
+    "normalize_avatar_upload",
     "remove_avatar",
     "save_profile_vault",
     "update_profile",

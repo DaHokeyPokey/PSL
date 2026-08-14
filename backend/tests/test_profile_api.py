@@ -199,7 +199,7 @@ def test_update_profile_tracks_field_presence(monkeypatch: pytest.MonkeyPatch) -
     assert seen["selected_title_id"] is None
 
 
-def test_upload_avatar_passes_raw_body(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upload_avatar_passes_body_to_service(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     user = make_user()
     seen: dict[str, object] = {}
@@ -224,6 +224,24 @@ def test_upload_avatar_passes_raw_body(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 200
     assert seen["data"] == b"\x89PNG\r\n\x1a\n"
     assert seen["declared_content_type"] == "image/png"
+
+
+def test_upload_avatar_rejects_invalid_image_cleanly() -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.put(
+        "/api/v1/profile/me/avatar",
+        content=b"not-an-image",
+        headers={"content-type": "image/png"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "avatar_invalid_image"
 
 
 def test_upload_avatar_rejects_declared_body_over_limit_before_service(
