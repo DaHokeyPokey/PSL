@@ -204,11 +204,6 @@ def _normalize_decoded_image(
                     if oriented is not image:
                         oriented.close()
 
-        if len(normalized_data) > PROFILE_AVATAR_MAX_BYTES:
-            raise _validation_error(
-                code="avatar_too_large",
-                message="Profile image must be 5 MB or smaller.",
-            )
         return (
             replace(inspection, width=width, height=height),
             normalized_data,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -42,7 +44,11 @@ PROFILE_AVATAR_MAX_BYTES = avatars.PROFILE_AVATAR_MAX_BYTES
 PROFILE_AVATAR_MAX_DIMENSION = avatars.PROFILE_AVATAR_MAX_DIMENSION
 PROFILE_AVATAR_MIN_DIMENSION = avatars.PROFILE_AVATAR_MIN_DIMENSION
 PROFILE_AVATAR_URL = avatars.PROFILE_AVATAR_URL
+PROFILE_AVATAR_NORMALIZATION_MAX_CONCURRENCY = 1
 AvatarInspection = avatars.AvatarInspection
+_AVATAR_NORMALIZATION_SLOTS = threading.BoundedSemaphore(
+    PROFILE_AVATAR_NORMALIZATION_MAX_CONCURRENCY
+)
 
 
 class ProfileDbSession(Protocol):
@@ -172,6 +178,15 @@ class ProfileAvatarNotFoundError(ProfileServiceError):
         )
 
 
+class ProfileAvatarBusyError(ProfileServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=503,
+            code="avatar_processing_busy",
+            message="Profile image processing is temporarily busy.",
+        )
+
+
 class ProfileValidationError(ProfileServiceError):
     def __init__(
         self,
@@ -217,6 +232,39 @@ def normalize_avatar_upload(
             message=exc.message,
             details=exc.details,
         ) from exc
+
+
+def _release_avatar_normalization_slot(
+    task: asyncio.Task[tuple[AvatarInspection, bytes]],
+) -> None:
+    try:
+        task.exception()
+    except asyncio.CancelledError:
+        pass
+    _AVATAR_NORMALIZATION_SLOTS.release()
+
+
+async def _normalize_avatar_upload_for_request(
+    *,
+    data: bytes,
+    declared_content_type: str | None,
+) -> tuple[AvatarInspection, bytes]:
+    if not _AVATAR_NORMALIZATION_SLOTS.acquire(blocking=False):
+        raise ProfileAvatarBusyError()
+
+    try:
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                normalize_avatar_upload,
+                data=data,
+                declared_content_type=declared_content_type,
+            )
+        )
+    except BaseException:
+        _AVATAR_NORMALIZATION_SLOTS.release()
+        raise
+    task.add_done_callback(_release_avatar_normalization_slot)
+    return await asyncio.shield(task)
 
 
 def _profile_title_option(title: Title) -> ProfileTitleOption:
@@ -951,7 +999,7 @@ async def upload_avatar(
     declared_content_type: str | None,
     request_id: str | None = None,
 ) -> ProfileView:
-    inspection, normalized_data = normalize_avatar_upload(
+    inspection, normalized_data = await _normalize_avatar_upload_for_request(
         data=data,
         declared_content_type=declared_content_type,
     )
@@ -1063,8 +1111,10 @@ __all__ = [
     "PROFILE_AVATAR_MAX_BYTES",
     "PROFILE_AVATAR_MAX_DIMENSION",
     "PROFILE_AVATAR_MIN_DIMENSION",
+    "PROFILE_AVATAR_NORMALIZATION_MAX_CONCURRENCY",
     "PROFILE_AVATAR_URL",
     "PlayoffStatsSummary",
+    "ProfileAvatarBusyError",
     "ProfileAvatarNotFoundError",
     "ProfileDbSession",
     "ProfileNotFoundError",

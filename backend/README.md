@@ -167,6 +167,8 @@ The current profile backend surface adds these current-user routes under `/api/v
 - `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
 - `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
 
+The 5 MB avatar limit applies to uploaded request bytes before normalization; server-generated output remains bounded by the existing pixel-dimension and decoder protections.
+
 Story V2-006 keeps `/vault` as the user's long-lived main collection. `GET/PUT /profile/me/vault` expose explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
 
 The current `/api/v1/profile/me` aggregate still reports `vault_summary.decks_created = 0`; Task 002 intentionally left `backend/app/modules/profile/services.py` outside its approved source scope, so persisted deck counts are not yet reflected in that summary.

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 import uuid
 import zlib
 from datetime import UTC, date, datetime
@@ -238,6 +240,13 @@ def make_decodable_image(
     return output.getvalue()
 
 
+def make_noisy_jpeg(*, quality: int) -> bytes:
+    image = Image.effect_noise((512, 512), 100).convert("RGB")
+    output = BytesIO()
+    image.save(output, format="JPEG", quality=quality)
+    return output.getvalue()
+
+
 def make_animated_image(image_format: str) -> bytes:
     mode = "RGB" if image_format == "JPEG" else "RGBA"
     color = (255, 0, 0) if mode == "RGB" else (255, 0, 0, 255)
@@ -313,7 +322,6 @@ def test_normalize_avatar_upload_outputs_browser_served_image(
     assert inspection.content_type == content_type
     assert (inspection.width, inspection.height) == (96, 96)
     assert normalized_data != upload_data
-    assert len(normalized_data) <= avatars.PROFILE_AVATAR_MAX_BYTES
 
     stored_path = tmp_path / f"generated.{extension}"
     stored_path.write_bytes(normalized_data)
@@ -328,6 +336,27 @@ def test_normalize_avatar_upload_outputs_browser_served_image(
         assert image.format == image_format
         assert image.size == (96, 96)
         image.load()
+
+
+def test_normalize_avatar_upload_accepts_under_limit_input_when_output_expands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upload_data = make_noisy_jpeg(quality=25)
+    _, initial_normalized_data = profile_services.normalize_avatar_upload(
+        data=upload_data,
+        declared_content_type="image/jpeg",
+    )
+    assert len(initial_normalized_data) > len(upload_data)
+
+    monkeypatch.setattr(avatars, "PROFILE_AVATAR_MAX_BYTES", len(upload_data) + 1)
+    assert len(upload_data) <= avatars.PROFILE_AVATAR_MAX_BYTES
+
+    _, normalized_data = profile_services.normalize_avatar_upload(
+        data=upload_data,
+        declared_content_type="image/jpeg",
+    )
+
+    assert len(normalized_data) > avatars.PROFILE_AVATAR_MAX_BYTES
 
 
 @pytest.mark.parametrize(
@@ -727,6 +756,122 @@ def test_get_avatar_file_rejects_unsupported_suffix(
                 settings=settings,
             )
         )
+
+
+def test_upload_avatar_normalization_does_not_block_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    user = make_user()
+    db = FakeSession()
+    started = threading.Event()
+    started_at: list[float] = []
+
+    def slow_normalize(
+        *,
+        data: bytes,
+        declared_content_type: str | None,
+    ) -> tuple[profile_services.AvatarInspection, bytes]:
+        del data, declared_content_type
+        started_at.append(time.monotonic())
+        started.set()
+        time.sleep(0.15)
+        return (
+            profile_services.AvatarInspection(
+                extension="png",
+                content_type="image/png",
+                width=96,
+                height=96,
+            ),
+            b"normalized",
+        )
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    async def fake_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "normalize_avatar_upload", slow_normalize)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+
+    async def run_upload() -> None:
+        upload_task = asyncio.create_task(
+            profile_services.upload_avatar(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                settings=settings,
+                data=b"avatar",
+                declared_content_type="image/png",
+            )
+        )
+        while not started.is_set():
+            await asyncio.sleep(0)
+        assert started_at
+        await asyncio.sleep(0.02)
+        assert time.monotonic() - started_at[0] < 0.1
+        await upload_task
+
+    asyncio.run(run_upload())
+
+
+def test_upload_avatar_normalization_rejects_when_bound_is_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_normalize(
+        *,
+        data: bytes,
+        declared_content_type: str | None,
+    ) -> tuple[profile_services.AvatarInspection, bytes]:
+        del data, declared_content_type
+        started.set()
+        release.wait(timeout=1)
+        return (
+            profile_services.AvatarInspection(
+                extension="png",
+                content_type="image/png",
+                width=96,
+                height=96,
+            ),
+            b"normalized",
+        )
+
+    monkeypatch.setattr(profile_services, "normalize_avatar_upload", slow_normalize)
+
+    async def run_normalization() -> None:
+        first_task = asyncio.create_task(
+            profile_services._normalize_avatar_upload_for_request(
+                data=b"avatar",
+                declared_content_type="image/png",
+            )
+        )
+        while not started.is_set():
+            await asyncio.sleep(0)
+        try:
+            with pytest.raises(profile_services.ProfileAvatarBusyError):
+                await profile_services._normalize_avatar_upload_for_request(
+                    data=b"avatar",
+                    declared_content_type="image/png",
+                )
+        finally:
+            release.set()
+        await first_task
+
+    asyncio.run(run_normalization())
 
 
 def test_upload_avatar_reencodes_png_before_persistence(
