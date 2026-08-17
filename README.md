@@ -143,5 +143,4 @@ Use a user-managed `backend/.env` or process environment. From `backend/`, run `
 - Completed Seasons/history behavior is still pending product definition.
 - Additional sets currently have a multi-select frontend picker, but backend/API persistence still uses the existing single secondary-set contract.
 - Backend-defined card-pool compliance rules are still pending beyond current frontend count-based cues.
-- Beta storage portability and complete runtime environment wiring are tracked in [Issue #32](https://github.com/DaHokeyPokey/PSL/issues/32).
 - Production deployment topology and scheduler startup wiring remain deferred; the included Compose file is an app-only beta runtime and still expects external database, email, proxy/TLS, Scryfall sync, and secrets management.
