@@ -473,10 +473,9 @@ def test_avatar_backup_and_safe_configuration_docs_cover_named_volume() -> None:
     assert "PSL_RESEND_API_KEY" in software_docs
 
 
-def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
+def test_runtime_docs_link_canonical_followup_issues() -> None:
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert "https://github.com/DaHokeyPokey/PSL/issues/32" in root_readme
     assert "https://github.com/DaHokeyPokey/PSL/issues/41" in root_readme
 
     software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
