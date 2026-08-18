@@ -1419,23 +1419,23 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const addEventListenerSpy = vi.spyOn(window, "addEventListener");
 
     renderAt("/seasons/season-1");
 
     expect(await screen.findByText("planeswalker vs member")).toBeTruthy();
+    await waitFor(() => {
+      expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
+    });
 
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
-      await Promise.resolve();
     });
 
-    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/schedule?view=draft",
-        expect.objectContaining({ credentials: "include" })
-      );
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
+    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
   });
 
   it("lets commissioners update settings, send invites, and remove participants", async () => {
