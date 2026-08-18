@@ -235,10 +235,17 @@ class SnapshotRegistry:
         return []
 
 
-def test_ghcr_404_referrers_is_empty_set() -> None:
+def test_ghcr_404_referrers_uses_referrers_tag_fallback() -> None:
+    target = digest("r")
+    referrer = digest("referrer")
+    referrers_tag = f"sha256-{target.split(':', 1)[1]}"
+
     class BearerResponse:
         status = 200
         headers: dict[str, str] = {}
+
+        def __init__(self, body: bytes) -> None:
+            self.body = body
 
         def __enter__(self) -> BearerResponse:
             return self
@@ -247,18 +254,22 @@ def test_ghcr_404_referrers_is_empty_set() -> None:
             return None
 
         def read(self) -> bytes:
-            return b'{"token":"bearer"}'
+            return self.body
 
     def opener(request: object, timeout: float) -> BearerResponse:
         del timeout
         url = request.full_url  # type: ignore[attr-defined]
         if "/token?" in url:
-            return BearerResponse()
-        raise urllib.error.HTTPError(url, 404, "not found", Message(), None)
+            return BearerResponse(b'{"token":"bearer"}')
+        if "/referrers/" in url:
+            raise urllib.error.HTTPError(url, 404, "not found", Message(), None)
+        if f"/manifests/{referrers_tag}" in url:
+            return BearerResponse(f'{{"manifests":[{{"digest":"{referrer}"}}]}}'.encode())
+        raise AssertionError(f"unexpected registry URL: {url}")
 
     client = GHCRRegistryClient("token", "actor", opener=opener)
 
-    assert client.get_referrers(digest("r")) == []
+    assert client.get_referrers(target) == [{"digest": referrer}]
 
 
 def test_missing_historical_manifest_is_deletable() -> None:

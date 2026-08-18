@@ -784,18 +784,24 @@ class GHCRRegistryClient:
         digest = normalize_digest(image_digest)
         if digest is None:
             raise CleanupError("GHCR referrer digest is invalid")
+        accept = (
+            "application/vnd.oci.image.index.v1+json,"
+            "application/vnd.docker.distribution.manifest.list.v2+json"
+        )
         path = f"/v2/{self.repository}/referrers/{urllib.parse.quote(digest, safe=':')}"
         try:
-            response = self._request(
-                path,
-                "application/vnd.oci.image.index.v1+json,"
-                "application/vnd.docker.distribution.manifest.list.v2+json",
-            )
+            response = self._request(path, accept)
         except HttpRequestError as error:
-            if error.status == 404:
-                # GHCR reports an empty referrer set as MANIFEST_UNKNOWN.
-                return []
-            raise
+            if error.status != 404:
+                raise
+            referrers_tag = digest.replace(":", "-", 1)
+            fallback_path = f"/v2/{self.repository}/manifests/{urllib.parse.quote(referrers_tag, safe='')}"
+            try:
+                response = self._request(fallback_path, accept)
+            except HttpRequestError as fallback_error:
+                if fallback_error.status == 404:
+                    return []
+                raise
         if not isinstance(response.body, Mapping):
             raise CleanupError("OCI referrer response is ambiguous")
         if response.headers.get("link"):
