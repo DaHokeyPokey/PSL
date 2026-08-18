@@ -62,6 +62,7 @@ coverage/
 *.sha256
 
 # Project tooling
+.serena/
 prompts/
 AGENTS.md
 **/AGENTS.md
