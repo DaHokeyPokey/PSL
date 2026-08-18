@@ -12,7 +12,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-import scripts.ghcr_cleanup as cleanup  # type: ignore[import-not-found]  # noqa: E402
 from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E402
     DEFAULT_RETENTION_COUNT,
     CleanupError,
@@ -29,6 +28,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     parse_package_version,
     resolve_current_tag_digests,
     revalidate_candidate,
+    run,
 )
 
 
@@ -571,12 +571,12 @@ def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch
         snapshot_calls += 1
         return snapshot
 
-    monkeypatch.setattr(cleanup, "GitHubPackagesClient", FakePackages)
-    monkeypatch.setattr(cleanup, "GHCRRegistryClient", FakeRegistry)
-    monkeypatch.setattr(cleanup, "_snapshot", fake_snapshot)
-    monkeypatch.setattr(cleanup, "_authorized_deletion", lambda _: True)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
+    monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", fake_snapshot)
+    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda _: True)
 
-    result = cleanup.run(
+    result = run(
         argparse.Namespace(
             retention_count=0,
             protected_digests="",
