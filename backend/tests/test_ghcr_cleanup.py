@@ -16,6 +16,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     CleanupError,
     DecisionAction,
     GHCRRegistryClient,
+    HttpRequestError,
     PackageVersion,
     _snapshot,
     classify_versions,
@@ -255,6 +256,30 @@ def test_ghcr_404_referrers_is_empty_set() -> None:
     client = GHCRRegistryClient("token", "actor", opener=opener)
 
     assert client.get_referrers(digest("r")) == []
+
+
+def test_missing_historical_manifest_is_deletable() -> None:
+    root = digest("r")
+    child = digest("c")
+    latest = version(1, 1, tags=("latest",), image_digest=root)
+    stale = version(2, 2, image_digest=digest("stale"))
+
+    class MissingHistoricalRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == stale.digest:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, stale)),
+        MissingHistoricalRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.safety_complete
+    assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [stale.id]
 
 
 def test_snapshot_uses_registry_tag_digest_and_protects_oci_child() -> None:

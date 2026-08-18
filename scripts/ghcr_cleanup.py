@@ -447,6 +447,7 @@ class OCIReport:
     dependencies: Mapping[str, frozenset[str]]
     parent_edges: Mapping[str, frozenset[str]]
     scanned_manifests: frozenset[str]
+    missing_manifests: frozenset[str] = frozenset()
 
 
 def _scan_oci_graph(
@@ -457,6 +458,7 @@ def _scan_oci_graph(
 ) -> OCIReport:
     dependencies: dict[str, set[str]] = {}
     parent_edges: dict[str, set[str]] = {}
+    missing_manifests: set[str] = set()
     queue: list[str] = []
     for root in roots:
         normalized = normalize_digest(root)
@@ -475,6 +477,11 @@ def _scan_oci_graph(
         try:
             manifest = registry.get_manifest(image_digest)
             referrers = registry.get_referrers(image_digest)
+        except HttpRequestError as error:
+            if error.status == 404:
+                missing_manifests.add(image_digest)
+                continue
+            raise
         except CleanupError:
             raise
         except Exception as error:
@@ -560,6 +567,7 @@ def _scan_oci_graph(
         dependencies={digest: frozenset(items) for digest, items in dependencies.items()},
         parent_edges={digest: frozenset(items) for digest, items in parent_edges.items()},
         scanned_manifests=frozenset(visited),
+        missing_manifests=frozenset(missing_manifests),
     )
 
 
@@ -846,6 +854,13 @@ def _snapshot(
             relationship_reasons.append(str(error))
 
     protected_related_digests = _oci_closure(report, protected_roots)
+    incoming_digests = {
+        child
+        for children in report.parent_edges.values()
+        for child in children
+    }
+    if report.missing_manifests & incoming_digests:
+        relationship_reasons.append("OCI relationship scan found missing referenced manifest")
     safety_reasons = metadata_reasons + [resolution.reason] + tag_reasons
     if not relationships_complete:
         safety_reasons.extend(relationship_reasons)
