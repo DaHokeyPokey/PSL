@@ -239,7 +239,7 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 - Completed Seasons/history: placeholder behavior still needs product definition.
 - Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
 - Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
-- Deployment initialization was decoupled from web startup in [Issue #9](https://github.com/DaHokeyPokey/PSL/issues/9). Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling. Beta storage portability and complete runtime environment wiring are tracked in [Issue #32](https://github.com/DaHokeyPokey/PSL/issues/32).
+- Deployment initialization was decoupled from web startup in [Issue #9](https://github.com/DaHokeyPokey/PSL/issues/9). Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling.
 
 ## Validation guidance
 
