@@ -335,6 +335,15 @@ def test_fork_pull_request_validation_has_no_package_write_ceiling() -> None:
     assert "docker/login-action@" not in validation_workflow
 
 
+def test_dependabot_pull_requests_run_reusable_validation() -> None:
+    workflow = _workflow_text("ci-pr.yml")
+
+    assert "  dependabot-validation:\n" in workflow
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in workflow
+    assert "startsWith(github.event.pull_request.head.ref, 'dependabot/')" in workflow
+    assert workflow.count("uses: ./.github/workflows/ci-validation.yml") == 2
+
+
 def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     workflow = _workflow_text("ci.yml")
     pull_request_workflow = _workflow_text("ci-pr.yml")
