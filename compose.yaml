@@ -51,6 +51,7 @@ services:
     environment:
       - PSL_DATABASE_URL=${PSL_DATABASE_URL}
       - PSL_DATABASE_SCHEMA=${PSL_DATABASE_SCHEMA:-psl}
+      - PSL_AUDIT_CORRELATION_KEY=${PSL_AUDIT_CORRELATION_KEY:?Set PSL_AUDIT_CORRELATION_KEY for audit-writing services}
     command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
     restart: "no"
 
