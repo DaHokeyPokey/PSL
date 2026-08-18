@@ -20,3 +20,12 @@ jobs:
       contents: read
       packages: none
     uses: ./.github/workflows/ci-validation.yml
+
+  dependabot-validation:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    permissions:
+      contents: read
+      packages: none
+    uses: ./.github/workflows/ci-validation.yml
