@@ -670,6 +670,7 @@ jobs:
             --network "$network" \
             -e PSL_DATABASE_URL=postgresql+asyncpg://psl_ci:psl_ci_password@${postgres}:5432/psl_runtime \
             -e PSL_DATABASE_SCHEMA=psl \
+            -e PSL_AUDIT_CORRELATION_KEY=ci-placeholder \
             "$IMAGE_TAG" \
             uv run --no-sync alembic upgrade head
 

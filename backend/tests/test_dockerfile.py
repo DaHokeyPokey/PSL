@@ -407,6 +407,10 @@ def test_image_publication_reports_digest_after_all_gates() -> None:
 def test_pull_requests_run_current_image_runtime_validation() -> None:
     validation = _workflow_text("ci-validation.yml")
     web_run = validation.split('          docker run -d \\\n            --name "$web"', 1)[1].split('          for attempt in {1..60}; do', 1)[0]
+    migration_run = validation.split(
+        '          docker run --rm \\\n            --network "$network" \\\n',
+        1,
+    )[1].split('          # Migrate an existing root-owned bind mount', 1)[0]
 
     for expected in (
         "load: true",
@@ -423,6 +427,7 @@ def test_pull_requests_run_current_image_runtime_validation() -> None:
     ):
         assert expected in validation
     assert "--user 10001:10001" not in web_run
+    assert "-e PSL_AUDIT_CORRELATION_KEY=ci-placeholder" in migration_run
 
 
 def test_software_docs_document_existing_avatar_ownership_migration() -> None:
