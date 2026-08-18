@@ -53,13 +53,13 @@ def version(
     )
 
 
-def test_old_tagged_versions_follow_history_retention() -> None:
-    tagged = version(1, 1, tags=("sha-old",))
+def test_tagged_versions_are_always_retained() -> None:
+    tagged = version(1, 1, tags=("v1.0.0",))
 
     plan = classify_versions([tagged], retention_count=0)
 
-    assert plan.decision_for(tagged.id).action is DecisionAction.DELETE
-    assert tagged in plan.deletion_candidates
+    assert plan.decision_for(tagged.id).action is DecisionAction.KEEP
+    assert "tagged" in plan.decision_for(tagged.id).reason
 
 
 def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> None:
@@ -283,6 +283,56 @@ def test_missing_historical_manifest_is_deletable() -> None:
 
     assert snapshot.safety_complete
     assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [stale.id]
+
+
+def test_missing_referenced_manifest_blocks_cleanup() -> None:
+    root = digest("r")
+    child = digest("c")
+    latest = version(1, 1, tags=("latest",), image_digest=root)
+    missing_child = version(2, 2, image_digest=child)
+    old = version(3, 3, image_digest=digest("old"))
+
+    class MissingChildRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == child:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, missing_child, old)),
+        MissingChildRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert not snapshot.safety_complete
+    assert "missing referenced manifest" in snapshot.safety_reason
+    assert snapshot.plan.deletion_candidates == ()
+
+
+def test_missing_protected_manifest_blocks_cleanup() -> None:
+    missing_root = digest("missing")
+    latest = version(1, 1, tags=("latest",), image_digest=missing_root)
+    old = version(2, 2, image_digest=digest("old"))
+
+    class MissingProtectedRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == missing_root:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, old)),
+        MissingProtectedRegistry(missing_root, digest("child")),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert not snapshot.safety_complete
+    assert "missing protected manifest" in snapshot.safety_reason
+    assert snapshot.plan.deletion_candidates == ()
 
 
 def test_snapshot_uses_registry_tag_digest_and_protects_oci_child() -> None:
@@ -534,11 +584,11 @@ def test_candidate_revalidation_skips_relationship_failure() -> None:
     assert decision.reason == "OCI relationship scan incomplete"
 
 
-def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     first = version(1, 1)
     second = version(2, 2)
     versions = (first, second)
-    snapshot = Snapshot(
+    initial = Snapshot(
         versions=versions,
         plan=classify_versions(versions, retention_count=0),
         current_tag_digests=frozenset(),
@@ -549,6 +599,23 @@ def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch
         safety_complete=True,
         safety_reason="",
     )
+    mutated_plan = classify_versions(
+        versions,
+        retention_count=0,
+        related_digests={first.digest},
+    )
+    mutated = Snapshot(
+        versions=versions,
+        plan=mutated_plan,
+        current_tag_digests=frozenset(),
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+        related_digests=frozenset({first.digest}),
+        relationships_complete=True,
+        safety_complete=True,
+        safety_reason="",
+    )
+    snapshots = iter((initial, initial, mutated))
     snapshot_calls = 0
     deleted: list[int] = []
 
@@ -569,7 +636,7 @@ def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch
     def fake_snapshot(*_: object) -> Snapshot:
         nonlocal snapshot_calls
         snapshot_calls += 1
-        return snapshot
+        return next(snapshots)
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -587,8 +654,8 @@ def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch
     )
 
     assert result == 0
-    assert snapshot_calls == 2
-    assert deleted == [second.id, first.id]
+    assert snapshot_calls == 3
+    assert deleted == [second.id]
 
 
 def test_dry_run_output_is_explicit() -> None:
