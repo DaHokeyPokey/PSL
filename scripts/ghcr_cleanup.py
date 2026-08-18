@@ -1020,45 +1020,45 @@ def run(args: argparse.Namespace) -> int:
         decision.action is DecisionAction.SKIP for decision in initial.plan.decisions
     )
     if not dry_run:
-        for candidate in initial.plan.deletion_candidates:
-            try:
-                refreshed_snapshot = _snapshot(
-                    packages,
-                    registry,
-                    args.retention_count,
-                    protected_digests,
-                    deployed_digests,
-                )
-                refreshed = next(
-                    (
-                        version
-                        for version in refreshed_snapshot.versions
-                        if version.id == candidate.id
-                    ),
-                    None,
-                )
-                revalidated = revalidate_candidate(
-                    candidate,
-                    refreshed,
-                    deletion_digests=(
-                        version.digest for version in refreshed_snapshot.plan.deletion_candidates
-                    ),
-                    current_tag_digests=refreshed_snapshot.current_tag_digests,
-                    protected_digests=refreshed_snapshot.protected_digests,
-                    related_digests=refreshed_snapshot.related_digests,
-                    relationships_complete=refreshed_snapshot.safety_complete,
-                    relationship_reason=refreshed_snapshot.safety_reason,
-                )
-                if revalidated.action is not DecisionAction.DELETE:
-                    print(format_decision(revalidated))
-                    skipped_count += 1
-                    continue
-                packages.delete_version(candidate.id)
-                deleted_count += 1
-                print(format_decision(revalidated, suffix="deleted"))
-            except CleanupError as error:
+        try:
+            refreshed_snapshot = _snapshot(
+                packages,
+                registry,
+                args.retention_count,
+                protected_digests,
+                deployed_digests,
+            )
+        except CleanupError as error:
+            for candidate in initial.plan.deletion_candidates:
                 print(format_decision(Decision(candidate, DecisionAction.SKIP, str(error))))
                 skipped_count += 1
+        else:
+            deletion_digests = frozenset(
+                version.digest for version in refreshed_snapshot.plan.deletion_candidates
+            )
+            for candidate in initial.plan.deletion_candidates:
+                try:
+                    refreshed = packages.get_version(candidate.id)
+                    revalidated = revalidate_candidate(
+                        candidate,
+                        refreshed,
+                        deletion_digests=deletion_digests,
+                        current_tag_digests=refreshed_snapshot.current_tag_digests,
+                        protected_digests=refreshed_snapshot.protected_digests,
+                        related_digests=refreshed_snapshot.related_digests,
+                        relationships_complete=refreshed_snapshot.safety_complete,
+                        relationship_reason=refreshed_snapshot.safety_reason,
+                    )
+                    if revalidated.action is not DecisionAction.DELETE:
+                        print(format_decision(revalidated))
+                        skipped_count += 1
+                        continue
+                    packages.delete_version(candidate.id)
+                    deleted_count += 1
+                    print(format_decision(revalidated, suffix="deleted"))
+                except CleanupError as error:
+                    print(format_decision(Decision(candidate, DecisionAction.SKIP, str(error))))
+                    skipped_count += 1
 
     _print_summary(
         initial.plan,

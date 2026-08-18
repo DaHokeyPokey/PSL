@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import sys
 import urllib.error
@@ -11,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+import scripts.ghcr_cleanup as cleanup  # type: ignore[import-not-found]  # noqa: E402
 from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E402
     DEFAULT_RETENTION_COUNT,
     CleanupError,
@@ -18,6 +20,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     GHCRRegistryClient,
     HttpRequestError,
     PackageVersion,
+    Snapshot,
     _snapshot,
     classify_versions,
     collect_protected_oci_digests,
@@ -529,6 +532,63 @@ def test_candidate_revalidation_skips_relationship_failure() -> None:
 
     assert decision.action is DecisionAction.SKIP
     assert decision.reason == "OCI relationship scan incomplete"
+
+
+def test_destructive_run_refreshes_snapshot_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = version(1, 1)
+    second = version(2, 2)
+    versions = (first, second)
+    snapshot = Snapshot(
+        versions=versions,
+        plan=classify_versions(versions, retention_count=0),
+        current_tag_digests=frozenset(),
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+        related_digests=frozenset(),
+        relationships_complete=True,
+        safety_complete=True,
+        safety_reason="",
+    )
+    snapshot_calls = 0
+    deleted: list[int] = []
+
+    class FakePackages:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def get_version(self, version_id: int) -> PackageVersion:
+            return next(item for item in versions if item.id == version_id)
+
+        def delete_version(self, version_id: int) -> None:
+            deleted.append(version_id)
+
+    class FakeRegistry:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+    def fake_snapshot(*_: object) -> Snapshot:
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        return snapshot
+
+    monkeypatch.setattr(cleanup, "GitHubPackagesClient", FakePackages)
+    monkeypatch.setattr(cleanup, "GHCRRegistryClient", FakeRegistry)
+    monkeypatch.setattr(cleanup, "_snapshot", fake_snapshot)
+    monkeypatch.setattr(cleanup, "_authorized_deletion", lambda _: True)
+
+    result = cleanup.run(
+        argparse.Namespace(
+            retention_count=0,
+            protected_digests="",
+            deployed_digest="",
+            dry_run=False,
+            allow_delete=True,
+        )
+    )
+
+    assert result == 0
+    assert snapshot_calls == 2
+    assert deleted == [second.id, first.id]
 
 
 def test_dry_run_output_is_explicit() -> None:
