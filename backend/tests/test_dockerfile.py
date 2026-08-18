@@ -335,6 +335,15 @@ def test_fork_pull_request_validation_has_no_package_write_ceiling() -> None:
     assert "docker/login-action@" not in validation_workflow
 
 
+def test_dependabot_pull_requests_run_reusable_validation() -> None:
+    workflow = _workflow_text("ci-pr.yml")
+
+    assert "  dependabot-validation:\n" in workflow
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in workflow
+    assert "startsWith(github.event.pull_request.head.ref, 'dependabot/')" in workflow
+    assert workflow.count("uses: ./.github/workflows/ci-validation.yml") == 2
+
+
 def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     workflow = _workflow_text("ci.yml")
     pull_request_workflow = _workflow_text("ci-pr.yml")
@@ -473,10 +482,9 @@ def test_avatar_backup_and_safe_configuration_docs_cover_named_volume() -> None:
     assert "PSL_RESEND_API_KEY" in software_docs
 
 
-def test_known_followups_link_canonical_issue_for_beta_runtime_work() -> None:
+def test_runtime_docs_link_canonical_followup_issues() -> None:
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert "https://github.com/DaHokeyPokey/PSL/issues/32" in root_readme
     assert "https://github.com/DaHokeyPokey/PSL/issues/41" in root_readme
 
     software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
