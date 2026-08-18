@@ -836,7 +836,10 @@ def _snapshot(
         elif metadata_matches:
             tag_reasons.append(f"current {tag} tag metadata is not resolvable")
     current_tag_digests = frozenset(set(resolution.digests) | registry_tag_digests)
-    protected_roots = set(current_tag_digests)
+    protected_roots = {
+        version.digest for version in versions if version.tags and version.digest
+    }
+    protected_roots.update(current_tag_digests)
     protected_roots.update(protected_digests)
     protected_roots.update(deployed_digests)
     scan_roots = {

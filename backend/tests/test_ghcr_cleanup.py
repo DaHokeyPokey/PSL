@@ -335,6 +335,30 @@ def test_missing_protected_manifest_blocks_cleanup() -> None:
     assert snapshot.plan.deletion_candidates == ()
 
 
+def test_snapshot_protects_nonmoving_tagged_oci_closure() -> None:
+    root = digest("tagged-root")
+    child = digest("tagged-child")
+    tagged = version(1, 1, tags=("v1.0.0",), image_digest=root)
+    child_version = version(2, 2, image_digest=child)
+    old = version(3, 3, image_digest=digest("old"))
+
+    class TaggedRegistry(SnapshotRegistry):
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
+
+    snapshot = _snapshot(
+        FakePackages((tagged, child_version, old)),
+        TaggedRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.plan.decision_for(tagged.id).action is DecisionAction.KEEP
+    assert snapshot.plan.decision_for(child_version.id).action is DecisionAction.KEEP
+    assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [old.id]
+
+
 def test_snapshot_uses_registry_tag_digest_and_protects_oci_child() -> None:
     root = digest("r")
     child = digest("c")
