@@ -89,6 +89,8 @@ def test_compose_declares_explicit_one_shot_database_operations() -> None:
     assert 'command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]' in compose
     assert "restart: \"no\"" in compose
     assert "  bootstrap-admin:" in compose
+    migrate_service = compose.split("  migrate:", 1)[1].split("  bootstrap-admin:", 1)[0]
+    assert "PSL_AUDIT_CORRELATION_KEY=${PSL_AUDIT_CORRELATION_KEY:?" in migrate_service
     assert (
         'command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.admin", '
         '"bootstrap-admin-from-env"]'
