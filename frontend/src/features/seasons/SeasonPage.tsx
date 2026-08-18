@@ -245,7 +245,7 @@ export function SeasonPage() {
   }, [upcomingSchedulePageIndex, upcomingScheduleWeeks.length]);
 
   useEffect(() => {
-    if (!seasonId || !data || !isUpcomingScheduledSeason(data.season)) {
+    if (!seasonId || !isUpcomingPage) {
       return;
     }
 
@@ -280,7 +280,7 @@ export function SeasonPage() {
       window.clearInterval(intervalId);
       window.removeEventListener("focus", refreshSchedule);
     };
-  }, [data, seasonId]);
+  }, [isUpcomingPage, seasonId]);
 
   useEffect(() => {
     if (!seasonId || selectedMatchPlayers.length === 0) {
