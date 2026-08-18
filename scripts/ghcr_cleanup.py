@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-DEFAULT_RETENTION_COUNT = 20
+DEFAULT_RETENTION_COUNT = 10
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
 REGISTRY_REPOSITORY = "dahokeypokey/psl"
@@ -65,7 +65,7 @@ class Decision:
 @dataclass(frozen=True)
 class RetentionPlan:
     decisions: tuple[Decision, ...]
-    eligible_untagged: tuple[PackageVersion, ...]
+    eligible_history: tuple[PackageVersion, ...]
     historical_retained: tuple[PackageVersion, ...]
     deletion_candidates: tuple[PackageVersion, ...]
 
@@ -212,9 +212,6 @@ def classify_versions(
     for version in versions:
         if version.digest in current:
             decisions.append(Decision(version, DecisionAction.KEEP, "current beta/latest digest"))
-        elif version.tags and version.metadata_complete:
-            tags = ", ".join(version.tags)
-            decisions.append(Decision(version, DecisionAction.KEEP, f"tagged: {tags}"))
         elif version.digest in deployed:
             decisions.append(Decision(version, DecisionAction.KEEP, "currently deployed digest"))
         elif version.digest in protected:
@@ -223,8 +220,6 @@ def classify_versions(
             decisions.append(Decision(version, DecisionAction.KEEP, "required by protected OCI object"))
         elif not _version_usable(version):
             decisions.append(Decision(version, DecisionAction.SKIP, "ambiguous package metadata"))
-        elif version.tags:
-            decisions.append(Decision(version, DecisionAction.SKIP, "tag metadata is ambiguous"))
         elif root_mode and version.digest in retained_related:
             if version.digest in retained_roots:
                 eligible_roots.append(version)
@@ -260,7 +255,7 @@ def classify_versions(
         elif safety_complete:
             deletion_candidates.append(version)
             decisions.append(
-                Decision(version, DecisionAction.DELETE, "untagged history beyond retention limit")
+                Decision(version, DecisionAction.DELETE, "historical version beyond retention limit")
             )
         else:
             decisions.append(
@@ -278,7 +273,7 @@ def classify_versions(
                 Decision(
                     version,
                     DecisionAction.DELETE,
-                    "untagged OCI object outside retained historical root closure",
+                    "OCI object outside retained historical root closure",
                 )
             )
         else:
@@ -290,7 +285,7 @@ def classify_versions(
                 )
             )
 
-    eligible_untagged = tuple(
+    eligible_history = tuple(
         sorted(
             (*eligible_roots, *eligible_records),
             key=lambda version: (_created_key(version), version.id, version.digest),
@@ -305,7 +300,7 @@ def classify_versions(
     decisions.sort(key=lambda decision: order.get(decision.version.id, decision.version.id))
     return RetentionPlan(
         decisions=tuple(decisions),
-        eligible_untagged=eligible_untagged,
+        eligible_history=eligible_history,
         historical_retained=historical_retained,
         deletion_candidates=tuple(deletion_candidates),
     )
@@ -328,8 +323,13 @@ def revalidate_candidate(
         return Decision(original, DecisionAction.SKIP, "metadata changed during revalidation")
     if not _version_usable(refreshed):
         return Decision(original, DecisionAction.SKIP, "ambiguous metadata during revalidation")
-    if refreshed.tags:
-        return Decision(original, DecisionAction.SKIP, "candidate became tagged")
+    if frozenset(refreshed.tags) != frozenset(original.tags):
+        reason = (
+            "candidate became tagged"
+            if refreshed.tags and not original.tags
+            else "candidate tag metadata changed"
+        )
+        return Decision(original, DecisionAction.SKIP, reason)
     if refreshed.digest in set(current_tag_digests):
         return Decision(original, DecisionAction.SKIP, "candidate is current beta/latest digest")
     if refreshed.digest in set(protected_digests):
@@ -782,7 +782,8 @@ class GHCRRegistryClient:
             )
         except HttpRequestError as error:
             if error.status == 404:
-                raise CleanupError("OCI referrer discovery is unavailable") from None
+                # GHCR reports an empty referrer set as MANIFEST_UNKNOWN.
+                return []
             raise
         if not isinstance(response.body, Mapping):
             raise CleanupError("OCI referrer response is ambiguous")
@@ -824,10 +825,7 @@ def _snapshot(
         elif metadata_matches:
             tag_reasons.append(f"current {tag} tag metadata is not resolvable")
     current_tag_digests = frozenset(set(resolution.digests) | registry_tag_digests)
-    protected_roots = {
-        version.digest for version in versions if version.tags and version.digest
-    }
-    protected_roots.update(current_tag_digests)
+    protected_roots = set(current_tag_digests)
     protected_roots.update(protected_digests)
     protected_roots.update(deployed_digests)
     scan_roots = {
@@ -865,13 +863,13 @@ def _snapshot(
         safety_reason=safety_reason,
     )
     historical_root_digests = _historical_root_digests(
-        base_plan.eligible_untagged,
+        base_plan.eligible_history,
         report,
     )
     ordered_historical_roots = sorted(
         (
             version
-            for version in base_plan.eligible_untagged
+            for version in base_plan.eligible_history
             if version.digest in historical_root_digests
         ),
         key=lambda version: (_created_key(version), version.id, version.digest),
@@ -941,7 +939,7 @@ def _print_summary(
     print(f"tagged versions: {tagged_count}")
     print(f"protected versions: {protected_count}")
     print(f"deployed versions: {deployed_count}")
-    print(f"eligible untagged history: {len(plan.eligible_untagged)}")
+    print(f"eligible historical versions: {len(plan.eligible_history)}")
     print(f"retained historical versions: {len(plan.historical_retained)}")
     print(f"deletion candidates: {len(plan.deletion_candidates)}")
     print(f"deleted versions: {deleted_count}")

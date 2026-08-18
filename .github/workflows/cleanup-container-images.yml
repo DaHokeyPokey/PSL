@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       retention_count:
-        description: Number of newest eligible untagged history versions to retain
+        description: Number of newest eligible historical image roots to retain
         required: false
-        default: "20"
+        default: "10"
         type: string
       dry_run:
         description: Report DELETE candidates without deleting versions
