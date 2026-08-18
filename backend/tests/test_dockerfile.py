@@ -430,6 +430,21 @@ def test_pull_requests_run_current_image_runtime_validation() -> None:
     assert "-e PSL_AUDIT_CORRELATION_KEY=ci-placeholder" in migration_run
 
 
+def test_ci_caches_playwright_browsers_and_avoids_duplicate_os_install() -> None:
+    validation = _workflow_text("ci-validation.yml")
+    e2e = validation.split("  e2e:\n", 1)[1].split("  k6-smoke:", 1)[0]
+    docker = validation.split("  docker-image-validation:\n", 1)[1]
+
+    for job in (e2e, docker):
+        assert "uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4" in job
+        assert "path: ~/.cache/ms-playwright" in job
+        assert "key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}" in job
+
+    assert "npx playwright install --with-deps chromium" in e2e
+    assert "npx playwright install chromium" in docker
+    assert "npx playwright install --with-deps chromium" not in docker
+
+
 def test_software_docs_document_existing_avatar_ownership_migration() -> None:
     docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
 
