@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import sys
+import urllib.error
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -13,7 +16,10 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     DEFAULT_RETENTION_COUNT,
     CleanupError,
     DecisionAction,
+    GHCRRegistryClient,
+    HttpRequestError,
     PackageVersion,
+    Snapshot,
     _snapshot,
     classify_versions,
     collect_protected_oci_digests,
@@ -22,6 +28,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     parse_package_version,
     resolve_current_tag_digests,
     revalidate_candidate,
+    run,
 )
 
 
@@ -70,13 +77,13 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_twenty() -> None:
-    history = [version(index, index) for index in range(1, 22)]
+def test_default_retention_count_is_ten() -> None:
+    history = [version(index, index) for index in range(1, 12)]
 
     plan = classify_versions(history)
 
-    assert DEFAULT_RETENTION_COUNT == 20
-    assert len(plan.historical_retained) == 20
+    assert DEFAULT_RETENTION_COUNT == 10
+    assert len(plan.historical_retained) == 10
     assert len(plan.deletion_candidates) == 1
     assert plan.deletion_candidates[0].id == 1
 
@@ -226,6 +233,141 @@ class SnapshotRegistry:
 
     def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
         return []
+
+
+def test_ghcr_404_referrers_uses_referrers_tag_fallback() -> None:
+    target = digest("r")
+    referrer = digest("referrer")
+    referrers_tag = f"sha256-{target.split(':', 1)[1]}"
+
+    class BearerResponse:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def __init__(self, body: bytes) -> None:
+            self.body = body
+
+        def __enter__(self) -> BearerResponse:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return self.body
+
+    def opener(request: object, timeout: float) -> BearerResponse:
+        del timeout
+        url = request.full_url  # type: ignore[attr-defined]
+        if "/token?" in url:
+            return BearerResponse(b'{"token":"bearer"}')
+        if "/referrers/" in url:
+            raise urllib.error.HTTPError(url, 404, "not found", Message(), None)
+        if f"/manifests/{referrers_tag}" in url:
+            return BearerResponse(f'{{"manifests":[{{"digest":"{referrer}"}}]}}'.encode())
+        raise AssertionError(f"unexpected registry URL: {url}")
+
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+
+    assert client.get_referrers(target) == [{"digest": referrer}]
+
+
+def test_missing_historical_manifest_is_deletable() -> None:
+    root = digest("r")
+    child = digest("c")
+    latest = version(1, 1, tags=("latest",), image_digest=root)
+    stale = version(2, 2, image_digest=digest("stale"))
+
+    class MissingHistoricalRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == stale.digest:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, stale)),
+        MissingHistoricalRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.safety_complete
+    assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [stale.id]
+
+
+def test_missing_referenced_manifest_blocks_cleanup() -> None:
+    root = digest("r")
+    child = digest("c")
+    latest = version(1, 1, tags=("latest",), image_digest=root)
+    missing_child = version(2, 2, image_digest=child)
+    old = version(3, 3, image_digest=digest("old"))
+
+    class MissingChildRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == child:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, missing_child, old)),
+        MissingChildRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert not snapshot.safety_complete
+    assert "missing referenced manifest" in snapshot.safety_reason
+    assert snapshot.plan.deletion_candidates == ()
+
+
+def test_missing_protected_manifest_blocks_cleanup() -> None:
+    missing_root = digest("missing")
+    latest = version(1, 1, tags=("latest",), image_digest=missing_root)
+    old = version(2, 2, image_digest=digest("old"))
+
+    class MissingProtectedRegistry(SnapshotRegistry):
+        def get_manifest(self, image_digest: str) -> dict[str, object]:
+            if image_digest == missing_root:
+                raise HttpRequestError("missing", status=404)
+            return super().get_manifest(image_digest)
+
+    snapshot = _snapshot(
+        FakePackages((latest, old)),
+        MissingProtectedRegistry(missing_root, digest("child")),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert not snapshot.safety_complete
+    assert "missing protected manifest" in snapshot.safety_reason
+    assert snapshot.plan.deletion_candidates == ()
+
+
+def test_snapshot_protects_nonmoving_tagged_oci_closure() -> None:
+    root = digest("tagged-root")
+    child = digest("tagged-child")
+    tagged = version(1, 1, tags=("v1.0.0",), image_digest=root)
+    child_version = version(2, 2, image_digest=child)
+    old = version(3, 3, image_digest=digest("old"))
+
+    class TaggedRegistry(SnapshotRegistry):
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
+
+    snapshot = _snapshot(
+        FakePackages((tagged, child_version, old)),
+        TaggedRegistry(root, child),
+        retention_count=0,
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+    )
+
+    assert snapshot.plan.decision_for(tagged.id).action is DecisionAction.KEEP
+    assert snapshot.plan.decision_for(child_version.id).action is DecisionAction.KEEP
+    assert [candidate.id for candidate in snapshot.plan.deletion_candidates] == [old.id]
 
 
 def test_snapshot_uses_registry_tag_digest_and_protects_oci_child() -> None:
@@ -477,6 +619,80 @@ def test_candidate_revalidation_skips_relationship_failure() -> None:
     assert decision.reason == "OCI relationship scan incomplete"
 
 
+def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = version(1, 1)
+    second = version(2, 2)
+    versions = (first, second)
+    initial = Snapshot(
+        versions=versions,
+        plan=classify_versions(versions, retention_count=0),
+        current_tag_digests=frozenset(),
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+        related_digests=frozenset(),
+        relationships_complete=True,
+        safety_complete=True,
+        safety_reason="",
+    )
+    mutated_plan = classify_versions(
+        versions,
+        retention_count=0,
+        related_digests={first.digest},
+    )
+    mutated = Snapshot(
+        versions=versions,
+        plan=mutated_plan,
+        current_tag_digests=frozenset(),
+        protected_digests=frozenset(),
+        deployed_digests=frozenset(),
+        related_digests=frozenset({first.digest}),
+        relationships_complete=True,
+        safety_complete=True,
+        safety_reason="",
+    )
+    snapshots = iter((initial, initial, mutated))
+    snapshot_calls = 0
+    deleted: list[int] = []
+
+    class FakePackages:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def get_version(self, version_id: int) -> PackageVersion:
+            return next(item for item in versions if item.id == version_id)
+
+        def delete_version(self, version_id: int) -> None:
+            deleted.append(version_id)
+
+    class FakeRegistry:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+    def fake_snapshot(*_: object) -> Snapshot:
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        return next(snapshots)
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
+    monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", fake_snapshot)
+    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda _: True)
+
+    result = run(
+        argparse.Namespace(
+            retention_count=0,
+            protected_digests="",
+            deployed_digest="",
+            dry_run=False,
+            allow_delete=True,
+        )
+    )
+
+    assert result == 0
+    assert snapshot_calls == 3
+    assert deleted == [second.id]
+
+
 def test_dry_run_output_is_explicit() -> None:
     candidate = version(1, 1)
     plan = classify_versions([candidate], retention_count=0)
@@ -495,7 +711,7 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "20"' in workflow
+    assert 'default: "10"' in workflow
     assert "default: true" in workflow
     assert "DELETE_GHCR_HISTORY" in workflow
     assert '"$GITHUB_EVENT_NAME" == "workflow_dispatch"' in workflow
