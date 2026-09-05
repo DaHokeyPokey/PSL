@@ -436,7 +436,7 @@ def test_ci_caches_playwright_browsers_and_avoids_duplicate_os_install() -> None
     docker = validation.split("  docker-image-validation:\n", 1)[1]
 
     for job in (e2e, docker):
-        assert "uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4" in job
+        assert "uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0" in job
         assert "path: ~/.cache/ms-playwright" in job
         assert "key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}" in job
 
