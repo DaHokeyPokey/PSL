@@ -80,11 +80,21 @@ class ProfileDeckCardGroupResult:
 
 
 @dataclass(frozen=True)
+class DeckSummaryMetadata:
+    representative_card: CardPrinting | None = None
+    representative_set: ScryfallSet | None = None
+    color_identity: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ProfileDeckResult:
     deck: ProfileDeck
     card_count: int = 0
     has_ownership_warnings: bool = False
     groups: tuple[ProfileDeckCardGroupResult, ...] = ()
+    representative_card: CardPrinting | None = None
+    representative_set: ScryfallSet | None = None
+    color_identity: tuple[str, ...] = ()
 
 
 class ProfileDeckServiceError(Exception):
@@ -176,6 +186,20 @@ def _removal_order_key(result: ProfileDeckCardResult) -> tuple[int, int, int, st
     )
 
 
+def _summary_metadata_from_cards(
+    cards: list[tuple[CardPrinting, ScryfallSet]],
+) -> DeckSummaryMetadata:
+    if not cards:
+        return DeckSummaryMetadata()
+
+    colors = {color for card, _ in cards for color in (card.color_identity or [])}
+    return DeckSummaryMetadata(
+        representative_card=cards[0][0],
+        representative_set=cards[0][1],
+        color_identity=tuple(color for color in ("W", "U", "B", "R", "G") if color in colors),
+    )
+
+
 async def _load_profile_deck(
     db: DeckDbSession,
     *,
@@ -253,6 +277,37 @@ async def _load_profile_deck_card_counts(
     )
     rows = cast(list[tuple[uuid.UUID, int]], result.all())
     return {deck_id: int(count) for deck_id, count in rows}
+
+
+async def _load_profile_deck_summary_metadata(
+    db: DeckDbSession,
+    *,
+    deck_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, DeckSummaryMetadata]:
+    if not deck_ids:
+        return {}
+
+    result = await db.execute(
+        select(ProfileDeckCard, CardPrinting, ScryfallSet)
+        .join(CardPrinting, ProfileDeckCard.card_printing_id == CardPrinting.id)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(ProfileDeckCard.profile_deck_id.in_(deck_ids))
+        .order_by(
+            ProfileDeckCard.profile_deck_id.asc(),
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            ProfileDeckCard.created_at.asc(),
+            ProfileDeckCard.id.asc(),
+        )
+    )
+    rows = cast(list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]], result.all())
+    cards_by_deck_id: defaultdict[uuid.UUID, list[tuple[CardPrinting, ScryfallSet]]] = defaultdict(list)
+    for deck_card, card, set_record in rows:
+        cards_by_deck_id[deck_card.profile_deck_id].append((card, set_record))
+    return {
+        deck_id: _summary_metadata_from_cards(cards)
+        for deck_id, cards in cards_by_deck_id.items()
+    }
 
 
 async def _load_card_printings(
@@ -405,17 +460,34 @@ def _build_group_results(
     return ordered_groups, has_ownership_warnings, has_copy_limit_warnings
 
 
-def _summary_result(deck: ProfileDeck, *, card_count: int) -> ProfileDeckResult:
-    return ProfileDeckResult(deck=deck, card_count=card_count)
+def _summary_result(
+    deck: ProfileDeck,
+    *,
+    card_count: int,
+    summary_metadata: DeckSummaryMetadata | None = None,
+) -> ProfileDeckResult:
+    return ProfileDeckResult(
+        deck=deck,
+        card_count=card_count,
+        representative_card=summary_metadata.representative_card if summary_metadata else None,
+        representative_set=summary_metadata.representative_set if summary_metadata else None,
+        color_identity=summary_metadata.color_identity if summary_metadata else (),
+    )
 
 
 def _results_from_decks(
     decks: list[ProfileDeck],
     *,
     counts_by_deck_id: dict[uuid.UUID, int],
+    summary_metadata_by_deck_id: dict[uuid.UUID, DeckSummaryMetadata] | None = None,
 ) -> list[ProfileDeckResult]:
+    metadata_by_deck_id = summary_metadata_by_deck_id or {}
     return [
-        _summary_result(deck, card_count=counts_by_deck_id.get(deck.id, 0))
+        _summary_result(
+            deck,
+            card_count=counts_by_deck_id.get(deck.id, 0),
+            summary_metadata=metadata_by_deck_id.get(deck.id),
+        )
         for deck in decks
     ]
 
@@ -434,11 +506,17 @@ def _build_profile_deck_result(
         cast(list[tuple[object, CardPrinting, ScryfallSet]], detail_rows),
         owned_quantity_by_printing_id=vault_quantity_by_printing_id,
     )
+    summary_metadata = _summary_metadata_from_cards(
+        [(card, set_record) for _, card, set_record in detail_rows]
+    )
     return ProfileDeckResult(
         deck=deck,
         card_count=len(detail_rows),
         has_ownership_warnings=has_ownership_warnings,
         groups=groups,
+        representative_card=summary_metadata.representative_card,
+        representative_set=summary_metadata.representative_set,
+        color_identity=summary_metadata.color_identity,
     )
 
 
@@ -528,7 +606,15 @@ async def list_profile_decks(
         db,
         deck_ids=[deck.id for deck in decks],
     )
-    return _results_from_decks(decks, counts_by_deck_id=counts_by_deck_id)
+    summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(
+        db,
+        deck_ids=[deck.id for deck in decks],
+    )
+    return _results_from_decks(
+        decks,
+        counts_by_deck_id=counts_by_deck_id,
+        summary_metadata_by_deck_id=summary_metadata_by_deck_id,
+    )
 
 
 async def get_profile_deck(

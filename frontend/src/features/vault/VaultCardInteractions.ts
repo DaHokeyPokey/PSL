@@ -1,0 +1,710 @@
+import type { DragEvent, MouseEvent } from "react";
+
+import { saveProfileVault } from "../../api/profile";
+import { appendCardsToDraft } from "../decks/deckDrafts";
+import {
+  addCardsToOwnedVault,
+  deckCardFromDraftCard,
+  deckCardStackKey,
+  deckCardSummaryFromVaultCard,
+  deckDraftCardFromDeckCard,
+  ownedVaultCardFromProfileVaultEntry,
+  removeOneDeckCardPerStack,
+  safeVaultPersistenceError,
+  setSourceCardDragImage,
+  sourceCardSelectionKey,
+  vaultCardSelectionKey
+} from "./VaultCardPresentation";
+import {
+  normalizeSelectedCardQuantity,
+  profileVaultSaveItems,
+  removeQuantityKeys,
+  repeatSelectedCard,
+  updateSelectionIds
+} from "./vaultDeckBuilderState";
+import type {
+  OwnedVaultCard,
+  VaultCardFilters,
+  VaultCardSummary,
+  VaultDeck,
+  VaultModule,
+  VaultPane
+} from "./vaultDeckBuilderTypes";
+
+type StateSetter<T> = (value: T | ((current: T) => T)) => void;
+
+export interface VaultCardInteractionModel {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
+  activeDeck: VaultDeck | null;
+  ownedCards: OwnedVaultCard[];
+  paginatedOwnedCards: OwnedVaultCard[];
+  paginatedSearchCards: VaultCardSummary[];
+  searchSelectedCardIds: string[];
+  searchSelectedCardQuantities: Record<string, number>;
+  vaultSelectedCardIds: string[];
+  vaultSelectedCardQuantities: Record<string, number>;
+  deckSelectedCardIds: string[];
+  sourceDragSelectionIds: string[];
+  sourceDropModule: Extract<VaultModule, "Search" | "Vault"> | null;
+  visibleSearchSelectionIds: string[];
+  visibleVaultSelectionIds: string[];
+  visibleDeckSelectionIds: string[];
+  currentVaultFilters: VaultCardFilters;
+  setSearchSelectedCardIds: StateSetter<string[]>;
+  setSearchSelectedCardQuantities: StateSetter<Record<string, number>>;
+  setVaultSelectedCardIds: StateSetter<string[]>;
+  setVaultSelectedCardQuantities: StateSetter<Record<string, number>>;
+  setDeckSelectedCardIds: StateSetter<string[]>;
+  setSourceDragSelectionIds: StateSetter<string[]>;
+  setDeckDragSelectionIds: StateSetter<string[]>;
+  setOwnedCards: StateSetter<OwnedVaultCard[]>;
+  setSavedOwnedCards: StateSetter<OwnedVaultCard[]>;
+  setDecks: StateSetter<VaultDeck[]>;
+  setActiveDeckDropTargetId: StateSetter<string | null>;
+  setActiveVaultDropTargetPane: StateSetter<VaultPane | null>;
+}
+
+export function createVaultCardInteractions(model: VaultCardInteractionModel) {
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedOwnedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, setProfileVaultError, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
+
+function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
+    setSearchSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function toggleVaultCardSelection(selectionId: string, isSelected: boolean) {
+    setVaultSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function toggleDeckCardSelection(selectionId: string, isSelected: boolean) {
+    setDeckSelectedCardIds((currentSelectionIds) =>
+      updateSelectionIds(currentSelectionIds, selectionId, isSelected)
+    );
+  }
+
+  function selectedSourceCardQuantity(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionId: string,
+    maxQuantity?: number
+  ): number {
+    const selectedCardQuantities =
+      module === "Search" ? searchSelectedCardQuantities : vaultSelectedCardQuantities;
+    return normalizeSelectedCardQuantity(selectedCardQuantities[selectionId], maxQuantity);
+  }
+
+  function adjustSourceCardQuantity(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionId: string,
+    delta: number,
+    maxQuantity?: number
+  ) {
+    const currentQuantity = selectedSourceCardQuantity(module, selectionId, maxQuantity);
+    if (delta < 0 && currentQuantity <= 1) {
+      if (module === "Search") {
+        setSearchSelectedCardIds((currentSelectionIds) =>
+          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+        );
+      } else {
+        setVaultSelectedCardIds((currentSelectionIds) =>
+          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+        );
+      }
+      return;
+    }
+
+    const nextQuantity = normalizeSelectedCardQuantity(currentQuantity + delta, maxQuantity);
+    if (module === "Search") {
+      setSearchSelectedCardQuantities((currentQuantities) => ({
+        ...currentQuantities,
+        [selectionId]: nextQuantity
+      }));
+      return;
+    }
+
+    setVaultSelectedCardQuantities((currentQuantities) => ({
+      ...currentQuantities,
+      [selectionId]: nextQuantity
+    }));
+  }
+
+  function deleteVaultCards(ownershipIds: string[]) {
+    const ownershipIdSet = new Set(ownershipIds);
+    setOwnedCards((currentOwnedCards) =>
+      currentOwnedCards.flatMap((ownedCard) => {
+        if (!ownershipIdSet.has(ownedCard.ownershipId)) {
+          return [ownedCard];
+        }
+
+        const nextTotalQuantity = ownedCard.seasonFloorQuantity;
+        if (nextTotalQuantity <= 0) {
+          return [];
+        }
+
+        return [
+          {
+            ...ownedCard,
+            personalQuantity: 0,
+            quantity: nextTotalQuantity
+          }
+        ];
+      })
+    );
+    setVaultSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((selectionId) => !ownershipIdSet.has(selectionId.replace(/^vault:/, "")))
+    );
+  }
+
+  function deleteVaultCard(ownershipId: string) {
+    deleteVaultCards([ownershipId]);
+  }
+
+  function subtractVaultSourceCards(selectionIds: string[]) {
+    const removalByOwnershipId = new Map(
+      selectionIds.map((selectionId) => [
+        selectionId.replace(/^vault:/, ""),
+        selectedSourceCardQuantity("Vault", selectionId)
+      ])
+    );
+    if (removalByOwnershipId.size === 0) {
+      return;
+    }
+
+    setOwnedCards((currentOwnedCards) =>
+      currentOwnedCards.flatMap((ownedCard) => {
+        const removalQuantity = removalByOwnershipId.get(ownedCard.ownershipId) ?? 0;
+        if (removalQuantity <= 0) {
+          return [ownedCard];
+        }
+
+        const nextPersonalQuantity = Math.max(0, ownedCard.personalQuantity - removalQuantity);
+        const nextTotalQuantity = ownedCard.seasonFloorQuantity + nextPersonalQuantity;
+        if (nextTotalQuantity <= 0) {
+          return [];
+        }
+
+        return [
+          {
+            ...ownedCard,
+            personalQuantity: nextPersonalQuantity,
+            quantity: nextTotalQuantity
+          }
+        ];
+      })
+    );
+    setVaultSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((selectionId) => !selectionIds.includes(selectionId))
+    );
+    setVaultSelectedCardQuantities((currentQuantities) => removeQuantityKeys(currentQuantities, selectionIds));
+    setSubmittedVaultFilters({ ...currentVaultFilters });
+    setVaultPage(1);
+  }
+
+  function deleteSelectedVaultCards() {
+    deleteVaultCards(
+      vaultSelectedCardIds.map((selectionId) => selectionId.replace(/^vault:/, ""))
+    );
+  }
+
+  async function handleSaveVault() {
+    setIsSavingProfileVault(true);
+    setProfileVaultError(null);
+    try {
+      const savedVault = await saveProfileVault(profileVaultSaveItems(ownedCards));
+      const nextOwnedCards = savedVault.items.map(ownedVaultCardFromProfileVaultEntry);
+      setSavedOwnedCards(nextOwnedCards);
+      setOwnedCards(nextOwnedCards);
+      setVaultSelectedCardIds([]);
+      if (submittedVaultFilters) {
+        setSubmittedVaultFilters({ ...submittedVaultFilters });
+      }
+    } catch (caught) {
+      setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+    } finally {
+      setIsSavingProfileVault(false);
+    }
+  }
+
+  function deleteDeckCardStack(deckId: string, stackKey: string, selectionId: string) {
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === deckId
+          ? {
+              ...deck,
+              cards: deck.cards.filter((deckCard) => deckCardStackKey(deckCard.card) !== stackKey)
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+    );
+  }
+
+  function subtractDeckCardStacks(selectionIds: string[]) {
+    if (!activeDeck) {
+      return;
+    }
+
+    const stackKeys = selectionIds
+      .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
+      .filter((stackKey): stackKey is string => stackKey !== null);
+    if (stackKeys.length === 0) {
+      return;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === activeDeck.deckId
+          ? {
+              ...deck,
+              cards: removeOneDeckCardPerStack(deck.cards, stackKeys)
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds((currentSelectionIds) =>
+      currentSelectionIds.filter((selectionId) => !selectionIds.includes(selectionId))
+    );
+  }
+
+  function deleteSelectedDeckCardStacks() {
+    if (!activeDeck) {
+      return;
+    }
+
+    const selectedStackKeys = new Set(
+      deckSelectedCardIds
+        .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
+        .filter((stackKey): stackKey is string => stackKey !== null)
+    );
+
+    if (selectedStackKeys.size === 0) {
+      return;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === activeDeck.deckId
+          ? {
+              ...deck,
+              cards: deck.cards.filter(
+                (deckCard) => !selectedStackKeys.has(deckCardStackKey(deckCard.card))
+              )
+            }
+          : deck
+      )
+    );
+    setDeckSelectedCardIds([]);
+    setIsDeleteSelectedDeckCardsDialogOpen(false);
+  }
+
+  function selectAllVisibleSearchCards() {
+    setSearchSelectedCardIds(visibleSearchSelectionIds);
+  }
+
+  function selectAllVisibleVaultCards() {
+    setVaultSelectedCardIds(visibleVaultSelectionIds);
+  }
+
+  function selectAllVisibleDeckCards() {
+    setDeckSelectedCardIds(visibleDeckSelectionIds);
+  }
+
+  function selectedSourceCards(
+    module: Extract<VaultModule, "Search" | "Vault">,
+    selectionIds: string[]
+  ): VaultCardSummary[] {
+    const selectedIds = new Set(selectionIds);
+    if (module === "Search") {
+      return paginatedSearchCards.flatMap((card) => {
+        const selectionId = sourceCardSelectionKey(card);
+        if (!selectedIds.has(selectionId)) {
+          return [];
+        }
+
+        return repeatSelectedCard(card, selectedSourceCardQuantity("Search", selectionId));
+      });
+    }
+
+    return paginatedOwnedCards.flatMap((card) => {
+      const selectionId = vaultCardSelectionKey(card);
+      if (!selectedIds.has(selectionId)) {
+        return [];
+      }
+
+      return repeatSelectedCard(card, selectedSourceCardQuantity("Vault", selectionId, card.quantity));
+    });
+  }
+
+  function selectedCardIdsForModule(module: Extract<VaultModule, "Search" | "Vault">): string[] {
+    return module === "Search" ? searchSelectedCardIds : vaultSelectedCardIds;
+  }
+
+  function sourceDragSelectionIdsFor(module: Extract<VaultModule, "Search" | "Vault">, selectionId: string): string[] {
+    const selectedCardIds = selectedCardIdsForModule(module);
+    if (!selectedCardIds.includes(selectionId)) {
+      return [selectionId];
+    }
+
+    if (module !== "Search") {
+      return selectedCardIds;
+    }
+
+    const draggedCard = paginatedSearchCards.find((card) => sourceCardSelectionKey(card) === selectionId);
+    if (!draggedCard) {
+      return [selectionId];
+    }
+
+    const hasRelatedSelectedFace = paginatedSearchCards.some(
+      (card) =>
+        card.cardId === draggedCard.cardId &&
+        sourceCardSelectionKey(card) !== selectionId &&
+        selectedCardIds.includes(sourceCardSelectionKey(card))
+    );
+    return hasRelatedSelectedFace ? [selectionId] : selectedCardIds;
+  }
+
+  function startSourceCardDrag(
+    event: DragEvent<HTMLElement>,
+    selectionId: string,
+    card: VaultCardSummary,
+    module: Extract<VaultModule, "Search" | "Vault">
+  ) {
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("text/plain", "psl-source-card-selection");
+    setSourceCardDragImage(event, card);
+    const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
+    sourceDropHandledRef.current = false;
+    sourceDragFinishedRef.current = false;
+    sourceDragSelectionIdsRef.current = dragSelectionIds;
+    sourceDragModuleRef.current = module;
+    setSourceDragModule(module);
+    setSourceDragSelectionIds(dragSelectionIds);
+  }
+
+  function startSourceCardPointerDrag(
+    event: MouseEvent<HTMLElement>,
+    selectionId: string,
+    module: Extract<VaultModule, "Search" | "Vault">
+  ) {
+    const dragSelectionIds = sourceDragSelectionIdsFor(module, selectionId);
+    sourceDropHandledRef.current = false;
+    sourceDragFinishedRef.current = false;
+    sourcePointerDragStartRef.current = {
+      ids: dragSelectionIds,
+      module,
+      x: event.clientX,
+      y: event.clientY
+    };
+    sourceDragSelectionIdsRef.current = dragSelectionIds;
+    sourceDragModuleRef.current = module;
+    setSourceDragModule(module);
+    setSourceDragSelectionIds(dragSelectionIds);
+  }
+
+  function clearSourceDragState() {
+    sourcePointerDragStartRef.current = null;
+    sourceDragSelectionIdsRef.current = [];
+    sourceDragModuleRef.current = null;
+    setSourceDragModule(null);
+    setSourceDragSelectionIds([]);
+    setActiveDeckDropTargetId(null);
+    setActiveVaultDropTargetPane(null);
+  }
+
+
+  function finishSourceCardDrag(
+    fallbackModule: Extract<VaultModule, "Search" | "Vault"> | null = null,
+    fallbackSelectionIds: string[] = []
+  ) {
+    if (sourceDropHandledRef.current || sourceDragFinishedRef.current) {
+      clearSourceDragState();
+      return;
+    }
+
+    sourceDragFinishedRef.current = true;
+    const dragModule = sourceDragModuleRef.current ?? fallbackModule;
+    const selectionIds = currentSourceSelectionIds(dragModule);
+    const effectiveSelectionIds = selectionIds.length > 0 ? selectionIds : fallbackSelectionIds;
+    if (dragModule === "Vault") {
+      subtractVaultSourceCards(effectiveSelectionIds);
+    }
+    clearSourceDragState();
+  }
+
+  function currentSourceSelectionIds(module: Extract<VaultModule, "Search" | "Vault"> | null): string[] {
+    if (sourceDragSelectionIdsRef.current.length > 0) {
+      return sourceDragSelectionIdsRef.current;
+    }
+
+    if (sourceDragSelectionIds.length > 0) {
+      return sourceDragSelectionIds;
+    }
+
+    if (module === "Search") {
+      return searchSelectedCardIds;
+    }
+
+    if (module === "Vault") {
+      return vaultSelectedCardIds;
+    }
+
+    return [];
+  }
+
+  function deckDragSelectionIdsFor(selectionId: string): string[] {
+    return deckSelectedCardIds.includes(selectionId) ? deckSelectedCardIds : [selectionId];
+  }
+
+  function startDeckCardDrag(event: DragEvent<HTMLElement>, selectionId: string, card: VaultCardSummary) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", "psl-deck-card-selection");
+    setSourceCardDragImage(event, card);
+    const dragSelectionIds = deckDragSelectionIdsFor(selectionId);
+    deckDragFinishedRef.current = false;
+    deckDragSelectionIdsRef.current = dragSelectionIds;
+    setDeckDragSelectionIds(dragSelectionIds);
+  }
+
+  function startDeckCardPointerDrag(event: MouseEvent<HTMLElement>, selectionId: string) {
+    const dragSelectionIds = deckDragSelectionIdsFor(selectionId);
+    deckDragFinishedRef.current = false;
+    deckDragSelectionIdsRef.current = dragSelectionIds;
+    setDeckDragSelectionIds(dragSelectionIds);
+    deckPointerDragStartRef.current = {
+      ids: dragSelectionIds,
+      x: event.clientX,
+      y: event.clientY
+    };
+  }
+
+  function clearDeckDragState() {
+    deckDragSelectionIdsRef.current = [];
+    deckPointerDragStartRef.current = null;
+    setDeckDragSelectionIds([]);
+  }
+
+
+  function finishDeckCardDrag(fallbackSelectionIds: string[] = []) {
+    if (deckDragFinishedRef.current) {
+      clearDeckDragState();
+      return;
+    }
+
+    deckDragFinishedRef.current = true;
+    const selectionIds = deckDragSelectionIdsRef.current.length > 0 ? deckDragSelectionIdsRef.current : fallbackSelectionIds;
+    subtractDeckCardStacks(selectionIds);
+    clearDeckDragState();
+  }
+
+  function finishUnhandledPointerDrag(event: MouseEvent<HTMLElement>) {
+    finishUnhandledPointerDragAt(event.clientX, event.clientY);
+  }
+
+  function finishUnhandledPointerDragAt(clientX: number, clientY: number) {
+    const sourceDragStart = sourcePointerDragStartRef.current;
+    if (sourceDragStart) {
+      const movement = Math.hypot(clientX - sourceDragStart.x, clientY - sourceDragStart.y);
+      if (movement >= 16 && sourceDragStart.module === "Vault" && !sourceDragFinishedRef.current) {
+        sourceDragFinishedRef.current = true;
+        subtractVaultSourceCards(sourceDragStart.ids);
+      }
+      clearSourceDragState();
+    }
+
+    const deckDragStart = deckPointerDragStartRef.current;
+    if (deckDragStart) {
+      const movement = Math.hypot(clientX - deckDragStart.x, clientY - deckDragStart.y);
+      if (movement >= 16 && !deckDragFinishedRef.current) {
+        deckDragFinishedRef.current = true;
+        subtractDeckCardStacks(deckDragStart.ids);
+      }
+      clearDeckDragState();
+    }
+  }
+
+  function enterDeckDropTarget(event: DragEvent<HTMLElement>, deckId: string) {
+    if (!sourceDropTargetIsAvailable) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setActiveDeckDropTargetId(deckId);
+    setActiveVaultDropTargetPane(null);
+  }
+
+  function leaveDeckDropTarget(event: DragEvent<HTMLElement>, deckId: string) {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+
+    setActiveDeckDropTargetId((currentDeckId) => (currentDeckId === deckId ? null : currentDeckId));
+  }
+
+  function enterVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    if (!vaultDropTargetIsAvailable) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setActiveDeckDropTargetId(null);
+    setActiveVaultDropTargetPane(pane);
+  }
+
+  function leaveVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+
+    setActiveVaultDropTargetPane((currentPane) => (currentPane === pane ? null : currentPane));
+  }
+
+  function addSourceCardsToDeck(
+    deckId: string,
+    selectionIds: string[],
+    module: Extract<VaultModule, "Search" | "Vault"> | null
+  ): boolean {
+    if (!module) {
+      return false;
+    }
+
+    const cardsToAdd = selectedSourceCards(module, selectionIds);
+    if (cardsToAdd.length === 0) {
+      return false;
+    }
+
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) =>
+        deck.deckId === deckId
+          ? {
+              ...deck,
+              cards: appendCardsToDraft(
+                deck.cards.map(deckDraftCardFromDeckCard),
+                cardsToAdd.map(deckCardSummaryFromVaultCard)
+              ).map(deckCardFromDraftCard)
+            }
+          : deck
+      )
+    );
+    if (module === "Search") {
+      setSearchSelectedCardIds([]);
+    } else {
+      setVaultSelectedCardIds([]);
+    }
+    sourceDropHandledRef.current = true;
+    clearSourceDragState();
+    return true;
+  }
+
+  function addSourceCardsToVault(selectionIds: string[], pane: VaultPane): boolean {
+    const cardsToAdd = selectedSourceCards("Search", selectionIds);
+    if (cardsToAdd.length === 0) {
+      return false;
+    }
+
+    setOwnedCards((currentOwnedCards) => addCardsToOwnedVault(currentOwnedCards, cardsToAdd));
+    setSearchSelectedCardIds([]);
+    setVaultSelectedCardIds([]);
+    setSubmittedVaultFilters({ ...currentVaultFilters });
+    setVaultPage(1);
+    if (paneModule(pane) !== "Vault") {
+      setPaneModule(pane, "Vault");
+    }
+    sourceDropHandledRef.current = true;
+    clearSourceDragState();
+    return true;
+  }
+
+  function dropSourceCardsIntoDeck(event: DragEvent<HTMLElement>, deckId: string) {
+    const dragModule = sourceDragModuleRef.current ?? sourceDropModule;
+    const selectionIds = currentSourceSelectionIds(dragModule);
+    const didDrop = addSourceCardsToDeck(deckId, selectionIds, dragModule);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function dropSourceCardsIntoVault(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    if (sourceDropModule !== "Search") {
+      return;
+    }
+
+    const didDrop = addSourceCardsToVault(currentSourceSelectionIds("Search"), pane);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function releaseSourceCardsIntoDeck(event: MouseEvent<HTMLElement>, deckId: string) {
+    const dragStart = sourcePointerDragStartRef.current;
+    if (!dragStart) {
+      return;
+    }
+
+    const movement = Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y);
+    if (movement < 16) {
+      return;
+    }
+
+    const didDrop = addSourceCardsToDeck(deckId, dragStart.ids, dragStart.module);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function releaseSourceCardsIntoVault(event: MouseEvent<HTMLElement>, pane: VaultPane) {
+    const dragStart = sourcePointerDragStartRef.current;
+    if (!dragStart || dragStart.module !== "Search") {
+      return;
+    }
+
+    const movement = Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y);
+    if (movement < 16) {
+      return;
+    }
+
+    const didDrop = addSourceCardsToVault(dragStart.ids, pane);
+    if (!didDrop) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function deckDropTargetClassName(deckId: string): string {
+    return [
+      sourceDropTargetIsAvailable ? "psl-deck-drop-target" : null,
+      activeDeckDropTargetId === deckId ? "psl-deck-drop-target-active" : null
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function vaultDropTargetClassName(pane: VaultPane): string {
+    return [
+      vaultDropTargetIsAvailable ? "psl-vault-drop-target" : null,
+      activeVaultDropTargetPane === pane ? "psl-vault-drop-target-active" : null
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  return { toggleSearchCardSelection, toggleVaultCardSelection, toggleDeckCardSelection, selectedSourceCardQuantity, adjustSourceCardQuantity, deleteVaultCards, deleteVaultCard, subtractVaultSourceCards, deleteSelectedVaultCards, handleSaveVault, deleteDeckCardStack, subtractDeckCardStacks, deleteSelectedDeckCardStacks, selectAllVisibleSearchCards, selectAllVisibleVaultCards, selectAllVisibleDeckCards, selectedSourceCards, selectedCardIdsForModule, sourceDragSelectionIdsFor, startSourceCardDrag, startSourceCardPointerDrag, clearSourceDragState, finishSourceCardDrag, currentSourceSelectionIds, deckDragSelectionIdsFor, startDeckCardDrag, startDeckCardPointerDrag, clearDeckDragState, finishDeckCardDrag, finishUnhandledPointerDrag, finishUnhandledPointerDragAt, enterDeckDropTarget, leaveDeckDropTarget, enterVaultDropTarget, leaveVaultDropTarget, addSourceCardsToDeck, addSourceCardsToVault, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, deckDropTargetClassName, vaultDropTargetClassName };
+}

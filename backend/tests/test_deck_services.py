@@ -202,6 +202,45 @@ def make_card(
     )
 
 
+def test_list_season_decks_includes_visual_metadata() -> None:
+    user_id = uuid.uuid4()
+    set_record = make_set()
+    season = make_season(selected_set_id=set_record.id, created_by_user_id=user_id)
+    participant = make_participant(season_id=season.id, user_id=user_id)
+    deck = make_season_deck(season_id=season.id, user_id=user_id)
+    card = make_card(set_record.id, name="Season Card", collector_number="100")
+    card.color_identity = ["B", "W"]
+    deck_card = SeasonDeckCard(
+        id=uuid.uuid4(),
+        season_deck_id=deck.id,
+        card_printing_id=card.id,
+        created_at=datetime(2026, 6, 5, 12, 0, tzinfo=UTC),
+    )
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [participant],
+            [deck],
+            [(deck.id, 1)],
+            [(deck_card, card, set_record)],
+        ]
+    )
+
+    results = asyncio.run(
+        deck_services.list_season_decks(
+            db,
+            season_id=season.id,
+            owner_user_id=user_id,
+            actor_user_id=user_id,
+        )
+    )
+
+    assert results[0].representative_card is card
+    assert results[0].representative_set is set_record
+    assert results[0].color_identity == ("W", "B")
+    assert len(db.executed_statements) == 5
+
+
 def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
     user_id = uuid.uuid4()
     set_record = make_set()

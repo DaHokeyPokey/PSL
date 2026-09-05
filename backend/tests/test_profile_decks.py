@@ -205,6 +205,48 @@ def test_list_profile_decks_returns_current_user_order() -> None:
     assert all(result.card_count == 0 for result in results)
 
 
+def test_list_profile_decks_includes_visual_metadata() -> None:
+    user_id = uuid.uuid4()
+    first = make_deck(user_id=user_id, name="First", sort_order=0)
+    empty = make_deck(user_id=user_id, name="Empty", sort_order=1)
+    set_record = make_set()
+    first_card = make_card(set_record.id, name="Alpha", collector_number="100")
+    second_card = make_card(set_record.id, name="Beta", collector_number="200")
+    second_card.color_identity = ["G", "U"]
+    first_row = ProfileDeckCard(
+        id=uuid.uuid4(),
+        profile_deck_id=first.id,
+        card_printing_id=first_card.id,
+        created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+    )
+    second_row = ProfileDeckCard(
+        id=uuid.uuid4(),
+        profile_deck_id=first.id,
+        card_printing_id=second_card.id,
+        created_at=datetime(2026, 6, 4, 12, 1, tzinfo=UTC),
+    )
+    db = FakeDeckSession(
+        execute_results=[
+            [first, empty],
+            [(first.id, 2)],
+            [
+                (first_row, first_card, set_record),
+                (second_row, second_card, set_record),
+            ],
+        ]
+    )
+
+    results = asyncio.run(profile_decks.list_profile_decks(db, user_id=user_id))
+
+    assert results[0].representative_card is first_card
+    assert results[0].representative_set is set_record
+    assert results[0].color_identity == ("U", "R", "G")
+    assert results[1].representative_card is None
+    assert results[1].representative_set is None
+    assert results[1].color_identity == ()
+    assert len(db.executed_statements) == 3
+
+
 def test_copy_profile_deck_uses_collision_safe_name_and_next_order() -> None:
     user_id = uuid.uuid4()
     source = make_deck(user_id=user_id, name="League 60", sort_order=0)

@@ -2690,6 +2690,8 @@ export interface components {
         ProfileDeckDetailResponse: {
             /** Card Count */
             card_count: number;
+            /** Color Identity */
+            color_identity?: string[];
             /**
              * Created At
              * Format: date-time
@@ -2710,6 +2712,7 @@ export interface components {
             name: string;
             /** Position */
             position: number;
+            representative_card?: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -2729,6 +2732,8 @@ export interface components {
         ProfileDeckResponse: {
             /** Card Count */
             card_count: number;
+            /** Color Identity */
+            color_identity?: string[];
             /**
              * Created At
              * Format: date-time
@@ -2745,6 +2750,7 @@ export interface components {
             name: string;
             /** Position */
             position: number;
+            representative_card?: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -3395,6 +3401,8 @@ export interface components {
         SeasonDeckDetailResponse: {
             /** Card Count */
             card_count: number;
+            /** Color Identity */
+            color_identity?: string[];
             /**
              * Created At
              * Format: date-time
@@ -3428,6 +3436,7 @@ export interface components {
             owner_user_id: string;
             /** Position */
             position: number;
+            representative_card?: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
             /**
              * Season Id
              * Format: uuid
@@ -3452,6 +3461,8 @@ export interface components {
         SeasonDeckResponse: {
             /** Card Count */
             card_count: number;
+            /** Color Identity */
+            color_identity?: string[];
             /**
              * Created At
              * Format: date-time
@@ -3475,6 +3486,7 @@ export interface components {
             owner_user_id: string;
             /** Position */
             position: number;
+            representative_card?: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
             /**
              * Season Id
              * Format: uuid
