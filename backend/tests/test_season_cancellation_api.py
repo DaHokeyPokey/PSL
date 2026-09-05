@@ -372,8 +372,7 @@ def test_commissioner_can_cancel_current_active_season(
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
     monkeypatch.setattr(
-        season_shared,
-        "utc_now",
+        "app.modules.seasons.lifecycle.utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
 
