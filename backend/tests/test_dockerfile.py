@@ -319,7 +319,7 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
 
     assert "always() &&" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
-    assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
+    assert "docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
     assert "push: false" in validation
     assert "tags: |\n            psl-runtime-validation:ci" in validation
