@@ -69,12 +69,12 @@ import { cloneDeckCards } from "./vaultDeckBuilderState";
 import { loadCardPool, type CardPoolEntry } from "../../api/vault";
 import type { ProfileVaultEntry } from "../../api/profile";
 
-function vaultModuleLabel(module: VaultModule): string {
+function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
   switch (module) {
     case "Search":
       return "Card Search";
     case "Vault":
-      return "Vault";
+      return isSeasonWorkspace ? "Season Pool" : "Vault";
     case "Deck":
       return "Decks";
   }
@@ -360,9 +360,11 @@ export function VaultSelectedCardOverlay({
 }
 
 export function VaultModuleSwitchButtons({
+  isSeasonWorkspace = false,
   modules,
   onOpenModule
 }: {
+  isSeasonWorkspace?: boolean;
   modules: VaultModule[];
   onOpenModule: (module: VaultModule) => void;
 }) {
@@ -386,7 +388,7 @@ export function VaultModuleSwitchButtons({
           ) : (
             <WalletCards aria-hidden="true" size={15} />
           )}
-          <span>{vaultModuleLabel(module)}</span>
+          <span>{vaultModuleLabel(module, isSeasonWorkspace)}</span>
         </button>
       ))}
     </>

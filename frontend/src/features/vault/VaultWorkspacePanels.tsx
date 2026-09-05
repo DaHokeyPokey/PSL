@@ -55,12 +55,12 @@ import {
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
 
-function vaultModuleLabel(module: VaultModule): string {
+function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
   switch (module) {
     case "Search":
       return "Card Search";
     case "Vault":
-      return "Vault";
+      return isSeasonWorkspace ? "Season Pool" : "Vault";
     case "Deck":
       return "Decks";
   }
@@ -290,7 +290,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
         >
           {availableModules.map((module) => (
             <button
-              aria-label={`Open ${pane} ${vaultModuleLabel(module)}`}
+              aria-label={`Open ${pane} ${vaultModuleLabel(module, isSeasonWorkspace)}`}
               className={[
                 "psl-source-home-card",
                 module === "Vault" ? vaultDropTargetClassName(pane) : null
@@ -313,7 +313,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               ) : (
                 <WalletCards aria-hidden="true" size={24} />
               )}
-              <span>{vaultModuleLabel(module)}</span>
+              <span>{vaultModuleLabel(module, isSeasonWorkspace)}</span>
             </button>
           ))}
         </div>
@@ -323,7 +323,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
 
   function renderSearchVaultModule(pane: VaultPane, module: Extract<VaultModule, "Search" | "Vault">): ReactNode {
     const isSearchModule = module === "Search";
-    const regionLabel = vaultModuleLabel(module);
+    const regionLabel = vaultModuleLabel(module, isSeasonWorkspace);
     const moduleDomId = `${pane}-${module.toLowerCase()}`;
     const searchInputId = `vault-card-search-${moduleDomId}`;
     const sourcePanelId = `vault-source-panel-${moduleDomId}`;
@@ -398,6 +398,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 />
               ) : null}
               <VaultModuleSwitchButtons
+                isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, module)}
                 onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
               />
@@ -444,6 +445,8 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 onPageChange={(nextPage) => updateModulePage(module, nextPage)}
                 onPageSizeChange={(event) => updateModulePageSize(module, event)}
                 order={order}
+                pageNavLabel={isSeasonWorkspace ? "Season Pool source pages" : undefined}
+                pageSelectAriaLabel={isSeasonWorkspace ? "Season Pool source page" : undefined}
                 pageSize={pageSize}
                 rangeText={pagination.rangeText}
                 totalCardCountText={!isSearchModule ? totalCardCountLabel(filteredOwnedCardTotal) : undefined}
@@ -457,7 +460,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             }}
             searchAriaLabel="Card search"
             searchInputId={searchInputId}
-            searchPlaceholder={isSearchModule ? "Search all cards" : "Search Vault"}
+            searchPlaceholder={isSearchModule ? "Search all cards" : `Search ${regionLabel}`}
             searchQuery={isSearchModule ? searchQuery : vaultSearchQuery}
             selectedManaColors={selectedManaColors}
             selectedManaValues={selectedManaValues}
@@ -525,15 +528,15 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               className={`psl-vault-card-scroll-area psl-vault-card-scroll-area-${module.toLowerCase()}`}
               fallback={
                 submittedVaultFilters === null ? (
-                  <p className="psl-vault-empty-state">Search to show Vault cards.</p>
+                  <p className="psl-vault-empty-state">{`Search to show ${regionLabel} cards.`}</p>
                 ) : isLoadingProfileVault ? (
-                  <p className="psl-vault-empty-state">Loading Vault.</p>
+                  <p className="psl-vault-empty-state">{`Loading ${regionLabel}.`}</p>
                 ) : profileVaultError ? (
                   <p className="psl-vault-empty-state">{profileVaultError}</p>
                 ) : ownedCards.length > 0 ? (
-                  <p className="psl-vault-empty-state">No Vault cards match this search.</p>
+                  <p className="psl-vault-empty-state">{`No ${regionLabel} cards match this search.`}</p>
                 ) : (
-                  <p className="psl-vault-empty-state">Your Vault is empty.</p>
+                  <p className="psl-vault-empty-state">{`Your ${regionLabel} is empty.`}</p>
                 )
               }
               hasResults={
@@ -591,6 +594,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
             <div className="psl-vault-card-header-actions">
               <VaultModuleSwitchButtons
+                isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, "Deck")}
                 onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
               />
@@ -763,6 +767,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 />
               ) : null}
               <VaultModuleSwitchButtons
+                isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, "Deck")}
                 onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
               />
