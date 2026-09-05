@@ -1,0 +1,136 @@
+import type { SearchPagination } from "../../api/cards";
+import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
+
+export type VaultModule = "Search" | "Vault" | "Deck";
+export type VaultPane = "left" | "right";
+export type DeckPaneView = "home" | "workspace";
+export type DeckWorkspaceMode = "profile" | "season";
+export type VaultFilterName = VaultCardFilterName;
+export type VaultFilterFacet = Exclude<VaultFilterName, null>;
+export type VaultDeckSize = 40 | 60 | 100;
+export type VaultCardOrder =
+  | "name_asc"
+  | "name_desc"
+  | "collector_number_asc"
+  | "collector_number_desc"
+  | "mana_asc"
+  | "mana_desc"
+  | "rarity_asc"
+  | "rarity_desc";
+
+export interface VaultCardSummary {
+  cardId: string;
+  collectorNumber: string;
+  colors: string[];
+  finishes: string[];
+  imageUris: Record<string, unknown>;
+  keywords: string[];
+  layout: string | null;
+  manaCost: string;
+  manaValue: string;
+  name: string;
+  oracleText: string | null;
+  power: string | null;
+  rarity: string;
+  setCode: string;
+  setName: string;
+  toughness: string | null;
+  typeLine: string;
+}
+
+export interface OwnedVaultCard extends VaultCardSummary {
+  ownershipId: string;
+  personalQuantity: number;
+  seasonFloorQuantity: number;
+  quantity: number;
+}
+
+export interface DeckCard {
+  card: VaultCardSummary;
+  selectedCardId: string | null;
+}
+
+export interface DeckCardStack {
+  card: VaultCardSummary;
+  excessQuantity: number;
+  hasCopyLimitWarning: boolean;
+  hasOwnershipWarning: boolean;
+  quantity: number;
+  stackKey: string;
+  uncoveredQuantity: number;
+}
+
+export interface VaultDeck {
+  cards: DeckCard[];
+  deckId: string;
+  deckSize: number;
+  isLoaded: boolean;
+  maxCopiesPerCard: number | null;
+  name: string;
+  ownerUserId: string | null;
+  savedCards: DeckCard[];
+  updatedAt: string;
+}
+
+export interface VaultSetSearchItem {
+  code: string;
+  id: string;
+  name: string;
+}
+
+export type VaultSetFilterItem =
+  | { groupName: string; kind: "group"; sets: VaultSetSearchItem[] }
+  | { kind: "set"; set: VaultSetSearchItem };
+
+export type VaultCardFilters = VaultCardFilterSnapshot;
+
+export interface VaultSearchResults {
+  items: VaultCardSummary[];
+  pagination: SearchPagination;
+}
+
+export interface VaultDeckBuilderPageProps {
+  seasonId?: string;
+  workspaceMode?: DeckWorkspaceMode;
+}
+
+export const VAULT_MANA_FILTERS = [
+  { icon: "ms-w", symbol: "W" },
+  { icon: "ms-u", symbol: "U" },
+  { icon: "ms-b", symbol: "B" },
+  { icon: "ms-r", symbol: "R" },
+  { icon: "ms-g", symbol: "G" },
+  { icon: "ms-c", symbol: "C" }
+] as const;
+
+export const VAULT_RARITY_OPTIONS = [
+  { label: "Common", value: "common" },
+  { label: "Uncommon", value: "uncommon" },
+  { label: "Rare", value: "rare" },
+  { label: "Mythic", value: "mythic" }
+] as const;
+
+export const VAULT_MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10+"] as const;
+export const VAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
+export const VAULT_DECK_SIZE_OPTIONS: VaultDeckSize[] = [40, 60, 100];
+export const VAULT_CARD_ORDER_OPTIONS: { label: string; value: VaultCardOrder }[] = [
+  { label: "Name A-Z", value: "name_asc" },
+  { label: "Name Z-A", value: "name_desc" },
+  { label: "Card # low", value: "collector_number_asc" },
+  { label: "Card # high", value: "collector_number_desc" },
+  { label: "Mana low", value: "mana_asc" },
+  { label: "Mana high", value: "mana_desc" },
+  { label: "Rarity low", value: "rarity_asc" },
+  { label: "Rarity high", value: "rarity_desc" }
+];
+export const VAULT_RARITY_ORDER = new Map([
+  ["common", 1],
+  ["uncommon", 2],
+  ["rare", 3],
+  ["mythic", 4]
+]);
+export const VAULT_FILTER_DROPDOWN_CLOSE_DELAY_MS = 120;
+export const VAULT_SET_FILTER_PAGE_SIZE = 100;
+export const VAULT_SET_GROUP_SUFFIXES = [" Commander", " Mystical Archive"] as const;
+export const PROFILE_WORKSPACE_MODULES: VaultModule[] = ["Search", "Vault", "Deck"];
+export const SEASON_WORKSPACE_MODULES: VaultModule[] = ["Vault", "Deck"];

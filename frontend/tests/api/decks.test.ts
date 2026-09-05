@@ -245,6 +245,76 @@ afterEach(() => {
 });
 
 describe("deck API", () => {
+  it("maps representative card and color identity deck summary metadata", async () => {
+    const representativeCard = {
+      id: "card-1",
+      name: "Lightning Bolt",
+      set: {
+        id: "set-1",
+        code: "m10",
+        name: "Magic 2010",
+        released_at: "2009-07-17"
+      },
+      collector_number: "146",
+      rarity: "common",
+      mana_cost: "{R}",
+      cmc: 1,
+      type_line: "Instant",
+      oracle_text: "Lightning Bolt deals 3 damage to any target.",
+      image_uris: {
+        small: "https://cards.example.test/lightning-bolt-small.jpg"
+      }
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          decks: [
+            {
+              id: "deck-1",
+              name: "Profile Burn",
+              minimum_legal_card_count: 60,
+              card_count: 2,
+              position: 0,
+              representative_card: representativeCard,
+              color_identity: ["R"],
+              created_at: "2026-06-05T12:00:00Z",
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          decks: [
+            {
+              id: "season-deck-1",
+              season_id: "season-1",
+              owner_user_id: "user-1",
+              name: "Season Main",
+              minimum_legal_card_count: 40,
+              max_copies_per_card: 2,
+              card_count: 2,
+              position: 0,
+              representative_card: representativeCard,
+              color_identity: ["R"],
+              created_at: "2026-06-05T12:00:00Z",
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ]
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profileDeck = (await loadProfileDecks())[0];
+    const seasonDeck = (await loadSeasonDecks("season-1", "user-1"))[0];
+
+    expect(profileDeck?.representativeCard?.id).toBe("card-1");
+    expect(profileDeck?.colorIdentity).toEqual(["R"]);
+    expect(seasonDeck?.representativeCard?.name).toBe("Lightning Bolt");
+    expect(seasonDeck?.colorIdentity).toEqual(["R"]);
+  });
+
   it("loads and mutates current-user profile decks through the profile deck endpoints", async () => {
     const fetchMock = vi
       .fn()

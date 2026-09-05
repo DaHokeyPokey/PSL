@@ -51,6 +51,8 @@ export interface ProfileDeckSummary {
   minimumLegalCardCount: number;
   cardCount: number;
   position: number;
+  representativeCard: DeckCardSummary | null;
+  colorIdentity: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -69,6 +71,8 @@ export interface SeasonDeckSummary {
   maxCopiesPerCard: number | null;
   cardCount: number;
   position: number;
+  representativeCard: DeckCardSummary | null;
+  colorIdentity: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -283,6 +287,11 @@ function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
     minimumLegalCardCount: readNumber(deck, "minimum_legal_card_count", INVALID_DECK_RESPONSE),
     cardCount: readNumber(deck, "card_count", INVALID_DECK_RESPONSE),
     position: readNumber(deck, "position", INVALID_DECK_RESPONSE),
+    representativeCard:
+      deck.representative_card === null || deck.representative_card === undefined
+        ? null
+        : normalizeDeckCardSummary(deck.representative_card),
+    colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
   };
@@ -308,6 +317,11 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
     maxCopiesPerCard: readNullableNumber(deck, "max_copies_per_card"),
     cardCount: readNumber(deck, "card_count", INVALID_DECK_RESPONSE),
     position: readNumber(deck, "position", INVALID_DECK_RESPONSE),
+    representativeCard:
+      deck.representative_card === null || deck.representative_card === undefined
+        ? null
+        : normalizeDeckCardSummary(deck.representative_card),
+    colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
   };
@@ -400,6 +414,18 @@ function readRecord(value: Record<string, unknown>, field: string): Record<strin
 function readArray(value: Record<string, unknown>, field: string): unknown[] {
   const fieldValue = value[field];
   return Array.isArray(fieldValue) ? fieldValue : [];
+}
+
+function readStringArray(
+  value: Record<string, unknown>,
+  field: string,
+  errorMessage: string
+): string[] {
+  const items = readArray(value, field);
+  if (items.some((item) => typeof item !== "string")) {
+    throw new Error(errorMessage);
+  }
+  return items as string[];
 }
 
 function readString(value: Record<string, unknown>, field: string, errorMessage: string): string {

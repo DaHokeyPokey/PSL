@@ -2757,6 +2757,13 @@
             "title": "Card Count",
             "type": "integer"
           },
+          "color_identity": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Identity",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2789,6 +2796,16 @@
           "position": {
             "title": "Position",
             "type": "integer"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -2844,6 +2861,13 @@
             "title": "Card Count",
             "type": "integer"
           },
+          "color_identity": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Identity",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2865,6 +2889,16 @@
           "position": {
             "title": "Position",
             "type": "integer"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -4653,6 +4687,13 @@
             "title": "Card Count",
             "type": "integer"
           },
+          "color_identity": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Identity",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4713,6 +4754,16 @@
           "position": {
             "title": "Position",
             "type": "integer"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "season_id": {
             "format": "uuid",
@@ -4779,6 +4830,13 @@
             "title": "Card Count",
             "type": "integer"
           },
+          "color_identity": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Identity",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4816,6 +4874,16 @@
           "position": {
             "title": "Position",
             "type": "integer"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "season_id": {
             "format": "uuid",

@@ -77,8 +77,21 @@ def make_deck(
     )
 
 
-def make_result(deck: ProfileDeck, *, card_count: int = 0) -> ProfileDeckResult:
-    return ProfileDeckResult(deck=deck, card_count=card_count)
+def make_result(
+    deck: ProfileDeck,
+    *,
+    card_count: int = 0,
+    representative_card: CardPrinting | None = None,
+    representative_set: ScryfallSet | None = None,
+    color_identity: tuple[str, ...] = (),
+) -> ProfileDeckResult:
+    return ProfileDeckResult(
+        deck=deck,
+        card_count=card_count,
+        representative_card=representative_card,
+        representative_set=representative_set,
+        color_identity=color_identity,
+    )
 
 
 def make_set() -> ScryfallSet:
@@ -151,6 +164,43 @@ def test_list_profile_decks_requires_authentication() -> None:
     }
 
 
+def test_list_profile_decks_route_includes_summary_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    user = make_user()
+    first_deck = make_deck(user_id=user.id, name="First")
+    second_deck = make_deck(user_id=user.id, name="Empty", sort_order=1)
+    set_record = make_set()
+    card = make_card(set_record.id, name="Lightning Bolt")
+    results = [
+        make_result(
+            first_deck,
+            card_count=1,
+            representative_card=card,
+            representative_set=set_record,
+            color_identity=("R",),
+        ),
+        make_result(second_deck),
+    ]
+    fake_db = FakeDb()
+
+    async def fake_list_profile_decks(*args: object, **kwargs: object) -> list[ProfileDeckResult]:
+        assert args == (fake_db,)
+        assert kwargs == {"user_id": user.id}
+        return results
+
+    monkeypatch.setattr(deck_services, "list_profile_decks", fake_list_profile_decks)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).get("/api/v1/profile/me/decks")
+
+    assert response.status_code == 200
+    payload = response.json()["decks"]
+    assert payload[0]["representative_card"]["id"] == str(card.id)
+    assert payload[0]["color_identity"] == ["R"]
+    assert payload[1]["representative_card"] is None
+    assert payload[1]["color_identity"] == []
+
+
 def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     user = make_user()
@@ -185,6 +235,8 @@ def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyP
         "minimum_legal_card_count": 60,
         "card_count": 0,
         "position": 0,
+        "representative_card": None,
+        "color_identity": [],
         "created_at": "2026-06-04T12:00:00Z",
         "updated_at": "2026-06-04T12:00:00Z",
     }

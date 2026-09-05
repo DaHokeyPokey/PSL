@@ -23,6 +23,7 @@ from app.modules.decks.profile_decks import (
     DECK_NAME_MAX_LENGTH,
     PROFILE_DECK_COPY_SUFFIX,
     DeckDbSession,
+    DeckSummaryMetadata,
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
     ProfileDeckDbSession,
@@ -35,6 +36,7 @@ from app.modules.decks.profile_decks import (
     _copy_name,
     _load_card_printings,
     _load_profile_decks,
+    _summary_metadata_from_cards,
     _summary_result,
     copy_profile_deck,
     create_profile_deck,
@@ -67,6 +69,9 @@ class SeasonDeckResult:
     has_ownership_warnings: bool = False
     has_copy_limit_warnings: bool = False
     groups: tuple[ProfileDeckCardGroupResult, ...] = ()
+    representative_card: CardPrinting | None = None
+    representative_set: ScryfallSet | None = None
+    color_identity: tuple[str, ...] = ()
 
 
 class SeasonDeckServiceError(Exception):
@@ -222,6 +227,37 @@ async def _load_season_deck_card_counts(
     return {deck_id: int(count) for deck_id, count in rows}
 
 
+async def _load_season_deck_summary_metadata(
+    db: DeckDbSession,
+    *,
+    deck_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, DeckSummaryMetadata]:
+    if not deck_ids:
+        return {}
+
+    result = await db.execute(
+        select(SeasonDeckCard, CardPrinting, ScryfallSet)
+        .join(CardPrinting, SeasonDeckCard.card_printing_id == CardPrinting.id)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(SeasonDeckCard.season_deck_id.in_(deck_ids))
+        .order_by(
+            SeasonDeckCard.season_deck_id.asc(),
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            SeasonDeckCard.created_at.asc(),
+            SeasonDeckCard.id.asc(),
+        )
+    )
+    rows = cast(list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]], result.all())
+    cards_by_deck_id: defaultdict[uuid.UUID, list[tuple[CardPrinting, ScryfallSet]]] = defaultdict(list)
+    for deck_card, card, set_record in rows:
+        cards_by_deck_id[deck_card.season_deck_id].append((card, set_record))
+    return {
+        deck_id: _summary_metadata_from_cards(cards)
+        for deck_id, cards in cards_by_deck_id.items()
+    }
+
+
 async def _load_season_card_pool_entries(
     db: DeckDbSession,
     *,
@@ -263,6 +299,7 @@ def _summary_season_result(
     *,
     season: Season,
     card_count: int,
+    summary_metadata: DeckSummaryMetadata | None = None,
 ) -> SeasonDeckResult:
     minimum_legal_card_count = season.deck_minimum_size
     minimum_size_shortfall = max(0, minimum_legal_card_count - card_count)
@@ -274,6 +311,9 @@ def _summary_season_result(
         max_copies_per_card=season.max_copies_per_card,
         has_minimum_size_warning=minimum_size_shortfall > 0,
         minimum_size_shortfall=minimum_size_shortfall,
+        representative_card=summary_metadata.representative_card if summary_metadata else None,
+        representative_set=summary_metadata.representative_set if summary_metadata else None,
+        color_identity=summary_metadata.color_identity if summary_metadata else (),
     )
 
 
@@ -282,12 +322,15 @@ def _season_results_from_decks(
     *,
     season: Season,
     counts_by_deck_id: dict[uuid.UUID, int],
+    summary_metadata_by_deck_id: dict[uuid.UUID, DeckSummaryMetadata] | None = None,
 ) -> list[SeasonDeckResult]:
+    metadata_by_deck_id = summary_metadata_by_deck_id or {}
     return [
         _summary_season_result(
             deck,
             season=season,
             card_count=counts_by_deck_id.get(deck.id, 0),
+            summary_metadata=metadata_by_deck_id.get(deck.id),
         )
         for deck in decks
     ]
@@ -309,6 +352,9 @@ def _build_season_deck_result(
     )
     minimum_legal_card_count = season.deck_minimum_size
     minimum_size_shortfall = max(0, minimum_legal_card_count - len(detail_rows))
+    summary_metadata = _summary_metadata_from_cards(
+        [(card, set_record) for _, card, set_record in detail_rows]
+    )
     return SeasonDeckResult(
         deck=deck,
         season=season,
@@ -320,6 +366,9 @@ def _build_season_deck_result(
         has_ownership_warnings=has_ownership_warnings,
         has_copy_limit_warnings=has_copy_limit_warnings,
         groups=groups,
+        representative_card=summary_metadata.representative_card,
+        representative_set=summary_metadata.representative_set,
+        color_identity=summary_metadata.color_identity,
     )
 
 
@@ -522,7 +571,16 @@ async def list_season_decks(
         db,
         deck_ids=[deck.id for deck in decks],
     )
-    return _season_results_from_decks(decks, season=season, counts_by_deck_id=counts_by_deck_id)
+    summary_metadata_by_deck_id = await _load_season_deck_summary_metadata(
+        db,
+        deck_ids=[deck.id for deck in decks],
+    )
+    return _season_results_from_decks(
+        decks,
+        season=season,
+        counts_by_deck_id=counts_by_deck_id,
+        summary_metadata_by_deck_id=summary_metadata_by_deck_id,
+    )
 
 
 async def get_season_deck(

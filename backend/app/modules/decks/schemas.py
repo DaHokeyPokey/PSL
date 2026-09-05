@@ -7,6 +7,7 @@ from typing import Self
 
 from pydantic import BaseModel, Field
 
+from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.decks.services import (
     ProfileDeckCardGroupResult,
@@ -36,6 +37,21 @@ class ProfileDeckCardSummaryResponse(BaseModel):
             id=card.id,
             name=card.name,
             set=CardSetSummary.from_set(result.set_record),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            mana_cost=card.mana_cost,
+            cmc=card.cmc,
+            type_line=card.type_line,
+            oracle_text=card.oracle_text,
+            image_uris=card.image_uris,
+        )
+
+    @classmethod
+    def from_card(cls, card: CardPrinting, set_record: ScryfallSet) -> Self:
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(set_record),
             collector_number=card.collector_number,
             rarity=card.rarity,
             mana_cost=card.mana_cost,
@@ -109,6 +125,8 @@ class ProfileDeckResponse(BaseModel):
     minimum_legal_card_count: int
     card_count: int
     position: int
+    representative_card: ProfileDeckCardSummaryResponse | None = None
+    color_identity: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -120,6 +138,15 @@ class ProfileDeckResponse(BaseModel):
             minimum_legal_card_count=result.deck.minimum_legal_card_count,
             card_count=result.card_count,
             position=result.deck.sort_order,
+            representative_card=(
+                ProfileDeckCardSummaryResponse.from_card(
+                    result.representative_card,
+                    result.representative_set,
+                )
+                if result.representative_card is not None and result.representative_set is not None
+                else None
+            ),
+            color_identity=list(result.color_identity),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
         )
@@ -137,6 +164,15 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
             minimum_legal_card_count=result.deck.minimum_legal_card_count,
             card_count=result.card_count,
             position=result.deck.sort_order,
+            representative_card=(
+                ProfileDeckCardSummaryResponse.from_card(
+                    result.representative_card,
+                    result.representative_set,
+                )
+                if result.representative_card is not None and result.representative_set is not None
+                else None
+            ),
+            color_identity=list(result.color_identity),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
             has_ownership_warnings=result.has_ownership_warnings,
@@ -225,6 +261,8 @@ class SeasonDeckResponse(BaseModel):
     max_copies_per_card: int | None
     card_count: int
     position: int
+    representative_card: ProfileDeckCardSummaryResponse | None = None
+    color_identity: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -239,6 +277,15 @@ class SeasonDeckResponse(BaseModel):
             max_copies_per_card=result.max_copies_per_card,
             card_count=result.card_count,
             position=result.deck.sort_order,
+            representative_card=(
+                ProfileDeckCardSummaryResponse.from_card(
+                    result.representative_card,
+                    result.representative_set,
+                )
+                if result.representative_card is not None and result.representative_set is not None
+                else None
+            ),
+            color_identity=list(result.color_identity),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
         )
@@ -262,6 +309,15 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
             max_copies_per_card=result.max_copies_per_card,
             card_count=result.card_count,
             position=result.deck.sort_order,
+            representative_card=(
+                ProfileDeckCardSummaryResponse.from_card(
+                    result.representative_card,
+                    result.representative_set,
+                )
+                if result.representative_card is not None and result.representative_set is not None
+                else None
+            ),
+            color_identity=list(result.color_identity),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
             has_minimum_size_warning=result.has_minimum_size_warning,
