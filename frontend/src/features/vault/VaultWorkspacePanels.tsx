@@ -9,7 +9,15 @@ import {
   Upload,
   WalletCards
 } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type {
+  CSSProperties,
+  ChangeEvent,
+  Dispatch,
+  DragEvent,
+  MouseEvent,
+  ReactNode,
+  SetStateAction
+} from "react";
 
 import { ToastNotification } from "../../components/ToastNotification";
 import {
@@ -18,22 +26,33 @@ import {
   vaultDeckTotalCardCount,
   sourceCardSelectionKey,
   vaultCardSelectionKey,
+  vaultPagination,
+  vaultSearchPagination,
   VaultCardFilterBar,
   VaultModuleSwitchButtons,
   VaultSearchCardTile,
   VaultSelectionActions
 } from "./VaultCardPresentation";
 import { VaultCardResultSurface } from "./VaultCardResultSurface";
+import type { DeckDraftSummary } from "../decks/deckDrafts";
+import type { VaultCardFilterState } from "./useVaultCardFilters";
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type DeckCardStack,
+  type DeckPaneView,
   type OwnedVaultCard,
+  type VaultCardFilters,
+  type VaultCardOrder,
   type VaultCardSummary,
   type VaultDeck,
+  type VaultFilterFacet,
+  type VaultFilterName,
   type VaultModule,
-  type VaultPane
+  type VaultPane,
+  type VaultSetFilterItem,
+  type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
 
 function vaultModuleLabel(module: VaultModule): string {
@@ -51,17 +70,194 @@ function vaultPaneHomeLabel(pane: VaultPane): string {
   return pane === "left" ? "Left home" : "Right home";
 }
 
+type StateSetter<T> = Dispatch<SetStateAction<T>>;
+type SourceModule = Extract<VaultModule, "Search" | "Vault">;
+type VaultPagination = ReturnType<typeof vaultPagination>;
+type SearchPaginationState = ReturnType<typeof vaultSearchPagination>;
+
 export interface VaultWorkspaceRendererModel {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  [key: string]: any;
   activeDeck: VaultDeck | null;
-  availableModulesForPaneHome: (pane: VaultPane) => VaultModule[];
+  activeDeckIdOrFallback: string;
   activeDeckStacks: DeckCardStack[];
+  activeDeckSummary: DeckDraftSummary | null;
+  activeDeckTotalCardCount: number;
+  adjustSourceCardQuantity: (
+    module: SourceModule,
+    selectionId: string,
+    delta: number,
+    maxQuantity?: number
+  ) => void;
+  allVisibleDeckCardsSelected: boolean;
+  allVisibleVaultCardsSelected: boolean;
+  availableModulesForPaneHome: (pane: VaultPane) => VaultModule[];
+  clearModuleManaColors: (module: SourceModule) => void;
+  clearModuleManaValues: (module: SourceModule) => void;
+  clearModuleRarities: (module: SourceModule) => void;
+  clearModuleSetCodes: (module: SourceModule) => void;
+  closeDeckFilter: (filter: VaultFilterFacet) => void;
+  closeModuleFilter: (module: SourceModule, filter: VaultFilterFacet) => void;
+  deckCardSelectionKey: (deckId: string, stackKey: string) => string;
+  deckDropTargetClassName: (deckId: string) => string;
+  deckError: string | null;
+  deckExpandedSetGroups: string[];
+  deckFilters: VaultCardFilterState<VaultCardOrder>;
+  deckFiltersAreActive: boolean;
+  deckIsDirty: boolean;
+  deckManaFilterOptions: (typeof VAULT_MANA_FILTERS)[number][];
+  deckManaValueOptions: (typeof VAULT_MANA_VALUE_OPTIONS)[number][];
+  deckOrder: VaultCardOrder;
+  deckPageSize: number;
+  deckPagination: VaultPagination;
+  deckPaneView: DeckPaneView;
+  deckRarityOptions: (typeof VAULT_RARITY_OPTIONS)[number][];
+  deckSearchQuery: string;
+  deckSelectedCardIds: string[];
+  deckSelectedManaColors: string[];
+  deckSelectedManaValues: string[];
+  deckSelectedRarities: string[];
+  deckSelectedSetCodes: string[];
+  deckSelectionMode: boolean;
+  deckSetFilterItems: VaultSetFilterItem[];
+  deckSetFilterQuery: string;
+  deckSuccess: string | null;
   decks: VaultDeck[];
+  deleteDeckCardStack: (deckId: string, stackKey: string, selectionId: string) => void;
+  deleteSelectedVaultCards: () => void;
+  deleteVaultCard: (ownershipId: string) => void;
+  discardDeckDraft: () => void;
+  dropSourceCardsIntoDeck: (event: DragEvent<HTMLElement>, deckId: string) => void;
+  dropSourceCardsIntoVault: (event: DragEvent<HTMLElement>, pane: VaultPane) => void;
+  enterDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
+  enterVaultDropTarget: (event: DragEvent<HTMLElement>, pane: VaultPane) => void;
+  filteredDeckCardTotal: number;
+  filteredOwnedCardTotal: number;
+  finishDeckCardDrag: (fallbackSelectionIds?: string[]) => void;
+  finishSourceCardDrag: (fallbackModule?: SourceModule | null, fallbackSelectionIds?: string[]) => void;
+  handleCopyDeck: (deckToCopy: VaultDeck) => Promise<void>;
+  handleExportDeck: () => Promise<void>;
+  handleSaveDeck: () => Promise<void>;
+  handleSaveVault: () => Promise<void>;
+  isCopyingDeck: boolean;
+  isDeletingDeck: boolean;
+  isExportingDeck: boolean;
+  isLoadingActiveDeck: boolean;
+  isLoadingDecks: boolean;
+  isLoadingProfileVault: boolean;
+  isSavingDeck: boolean;
+  isSavingProfileVault: boolean;
+  isSearchingSourceCards: boolean;
+  isSeasonWorkspace: boolean;
+  leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
+  leaveVaultDropTarget: (event: DragEvent<HTMLElement>, pane: VaultPane) => void;
+  openCreateDeckDialog: () => void;
+  openDeck: (deckId: string) => void;
+  openDeckFilter: VaultFilterName;
+  openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
+  openDeleteSelectedDeckCardsDialog: () => void;
+  openPaneModule: (pane: VaultPane, module: VaultModule) => void;
   ownedCards: OwnedVaultCard[];
   paginatedDeckCardStacks: DeckCardStack[];
   paginatedOwnedCards: OwnedVaultCard[];
   paginatedSearchCards: VaultCardSummary[];
+  paneModule: (pane: VaultPane) => VaultModule | null;
+  profileVaultError: string | null;
+  releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
+  releaseSourceCardsIntoVault: (event: MouseEvent<HTMLElement>, pane: VaultPane) => void;
+  resetDeckFilters: () => void;
+  resetModuleFilters: (module: SourceModule) => void;
+  searchModuleCards: (module: SourceModule) => void;
+  searchQuery: string;
+  selectAllVisibleDeckCards: () => void;
+  setPaneHome: (pane: VaultPane) => void;
+  startDeckCardDrag: (event: DragEvent<HTMLElement>, selectionId: string, card: VaultCardSummary) => void;
+  startDeckCardPointerDrag: (event: MouseEvent<HTMLElement>, selectionId: string) => void;
+  startSourceCardDrag: (
+    event: DragEvent<HTMLElement>,
+    selectionId: string,
+    card: VaultCardSummary,
+    module: SourceModule
+  ) => void;
+  startSourceCardPointerDrag: (
+    event: MouseEvent<HTMLElement>,
+    selectionId: string,
+    module: SourceModule
+  ) => void;
+  switchableModules: (pane: VaultPane, currentModule: VaultModule) => VaultModule[];
+  toggleDeckCardSelection: (selectionId: string, isSelected: boolean) => void;
+  toggleDeckExpandedSetGroup: (groupName: string) => void;
+  toggleDeckFilter: (filter: VaultFilterFacet) => void;
+  toggleDeckManaColor: (symbol: string) => void;
+  toggleDeckManaValue: (manaValue: string) => void;
+  toggleDeckRarity: (rarity: string) => void;
+  toggleDeckSetCode: (setCode: string) => void;
+  toggleDeckSetGroup: (sets: VaultSetSearchItem[]) => void;
+  toggleModuleExpandedSetGroup: (module: SourceModule, groupName: string) => void;
+  toggleModuleFilter: (module: SourceModule, filter: VaultFilterFacet) => void;
+  toggleModuleManaColor: (module: SourceModule, symbol: string) => void;
+  toggleModuleManaValue: (module: SourceModule, manaValue: string) => void;
+  toggleModuleRarity: (module: SourceModule, rarity: string) => void;
+  toggleModuleSetCode: (module: SourceModule, setCode: string) => void;
+  toggleModuleSetGroup: (module: SourceModule, sets: VaultSetSearchItem[]) => void;
+  toggleSearchCardSelection: (selectionId: string, isSelected: boolean) => void;
+  toggleVaultCardSelection: (selectionId: string, isSelected: boolean) => void;
+  updateDeckOrder: (event: ChangeEvent<HTMLSelectElement>) => void;
+  updateDeckPage: (page: number) => void;
+  updateDeckPageSize: (event: ChangeEvent<HTMLSelectElement>) => void;
+  updateDeckSearchQuery: (value: string) => void;
+  updateModuleOrder: (module: SourceModule, event: ChangeEvent<HTMLSelectElement>) => void;
+  updateModulePage: (module: SourceModule, page: number) => void;
+  updateModulePageSize: (module: SourceModule, event: ChangeEvent<HTMLSelectElement>) => void;
+  updateModuleSearchQuery: (module: SourceModule, value: string) => void;
+  updateModuleSetFilterQuery: (module: SourceModule, value: string) => void;
+  vaultFiltersAreActive: boolean;
+  vaultIsDirty: boolean;
+  vaultPaginationState: VaultPagination;
+  vaultSelectionMode: boolean;
+  vaultSetFilterItems: VaultSetFilterItem[];
+  searchExpandedSetGroups: string[];
+  searchOpenFilter: VaultFilterName;
+  searchOrder: VaultCardOrder;
+  searchPageSize: number;
+  searchPagination: SearchPaginationState;
+  searchSelectedCardIds: string[];
+  searchSelectedManaColors: string[];
+  searchSelectedManaValues: string[];
+  searchSelectedRarities: string[];
+  searchSelectedSetCodes: string[];
+  searchSetFilterItems: VaultSetFilterItem[];
+  searchSetFilterQuery: string;
+  searchFiltersAreActive: boolean;
+  searchSelectionMode: boolean;
+  allVisibleSearchCardsSelected: boolean;
+  selectAllVisibleSearchCards: () => void;
+  selectAllVisibleVaultCards: () => void;
+  setDeckPaneView: StateSetter<DeckPaneView>;
+  setDeckSelectedCardIds: StateSetter<string[]>;
+  setDeckSuccess: StateSetter<string | null>;
+  setListError: string | null;
+  setSearchSelectedCardIds: StateSetter<string[]>;
+  setSelectedCard: StateSetter<VaultCardSummary | null>;
+  setVaultSelectedCardIds: StateSetter<string[]>;
+  selectedSourceCardQuantity: (
+    module: SourceModule,
+    selectionId: string,
+    maxQuantity?: number
+  ) => number;
+  sourceSearchError: string | null;
+  submittedSearchFilters: VaultCardFilters | null;
+  submittedVaultFilters: VaultCardFilters | null;
+  vaultSearchQuery: string;
+  vaultExpandedSetGroups: string[];
+  vaultOpenFilter: VaultFilterName;
+  vaultOrder: VaultCardOrder;
+  vaultPageSize: number;
+  vaultSelectedCardIds: string[];
+  vaultSelectedManaColors: string[];
+  vaultSelectedManaValues: string[];
+  vaultSelectedRarities: string[];
+  vaultSelectedSetCodes: string[];
+  vaultSetFilterQuery: string;
+  vaultDropTargetClassName: (pane: VaultPane) => string;
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {

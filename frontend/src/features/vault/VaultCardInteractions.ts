@@ -1,4 +1,10 @@
-import type { DragEvent, MouseEvent } from "react";
+import type {
+  Dispatch,
+  DragEvent,
+  MouseEvent,
+  MutableRefObject,
+  SetStateAction
+} from "react";
 
 import { saveProfileVault } from "../../api/profile";
 import { appendCardsToDraft } from "../decks/deckDrafts";
@@ -31,12 +37,15 @@ import type {
   VaultPane
 } from "./vaultDeckBuilderTypes";
 
-type StateSetter<T> = (value: T | ((current: T) => T)) => void;
+type StateSetter<T> = Dispatch<SetStateAction<T>>;
+type SourceModule = Extract<VaultModule, "Search" | "Vault">;
+type SourcePointerDragStart = { ids: string[]; module: SourceModule; x: number; y: number };
+type DeckPointerDragStart = { ids: string[]; x: number; y: number };
 
 export interface VaultCardInteractionModel {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  [key: string]: any;
   activeDeck: VaultDeck | null;
+  activeDeckDropTargetId: string | null;
+  activeVaultDropTargetPane: VaultPane | null;
   ownedCards: OwnedVaultCard[];
   paginatedOwnedCards: OwnedVaultCard[];
   paginatedSearchCards: VaultCardSummary[];
@@ -46,21 +55,40 @@ export interface VaultCardInteractionModel {
   vaultSelectedCardQuantities: Record<string, number>;
   deckSelectedCardIds: string[];
   sourceDragSelectionIds: string[];
-  sourceDropModule: Extract<VaultModule, "Search" | "Vault"> | null;
+  sourceDropModule: SourceModule | null;
+  sourceDropTargetIsAvailable: boolean;
+  vaultDropTargetIsAvailable: boolean;
+  sourceDragSelectionIdsRef: MutableRefObject<string[]>;
+  sourceDragModuleRef: MutableRefObject<SourceModule | null>;
+  sourceDropHandledRef: MutableRefObject<boolean>;
+  sourceDragFinishedRef: MutableRefObject<boolean>;
+  sourcePointerDragStartRef: MutableRefObject<SourcePointerDragStart | null>;
+  deckDragSelectionIdsRef: MutableRefObject<string[]>;
+  deckDragFinishedRef: MutableRefObject<boolean>;
+  deckPointerDragStartRef: MutableRefObject<DeckPointerDragStart | null>;
   visibleSearchSelectionIds: string[];
   visibleVaultSelectionIds: string[];
   visibleDeckSelectionIds: string[];
   currentVaultFilters: VaultCardFilters;
+  submittedVaultFilters: VaultCardFilters | null;
   setSearchSelectedCardIds: StateSetter<string[]>;
   setSearchSelectedCardQuantities: StateSetter<Record<string, number>>;
   setVaultSelectedCardIds: StateSetter<string[]>;
   setVaultSelectedCardQuantities: StateSetter<Record<string, number>>;
   setDeckSelectedCardIds: StateSetter<string[]>;
-  setSourceDragSelectionIds: StateSetter<string[]>;
   setDeckDragSelectionIds: StateSetter<string[]>;
+  setSourceDragSelectionIds: StateSetter<string[]>;
+  setSourceDragModule: StateSetter<SourceModule | null>;
   setOwnedCards: StateSetter<OwnedVaultCard[]>;
   setSavedOwnedCards: StateSetter<OwnedVaultCard[]>;
   setDecks: StateSetter<VaultDeck[]>;
+  setSubmittedVaultFilters: StateSetter<VaultCardFilters | null>;
+  setProfileVaultError: StateSetter<string | null>;
+  setIsSavingProfileVault: StateSetter<boolean>;
+  setVaultPage: StateSetter<number>;
+  setIsDeleteSelectedDeckCardsDialogOpen: StateSetter<boolean>;
+  setPaneModule: (pane: VaultPane, nextModule: VaultModule | null) => void;
+  paneModule: (pane: VaultPane) => VaultModule | null;
   setActiveDeckDropTargetId: StateSetter<string | null>;
   setActiveVaultDropTargetPane: StateSetter<VaultPane | null>;
 }

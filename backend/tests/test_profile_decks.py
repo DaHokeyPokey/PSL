@@ -209,10 +209,14 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
     user_id = uuid.uuid4()
     first = make_deck(user_id=user_id, name="First", sort_order=0)
     empty = make_deck(user_id=user_id, name="Empty", sort_order=1)
+    colorless = make_deck(user_id=user_id, name="Colorless", sort_order=2)
     set_record = make_set()
     first_card = make_card(set_record.id, name="Alpha", collector_number="100")
     second_card = make_card(set_record.id, name="Beta", collector_number="200")
     second_card.color_identity = ["G", "U"]
+    colorless_card = make_card(set_record.id, name="Sol Ring", collector_number="300")
+    colorless_card.colors = []
+    colorless_card.color_identity = []
     first_row = ProfileDeckCard(
         id=uuid.uuid4(),
         profile_deck_id=first.id,
@@ -227,11 +231,21 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
     )
     db = FakeDeckSession(
         execute_results=[
-            [first, empty],
-            [(first.id, 2)],
+            [first, empty, colorless],
+            [(first.id, 2), (colorless.id, 1)],
             [
                 (first_row, first_card, set_record),
                 (second_row, second_card, set_record),
+                (
+                    ProfileDeckCard(
+                        id=uuid.uuid4(),
+                        profile_deck_id=colorless.id,
+                        card_printing_id=colorless_card.id,
+                        created_at=datetime(2026, 6, 4, 12, 2, tzinfo=UTC),
+                    ),
+                    colorless_card,
+                    set_record,
+                ),
             ],
         ]
     )
@@ -244,6 +258,9 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
     assert results[1].representative_card is None
     assert results[1].representative_set is None
     assert results[1].color_identity == ()
+    assert results[2].representative_card is colorless_card
+    assert results[2].representative_set is set_record
+    assert results[2].color_identity == ()
     assert len(db.executed_statements) == 3
 
 

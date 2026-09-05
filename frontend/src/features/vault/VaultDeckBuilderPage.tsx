@@ -939,7 +939,6 @@ export function VaultDeckBuilderPage({
     setDeckDragSelectionIds,
     sourceDragSelectionIds,
     setSourceDragSelectionIds,
-    sourceDragModule,
     setSourceDragModule,
     setActiveDeckDropTargetId,
     setActiveVaultDropTargetPane,
@@ -960,10 +959,8 @@ export function VaultDeckBuilderPage({
     currentVaultFilters,
     submittedVaultFilters,
     setSubmittedVaultFilters,
-    isSeasonWorkspace,
     setOwnedCards,
     setSavedOwnedCards,
-    setIsWorkspaceVaultLoaded,
     setProfileVaultError,
     setIsSavingProfileVault,
     setVaultPage,
@@ -971,7 +968,6 @@ export function VaultDeckBuilderPage({
     setDecks,
     setPaneModule,
     paneModule,
-    profileVaultError,
   });
 
 function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault">, value: string) {
@@ -1351,7 +1347,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     searchSetFilterQuery,
     searchFiltersAreActive,
     searchSelectionMode,
-    searchResults,
     allVisibleSearchCardsSelected,
     selectAllVisibleSearchCards,
     selectAllVisibleVaultCards,
@@ -1369,6 +1364,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     vaultSearchQuery,
     vaultExpandedSetGroups,
     vaultOpenFilter,
+    vaultOrder,
     vaultPageSize,
     vaultSelectedCardIds,
     vaultSelectedManaColors,
