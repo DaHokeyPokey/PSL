@@ -5,7 +5,7 @@ import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpe
 const deckName = "Issue 11 E2E Deck";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
-  await loginAs(page, users.member);
+  await loginAs(page, users.admin);
 
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
   await mainNavigation.getByRole("link", { name: "Go to Vault / Deck Builder" }).click();
