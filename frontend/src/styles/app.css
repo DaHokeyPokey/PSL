@@ -8258,36 +8258,20 @@ html.psl-document-vault {
 .psl-deck-home-existing-card {
   grid-template-rows: minmax(0, 1fr) auto;
   align-content: stretch;
+  aspect-ratio: auto;
   gap: 0.62rem;
   padding: 0.72rem;
+  place-items: stretch;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
   cursor: default;
 }
 
-.psl-deck-home-open-button {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  place-content: center;
-  gap: 0.42rem;
-  padding: 0.35rem;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  text-align: center;
-}
-
-.psl-deck-home-open-button:hover,
-.psl-deck-home-open-button:focus-visible {
-  background: rgba(214, 168, 73, 0.08);
-}
-
-.psl-deck-home-open-button:focus-visible {
-  outline: 2px solid var(--accent-gold);
-  outline-offset: 3px;
+.psl-deck-home-existing-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
 }
 
 .psl-deck-home-card-actions {
@@ -8349,30 +8333,6 @@ html.psl-document-vault {
     0 0 0 3px rgba(214, 168, 73, 0.5),
     0 0 1.55rem rgba(214, 168, 73, 0.34),
     0 1rem 2rem rgba(0, 0, 0, 0.36);
-}
-
-.psl-deck-home-card-title,
-.psl-deck-home-card-size,
-.psl-deck-home-card-count {
-  display: block;
-  min-width: 0;
-}
-
-.psl-deck-home-card-title {
-  max-width: 100%;
-  color: #fff8e6;
-  font-size: 1.05rem;
-  line-height: 1.08;
-  overflow-wrap: anywhere;
-}
-
-.psl-deck-home-card-size,
-.psl-deck-home-card-count {
-  color: #f3dca7;
-  font-family: "Cormorant Garamond", Georgia, serif;
-  font-size: 0.96rem;
-  font-weight: 700;
-  line-height: 1;
 }
 
 .psl-deck-builder-header h2 {

@@ -1631,11 +1631,11 @@ export function deckCardTotal(deckCards: DeckCard[]): number {
 }
 
 export function vaultDeckTotalCardCount(deck: VaultDeck): number {
-  if (deck.cards.length > 0 || deck.isLoaded) {
+  if (deck.isLoaded) {
     return deckCardTotal(deck.cards);
   }
 
-  return deckCardTotal(deck.savedCards);
+  return deck.cardCount + deck.cards.length;
 }
 
 export function totalCardCountLabel(totalCardCount: number): string {
@@ -1757,12 +1757,15 @@ export function mergeSeasonDeckSummaries(currentDecks: VaultDeck[], summaries: S
 export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultDeck {
   return {
     cards: [],
+    cardCount: summary.cardCount,
+    colorIdentity: summary.colorIdentity,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
     maxCopiesPerCard: null,
     name: summary.name,
     ownerUserId: null,
+    representativeCard: summary.representativeCard,
     savedCards: [],
     updatedAt: summary.updatedAt
   };
@@ -1773,9 +1776,12 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
   return {
     ...currentDeck,
     cards: cloneDeckCards(cards),
+    cardCount: detail.cardCount,
+    colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
     name: detail.name,
+    representativeCard: detail.representativeCard,
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
@@ -1784,12 +1790,15 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
 export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDeck {
   return {
     cards: [],
+    cardCount: summary.cardCount,
+    colorIdentity: summary.colorIdentity,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
     maxCopiesPerCard: summary.maxCopiesPerCard,
     name: summary.name,
     ownerUserId: summary.ownerUserId,
+    representativeCard: summary.representativeCard,
     savedCards: [],
     updatedAt: summary.updatedAt
   };
@@ -1800,11 +1809,14 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
   return {
     ...currentDeck,
     cards: cloneDeckCards(cards),
+    cardCount: detail.cardCount,
+    colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
     maxCopiesPerCard: detail.maxCopiesPerCard,
     name: detail.name,
     ownerUserId: detail.ownerUserId,
+    representativeCard: detail.representativeCard,
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
