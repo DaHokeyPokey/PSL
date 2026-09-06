@@ -9418,6 +9418,8 @@ textarea.textarea:focus-visible,
 }
 
 .psl-deck-box-card {
+  --psl-deck-box-text: var(--psl-text-strong);
+  --psl-deck-box-muted: var(--psl-text-muted);
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -9429,12 +9431,17 @@ textarea.textarea:focus-visible,
   border: 1px solid var(--border-color-strong);
   border-radius: 0.9rem;
   background: linear-gradient(145deg, rgba(32, 24, 21, 0.96), rgba(15, 12, 11, 0.96));
-  color: var(--psl-text-strong);
+  color: var(--psl-deck-box-text);
   cursor: pointer;
   overflow: hidden;
   font: inherit;
   text-align: left;
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+:root[data-psl-theme="light"] .psl-deck-box-card {
+  --psl-deck-box-text: var(--psl-cream);
+  --psl-deck-box-muted: var(--psl-cream);
 }
 
 .psl-deck-box-card:hover,
@@ -9487,7 +9494,7 @@ textarea.textarea:focus-visible,
   display: grid;
   place-items: center;
   padding: 0.75rem;
-  color: var(--psl-text-muted);
+  color: var(--psl-deck-box-muted);
   font-size: 0.8rem;
   font-weight: 700;
   text-align: center;
@@ -9528,7 +9535,7 @@ textarea.textarea:focus-visible,
 
 .psl-deck-box-card-name {
   overflow-wrap: anywhere;
-  color: var(--psl-text-strong);
+  color: var(--psl-deck-box-text);
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 0.95rem;
   font-weight: 800;
@@ -9536,7 +9543,7 @@ textarea.textarea:focus-visible,
 }
 
 .psl-deck-box-card-count {
-  color: var(--psl-text-muted);
+  color: var(--psl-deck-box-muted);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
 }
@@ -9546,7 +9553,7 @@ textarea.textarea:focus-visible,
   padding: 0.15rem 0.42rem;
   border: 1px solid var(--border-color-strong);
   border-radius: 999px;
-  color: var(--psl-text-muted);
+  color: var(--psl-deck-box-muted);
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.04em;
