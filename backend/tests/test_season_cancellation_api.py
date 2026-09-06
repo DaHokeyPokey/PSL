@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.modules.audit.models import AuditLog
+from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import services as season_services
-from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
@@ -37,7 +37,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     timestamp = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
-    monkeypatch.setattr(season_shared, "utc_now", lambda: timestamp)
+    monkeypatch.setattr(season_lifecycle, "utc_now", lambda: timestamp)
 
     actor_id = uuid.uuid4()
     target_season_id = uuid.uuid4()
@@ -372,7 +372,7 @@ def test_commissioner_can_cancel_current_active_season(
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
     monkeypatch.setattr(
-        season_shared,
+        season_lifecycle,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -427,7 +427,7 @@ def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
     monkeypatch.setattr(
-        season_shared,
+        season_lifecycle,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -471,7 +471,7 @@ def test_commissioner_cancel_upcoming_season_rejects_non_commissioner_member(
     )
     db = FakeSeasonSession(execute_results=[[season], [member_participant]])
     monkeypatch.setattr(
-        season_shared,
+        season_lifecycle,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -506,7 +506,7 @@ def test_commissioner_cancel_upcoming_season_rejects_permission_user_without_mem
     )
     db = FakeSeasonSession(execute_results=[[season], []])
     monkeypatch.setattr(
-        season_shared,
+        season_lifecycle,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
@@ -541,7 +541,7 @@ def test_admin_can_cancel_upcoming_season_without_season_membership(
     )
     db = FakeSeasonSession(execute_results=[[season], []])
     monkeypatch.setattr(
-        season_shared,
+        season_lifecycle,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
     )
