@@ -319,7 +319,7 @@ def test_pull_requests_validate_image_actions_without_publishing() -> None:
 
     assert "always() &&" in validation
     assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation
-    assert "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0" in validation
+    assert "docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0" in validation
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in validation
     assert "push: false" in validation
     assert "tags: |\n            psl-runtime-validation:ci" in validation
@@ -436,7 +436,7 @@ def test_ci_caches_playwright_browsers_and_avoids_duplicate_os_install() -> None
     docker = validation.split("  docker-image-validation:\n", 1)[1]
 
     for job in (e2e, docker):
-        assert "uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4" in job
+        assert "uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0" in job
         assert "path: ~/.cache/ms-playwright" in job
         assert "key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}" in job
 
