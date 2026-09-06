@@ -106,6 +106,7 @@ export function VaultDeckBuilderPage({
   const session = useAuthSession();
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const isSeasonWorkspace = workspaceMode === "season";
+  const sourceLabel = isSeasonWorkspace ? "Season Pool" : "Vault";
   const workspaceModules = isSeasonWorkspace ? SEASON_WORKSPACE_MODULES : PROFILE_WORKSPACE_MODULES;
   const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
@@ -581,7 +582,7 @@ export function VaultDeckBuilderPage({
     }
 
     if (!seasonId || !currentUserId) {
-      setProfileVaultError("We could not determine which season Vault to load.");
+      setProfileVaultError("We could not determine which Season Pool to load.");
       return;
     }
 
@@ -598,7 +599,7 @@ export function VaultDeckBuilderPage({
       setOwnedCards([]);
       setIsWorkspaceVaultLoaded(false);
       setProfileVaultError(
-        safeVaultPersistenceError(caught, "We could not load this season Vault.")
+        safeVaultPersistenceError(caught, "We could not load this Season Pool.")
       );
     } finally {
       setIsLoadingProfileVault(false);
@@ -1383,13 +1384,13 @@ return (
       <div aria-label="Workspace panes" className="psl-vault-mobile-pane-switcher" role="group">
         <button
           aria-controls="vault-workspace-pane"
-          aria-label="Vault workspace"
+          aria-label={`${sourceLabel} workspace`}
           aria-pressed={mobilePane === "left"}
           className="button psl-vault-mobile-pane-button"
           onClick={() => setMobilePane("left")}
           type="button"
         >
-          Vault
+          {sourceLabel}
         </button>
         <button
           aria-controls="deck-builder-workspace-pane"

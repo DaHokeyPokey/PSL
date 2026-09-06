@@ -1,0 +1,116 @@
+import { Grid2X2, Rows3, Rows4, Table2 } from "lucide-react";
+import type { ReactNode } from "react";
+
+export type LibraryView = "grid" | "table";
+export type LibraryDensity = "small" | "large";
+
+interface LibraryHeadingRowProps {
+  actions?: ReactNode;
+  itemCount?: ReactNode;
+  title: ReactNode;
+}
+
+export function LibraryHeadingRow({ actions, itemCount, title }: LibraryHeadingRowProps) {
+  return (
+    <div className="psl-library-heading-row">
+      <div className="psl-library-heading-content">
+        <h2 className="psl-library-heading-title">{title}</h2>
+        {itemCount !== undefined && itemCount !== null ? (
+          <span className="psl-library-heading-count">{itemCount}</span>
+        ) : null}
+      </div>
+      {actions ? <div className="psl-library-heading-actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+interface LibraryToolbarProps {
+  ariaLabel?: string;
+  children: ReactNode;
+}
+
+export function LibraryToolbar({ ariaLabel = "Library toolbar", children }: LibraryToolbarProps) {
+  return (
+    <div aria-label={ariaLabel} className="psl-library-toolbar" role="toolbar">
+      {children}
+    </div>
+  );
+}
+
+interface LibraryViewToggleProps {
+  ariaLabel?: string;
+  onChange: (view: LibraryView) => void;
+  value: LibraryView;
+}
+
+export function LibraryViewToggle({ ariaLabel = "Library view", onChange, value }: LibraryViewToggleProps) {
+  return (
+    <div aria-label={ariaLabel} className="psl-library-toggle-group" role="group">
+      <button
+        aria-label="Grid view"
+        aria-pressed={value === "grid"}
+        className="psl-library-toggle-button"
+        onClick={() => onChange("grid")}
+        title="Grid view"
+        type="button"
+      >
+        <Grid2X2 aria-hidden="true" size={15} />
+        <span className="is-sr-only">Grid view</span>
+      </button>
+      <button
+        aria-label="Table view"
+        aria-pressed={value === "table"}
+        className="psl-library-toggle-button"
+        onClick={() => onChange("table")}
+        title="Table view"
+        type="button"
+      >
+        <Table2 aria-hidden="true" size={15} />
+        <span className="is-sr-only">Table view</span>
+      </button>
+    </div>
+  );
+}
+
+interface LibraryDensityToggleProps {
+  ariaLabel?: string;
+  disabled?: boolean;
+  onChange: (density: LibraryDensity) => void;
+  value: LibraryDensity;
+}
+
+export function LibraryDensityToggle({
+  ariaLabel = "Library density",
+  disabled = false,
+  onChange,
+  value
+}: LibraryDensityToggleProps) {
+  return (
+    <div aria-label={ariaLabel} className="psl-library-toggle-group" role="group">
+      <button
+        aria-label="Small density"
+        aria-pressed={value === "small"}
+        className="psl-library-toggle-button"
+        disabled={disabled}
+        onClick={() => onChange("small")}
+        title="Small density"
+        type="button"
+      >
+        <Rows3 aria-hidden="true" size={15} />
+        <span className="is-sr-only">Small density</span>
+      </button>
+      <button
+        aria-label="Large density"
+        aria-pressed={value === "large"}
+        className="psl-library-toggle-button"
+        disabled={disabled}
+        onClick={() => onChange("large")}
+        title="Large density"
+        type="button"
+      >
+        <Rows4 aria-hidden="true" size={15} />
+        <span className="is-sr-only">Large density</span>
+      </button>
+    </div>
+  );
+}

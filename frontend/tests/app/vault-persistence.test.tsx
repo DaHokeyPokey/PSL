@@ -657,6 +657,14 @@ describe("Vault and season persistence", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     expect(screen.getByRole("button", { name: "Weekly Add" })).toBeTruthy();
     expect(screen.queryByText("Build season decks from your saved season card pool and export snapshots to your profile decks.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Season Pool workspace" })).toBeTruthy();
+    const seasonPoolHomeButton = screen.getByRole("button", { name: "Open left Season Pool" });
+    expect(seasonPoolHomeButton).toBeTruthy();
+
+    await user.click(seasonPoolHomeButton);
+    const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
+    expect(within(seasonPoolPanel).getByText("Search to show Season Pool cards.")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Season Pool source pages" })).toBeTruthy();
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(
