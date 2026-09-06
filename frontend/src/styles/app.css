@@ -9416,3 +9416,172 @@ textarea.textarea:focus-visible,
   cursor: not-allowed;
   opacity: 0.5;
 }
+
+.psl-deck-box-card {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.7rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 18rem;
+  padding: 0.7rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 0.9rem;
+  background: linear-gradient(145deg, rgba(32, 24, 21, 0.96), rgba(15, 12, 11, 0.96));
+  color: var(--psl-text-strong);
+  cursor: pointer;
+  overflow: hidden;
+  font: inherit;
+  text-align: left;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.psl-deck-box-card:hover,
+.psl-deck-box-card:focus-visible {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 2px rgba(214, 168, 73, 0.22), 0 0.75rem 1.4rem rgba(0, 0, 0, 0.28);
+  transform: translateY(-0.12rem);
+}
+
+.psl-deck-box-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.psl-deck-box-card-visual {
+  position: relative;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 63 / 88;
+  overflow: hidden;
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  border-radius: 0.65rem;
+  background: linear-gradient(145deg, rgba(62, 42, 28, 0.92), rgba(17, 13, 12, 0.96));
+  isolation: isolate;
+}
+
+.psl-deck-box-card-interior {
+  position: absolute;
+  inset: 0.7rem 0.55rem 0.55rem;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 0.4rem;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.psl-deck-box-card-art,
+.psl-deck-box-card-art-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.psl-deck-box-card-art {
+  object-fit: cover;
+}
+
+.psl-deck-box-card-art-empty {
+  display: grid;
+  place-items: center;
+  padding: 0.75rem;
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.psl-deck-box-card-lid {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: block;
+  height: 46%;
+  border: 1px solid rgba(214, 168, 73, 0.7);
+  border-radius: 0.65rem 0.65rem 0.4rem 0.4rem;
+  background: linear-gradient(145deg, rgba(67, 45, 29, 0.98), rgba(21, 16, 14, 0.98));
+  box-shadow: inset 0 1px 0 rgba(255, 248, 230, 0.12), 0 0.35rem 0.8rem rgba(0, 0, 0, 0.34);
+  transform-origin: top center;
+  transition: transform 280ms ease;
+}
+
+.psl-deck-box-card-lid::after {
+  position: absolute;
+  inset: 0.45rem;
+  border: 1px solid rgba(255, 223, 150, 0.2);
+  border-radius: 0.35rem;
+  content: "";
+}
+
+.psl-deck-box-card:hover .psl-deck-box-card-lid,
+.psl-deck-box-card:focus-visible .psl-deck-box-card-lid {
+  transform: perspective(45rem) rotateX(-36deg) translateY(-0.35rem);
+}
+
+.psl-deck-box-card-content {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.psl-deck-box-card-name {
+  overflow-wrap: anywhere;
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.psl-deck-box-card-count {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-deck-box-card-context {
+  width: fit-content;
+  padding: 0.15rem 0.42rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 999px;
+  color: var(--psl-text-muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-deck-box-card-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  width: fit-content;
+  padding: 0.08rem 0.22rem;
+  border: 1px solid rgba(214, 168, 73, 0.42);
+  border-radius: 999px;
+}
+
+.psl-deck-box-card-identity-pip {
+  --psl-mana-token-box-size: 1.55rem;
+  --psl-mana-token-font-size: 0.9rem;
+  padding: 0.12rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .psl-deck-box-card,
+  .psl-deck-box-card-lid {
+    transition: none;
+  }
+
+  .psl-deck-box-card:hover,
+  .psl-deck-box-card:focus-visible {
+    transform: none;
+  }
+
+  .psl-deck-box-card:hover .psl-deck-box-card-lid,
+  .psl-deck-box-card:focus-visible .psl-deck-box-card-lid {
+    transform: none;
+  }
+}
