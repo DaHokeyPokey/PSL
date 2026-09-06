@@ -9351,7 +9351,7 @@ textarea.textarea:focus-visible,
 
 .psl-vault-page .psl-library-heading-title {
   margin: 0;
-  color: #fff8e6;
+  color: var(--psl-text-strong);
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 1rem;
   font-weight: 800;
@@ -9359,7 +9359,7 @@ textarea.textarea:focus-visible,
 }
 
 .psl-vault-page .psl-library-heading-count {
-  color: #f3dca7;
+  color: var(--psl-text-muted);
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
 }
@@ -9374,9 +9374,9 @@ textarea.textarea:focus-visible,
 .psl-vault-page .psl-library-toggle-group {
   display: inline-flex;
   align-items: stretch;
-  border: 1px solid rgba(184, 134, 47, 0.72);
+  border: 1px solid var(--border-color-strong);
   border-radius: 3px;
-  background: rgba(17, 13, 12, 0.72);
+  background: var(--psl-surface);
   overflow: hidden;
 }
 
@@ -9390,19 +9390,19 @@ textarea.textarea:focus-visible,
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: #f3dca7;
+  color: var(--psl-text-muted);
   cursor: pointer;
 }
 
 .psl-vault-page .psl-library-toggle-button + .psl-library-toggle-button {
-  border-left: 1px solid rgba(184, 134, 47, 0.42);
+  border-left: 1px solid var(--psl-border-soft);
 }
 
 .psl-vault-page .psl-library-toggle-button:hover:not(:disabled),
 .psl-vault-page .psl-library-toggle-button:focus-visible,
 .psl-vault-page .psl-library-toggle-button[aria-pressed="true"] {
-  background: rgba(214, 168, 73, 0.18);
-  color: #ffdf96;
+  background: var(--psl-gold-soft);
+  color: var(--psl-text-strong);
 }
 
 .psl-vault-page .psl-library-toggle-button:focus-visible {
