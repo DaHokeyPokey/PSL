@@ -8143,7 +8143,7 @@ html.psl-document-vault {
   gap: 1rem;
   align-content: start;
   align-items: start;
-  justify-content: start;
+  justify-content: center;
   min-height: 0;
   overflow-y: auto;
   padding-top: 0.25rem;

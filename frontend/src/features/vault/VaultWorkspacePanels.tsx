@@ -594,9 +594,11 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           <div className="psl-deck-builder-header">
             <div className="psl-deck-builder-title-block">
               <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
-              <span className="psl-deck-builder-subheading">
-                {decks.length} {decks.length === 1 ? "deck" : "decks"}
-              </span>
+              {isLoadingDecks ? null : (
+                <span className="psl-deck-builder-subheading">
+                  {decks.length} {decks.length === 1 ? "deck" : "decks"}
+                </span>
+              )}
             </div>
             <div className="psl-vault-card-header-actions">
               <VaultModuleSwitchButtons

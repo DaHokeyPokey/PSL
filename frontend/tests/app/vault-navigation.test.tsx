@@ -231,6 +231,9 @@ describe("Vault navigation and home", () => {
     );
     expect(normalizedAppStyles).toContain(".psl-deck-builder-title-block {\n  display: grid;");
     expect(normalizedAppStyles).toContain(".psl-deck-box-card {");
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid {\n  --psl-deck-home-card-min: 13.5rem;\n\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));\n  gap: 1rem;\n  align-content: start;\n  align-items: start;\n  justify-content: center;"
+    );
     expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: grid;");
     expect(normalizedAppStyles).toContain(".psl-toast-notification {\n  position: fixed;");
     expect(normalizedAppStyles).toContain("top: 1rem;\n  right: 1rem;");
@@ -275,6 +278,27 @@ describe("Vault navigation and home", () => {
     expect(screen.queryByRole("button", { name: /open right decks/i })).toBeNull();
     expect(screen.getByRole("button", { name: /open right card search/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /open right vault/i })).toBeTruthy();
+  });
+
+  it("keeps deck count neutral while deck list loads", async () => {
+    const fallbackFetch = vaultRouteFetch();
+    const pendingDeckList = new Promise<Response>(() => {});
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
+        return pendingDeckList;
+      }
+      return fallbackFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await screen.findByText("Loading decks.");
+
+    expect(screen.queryByText("0 decks", { selector: ".psl-deck-builder-subheading" })).toBeNull();
   });
 
   it("renders season deck home with deck-box cards and count", async () => {
