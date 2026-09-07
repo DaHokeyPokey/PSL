@@ -774,10 +774,10 @@ export async function openPaneModule(user: ReturnType<typeof userEvent.setup>, p
 export async function openDeckFromHome(user: ReturnType<typeof userEvent.setup>, deckName: string, pane: VaultPane = "right") {
   await openPaneModule(user, pane, "Decks");
   const deckHomeButton = screen.queryByRole("button", { name: "Deck home" });
-  if (deckHomeButton && screen.queryByRole("button", { name: `Open ${deckName}` }) === null) {
+  if (deckHomeButton && screen.queryByRole("button", { name: new RegExp(`^${deckName}.*cards`) }) === null) {
     await user.click(deckHomeButton);
   }
-  await user.click(screen.getByRole("button", { name: `Open ${deckName}` }));
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${deckName}.*cards`) }));
   return screen.getByRole("region", { name: deckName });
 }
 

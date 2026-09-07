@@ -20,6 +20,7 @@ import type {
 } from "react";
 
 import { ToastNotification } from "../../components/ToastNotification";
+import { DeckBoxCard } from "./DeckBoxCard";
 import {
       SourceResultControls,
   totalCardCountLabel,
@@ -591,7 +592,14 @@ function renderPaneHome(pane: VaultPane): ReactNode {
       return (
         <section className="psl-deck-home-surface" aria-label="Decks">
           <div className="psl-deck-builder-header">
-            <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
+            <div className="psl-deck-builder-title-block">
+              <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
+              {isLoadingDecks ? null : (
+                <span className="psl-deck-builder-subheading">
+                  {decks.length} {decks.length === 1 ? "deck" : "decks"}
+                </span>
+              )}
+            </div>
             <div className="psl-vault-card-header-actions">
               <VaultModuleSwitchButtons
                 isSeasonWorkspace={isSeasonWorkspace}
@@ -635,18 +643,18 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 onDrop={(event) => dropSourceCardsIntoDeck(event, deck.deckId)}
                 onMouseUp={(event) => releaseSourceCardsIntoDeck(event, deck.deckId)}
               >
-                <button
-                  aria-label={`Open ${deck.name}`}
-                  className="psl-deck-home-open-button"
-                  onClick={() => openDeck(deck.deckId)}
-                  type="button"
-                >
-                  <span className="psl-deck-home-card-title">{deck.name}</span>
-                  <span className="psl-deck-home-card-size">{vaultDeckTotalCardCount(deck)} cards</span>
-                  <span className="psl-deck-home-card-count">
-                    Minimum {deck.deckSize}
-                  </span>
-                </button>
+                <DeckBoxCard
+                  context={isSeasonWorkspace ? "season" : "profile"}
+                  deck={{
+                    cardCount: vaultDeckTotalCardCount(deck),
+                    colorIdentity: deck.colorIdentity,
+                    id: deck.deckId,
+                    minimumLegalCardCount: deck.deckSize,
+                    name: deck.name,
+                    representativeCard: deck.representativeCard
+                  }}
+                  onOpen={openDeck}
+                />
                 <div className="psl-deck-home-card-actions">
                   <button
                     aria-label={`Copy ${deck.name}`}

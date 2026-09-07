@@ -1,4 +1,5 @@
 import type { SearchPagination } from "../../api/cards";
+import type { DeckCardSummary } from "../../api/decks";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -62,12 +63,15 @@ export interface DeckCardStack {
 
 export interface VaultDeck {
   cards: DeckCard[];
+  cardCount: number;
+  colorIdentity: string[];
   deckId: string;
   deckSize: number;
   isLoaded: boolean;
   maxCopiesPerCard: number | null;
   name: string;
   ownerUserId: string | null;
+  representativeCard: DeckCardSummary | null;
   savedCards: DeckCard[];
   updatedAt: string;
 }

@@ -40,10 +40,10 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   await page.reload();
   await expect(page.getByRole("heading", { name: "Vault / Deck Builder" })).toBeVisible();
   await page.getByRole("button", { name: "Open right decks" }).click();
-  await expect(page.getByRole("button", { name: `Open ${deckName}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
 
   await page.getByRole("button", { name: `Delete ${deckName}` }).click();
   const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
   await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("button", { name: `Open ${deckName}` })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toHaveCount(0);
 });

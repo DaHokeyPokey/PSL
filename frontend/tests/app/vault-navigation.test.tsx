@@ -7,6 +7,9 @@ import {
   normalizedAppStyles,
   vaultRouteFetch,
   renderVaultRoute,
+  renderSeasonVaultRoute,
+  jsonResponse,
+  requestUrl,
   BASE_LIGHTNING_BOLT_CARD,
   COUNTERSPELL_CARD,
   openPaneModule,
@@ -218,7 +221,7 @@ describe("Vault navigation and home", () => {
     expect(paneHeading(rightPaneContent, "Decks")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /open left decks/i })).toBeNull();
     expect(screen.getByRole("button", { name: "Create deck" }).querySelector(".lucide-wallet-cards")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open Deck 1" })).toBeNull();
+    expect(screen.queryByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeNull();
     expect(screen.queryByLabelText("Deck search")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Deck pages" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Deck 1" })).toBeNull();
@@ -227,7 +230,10 @@ describe("Vault navigation and home", () => {
       ".psl-vault-module-panel > .psl-vault-card-list,\n.psl-vault-module-panel > .psl-deck-builder-surface {\n  margin-top: -1px;",
     );
     expect(normalizedAppStyles).toContain(".psl-deck-builder-title-block {\n  display: grid;");
-    expect(normalizedAppStyles).toContain(".psl-deck-home-open-button {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-deck-box-card {");
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid {\n  --psl-deck-home-card-min: 13.5rem;\n\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));\n  gap: 1rem;\n  align-content: start;\n  align-items: start;\n  justify-content: center;"
+    );
     expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: grid;");
     expect(normalizedAppStyles).toContain(".psl-toast-notification {\n  position: fixed;");
     expect(normalizedAppStyles).toContain("top: 1rem;\n  right: 1rem;");
@@ -274,6 +280,66 @@ describe("Vault navigation and home", () => {
     expect(screen.getByRole("button", { name: /open right vault/i })).toBeTruthy();
   });
 
+  it("keeps deck count neutral while deck list loads", async () => {
+    const fallbackFetch = vaultRouteFetch();
+    const pendingDeckList = new Promise<Response>(() => {});
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
+        return pendingDeckList;
+      }
+      return fallbackFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await screen.findByText("Loading decks.");
+
+    expect(screen.queryByText("0 decks", { selector: ".psl-deck-builder-subheading" })).toBeNull();
+  });
+
+  it("renders season deck home with deck-box cards and count", async () => {
+    const fallbackFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1/decks/user-1")) {
+        return jsonResponse({
+          decks: [
+            {
+              id: "season-deck-1",
+              season_id: "season-1",
+              owner_user_id: "user-1",
+              name: "Season Deck",
+              minimum_legal_card_count: 40,
+              max_copies_per_card: 4,
+              card_count: 12,
+              position: 0,
+              representative_card: null,
+              color_identity: ["R"],
+              created_at: "2026-06-05T12:00:00Z",
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ]
+        });
+      }
+      return fallbackFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+
+    expect(screen.getByText("1 deck", { selector: ".psl-deck-builder-subheading" })).toBeTruthy();
+    const deckName = screen.getByText("Season Deck", { selector: ".psl-deck-box-card-name" });
+    expect(deckName.closest(".psl-deck-box-card")?.className).toContain("psl-deck-box-card-season");
+    expect(screen.getByText("12 / 40 cards")).toBeTruthy();
+  });
+
   it("keeps deck copy and delete actions on deck home instead of the active deck workspace", async () => {
     const fetchMock = vaultRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -293,7 +359,9 @@ describe("Vault navigation and home", () => {
     expect(within(deckPanel).queryByRole("button", { name: "Move Later" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Deck home" }));
-    const deckOneCard = screen.getByRole("button", { name: "Open Deck 1" }).closest(".psl-deck-home-card");
+    expect(screen.getByText("1 deck", { selector: ".psl-deck-builder-subheading" })).toBeTruthy();
+    expect(screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
+    const deckOneCard = screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" }).closest(".psl-deck-home-card");
     expect(deckOneCard).toBeTruthy();
     expect(within(deckOneCard as HTMLElement).getByRole("button", { name: "Copy Deck 1" })).toBeTruthy();
     expect(within(deckOneCard as HTMLElement).getByRole("button", { name: "Delete Deck 1" })).toBeTruthy();
@@ -306,16 +374,16 @@ describe("Vault navigation and home", () => {
       );
     });
     expect(screen.getByText("Deck copied.").closest(".psl-toast-notification")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Deck 1 Copy" })).toBeTruthy();
+    expect(screen.getByText("Deck 1 Copy", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
 
-    const deckOneCardAfterCopy = screen.getByRole("button", { name: "Open Deck 1" }).closest(".psl-deck-home-card");
+    const deckOneCardAfterCopy = screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" }).closest(".psl-deck-home-card");
     expect(deckOneCardAfterCopy).toBeTruthy();
     await user.click(within(deckOneCardAfterCopy as HTMLElement).getByRole("button", { name: "Delete Deck 1" }));
     const deleteDeckDialog = screen.getByRole("dialog", { name: "Delete Deck 1" });
     expect(within(deleteDeckDialog).getByText("Are you sure you want to delete this deck?")).toBeTruthy();
     await user.click(within(deleteDeckDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Delete Deck 1" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Open Deck 1" })).toBeTruthy();
+    expect(screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
 
     await user.click(within(deckOneCardAfterCopy as HTMLElement).getByRole("button", { name: "Delete Deck 1" }));
     const confirmedDeleteDeckDialog = screen.getByRole("dialog", { name: "Delete Deck 1" });
@@ -327,9 +395,9 @@ describe("Vault navigation and home", () => {
       );
     });
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Open Deck 1" })).toBeNull();
+      expect(screen.queryByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeNull();
     });
-    expect(screen.getByRole("button", { name: "Open Deck 1 Copy" })).toBeTruthy();
+    expect(screen.getByText("Deck 1 Copy", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
   });
 
   it("defaults profile deck size to 40", async () => {
