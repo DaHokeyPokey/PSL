@@ -112,6 +112,39 @@ describe("Vault search and filters", () => {
     expect(vaultImages[1].getAttribute("alt")).toBe("Lightning Bolt");
   });
 
+  it("changes source card density without changing page-size semantics", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await user.click(within(searchPanel).getByRole("button", { name: "Search" }));
+    await waitFor(() => {
+      expect(within(searchPanel).getAllByRole("img")).toHaveLength(25);
+    });
+
+    const pageSizeSelect = within(searchPanel).getByLabelText("Cards per page") as HTMLSelectElement;
+    expect(within(searchPanel).getByRole("heading", { name: "Card Search" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("toolbar", { name: "Library toolbar" })).toBeTruthy();
+    const densityGroup = within(searchPanel).getByRole("group", { name: "Library density" });
+    const smallButton = within(densityGroup).getByRole("button", { name: "Small density" });
+    const largeButton = within(densityGroup).getByRole("button", { name: "Large density" });
+    const cardScrollArea = searchPanel.querySelector(".psl-vault-card-scroll-area-search");
+
+    expect(largeButton.getAttribute("aria-pressed")).toBe("true");
+    expect(cardScrollArea?.className).toContain("psl-vault-card-density-large");
+    expect(pageSizeSelect.value).toBe("25");
+
+    await user.click(smallButton);
+
+    expect(smallButton.getAttribute("aria-pressed")).toBe("true");
+    expect(largeButton.getAttribute("aria-pressed")).toBe("false");
+    expect(cardScrollArea?.className).toContain("psl-vault-card-density-small");
+    expect(pageSizeSelect.value).toBe("25");
+  });
+
   it("uses the left source reset control without touching deck filters", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();

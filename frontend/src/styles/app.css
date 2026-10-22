@@ -7659,6 +7659,16 @@ html.psl-document-vault {
   scrollbar-width: thin;
 }
 
+.psl-vault-card-scroll-area.psl-vault-card-density-small {
+  --psl-vault-search-card-gap: 0.65rem;
+  --psl-vault-search-card-min: 10.5rem;
+}
+
+.psl-vault-card-scroll-area.psl-vault-card-density-large {
+  --psl-vault-search-card-gap: 1rem;
+  --psl-vault-search-card-min: 13.5rem;
+}
+
 .psl-vault-card-list > .psl-vault-card-scroll-area,
 .psl-deck-builder-surface > .psl-vault-card-scroll-area {
   height: 100%;
