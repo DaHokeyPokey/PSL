@@ -1571,3 +1571,111 @@ def test_member_guard_failure_continues_with_next_group(monkeypatch: pytest.Monk
     assert result == 0
     assert packages.deleted == [named["old_index"].id, named["old_root"].id]
     assert named["child"].id in {item.id for item in packages.versions}
+
+
+def retention_race_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[MutablePackages, dict[str, PackageVersion]]:
+    """N=1: root A retained, unrelated roots B then C deletable, deployed digest kept."""
+    retained = version(1, 20, image_digest=digest("r"))
+    newer_candidate = version(2, 8, image_digest=digest("b"))
+    older_candidate = version(3, 3, image_digest=digest("o"))
+    deployed = version(4, 1, image_digest=digest("d"))
+    named = {
+        "retained": retained,
+        "newer_candidate": newer_candidate,
+        "older_candidate": older_candidate,
+        "deployed": deployed,
+    }
+    registry = MutableRegistry(
+        manifests={item.digest: artifact_manifest() for item in named.values()},
+        referrers={},
+    )
+    packages = MutablePackages(
+        list(named.values()), registry, [file_protection(deployed={deployed.digest})]
+    )
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", lambda *_, **__: packages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", lambda *_, **__: registry)
+    scheduled_environment(monkeypatch, enabled="true")
+    return packages, named
+
+
+def mutate_before_call(
+    monkeypatch: pytest.MonkeyPatch,
+    packages: MutablePackages,
+    method: str,
+    call: int,
+    action: Callable[[], None],
+) -> None:
+    """Run ``action`` just before the ``call``-th call of ``packages.<method>``.
+
+    Calls are the initial scan (1), the first group's preflight (2), then its member
+    guard (3), so ``call=3`` changes state after preflight but before the first delete.
+    """
+    original = getattr(packages, method)
+    calls = 0
+
+    def mutate_then_call() -> object:
+        nonlocal calls
+        calls += 1
+        if calls == call:
+            action()
+        return original()
+
+    monkeypatch.setattr(packages, method, mutate_then_call)
+
+
+def test_retained_root_tagged_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    tagged = version(1, 20, tags=("v1.2.3",), image_digest=named["retained"].digest)
+    mutate_before_call(
+        monkeypatch, packages, "list_versions", 3, lambda: replace_version(packages, tagged)
+    )
+
+    result = run(retention_one_args())
+
+    # B is now the newest eligible root, so only C (outside N=1) is deleted.
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]
+    assert "package state changed after group revalidation" in capsys.readouterr().out
+
+
+def test_retained_root_protected_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    protection = file_protection(
+        deployed={named["deployed"].digest}, protected={named["retained"].digest}
+    )
+    mutate_before_call(
+        monkeypatch,
+        packages,
+        "get_protection_config",
+        3,
+        lambda: packages.protection.__setitem__(0, protection),
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]
+
+
+def test_retained_root_removed_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    retained = named["retained"]
+
+    def remove_retained() -> None:
+        packages.versions.remove(retained)
+        packages.registry.manifests.pop(retained.digest)
+
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, remove_retained)
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]
