@@ -92,7 +92,7 @@ Use the immutable digest printed by publication for rollout and rollback. Pass t
 
 Density changes presentation only: API page size, submitted search, filters, ordering, pagination, quantities, selection, drag/drop, inspect/transform, and explicit save/delete behavior remain separate. The season entry point uses the same builder, with Season Pool read-only boundaries preserved.
 
-See the [frontend workspace and regression notes](../../frontend/README.md#vault-and-season-vaults) and [focused route/test map](../../.lazytrails/maps/route-test-map.md). These presentation changes add no routes, API contracts, or database schema.
+See the [frontend workspace and regression notes](../../frontend/README.md#vault-and-season-vaults). These presentation changes add no routes, API contracts, or database schema.
 
 ### Frontend areas
 
