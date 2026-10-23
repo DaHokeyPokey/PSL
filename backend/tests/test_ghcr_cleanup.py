@@ -6,7 +6,7 @@ import hashlib
 import json
 import sys
 import urllib.error
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from email.message import Message
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     GHCRRegistryClient,
     GitHubPackagesClient,
     HttpRequestError,
+    OCIReport,
     PackageVersion,
     ProtectionConfig,
     Snapshot,
@@ -802,11 +803,17 @@ def scheduled_run_fakes(
             relationships_complete=True,
             safety_complete=True,
             safety_reason="",
+            oci_report=OCIReport(
+                {}, {}, frozenset(item.digest for item in versions if item.digest)
+            ),
         )
 
     class FakePackages:
         def __init__(self, *_: object, **__: object) -> None:
             pass
+
+        def get_version(self, version_id: int) -> PackageVersion:
+            return next(item for item in versions if item.id == version_id)
 
         def get_protection_config(self) -> ProtectionConfig:
             return ProtectionConfig(deployed_digests=file_deployed, protected_digests=frozenset())
@@ -817,6 +824,9 @@ def scheduled_run_fakes(
     class FakeRegistry:
         def __init__(self, *_: object, **__: object) -> None:
             pass
+
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -914,6 +924,9 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     class FakeRegistry:
         def __init__(self, *_: object, **__: object) -> None:
             pass
+
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
 
     def fake_snapshot(*_: object) -> Snapshot:
         nonlocal snapshot_calls
@@ -1066,9 +1079,10 @@ class MutableRegistry:
     ) -> None:
         self.manifests = manifests
         self.referrers = referrers
+        self.tags: dict[str, str] = {}
 
     def resolve_tag(self, tag: str) -> str | None:
-        return None
+        return self.tags.get(tag)
 
     def get_manifest(self, image_digest: str) -> dict[str, object]:
         if image_digest not in self.manifests:
@@ -1096,6 +1110,12 @@ class MutablePackages:
     def list_versions(self) -> tuple[PackageVersion, ...]:
         return tuple(self.versions)
 
+    def get_version(self, version_id: int) -> PackageVersion:
+        match = next((item for item in self.versions if item.id == version_id), None)
+        if match is None:
+            raise HttpRequestError("GitHub Packages API request failed (404)", 404)
+        return match
+
     def get_protection_config(self) -> ProtectionConfig:
         result = self.protection[0] if len(self.protection) == 1 else self.protection.pop(0)
         if isinstance(result, CleanupError):
@@ -1122,6 +1142,8 @@ def artifact_manifest(subject: str | None = None) -> dict[str, object]:
 def historical_closure_fixture(
     monkeypatch: pytest.MonkeyPatch,
     protection: list[ProtectionConfig | CleanupError],
+    *,
+    second_old_root: bool = False,
 ) -> tuple[MutablePackages, dict[str, PackageVersion]]:
     """Newest root kept (N=1), deployed digest kept, old index + child + attestation deletable.
 
@@ -1159,7 +1181,29 @@ def historical_closure_fixture(
         "attestation": attestation,
         "deployed": deployed,
     }
+    if second_old_root:
+        old_root = version(6, 3, image_digest=digest("o"))
+        registry.manifests[old_root.digest] = artifact_manifest()
+        packages.versions.append(old_root)
+        named["old_root"] = old_root
     return packages, named
+
+
+def delete_then(
+    monkeypatch: pytest.MonkeyPatch,
+    packages: MutablePackages,
+    after_id: int,
+    action: Callable[[], None],
+) -> None:
+    """Run ``action`` right after the version ``after_id`` is deleted."""
+    delete_version = packages.delete_version
+
+    def delete_and_mutate(version_id: int) -> None:
+        delete_version(version_id)
+        if version_id == after_id:
+            action()
+
+    monkeypatch.setattr(packages, "delete_version", delete_and_mutate)
 
 
 def file_protection(
@@ -1305,3 +1349,107 @@ def test_initial_protection_file_failure_fails_safe_before_snapshot(
     assert result == 1
     assert packages.deleted == []
     assert "deleted versions: 0" in capsys.readouterr().out
+
+
+def test_protection_change_between_member_deletions_keeps_later_members(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={named["child"].digest})
+        ),
+    )
+
+    result = run(retention_one_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, named["attestation"].id} <= {
+        item.id for item in packages.versions
+    }
+    assert "became explicitly protected" in output
+
+
+def test_member_tagged_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    child = named["child"]
+
+    def tag_child() -> None:
+        index = packages.versions.index(child)
+        packages.versions[index] = PackageVersion(
+            id=child.id,
+            digest=child.digest,
+            tags=("v1.2.3",),
+            created_at=child.created_at,
+            metadata_complete=True,
+        )
+
+    delete_then(monkeypatch, packages, named["old_index"].id, tag_child)
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+
+
+def test_member_becoming_latest_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.registry.tags.__setitem__("latest", named["child"].digest),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+
+
+def test_unscanned_protected_digest_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={digest("z")})
+        ),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "not scanned" in capsys.readouterr().out
+
+
+def test_member_guard_failure_continues_with_next_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [], second_old_root=True)
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={named["child"].digest})
+        ),
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["old_index"].id, named["old_root"].id]
+    assert named["child"].id in {item.id for item in packages.versions}

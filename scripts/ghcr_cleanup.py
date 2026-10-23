@@ -1216,7 +1216,7 @@ def run(args: argparse.Namespace) -> int:
                 skipped_count += 1
         for group in groups:
             try:
-                ordered = _revalidate_group(
+                ordered, preflight_report = _revalidate_group(
                     group,
                     args,
                     packages,
@@ -1230,6 +1230,23 @@ def run(args: argparse.Namespace) -> int:
                 skipped_count += len(group)
                 continue
             for position, member in enumerate(ordered):
+                try:
+                    _guard_member(
+                        member,
+                        args,
+                        packages,
+                        registry,
+                        manual_protected,
+                        manual_deployed,
+                        preflight_report,
+                    )
+                except CleanupError as error:
+                    # Leave the rest of this group; the next group gets its own full preflight.
+                    for remaining in ordered[position:]:
+                        reason = f"group stopped before deletion: {error}"
+                        print(format_decision(Decision(remaining, DecisionAction.SKIP, reason)))
+                    skipped_count += len(ordered) - position
+                    break
                 try:
                     packages.delete_version(member.id)
                 except CleanupError as error:
@@ -1267,9 +1284,11 @@ def _revalidate_group(
     registry: GHCRRegistryClient,
     manual_protected: frozenset[str],
     manual_deployed: frozenset[str],
-) -> tuple[PackageVersion, ...]:
+) -> tuple[tuple[PackageVersion, ...], OCIReport]:
     """Re-read protection and registry state, then return the group in deletion order.
 
+    Also returns the fresh OCI report so each member's pre-delete guard can resolve
+    protection closures without rescanning a partly deleted group.
     Raises CleanupError naming the first reason the group is no longer safe to delete.
     """
     fresh_protected, fresh_deployed = _load_protection(packages, manual_protected, manual_deployed)
@@ -1294,8 +1313,49 @@ def _revalidate_group(
     group_ids = frozenset(member.id for member in group)
     for fresh_group in deletion_groups(fresh):
         if frozenset(member.id for member in fresh_group) == group_ids:
-            return fresh_group
+            return fresh_group, fresh.oci_report
     raise CleanupError("deletion group changed during revalidation")
+
+
+def _guard_member(
+    member: PackageVersion,
+    args: argparse.Namespace,
+    packages: GitHubPackagesClient,
+    registry: GHCRRegistryClient,
+    manual_protected: frozenset[str],
+    manual_deployed: frozenset[str],
+    report: OCIReport,
+) -> None:
+    """Check mutable safety state immediately before deleting one group member.
+
+    Uses the group preflight's OCI report instead of rescanning: manifests are immutable,
+    so relationships among undeleted objects are unchanged, and a rescan would see the
+    partly deleted group. Any digest the preflight did not scan stops the group.
+    Raises CleanupError naming why the member must not be deleted.
+    """
+    fresh_protected, fresh_deployed = _load_protection(packages, manual_protected, manual_deployed)
+    if not _authorized_deletion(args, fresh_deployed):
+        raise CleanupError("deletion no longer authorized after protection refresh")
+    tag_digests: set[str] = set()
+    for tag in ("beta", "latest"):
+        tag_digest = registry.resolve_tag(tag)
+        if tag_digest is not None:
+            tag_digests.add(tag_digest)
+    if member.digest in tag_digests:
+        raise CleanupError("candidate became current beta/latest digest")
+    operational = fresh_protected | fresh_deployed
+    if member.digest in operational:
+        raise CleanupError("candidate became explicitly protected")
+    unscanned = (operational | tag_digests) - report.scanned_manifests
+    if unscanned:
+        raise CleanupError("protected or tagged digest was not scanned during group revalidation")
+    if member.digest in _oci_closure(report, operational | tag_digests):
+        raise CleanupError("candidate became required by protected OCI object")
+    refreshed = packages.get_version(member.id)
+    if refreshed.id != member.id or refreshed.digest != member.digest:
+        raise CleanupError("metadata changed before deletion")
+    if not _version_usable(refreshed) or refreshed.tags:
+        raise CleanupError("candidate became tagged or ambiguous before deletion")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
