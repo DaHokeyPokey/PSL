@@ -887,6 +887,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
+        oci_report=OCIReport({}, {}, frozenset(item.digest for item in versions)),
     )
     mutated_plan = classify_versions(
         versions,
@@ -903,6 +904,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
+        oci_report=OCIReport({}, {}, frozenset(item.digest for item in versions)),
     )
     snapshots = iter((initial, initial, mutated))
     snapshot_calls = 0
@@ -1451,7 +1453,49 @@ def test_unscanned_tagged_version_between_deletions_stops_group(
     run(retention_one_args())
 
     assert packages.deleted == [named["old_index"].id]
-    assert "not scanned" in capsys.readouterr().out
+    assert "appeared after group revalidation" in capsys.readouterr().out
+
+
+def test_new_untagged_root_referencing_next_member_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    # A concurrent publish pushes an untagged index that reuses the child manifest
+    # before any moving tag points at it.
+    new_index = version(9, 21, image_digest=digest("x"))
+
+    def publish_untagged_index() -> None:
+        packages.registry.manifests[new_index.digest] = {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [{"digest": named["child"].digest}],
+        }
+        packages.versions.append(new_index)
+
+    delete_then(monkeypatch, packages, named["old_index"].id, publish_untagged_index)
+
+    run(retention_one_args())
+
+    remaining = {item.id for item in packages.versions}
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, named["attestation"].id} <= remaining
+    assert "appeared after group revalidation" in capsys.readouterr().out
+
+
+def test_new_unrelated_untagged_version_stops_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    unrelated = version(9, 21, image_digest=digest("u"))
+
+    def publish_unrelated() -> None:
+        packages.registry.manifests[unrelated.digest] = artifact_manifest()
+        packages.versions.append(unrelated)
+
+    delete_then(monkeypatch, packages, named["old_index"].id, publish_unrelated)
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
 
 
 def test_ambiguous_version_between_deletions_stops_group(

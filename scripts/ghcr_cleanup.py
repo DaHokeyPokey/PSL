@@ -1345,6 +1345,10 @@ def _guard_member(
         raise CleanupError("metadata changed before deletion")
     if refreshed.tags:
         raise CleanupError("candidate became tagged before deletion")
+    # Preflight scanned every listed version, and deleted members drop out of the list,
+    # so an unscanned digest is new: its retention position and OCI references are unknown.
+    if any(version.digest not in report.scanned_manifests for version in versions):
+        raise CleanupError("package version appeared after group revalidation")
     # Every tagged version, not only beta/latest, protects its OCI closure.
     tag_digests: set[str] = {version.digest for version in versions if version.tags and version.digest}
     for tag in ("beta", "latest"):
