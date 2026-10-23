@@ -14,12 +14,13 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-DEFAULT_RETENTION_COUNT = 10
+DEFAULT_RETENTION_COUNT = 20
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
 REGISTRY_REPOSITORY = "dahokeypokey/psl"
 REGISTRY_HOST = "ghcr.io"
 DELETE_CONFIRMATION = "DELETE_GHCR_HISTORY"
+SCHEDULED_DELETION_ENABLED_ENV = "GHCR_SCHEDULED_DELETION_ENABLED"
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _INDEX_MEDIA_TYPES = frozenset(
     {
@@ -951,12 +952,14 @@ def format_decision(decision: Decision, *, suffix: str = "") -> str:
 
 
 def _print_summary(
-    plan: RetentionPlan,
+    snapshot: Snapshot,
     retention_count: int,
-    deployed_digests: frozenset[str],
+    dry_run: bool,
     deleted_count: int,
     skipped_count: int,
 ) -> None:
+    plan = snapshot.plan
+    deployed_digests = snapshot.deployed_digests
     tagged_count = sum(bool(version.tags) for version in (decision.version for decision in plan.decisions))
     protected_count = sum(
         decision.action is DecisionAction.KEEP
@@ -967,7 +970,18 @@ def _print_summary(
         decision.version.digest in deployed_digests for decision in plan.decisions
     )
     print("\nCleanup summary")
+    print(f"execution mode: {'dry-run' if dry_run else 'destructive'}")
+    print(f"scheduled deletion enabled: {str(_scheduled_deletion_enabled()).lower()}")
     print(f"configured retention count: {retention_count}")
+    print(f"resolved moving-tag roots: {' '.join(sorted(snapshot.current_tag_digests)) or 'none'}")
+    print(
+        "operationally protected roots: "
+        f"{len(snapshot.protected_digests | snapshot.deployed_digests)}"
+    )
+    print(f"configured deployed digests: {' '.join(sorted(deployed_digests)) or 'none'}")
+    print(
+        f"configured protected digests: {' '.join(sorted(snapshot.protected_digests)) or 'none'}"
+    )
     print(f"total versions discovered: {len(plan.decisions)}")
     print(f"tagged versions: {tagged_count}")
     print(f"protected versions: {protected_count}")
@@ -979,13 +993,20 @@ def _print_summary(
     print(f"skipped/ambiguous versions: {skipped_count}")
 
 
-def _authorized_deletion(args: argparse.Namespace) -> bool:
-    return (
-        args.allow_delete
-        and os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
-        and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-        and os.environ.get("GHCR_DELETE_CONFIRMATION") == DELETE_CONFIRMATION
-    )
+def _scheduled_deletion_enabled() -> bool:
+    return os.environ.get(SCHEDULED_DELETION_ENABLED_ENV) == "true"
+
+
+def _authorized_deletion(args: argparse.Namespace, deployed_digests: frozenset[str]) -> bool:
+    if not args.allow_delete or os.environ.get("GITHUB_ACTIONS", "").lower() != "true":
+        return False
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if event_name == "workflow_dispatch":
+        return os.environ.get("GHCR_DELETE_CONFIRMATION") == DELETE_CONFIRMATION
+    if event_name == "schedule":
+        # Unattended deletion needs a durable deployed digest; otherwise stay report-only.
+        return _scheduled_deletion_enabled() and bool(deployed_digests)
+    return False
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1017,6 +1038,8 @@ def run(args: argparse.Namespace) -> int:
     except (CleanupError, ValueError) as error:
         print(f"SKIP     all versions  {error}")
         print("\nCleanup summary")
+        print("execution mode: dry-run")
+        print(f"scheduled deletion enabled: {str(_scheduled_deletion_enabled()).lower()}")
         print(f"configured retention count: {getattr(args, 'retention_count', DEFAULT_RETENTION_COUNT)}")
         print("total versions discovered: unavailable")
         print("deletion candidates: 0")
@@ -1024,8 +1047,14 @@ def run(args: argparse.Namespace) -> int:
         print("skipped/ambiguous versions: unavailable")
         return 1
 
-    authorized = _authorized_deletion(args)
+    authorized = _authorized_deletion(args, deployed_digests)
     dry_run = args.dry_run or not authorized
+    if (
+        os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+        and _scheduled_deletion_enabled()
+        and not deployed_digests
+    ):
+        print("SKIP     scheduled deletion  no deployed digest configured; running report-only")
     for decision in initial.plan.decisions:
         if decision.action is DecisionAction.DELETE:
             suffix = "dry-run" if dry_run else "pending revalidation"
@@ -1079,9 +1108,9 @@ def run(args: argparse.Namespace) -> int:
                 skipped_count += 1
 
     _print_summary(
-        initial.plan,
+        initial,
         args.retention_count,
-        deployed_digests,
+        dry_run,
         deleted_count,
         skipped_count,
     )

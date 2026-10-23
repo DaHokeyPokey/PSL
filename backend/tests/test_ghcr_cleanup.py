@@ -20,11 +20,13 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     HttpRequestError,
     PackageVersion,
     Snapshot,
+    _authorized_deletion,
     _snapshot,
     classify_versions,
     collect_protected_oci_digests,
     format_decision,
     paginate_versions,
+    parse_digest_values,
     parse_package_version,
     resolve_current_tag_digests,
     revalidate_candidate,
@@ -77,13 +79,13 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_ten() -> None:
-    history = [version(index, index) for index in range(1, 12)]
+def test_default_retention_count_is_twenty() -> None:
+    history = [version(index, index) for index in range(1, 22)]
 
     plan = classify_versions(history)
 
-    assert DEFAULT_RETENTION_COUNT == 10
-    assert len(plan.historical_retained) == 10
+    assert DEFAULT_RETENTION_COUNT == 20
+    assert len(plan.historical_retained) == 20
     assert len(plan.deletion_candidates) == 1
     assert plan.deletion_candidates[0].id == 1
 
@@ -619,6 +621,233 @@ def test_candidate_revalidation_skips_relationship_failure() -> None:
     assert decision.reason == "OCI relationship scan incomplete"
 
 
+def test_deployed_digest_older_than_retention_window_is_retained() -> None:
+    deployed = version(1, 1, image_digest=digest("d"))
+    history = [deployed, *(version(index, index) for index in range(2, 6))]
+
+    plan = classify_versions(history, retention_count=2, deployed_digests={deployed.digest})
+
+    assert plan.decision_for(deployed.id).action is DecisionAction.KEEP
+    assert deployed not in plan.deletion_candidates
+
+
+def test_rollback_digest_older_than_retention_window_is_retained() -> None:
+    rollback = version(1, 1, image_digest=digest("r"))
+    history = [rollback, *(version(index, index) for index in range(2, 6))]
+
+    plan = classify_versions(history, retention_count=2, protected_digests={rollback.digest})
+
+    assert plan.decision_for(rollback.id).action is DecisionAction.KEEP
+    assert rollback not in plan.deletion_candidates
+
+
+def cleanup_args(*, deployed_digest: str = "", protected_digests: str = "") -> argparse.Namespace:
+    return argparse.Namespace(
+        retention_count=0,
+        protected_digests=protected_digests,
+        deployed_digest=deployed_digest,
+        dry_run=False,
+        allow_delete=True,
+    )
+
+
+def scheduled_environment(monkeypatch: pytest.MonkeyPatch, *, enabled: str | None) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.delenv("GHCR_DELETE_CONFIRMATION", raising=False)
+    if enabled is None:
+        monkeypatch.delenv("GHCR_SCHEDULED_DELETION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("GHCR_SCHEDULED_DELETION_ENABLED", enabled)
+
+
+def test_scheduled_deletion_is_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled=None)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+@pytest.mark.parametrize("value", ["", "false", "TRUE ", "yes", "1"])
+def test_scheduled_deletion_requires_exact_enablement(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled=value)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_enabled_scheduled_deletion_is_authorized_with_deployed_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    assert _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_enabled_scheduled_deletion_without_deployed_digest_stays_report_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset())
+
+
+@pytest.mark.parametrize("value", ["TRUE", "True", " true"])
+def test_scheduled_deletion_enablement_is_case_and_space_sensitive(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled=value)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+@pytest.mark.parametrize("event_name", ["push", "workflow_run", "repository_dispatch", ""])
+def test_other_events_never_authorize_deletion(
+    monkeypatch: pytest.MonkeyPatch, event_name: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_scheduled_deletion_requires_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    monkeypatch.delenv("GITHUB_ACTIONS")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_scheduled_deletion_requires_allow_delete_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    args = cleanup_args()
+    args.allow_delete = False
+
+    assert not _authorized_deletion(args, frozenset({digest("d")}))
+
+
+def test_scheduled_run_ignores_manual_confirmation_without_enablement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled=None)
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_manual_confirmed_deletion_remains_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+    monkeypatch.delenv("GHCR_SCHEDULED_DELETION_ENABLED", raising=False)
+
+    assert _authorized_deletion(cleanup_args(), frozenset())
+
+
+def test_workflow_concatenated_digest_sources_parse_as_one_set() -> None:
+    manual = digest("m")
+    configured = digest("v")
+
+    assert parse_digest_values(f" {manual} {configured}, ") == frozenset({manual, configured})
+    assert parse_digest_values(" ") == frozenset()
+    with pytest.raises(CleanupError):
+        parse_digest_values(f" {manual} not-a-digest")
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["deployed_digest", "protected_digests"],
+)
+def test_malformed_configured_digest_fails_safe_before_registry_access(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], field: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    def unexpected_client(*_: object, **__: object) -> None:
+        raise AssertionError("registry must not be contacted with invalid protection config")
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", unexpected_client)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", unexpected_client)
+
+    result = run(cleanup_args(**{field: "sha256:not-a-digest"}))
+
+    assert result == 1
+    assert "deleted versions: 0" in capsys.readouterr().out
+
+
+def scheduled_run_fakes(
+    monkeypatch: pytest.MonkeyPatch, versions: tuple[PackageVersion, ...], deleted: list[int]
+) -> None:
+    def snapshot(*args: object) -> Snapshot:
+        deployed = args[4]
+        assert isinstance(deployed, frozenset)
+        return Snapshot(
+            versions=versions,
+            plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
+            current_tag_digests=frozenset(),
+            protected_digests=frozenset(),
+            deployed_digests=deployed,
+            related_digests=frozenset(),
+            relationships_complete=True,
+            safety_complete=True,
+            safety_reason="",
+        )
+
+    class FakePackages:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def delete_version(self, version_id: int) -> None:
+            deleted.append(version_id)
+
+    class FakeRegistry:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
+    monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", snapshot)
+
+
+def test_enabled_scheduled_run_deletes_only_unprotected_history(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deployed = version(1, 1, image_digest=digest("d"))
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(monkeypatch, (deployed, old), deleted)
+
+    result = run(cleanup_args(deployed_digest=deployed.digest))
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == [old.id]
+    assert "execution mode: destructive" in output
+    assert "scheduled deletion enabled: true" in output
+    assert f"configured deployed digests: {deployed.digest}" in output
+    assert "configured protected digests: none" in output
+
+
+def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(monkeypatch, (old,), deleted)
+
+    result = run(cleanup_args(deployed_digest=""))
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == []
+    assert "execution mode: dry-run" in output
+    assert "scheduled deletion enabled: true" in output
+    assert "no deployed digest configured" in output
+
+
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     first = version(1, 1)
     second = version(2, 2)
@@ -676,7 +905,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
     monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", fake_snapshot)
-    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda _: True)
+    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda *_: True)
 
     result = run(
         argparse.Namespace(
@@ -711,7 +940,15 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "10"' in workflow
+    assert 'default: "20"' in workflow
+    assert "inputs.retention_count || '20'" in workflow
+    assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
+    assert "vars.GHCR_DEPLOYED_DIGESTS" in workflow
+    assert "vars.GHCR_PROTECTED_DIGESTS" in workflow
+    assert '"$GITHUB_EVENT_NAME" == "schedule"' in workflow
+    assert '"$GHCR_SCHEDULED_DELETION_ENABLED" == "true"' in workflow
+    assert "secrets." not in workflow
+    assert "persist-credentials: false" in workflow
     assert "default: true" in workflow
     assert "DELETE_GHCR_HISTORY" in workflow
     assert '"$GITHUB_EVENT_NAME" == "workflow_dispatch"' in workflow
