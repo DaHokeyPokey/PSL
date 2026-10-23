@@ -812,8 +812,8 @@ def scheduled_run_fakes(
         def __init__(self, *_: object, **__: object) -> None:
             pass
 
-        def get_version(self, version_id: int) -> PackageVersion:
-            return next(item for item in versions if item.id == version_id)
+        def list_versions(self) -> tuple[PackageVersion, ...]:
+            return versions
 
         def get_protection_config(self) -> ProtectionConfig:
             return ProtectionConfig(deployed_digests=file_deployed, protected_digests=frozenset())
@@ -912,8 +912,8 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         def __init__(self, *_: object, **__: object) -> None:
             pass
 
-        def get_version(self, version_id: int) -> PackageVersion:
-            return next(item for item in versions if item.id == version_id)
+        def list_versions(self) -> tuple[PackageVersion, ...]:
+            return versions
 
         def get_protection_config(self) -> ProtectionConfig:
             return ProtectionConfig(deployed_digests=frozenset(), protected_digests=frozenset())
@@ -1397,6 +1397,80 @@ def test_member_tagged_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch
     run(retention_one_args())
 
     assert packages.deleted == [named["old_index"].id]
+
+
+def replace_version(packages: MutablePackages, replacement: PackageVersion) -> None:
+    index = next(i for i, item in enumerate(packages.versions) if item.id == replacement.id)
+    packages.versions[index] = replacement
+
+
+def test_other_version_tagged_between_deletions_protects_its_closure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    attestation = named["attestation"]
+    # The attestation's subject is the old index, whose closure contains the child.
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: replace_version(
+            packages,
+            PackageVersion(
+                id=attestation.id,
+                digest=attestation.digest,
+                tags=("v1.2.3",),
+                created_at=attestation.created_at,
+                metadata_complete=True,
+            ),
+        ),
+    )
+
+    run(retention_one_args())
+
+    remaining = {item.id for item in packages.versions}
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, attestation.id} <= remaining
+    assert "required by protected OCI object" in capsys.readouterr().out
+
+
+def test_unscanned_tagged_version_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    new_tagged = version(9, 21, tags=("v2.0.0",), image_digest=digest("t"))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.versions.append(new_tagged),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "not scanned" in capsys.readouterr().out
+
+
+def test_ambiguous_version_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    ambiguous = version(9, 21, image_digest=digest("q"), metadata_complete=False)
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.versions.append(ambiguous),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "ambiguous" in capsys.readouterr().out
 
 
 def test_member_becoming_latest_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:

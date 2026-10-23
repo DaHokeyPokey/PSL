@@ -1328,7 +1328,8 @@ def _guard_member(
 ) -> None:
     """Check mutable safety state immediately before deleting one group member.
 
-    Uses the group preflight's OCI report instead of rescanning: manifests are immutable,
+    Refreshes the protection file, the full paginated package-version list (all tags),
+    and beta/latest. Uses the group preflight's OCI report instead of rescanning: manifests are immutable,
     so relationships among undeleted objects are unchanged, and a rescan would see the
     partly deleted group. Any digest the preflight did not scan stops the group.
     Raises CleanupError naming why the member must not be deleted.
@@ -1336,7 +1337,16 @@ def _guard_member(
     fresh_protected, fresh_deployed = _load_protection(packages, manual_protected, manual_deployed)
     if not _authorized_deletion(args, fresh_deployed):
         raise CleanupError("deletion no longer authorized after protection refresh")
-    tag_digests: set[str] = set()
+    versions = packages.list_versions()
+    if any(not _version_usable(version) for version in versions):
+        raise CleanupError("package metadata became ambiguous before deletion")
+    refreshed = next((version for version in versions if version.id == member.id), None)
+    if refreshed is None or refreshed.digest != member.digest:
+        raise CleanupError("metadata changed before deletion")
+    if refreshed.tags:
+        raise CleanupError("candidate became tagged before deletion")
+    # Every tagged version, not only beta/latest, protects its OCI closure.
+    tag_digests: set[str] = {version.digest for version in versions if version.tags and version.digest}
     for tag in ("beta", "latest"):
         tag_digest = registry.resolve_tag(tag)
         if tag_digest is not None:
@@ -1351,11 +1361,6 @@ def _guard_member(
         raise CleanupError("protected or tagged digest was not scanned during group revalidation")
     if member.digest in _oci_closure(report, operational | tag_digests):
         raise CleanupError("candidate became required by protected OCI object")
-    refreshed = packages.get_version(member.id)
-    if refreshed.id != member.id or refreshed.digest != member.digest:
-        raise CleanupError("metadata changed before deletion")
-    if not _version_usable(refreshed) or refreshed.tags:
-        raise CleanupError("candidate became tagged or ambiguous before deletion")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
