@@ -46,96 +46,100 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
   await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toHaveCount(0);
-});
 
-test("changes rendered card density in a half-width pane without changing API pagination", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Reuse this login so density coverage does not consume another auth-rate-limit slot.
+  await test.step("changes rendered card density in a half-width pane without changing API pagination", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
 
-  const imageUri = "data:image/svg+xml," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
-  );
-  const cards = Array.from({ length: 75 }, (_, index) => ({
-    id: `density-card-${index + 1}`,
-    name: `Density Card ${index + 1}`,
-    set: { id: "density-set", code: "tst", name: "Density Test", released_at: null },
-    collector_number: String(index + 1),
-    rarity: "common",
-    mana_cost: "{1}",
-    cmc: "1",
-    type_line: "Artifact",
-    oracle_text: null,
-    power: null,
-    toughness: null,
-    colors: [],
-    color_identity: [],
-    keywords: [],
-    layout: "normal",
-    image_uris: { normal: imageUri, small: imageUri },
-    finishes: ["nonfoil"]
-  }));
-  const searchRequests: Array<{ limit: string | null; offset: string | null }> = [];
-  await page.route("**/api/v1/cards/search?**", async (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const limit = params.get("limit");
-    const offset = params.get("offset");
-    searchRequests.push({ limit, offset });
-    const pageSize = Number(limit ?? "25");
-    const start = Number(offset ?? "0");
-    await route.fulfill({
-      json: {
-        items: cards.slice(start, start + pageSize),
-        pagination: {
-          limit: pageSize,
-          offset: start,
-          has_more: start + pageSize < cards.length,
-          total_count: cards.length
+    const imageUri = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
+    );
+    const cards = Array.from({ length: 75 }, (_, index) => ({
+      id: `density-card-${index + 1}`,
+      name: `Density Card ${index + 1}`,
+      set: { id: "density-set", code: "tst", name: "Density Test", released_at: null },
+      collector_number: String(index + 1),
+      rarity: "common",
+      mana_cost: "{1}",
+      cmc: "1",
+      type_line: "Artifact",
+      oracle_text: null,
+      power: null,
+      toughness: null,
+      colors: [],
+      color_identity: [],
+      keywords: [],
+      layout: "normal",
+      image_uris: { normal: imageUri, small: imageUri },
+      finishes: ["nonfoil"]
+    }));
+    const searchRequests: Array<{ limit: string | null; offset: string | null }> = [];
+    await page.route("**/api/v1/cards/search?**", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const limit = params.get("limit");
+      const offset = params.get("offset");
+      searchRequests.push({ limit, offset });
+      const pageSize = Number(limit ?? "25");
+      const start = Number(offset ?? "0");
+      await route.fulfill({
+        json: {
+          items: cards.slice(start, start + pageSize),
+          pagination: {
+            limit: pageSize,
+            offset: start,
+            has_more: start + pageSize < cards.length,
+            total_count: cards.length
+          }
         }
-      }
+      });
     });
+
+    await page.goto("/vault");
+    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
+    await expect(leftPane).toBeVisible();
+    await expect(rightPane).toBeVisible();
+    const leftWidth = await leftPane.evaluate((element) => element.getBoundingClientRect().width);
+    const rightWidth = await rightPane.evaluate((element) => element.getBoundingClientRect().width);
+    const workspaceWidth = await page.locator(".psl-vault-deck-workspace")
+      .evaluate((element) => element.getBoundingClientRect().width);
+    expect(leftWidth / workspaceWidth).toBeGreaterThan(0.4);
+    expect(leftWidth / workspaceWidth).toBeLessThan(0.6);
+    expect(rightWidth / workspaceWidth).toBeGreaterThan(0.4);
+    expect(rightWidth / workspaceWidth).toBeLessThan(0.6);
+
+    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
+    const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
+    await leftPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(searchPanel.getByRole("img", { name: "Density Card 1", exact: true })).toBeVisible();
+    await expect(searchPanel.locator(".psl-vault-search-card-tile")).toHaveCount(25);
+    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "0" });
+
+    const grid = searchPanel.locator(".psl-vault-search-card-grid");
+    const firstRowColumns = () => grid.evaluate((element) => {
+      const tops = Array.from(element.querySelectorAll(".psl-vault-search-card-tile"))
+        .map((card) => card.getBoundingClientRect().top);
+      return tops.filter((top) => Math.abs(top - tops[0]) < 1).length;
+    });
+    const largeButton = searchPanel.getByRole("button", { name: "Large density", exact: true });
+    const smallButton = searchPanel.getByRole("button", { name: "Small density", exact: true });
+    await expect(largeButton).toHaveAttribute("aria-pressed", "true");
+    const largeColumns = await firstRowColumns();
+    expect(largeColumns).toBeGreaterThan(0);
+
+    await smallButton.click();
+    await expect(smallButton).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(firstRowColumns).toBeGreaterThan(largeColumns);
+    await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
+    await expect(searchPanel.getByRole("img", { name: "Density Card 26", exact: true })).toBeVisible();
+    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "25" });
+
+    await largeButton.click();
+    await expect(largeButton).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(firstRowColumns).toBe(largeColumns);
+    await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
+    await expect(searchPanel.getByRole("img", { name: "Density Card 51", exact: true })).toBeVisible();
+    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "50" });
+    expect(searchRequests.every((request) => request.limit === "25")).toBe(true);
   });
-
-  await loginAs(page, users.member);
-  await page.goto("/vault");
-  const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-  const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
-  await expect(leftPane).toBeVisible();
-  await expect(rightPane).toBeVisible();
-  const leftWidth = await leftPane.evaluate((element) => element.getBoundingClientRect().width);
-  const rightWidth = await rightPane.evaluate((element) => element.getBoundingClientRect().width);
-  expect(leftWidth / (leftWidth + rightWidth)).toBeGreaterThan(0.4);
-  expect(leftWidth / (leftWidth + rightWidth)).toBeLessThan(0.6);
-
-  await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
-  const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
-  await leftPane.getByRole("button", { name: "Search", exact: true }).click();
-  await expect(searchPanel.getByRole("img", { name: "Density Card 1", exact: true })).toBeVisible();
-  await expect(searchPanel.locator(".psl-vault-search-card-tile")).toHaveCount(25);
-  expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "0" });
-
-  const grid = searchPanel.locator(".psl-vault-search-card-grid");
-  const firstRowColumns = () => grid.evaluate((element) => {
-    const tops = Array.from(element.querySelectorAll(".psl-vault-search-card-tile"))
-      .map((card) => card.getBoundingClientRect().top);
-    return tops.filter((top) => Math.abs(top - tops[0]) < 1).length;
-  });
-  const largeButton = searchPanel.getByRole("button", { name: "Large density", exact: true });
-  const smallButton = searchPanel.getByRole("button", { name: "Small density", exact: true });
-  await expect(largeButton).toHaveAttribute("aria-pressed", "true");
-  const largeColumns = await firstRowColumns();
-  expect(largeColumns).toBeGreaterThan(0);
-
-  await smallButton.click();
-  await expect(smallButton).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(firstRowColumns).toBeGreaterThan(largeColumns);
-  await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
-  await expect(searchPanel.getByRole("img", { name: "Density Card 26", exact: true })).toBeVisible();
-  expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "25" });
-
-  await largeButton.click();
-  await expect(largeButton).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(firstRowColumns).toBe(largeColumns);
-  await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
-  await expect(searchPanel.getByRole("img", { name: "Density Card 51", exact: true })).toBeVisible();
-  expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "50" });
-  expect(searchRequests.every((request) => request.limit === "25")).toBe(true);
 });
