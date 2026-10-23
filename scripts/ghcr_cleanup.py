@@ -9,7 +9,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -21,6 +21,10 @@ REGISTRY_REPOSITORY = "dahokeypokey/psl"
 REGISTRY_HOST = "ghcr.io"
 DELETE_CONFIRMATION = "DELETE_GHCR_HISTORY"
 SCHEDULED_DELETION_ENABLED_ENV = "GHCR_SCHEDULED_DELETION_ENABLED"
+REPOSITORY = "DaHokeyPokey/PSL"
+PROTECTION_FILE_PATH = ".github/ghcr-protection.json"
+PROTECTION_FILE_REF = "main"
+_PROTECTION_KEYS = frozenset({"deployed_digests", "protected_digests"})
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _INDEX_MEDIA_TYPES = frozenset(
     {
@@ -95,6 +99,7 @@ class Snapshot:
     relationships_complete: bool
     safety_complete: bool
     safety_reason: str
+    oci_report: OCIReport = field(default_factory=lambda: OCIReport({}, {}, frozenset()))
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,37 @@ def parse_digest_values(value: str) -> frozenset[str]:
             raise CleanupError("protected digest metadata is invalid")
         digests.add(digest)
     return frozenset(digests)
+
+
+@dataclass(frozen=True)
+class ProtectionConfig:
+    deployed_digests: frozenset[str]
+    protected_digests: frozenset[str]
+
+
+def parse_protection_config(text: str) -> ProtectionConfig:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise CleanupError("protection file is not valid JSON") from error
+    if not isinstance(payload, Mapping) or set(payload) != _PROTECTION_KEYS:
+        raise CleanupError("protection file must contain exactly deployed_digests and protected_digests")
+    parsed: dict[str, frozenset[str]] = {}
+    for key in _PROTECTION_KEYS:
+        values = payload[key]
+        if not isinstance(values, list):
+            raise CleanupError(f"protection file {key} must be a list")
+        digests: set[str] = set()
+        for value in values:
+            normalized = normalize_digest(value)
+            if normalized is None:
+                raise CleanupError(f"protection file {key} contains an invalid digest")
+            digests.add(normalized)
+        parsed[key] = frozenset(digests)
+    return ProtectionConfig(
+        deployed_digests=parsed["deployed_digests"],
+        protected_digests=parsed["protected_digests"],
+    )
 
 
 def _created_key(version: PackageVersion) -> datetime | None:
@@ -623,6 +659,7 @@ class GitHubPackagesClient:
         *,
         owner: str = PACKAGE_OWNER,
         package_name: str = PACKAGE_NAME,
+        repository: str = REPOSITORY,
         api_base: str = "https://api.github.com",
         opener: Callable[..., Any] = urllib.request.urlopen,
         timeout: float = 30.0,
@@ -632,6 +669,7 @@ class GitHubPackagesClient:
         self.token = token
         self.owner = owner
         self.package_name = package_name
+        self.repository = repository
         self.api_base = api_base.rstrip("/")
         self.opener = opener
         self.timeout = timeout
@@ -680,6 +718,26 @@ class GitHubPackagesClient:
         if not isinstance(response.body, Mapping):
             raise CleanupError("GitHub Packages API returned invalid version metadata")
         return parse_package_version(response.body)
+
+    def get_protection_config(self) -> ProtectionConfig:
+        # Read from the default branch on every call so mid-run protection updates apply.
+        path = urllib.parse.quote(PROTECTION_FILE_PATH, safe="/")
+        query = urllib.parse.urlencode({"ref": PROTECTION_FILE_REF})
+        response = self._request(
+            f"{self.api_base}/repos/{self.repository}/contents/{path}?{query}"
+        )
+        body = response.body
+        if (
+            not isinstance(body, Mapping)
+            or body.get("encoding") != "base64"
+            or not isinstance(body.get("content"), str)
+        ):
+            raise CleanupError("protection file response is ambiguous")
+        try:
+            text = base64.b64decode(body["content"], validate=False).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as error:
+            raise CleanupError("protection file content is unreadable") from error
+        return parse_protection_config(text)
 
     def delete_version(self, version_id: int) -> None:
         self._request(f"{self.versions_url}/{version_id}", method="DELETE")
@@ -942,7 +1000,71 @@ def _snapshot(
         relationships_complete=relationships_complete,
         safety_complete=safety_complete,
         safety_reason=safety_reason,
+        oci_report=report,
     )
+
+
+def deletion_groups(snapshot: Snapshot) -> tuple[tuple[PackageVersion, ...], ...]:
+    """Group deletion candidates that share an OCI closure, each in parent-first order.
+
+    Deleting a whole closure as one unit, parents first, keeps later scans from seeing a
+    remaining parent with a missing child or reclassifying orphaned children as roots.
+    """
+    candidates = snapshot.plan.deletion_candidates
+    by_digest = {version.digest: version for version in candidates}
+    leader = {version.id: version.id for version in candidates}
+
+    def find(version_id: int) -> int:
+        while leader[version_id] != version_id:
+            leader[version_id] = leader[leader[version_id]]
+            version_id = leader[version_id]
+        return version_id
+
+    for version in candidates:
+        for related_digest in _oci_closure(snapshot.oci_report, (version.digest,)):
+            other = by_digest.get(related_digest)
+            if other is not None:
+                leader[find(other.id)] = find(version.id)
+
+    members: dict[int, list[PackageVersion]] = {}
+    for version in candidates:
+        members.setdefault(find(version.id), []).append(version)
+    return tuple(
+        _deletion_order(group, snapshot.oci_report) for group in members.values()
+    )
+
+
+def _deletion_order(
+    group: Sequence[PackageVersion],
+    report: OCIReport,
+) -> tuple[PackageVersion, ...]:
+    by_digest = {version.digest: version for version in group}
+    children: dict[str, set[str]] = {digest: set() for digest in by_digest}
+    incoming = {digest: 0 for digest in by_digest}
+    for parent_digest in by_digest:
+        for child_digest in report.parent_edges.get(parent_digest, ()):
+            if child_digest in by_digest and child_digest != parent_digest:
+                if child_digest not in children[parent_digest]:
+                    children[parent_digest].add(child_digest)
+                    incoming[child_digest] += 1
+
+    def newest_first(digest: str) -> tuple[Any, ...]:
+        version = by_digest[digest]
+        return (_created_key(version) is not None, _created_key(version), version.id)
+
+    ordered: list[PackageVersion] = []
+    ready = sorted((d for d, count in incoming.items() if count == 0), key=newest_first, reverse=True)
+    while ready:
+        current = ready.pop(0)
+        ordered.append(by_digest[current])
+        for child_digest in children[current]:
+            incoming[child_digest] -= 1
+            if incoming[child_digest] == 0:
+                ready.append(child_digest)
+        ready.sort(key=newest_first, reverse=True)
+    if len(ordered) != len(group):
+        raise CleanupError("OCI deletion group has a dependency cycle")
+    return tuple(ordered)
 
 
 def format_decision(decision: Decision, *, suffix: str = "") -> str:
@@ -1019,15 +1141,32 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_protection(
+    packages: GitHubPackagesClient,
+    manual_protected: frozenset[str],
+    manual_deployed: frozenset[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    config = packages.get_protection_config()
+    return (
+        manual_protected | config.protected_digests,
+        manual_deployed | config.deployed_digests,
+    )
+
+
 def run(args: argparse.Namespace) -> int:
     try:
         if args.retention_count < 0:
             raise CleanupError("retention count must be non-negative")
-        protected_digests = parse_digest_values(args.protected_digests)
-        deployed_digests = parse_digest_values(args.deployed_digest)
+        manual_protected = parse_digest_values(args.protected_digests)
+        manual_deployed = parse_digest_values(args.deployed_digest)
         token = os.environ.get("GITHUB_TOKEN", "")
-        packages = GitHubPackagesClient(token)
+        packages = GitHubPackagesClient(
+            token, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY)
+        )
         registry = GHCRRegistryClient(token, os.environ.get("GITHUB_ACTOR", PACKAGE_OWNER))
+        protected_digests, deployed_digests = _load_protection(
+            packages, manual_protected, manual_deployed
+        )
         initial = _snapshot(
             packages,
             registry,
@@ -1066,46 +1205,50 @@ def run(args: argparse.Namespace) -> int:
     skipped_count = sum(
         decision.action is DecisionAction.SKIP for decision in initial.plan.decisions
     )
+    interrupted = False
     if not dry_run:
-        for candidate in initial.plan.deletion_candidates:
-            try:
-                refreshed_snapshot = _snapshot(
-                    packages,
-                    registry,
-                    args.retention_count,
-                    protected_digests,
-                    deployed_digests,
-                )
-                refreshed = next(
-                    (
-                        version
-                        for version in refreshed_snapshot.versions
-                        if version.id == candidate.id
-                    ),
-                    None,
-                )
-                revalidated = revalidate_candidate(
-                    candidate,
-                    refreshed,
-                    deletion_digests=(
-                        version.digest for version in refreshed_snapshot.plan.deletion_candidates
-                    ),
-                    current_tag_digests=refreshed_snapshot.current_tag_digests,
-                    protected_digests=refreshed_snapshot.protected_digests,
-                    related_digests=refreshed_snapshot.related_digests,
-                    relationships_complete=refreshed_snapshot.safety_complete,
-                    relationship_reason=refreshed_snapshot.safety_reason,
-                )
-                if revalidated.action is not DecisionAction.DELETE:
-                    print(format_decision(revalidated))
-                    skipped_count += 1
-                    continue
-                packages.delete_version(candidate.id)
-                deleted_count += 1
-                print(format_decision(revalidated, suffix="deleted"))
-            except CleanupError as error:
+        try:
+            groups = deletion_groups(initial)
+        except CleanupError as error:
+            groups = ()
+            for candidate in initial.plan.deletion_candidates:
                 print(format_decision(Decision(candidate, DecisionAction.SKIP, str(error))))
                 skipped_count += 1
+        for group in groups:
+            try:
+                ordered = _revalidate_group(
+                    group,
+                    args,
+                    packages,
+                    registry,
+                    manual_protected,
+                    manual_deployed,
+                )
+            except CleanupError as error:
+                for member in group:
+                    print(format_decision(Decision(member, DecisionAction.SKIP, str(error))))
+                skipped_count += len(group)
+                continue
+            for position, member in enumerate(ordered):
+                try:
+                    packages.delete_version(member.id)
+                except CleanupError as error:
+                    # Stop the run: later scans must see this partial group, not more deletes.
+                    for remaining in ordered[position:]:
+                        reason = f"group deletion interrupted: {error}"
+                        print(format_decision(Decision(remaining, DecisionAction.SKIP, reason)))
+                    skipped_count += len(ordered) - position
+                    interrupted = True
+                    break
+                deleted_count += 1
+                print(
+                    format_decision(
+                        Decision(member, DecisionAction.DELETE, "revalidated deletion group"),
+                        suffix="deleted",
+                    )
+                )
+            if interrupted:
+                break
 
     _print_summary(
         initial,
@@ -1114,7 +1257,45 @@ def run(args: argparse.Namespace) -> int:
         deleted_count,
         skipped_count,
     )
-    return 0
+    return 1 if interrupted else 0
+
+
+def _revalidate_group(
+    group: tuple[PackageVersion, ...],
+    args: argparse.Namespace,
+    packages: GitHubPackagesClient,
+    registry: GHCRRegistryClient,
+    manual_protected: frozenset[str],
+    manual_deployed: frozenset[str],
+) -> tuple[PackageVersion, ...]:
+    """Re-read protection and registry state, then return the group in deletion order.
+
+    Raises CleanupError naming the first reason the group is no longer safe to delete.
+    """
+    fresh_protected, fresh_deployed = _load_protection(packages, manual_protected, manual_deployed)
+    if not _authorized_deletion(args, fresh_deployed):
+        raise CleanupError("deletion no longer authorized after protection refresh")
+    fresh = _snapshot(packages, registry, args.retention_count, fresh_protected, fresh_deployed)
+    refreshed_by_id = {version.id: version for version in fresh.versions}
+    deletion_digests = frozenset(version.digest for version in fresh.plan.deletion_candidates)
+    for member in group:
+        decision = revalidate_candidate(
+            member,
+            refreshed_by_id.get(member.id),
+            deletion_digests=deletion_digests,
+            current_tag_digests=fresh.current_tag_digests,
+            protected_digests=fresh.protected_digests,
+            related_digests=fresh.related_digests,
+            relationships_complete=fresh.safety_complete,
+            relationship_reason=fresh.safety_reason,
+        )
+        if decision.action is not DecisionAction.DELETE:
+            raise CleanupError(f"deletion group skipped: {decision.reason}")
+    group_ids = frozenset(member.id for member in group)
+    for fresh_group in deletion_groups(fresh):
+        if frozenset(member.id for member in fresh_group) == group_ids:
+            return fresh_group
+    raise CleanupError("deletion group changed during revalidation")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

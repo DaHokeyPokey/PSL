@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import json
 import sys
 import urllib.error
+from collections.abc import Iterable
 from email.message import Message
 from pathlib import Path
 
@@ -17,8 +20,10 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     CleanupError,
     DecisionAction,
     GHCRRegistryClient,
+    GitHubPackagesClient,
     HttpRequestError,
     PackageVersion,
+    ProtectionConfig,
     Snapshot,
     _authorized_deletion,
     _snapshot,
@@ -28,6 +33,7 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     paginate_versions,
     parse_digest_values,
     parse_package_version,
+    parse_protection_config,
     resolve_current_tag_digests,
     revalidate_candidate,
     run,
@@ -777,7 +783,11 @@ def test_malformed_configured_digest_fails_safe_before_registry_access(
 
 
 def scheduled_run_fakes(
-    monkeypatch: pytest.MonkeyPatch, versions: tuple[PackageVersion, ...], deleted: list[int]
+    monkeypatch: pytest.MonkeyPatch,
+    versions: tuple[PackageVersion, ...],
+    deleted: list[int],
+    *,
+    file_deployed: frozenset[str] = frozenset(),
 ) -> None:
     def snapshot(*args: object) -> Snapshot:
         deployed = args[4]
@@ -798,6 +808,9 @@ def scheduled_run_fakes(
         def __init__(self, *_: object, **__: object) -> None:
             pass
 
+        def get_protection_config(self) -> ProtectionConfig:
+            return ProtectionConfig(deployed_digests=file_deployed, protected_digests=frozenset())
+
         def delete_version(self, version_id: int) -> None:
             deleted.append(version_id)
 
@@ -817,9 +830,11 @@ def test_enabled_scheduled_run_deletes_only_unprotected_history(
     old = version(2, 2)
     deleted: list[int] = []
     scheduled_environment(monkeypatch, enabled="true")
-    scheduled_run_fakes(monkeypatch, (deployed, old), deleted)
+    scheduled_run_fakes(
+        monkeypatch, (deployed, old), deleted, file_deployed=frozenset({deployed.digest})
+    )
 
-    result = run(cleanup_args(deployed_digest=deployed.digest))
+    result = run(cleanup_args())
 
     output = capsys.readouterr().out
     assert result == 0
@@ -890,6 +905,9 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         def get_version(self, version_id: int) -> PackageVersion:
             return next(item for item in versions if item.id == version_id)
 
+        def get_protection_config(self) -> ProtectionConfig:
+            return ProtectionConfig(deployed_digests=frozenset(), protected_digests=frozenset())
+
         def delete_version(self, version_id: int) -> None:
             deleted.append(version_id)
 
@@ -943,8 +961,9 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
     assert 'default: "20"' in workflow
     assert "inputs.retention_count || '20'" in workflow
     assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
-    assert "vars.GHCR_DEPLOYED_DIGESTS" in workflow
-    assert "vars.GHCR_PROTECTED_DIGESTS" in workflow
+    # Durable protection is re-read from the committed file before each delete, not job env.
+    assert "vars.GHCR_DEPLOYED_DIGESTS" not in workflow
+    assert "vars.GHCR_PROTECTED_DIGESTS" not in workflow
     assert '"$GITHUB_EVENT_NAME" == "schedule"' in workflow
     assert '"$GHCR_SCHEDULED_DELETION_ENABLED" == "true"' in workflow
     assert "secrets." not in workflow
@@ -958,3 +977,331 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
     assert "packages: write" in workflow
     assert "contents: write" not in workflow
     assert "DELETE" in workflow or "--allow-delete" in workflow
+
+
+def test_committed_protection_file_is_valid_and_empty_by_default() -> None:
+    text = (ROOT / ".github" / "ghcr-protection.json").read_text(encoding="utf-8")
+
+    config = parse_protection_config(text)
+
+    assert config.deployed_digests == frozenset()
+    assert config.protected_digests == frozenset()
+
+
+def test_protection_config_parses_and_normalizes_digests() -> None:
+    deployed = digest("d")
+    protected = digest("p")
+
+    config = parse_protection_config(
+        '{"deployed_digests": ["ghcr.io/dahokeypokey/psl@' + deployed.upper().replace("SHA256", "sha256")
+        + '"], "protected_digests": ["' + protected + '"]}'
+    )
+
+    assert config.deployed_digests == frozenset({deployed})
+    assert config.protected_digests == frozenset({protected})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "[]",
+        '{"deployed_digests": []}',
+        '{"deployed_digests": [], "protected_digests": [], "extra": []}',
+        '{"deployed_digests": "sha256:abc", "protected_digests": []}',
+        '{"deployed_digests": [1], "protected_digests": []}',
+        '{"deployed_digests": ["sha256:not-a-digest"], "protected_digests": []}',
+    ],
+)
+def test_malformed_protection_config_fails_safe(text: str) -> None:
+    with pytest.raises(CleanupError):
+        parse_protection_config(text)
+
+
+def test_packages_client_reads_protection_file_from_main() -> None:
+    deployed = digest("d")
+    requested: list[str] = []
+    payload = {
+        "encoding": "base64",
+        "content": base64.b64encode(
+            ('{"deployed_digests": ["' + deployed + '"], "protected_digests": []}').encode()
+        ).decode(),
+    }
+
+    class ContentsResponse:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def __enter__(self) -> ContentsResponse:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode()
+
+    def opener(request: object, timeout: float) -> ContentsResponse:
+        del timeout
+        requested.append(request.full_url)  # type: ignore[attr-defined]
+        return ContentsResponse()
+
+    client = GitHubPackagesClient("token", opener=opener, repository="DaHokeyPokey/PSL")
+
+    config = client.get_protection_config()
+
+    assert config.deployed_digests == frozenset({deployed})
+    assert requested == [
+        "https://api.github.com/repos/DaHokeyPokey/PSL/contents/.github/ghcr-protection.json?ref=main"
+    ]
+
+
+class MutableRegistry:
+    """Registry fake whose manifests disappear when their package version is deleted."""
+
+    def __init__(
+        self,
+        manifests: dict[str, dict[str, object]],
+        referrers: dict[str, list[str]],
+    ) -> None:
+        self.manifests = manifests
+        self.referrers = referrers
+
+    def resolve_tag(self, tag: str) -> str | None:
+        return None
+
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        if image_digest not in self.manifests:
+            raise HttpRequestError("manifest missing", 404)
+        return self.manifests[image_digest]
+
+    def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+        if image_digest not in self.manifests:
+            raise HttpRequestError("manifest missing", 404)
+        return [{"digest": item} for item in self.referrers.get(image_digest, [])]
+
+
+class MutablePackages:
+    def __init__(
+        self,
+        versions: list[PackageVersion],
+        registry: MutableRegistry,
+        protection: list[ProtectionConfig | CleanupError],
+    ) -> None:
+        self.versions = versions
+        self.registry = registry
+        self.protection = protection
+        self.deleted: list[int] = []
+
+    def list_versions(self) -> tuple[PackageVersion, ...]:
+        return tuple(self.versions)
+
+    def get_protection_config(self) -> ProtectionConfig:
+        result = self.protection[0] if len(self.protection) == 1 else self.protection.pop(0)
+        if isinstance(result, CleanupError):
+            raise result
+        return result
+
+    def delete_version(self, version_id: int) -> None:
+        target = next(item for item in self.versions if item.id == version_id)
+        self.versions.remove(target)
+        self.registry.manifests.pop(target.digest, None)
+        self.deleted.append(version_id)
+
+
+def artifact_manifest(subject: str | None = None) -> dict[str, object]:
+    manifest: dict[str, object] = {
+        "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+        "blobs": [],
+    }
+    if subject is not None:
+        manifest["subject"] = {"digest": subject}
+    return manifest
+
+
+def historical_closure_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+    protection: list[ProtectionConfig | CleanupError],
+) -> tuple[MutablePackages, dict[str, PackageVersion]]:
+    """Newest root kept (N=1), deployed digest kept, old index + child + attestation deletable.
+
+    The old index's child and attestation are newer than the index itself, so newest-first
+    per-record deletion would remove the child before its parent index.
+    """
+    newest = version(1, 20, image_digest=digest("n"))
+    old_index = version(2, 10, image_digest=digest("i"))
+    child = version(3, 12, image_digest=digest("c"))
+    attestation = version(4, 11, image_digest=digest("a"))
+    deployed = version(5, 5, image_digest=digest("d"))
+    registry = MutableRegistry(
+        manifests={
+            newest.digest: artifact_manifest(),
+            old_index.digest: {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [{"digest": child.digest}],
+            },
+            child.digest: artifact_manifest(),
+            attestation.digest: artifact_manifest(subject=old_index.digest),
+            deployed.digest: artifact_manifest(),
+        },
+        referrers={old_index.digest: [attestation.digest]},
+    )
+    packages = MutablePackages(
+        [newest, old_index, child, attestation, deployed], registry, protection
+    )
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", lambda *_, **__: packages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", lambda *_, **__: registry)
+    scheduled_environment(monkeypatch, enabled="true")
+    named = {
+        "newest": newest,
+        "old_index": old_index,
+        "child": child,
+        "attestation": attestation,
+        "deployed": deployed,
+    }
+    return packages, named
+
+
+def file_protection(
+    *, deployed: Iterable[str] = (), protected: Iterable[str] = ()
+) -> ProtectionConfig:
+    return ProtectionConfig(
+        deployed_digests=frozenset(deployed), protected_digests=frozenset(protected)
+    )
+
+
+def retention_one_args() -> argparse.Namespace:
+    args = cleanup_args()
+    args.retention_count = 1
+    return args
+
+
+def test_destructive_run_deletes_whole_oci_closure_parent_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages: MutablePackages
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    group_ids = {named["old_index"].id, named["child"].id, named["attestation"].id}
+    assert set(packages.deleted) == group_ids
+    assert packages.deleted[0] == named["old_index"].id
+
+    after = _snapshot(
+        packages,
+        packages.registry,
+        1,
+        frozenset(),
+        frozenset({named["deployed"].digest}),
+    )
+    assert after.safety_complete
+    assert after.plan.deletion_candidates == ()
+    assert {item.id for item in after.versions} == {named["newest"].id, named["deployed"].id}
+
+
+def test_protection_update_after_initial_scan_prevents_deletion(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.extend(
+        [
+            file_protection(deployed={deployed}),
+            file_protection(deployed={deployed}, protected={named["old_index"].digest}),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == []
+    assert "became explicitly protected" in capsys.readouterr().out
+
+
+def test_protection_member_change_skips_whole_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.extend(
+        [
+            file_protection(deployed={deployed}),
+            file_protection(deployed={deployed}, protected={named["child"].digest}),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == []
+    assert "SKIP" in capsys.readouterr().out
+
+
+def test_protection_refresh_failure_prevents_deletion(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.extend(
+        [
+            file_protection(deployed={named["deployed"].digest}),
+            CleanupError("protection file request failed"),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert packages.deleted == []
+    assert result == 0
+    assert "protection file request failed" in capsys.readouterr().out
+
+
+def test_protection_refresh_removing_deployed_digest_stops_scheduled_deletion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.extend(
+        [file_protection(deployed={named["deployed"].digest}), file_protection()]
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == []
+
+
+def test_failed_delete_inside_group_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    delete_version = packages.delete_version
+
+    def flaky_delete(version_id: int) -> None:
+        if version_id == named["child"].id:
+            raise HttpRequestError("GitHub Packages API request failed (500)", 500)
+        delete_version(version_id)
+
+    monkeypatch.setattr(packages, "delete_version", flaky_delete)
+
+    result = run(retention_one_args())
+
+    output = capsys.readouterr().out
+    assert result == 1
+    assert packages.deleted == [named["old_index"].id]
+    assert "group deletion interrupted" in output
+
+
+def test_initial_protection_file_failure_fails_safe_before_snapshot(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, _ = historical_closure_fixture(
+        monkeypatch, [CleanupError("protected digest metadata is invalid")]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 1
+    assert packages.deleted == []
+    assert "deleted versions: 0" in capsys.readouterr().out

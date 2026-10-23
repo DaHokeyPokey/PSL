@@ -29,9 +29,10 @@ on:
         default: ""
         type: string
   # Weekly scheduled runs are dry-run unless the repository variable
-  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true" and GHCR_DEPLOYED_DIGESTS holds a
-  # valid digest. Manual destructive cleanup still requires dry_run=false and the exact
-  # confirmation above. Repository-variable digests are protected on every run.
+  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true" and .github/ghcr-protection.json on
+  # main lists a deployed digest. Manual destructive cleanup still requires dry_run=false
+  # and the exact confirmation above. The script re-reads the protection file from main
+  # before every deletion group, so protection updates take effect mid-run.
   schedule:
     - cron: "17 3 * * 0"
 
@@ -54,8 +55,8 @@ jobs:
       GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '20' }}
       GHCR_DRY_RUN_INPUT: ${{ inputs.dry_run }}
       GHCR_DELETE_CONFIRMATION: ${{ inputs.confirm_deletion }}
-      GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }} ${{ vars.GHCR_PROTECTED_DIGESTS }}
-      GHCR_DEPLOYED_DIGEST: ${{ inputs.deployed_digest }} ${{ vars.GHCR_DEPLOYED_DIGESTS }}
+      GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }}
+      GHCR_DEPLOYED_DIGEST: ${{ inputs.deployed_digest }}
       GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
