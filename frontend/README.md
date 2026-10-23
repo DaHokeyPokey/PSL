@@ -181,6 +181,10 @@ The app shell shows the Scryfall sync navigation item for users whose current se
 
 ## Vault and Season Vaults
 
+Card Search, Vault, and Season Pool source panels reuse the shared library heading, toolbar, and accessible density controls. The builder starts with Large density; switching Small/Large changes card presentation without changing API page size, submitted search, filters, ordering, or pagination. Season Pool remains read-only, including its ownership quantities and deck-copy-limit feedback.
+
+Focused regression coverage lives in `tests/app/vault-library-primitives.test.tsx`, `tests/app/vault-search.test.tsx`, and `tests/app/vault-persistence.test.tsx`. `e2e/vault.spec.ts` checks density and pagination in a half-width pane inside the existing signed-in Vault journey, avoiding an extra login against the auth rate limit. See the [shared workspace architecture](../docs/software/README.md#vault-and-season-pool-library).
+
 Story V2-006 task 005 wired the live saved-vault frontend:
 
 - `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`.
