@@ -493,7 +493,7 @@ describe("Vault and season persistence", () => {
     expect((screen.getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
   });
 
-  it("keeps the season copy-limit warning banner in the active deck workspace", async () => {
+  it("keeps Season Pool read-only across densities and preserves deck copy-limit feedback", async () => {
     const savedDeckCard = BASE_SEARCH_CARDS[0];
     const cardSummary = {
       id: savedDeckCard?.id ?? "lightning-bolt-m10-146",
@@ -665,6 +665,28 @@ describe("Vault and season persistence", () => {
     const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
     expect(within(seasonPoolPanel).getByText("Search to show Season Pool cards.")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Season Pool source pages" })).toBeTruthy();
+
+    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    const poolCard = await within(seasonPoolPanel).findByRole("article", { name: cardSummary.name });
+    await user.click(within(poolCard).getByRole("checkbox", { name: `Select ${cardSummary.name}` }));
+
+    for (const density of ["Small", "Large"]) {
+      const densityGroup = within(seasonPoolPanel).getByRole("group", { name: "Library density" });
+      const densityButton = within(densityGroup).getByRole("button", { name: `${density} density` });
+      await user.click(densityButton);
+      expect(densityButton.getAttribute("aria-pressed")).toBe("true");
+      expect(seasonPoolPanel.querySelector(".psl-vault-card-scroll-area-vault")?.className)
+        .toContain(`psl-vault-card-density-${density.toLowerCase()}`);
+      const currentCard = within(seasonPoolPanel).getByRole("article", { name: cardSummary.name });
+      expect(within(currentCard).getByRole("img", { name: cardSummary.name })).toBeTruthy();
+      expect(within(currentCard).getByRole("checkbox", { name: `Select ${cardSummary.name}` }))
+        .toHaveProperty("checked", true);
+
+      await user.hover(currentCard);
+      expect(within(seasonPoolPanel).queryByRole("button", { name: "Save Vault" })).toBeNull();
+      expect(within(seasonPoolPanel).queryByRole("button", { name: "Bulk delete selected Vault cards" })).toBeNull();
+      expect(within(currentCard).queryByRole("button", { name: `Delete ${cardSummary.name}` })).toBeNull();
+    }
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(
