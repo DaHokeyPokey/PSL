@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import json
 import sys
 import urllib.error
+from collections.abc import Callable, Iterable
 from email.message import Message
 from pathlib import Path
 
@@ -17,15 +20,21 @@ from scripts.ghcr_cleanup import (  # type: ignore[import-not-found]  # noqa: E4
     CleanupError,
     DecisionAction,
     GHCRRegistryClient,
+    GitHubPackagesClient,
     HttpRequestError,
+    OCIReport,
     PackageVersion,
+    ProtectionConfig,
     Snapshot,
+    _authorized_deletion,
     _snapshot,
     classify_versions,
     collect_protected_oci_digests,
     format_decision,
     paginate_versions,
+    parse_digest_values,
     parse_package_version,
+    parse_protection_config,
     resolve_current_tag_digests,
     revalidate_candidate,
     run,
@@ -77,13 +86,13 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_ten() -> None:
-    history = [version(index, index) for index in range(1, 12)]
+def test_default_retention_count_is_twenty() -> None:
+    history = [version(index, index) for index in range(1, 22)]
 
     plan = classify_versions(history)
 
-    assert DEFAULT_RETENTION_COUNT == 10
-    assert len(plan.historical_retained) == 10
+    assert DEFAULT_RETENTION_COUNT == 20
+    assert len(plan.historical_retained) == 20
     assert len(plan.deletion_candidates) == 1
     assert plan.deletion_candidates[0].id == 1
 
@@ -619,6 +628,251 @@ def test_candidate_revalidation_skips_relationship_failure() -> None:
     assert decision.reason == "OCI relationship scan incomplete"
 
 
+def test_deployed_digest_older_than_retention_window_is_retained() -> None:
+    deployed = version(1, 1, image_digest=digest("d"))
+    history = [deployed, *(version(index, index) for index in range(2, 6))]
+
+    plan = classify_versions(history, retention_count=2, deployed_digests={deployed.digest})
+
+    assert plan.decision_for(deployed.id).action is DecisionAction.KEEP
+    assert deployed not in plan.deletion_candidates
+
+
+def test_rollback_digest_older_than_retention_window_is_retained() -> None:
+    rollback = version(1, 1, image_digest=digest("r"))
+    history = [rollback, *(version(index, index) for index in range(2, 6))]
+
+    plan = classify_versions(history, retention_count=2, protected_digests={rollback.digest})
+
+    assert plan.decision_for(rollback.id).action is DecisionAction.KEEP
+    assert rollback not in plan.deletion_candidates
+
+
+def cleanup_args(*, deployed_digest: str = "", protected_digests: str = "") -> argparse.Namespace:
+    return argparse.Namespace(
+        retention_count=0,
+        protected_digests=protected_digests,
+        deployed_digest=deployed_digest,
+        dry_run=False,
+        allow_delete=True,
+    )
+
+
+def scheduled_environment(monkeypatch: pytest.MonkeyPatch, *, enabled: str | None) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.delenv("GHCR_DELETE_CONFIRMATION", raising=False)
+    if enabled is None:
+        monkeypatch.delenv("GHCR_SCHEDULED_DELETION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("GHCR_SCHEDULED_DELETION_ENABLED", enabled)
+
+
+def test_scheduled_deletion_is_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled=None)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+@pytest.mark.parametrize("value", ["", "false", "TRUE ", "yes", "1"])
+def test_scheduled_deletion_requires_exact_enablement(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled=value)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_enabled_scheduled_deletion_is_authorized_with_deployed_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    assert _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_enabled_scheduled_deletion_without_deployed_digest_stays_report_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset())
+
+
+@pytest.mark.parametrize("value", ["TRUE", "True", " true"])
+def test_scheduled_deletion_enablement_is_case_and_space_sensitive(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled=value)
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+@pytest.mark.parametrize("event_name", ["push", "workflow_run", "repository_dispatch", ""])
+def test_other_events_never_authorize_deletion(
+    monkeypatch: pytest.MonkeyPatch, event_name: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_scheduled_deletion_requires_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    monkeypatch.delenv("GITHUB_ACTIONS")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_scheduled_deletion_requires_allow_delete_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+    args = cleanup_args()
+    args.allow_delete = False
+
+    assert not _authorized_deletion(args, frozenset({digest("d")}))
+
+
+def test_scheduled_run_ignores_manual_confirmation_without_enablement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduled_environment(monkeypatch, enabled=None)
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+
+    assert not _authorized_deletion(cleanup_args(), frozenset({digest("d")}))
+
+
+def test_manual_confirmed_deletion_remains_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GHCR_DELETE_CONFIRMATION", "DELETE_GHCR_HISTORY")
+    monkeypatch.delenv("GHCR_SCHEDULED_DELETION_ENABLED", raising=False)
+
+    assert _authorized_deletion(cleanup_args(), frozenset())
+
+
+def test_workflow_concatenated_digest_sources_parse_as_one_set() -> None:
+    manual = digest("m")
+    configured = digest("v")
+
+    assert parse_digest_values(f" {manual} {configured}, ") == frozenset({manual, configured})
+    assert parse_digest_values(" ") == frozenset()
+    with pytest.raises(CleanupError):
+        parse_digest_values(f" {manual} not-a-digest")
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["deployed_digest", "protected_digests"],
+)
+def test_malformed_configured_digest_fails_safe_before_registry_access(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], field: str
+) -> None:
+    scheduled_environment(monkeypatch, enabled="true")
+
+    def unexpected_client(*_: object, **__: object) -> None:
+        raise AssertionError("registry must not be contacted with invalid protection config")
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", unexpected_client)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", unexpected_client)
+
+    result = run(cleanup_args(**{field: "sha256:not-a-digest"}))
+
+    assert result == 1
+    assert "deleted versions: 0" in capsys.readouterr().out
+
+
+def scheduled_run_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    versions: tuple[PackageVersion, ...],
+    deleted: list[int],
+    *,
+    file_deployed: frozenset[str] = frozenset(),
+) -> None:
+    def snapshot(*args: object) -> Snapshot:
+        deployed = args[4]
+        assert isinstance(deployed, frozenset)
+        return Snapshot(
+            versions=versions,
+            plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
+            current_tag_digests=frozenset(),
+            protected_digests=frozenset(),
+            deployed_digests=deployed,
+            related_digests=frozenset(),
+            relationships_complete=True,
+            safety_complete=True,
+            safety_reason="",
+            oci_report=OCIReport(
+                {}, {}, frozenset(item.digest for item in versions if item.digest)
+            ),
+        )
+
+    class FakePackages:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def list_versions(self) -> tuple[PackageVersion, ...]:
+            return versions
+
+        def get_protection_config(self) -> ProtectionConfig:
+            return ProtectionConfig(deployed_digests=file_deployed, protected_digests=frozenset())
+
+        def delete_version(self, version_id: int) -> None:
+            deleted.append(version_id)
+
+    class FakeRegistry:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
+    monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", snapshot)
+
+
+def test_enabled_scheduled_run_deletes_only_unprotected_history(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deployed = version(1, 1, image_digest=digest("d"))
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(
+        monkeypatch, (deployed, old), deleted, file_deployed=frozenset({deployed.digest})
+    )
+
+    result = run(cleanup_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == [old.id]
+    assert "execution mode: destructive" in output
+    assert "scheduled deletion enabled: true" in output
+    assert f"configured deployed digests: {deployed.digest}" in output
+    assert "configured protected digests: none" in output
+
+
+def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(monkeypatch, (old,), deleted)
+
+    result = run(cleanup_args(deployed_digest=""))
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == []
+    assert "execution mode: dry-run" in output
+    assert "scheduled deletion enabled: true" in output
+    assert "no deployed digest configured" in output
+
+
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     first = version(1, 1)
     second = version(2, 2)
@@ -633,6 +887,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
+        oci_report=OCIReport({}, {}, frozenset(item.digest for item in versions)),
     )
     mutated_plan = classify_versions(
         versions,
@@ -649,6 +904,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
+        oci_report=OCIReport({}, {}, frozenset(item.digest for item in versions)),
     )
     snapshots = iter((initial, initial, mutated))
     snapshot_calls = 0
@@ -658,8 +914,11 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         def __init__(self, *_: object, **__: object) -> None:
             pass
 
-        def get_version(self, version_id: int) -> PackageVersion:
-            return next(item for item in versions if item.id == version_id)
+        def list_versions(self) -> tuple[PackageVersion, ...]:
+            return versions
+
+        def get_protection_config(self) -> ProtectionConfig:
+            return ProtectionConfig(deployed_digests=frozenset(), protected_digests=frozenset())
 
         def delete_version(self, version_id: int) -> None:
             deleted.append(version_id)
@@ -667,6 +926,9 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     class FakeRegistry:
         def __init__(self, *_: object, **__: object) -> None:
             pass
+
+        def resolve_tag(self, tag: str) -> str | None:
+            return None
 
     def fake_snapshot(*_: object) -> Snapshot:
         nonlocal snapshot_calls
@@ -676,7 +938,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
     monkeypatch.setattr("scripts.ghcr_cleanup._snapshot", fake_snapshot)
-    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda _: True)
+    monkeypatch.setattr("scripts.ghcr_cleanup._authorized_deletion", lambda *_: True)
 
     result = run(
         argparse.Namespace(
@@ -711,7 +973,16 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "10"' in workflow
+    assert 'default: "20"' in workflow
+    assert "inputs.retention_count || '20'" in workflow
+    assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
+    # Durable protection is re-read from the committed file before each delete, not job env.
+    assert "vars.GHCR_DEPLOYED_DIGESTS" not in workflow
+    assert "vars.GHCR_PROTECTED_DIGESTS" not in workflow
+    assert '"$GITHUB_EVENT_NAME" == "schedule"' in workflow
+    assert '"$GHCR_SCHEDULED_DELETION_ENABLED" == "true"' in workflow
+    assert "secrets." not in workflow
+    assert "persist-credentials: false" in workflow
     assert "default: true" in workflow
     assert "DELETE_GHCR_HISTORY" in workflow
     assert '"$GITHUB_EVENT_NAME" == "workflow_dispatch"' in workflow
@@ -721,3 +992,690 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
     assert "packages: write" in workflow
     assert "contents: write" not in workflow
     assert "DELETE" in workflow or "--allow-delete" in workflow
+
+
+def test_committed_protection_file_is_valid_and_empty_by_default() -> None:
+    text = (ROOT / ".github" / "ghcr-protection.json").read_text(encoding="utf-8")
+
+    config = parse_protection_config(text)
+
+    assert config.deployed_digests == frozenset()
+    assert config.protected_digests == frozenset()
+
+
+def test_protection_config_parses_and_normalizes_digests() -> None:
+    deployed = digest("d")
+    protected = digest("p")
+
+    config = parse_protection_config(
+        '{"deployed_digests": ["ghcr.io/dahokeypokey/psl@' + deployed.upper().replace("SHA256", "sha256")
+        + '"], "protected_digests": ["' + protected + '"]}'
+    )
+
+    assert config.deployed_digests == frozenset({deployed})
+    assert config.protected_digests == frozenset({protected})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "[]",
+        '{"deployed_digests": []}',
+        '{"deployed_digests": [], "protected_digests": [], "extra": []}',
+        '{"deployed_digests": "sha256:abc", "protected_digests": []}',
+        '{"deployed_digests": [1], "protected_digests": []}',
+        '{"deployed_digests": ["sha256:not-a-digest"], "protected_digests": []}',
+    ],
+)
+def test_malformed_protection_config_fails_safe(text: str) -> None:
+    with pytest.raises(CleanupError):
+        parse_protection_config(text)
+
+
+def test_packages_client_reads_protection_file_from_main() -> None:
+    deployed = digest("d")
+    requested: list[str] = []
+    payload = {
+        "encoding": "base64",
+        "content": base64.b64encode(
+            ('{"deployed_digests": ["' + deployed + '"], "protected_digests": []}').encode()
+        ).decode(),
+    }
+
+    class ContentsResponse:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def __enter__(self) -> ContentsResponse:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode()
+
+    def opener(request: object, timeout: float) -> ContentsResponse:
+        del timeout
+        requested.append(request.full_url)  # type: ignore[attr-defined]
+        return ContentsResponse()
+
+    client = GitHubPackagesClient("token", opener=opener, repository="DaHokeyPokey/PSL")
+
+    config = client.get_protection_config()
+
+    assert config.deployed_digests == frozenset({deployed})
+    assert requested == [
+        "https://api.github.com/repos/DaHokeyPokey/PSL/contents/.github/ghcr-protection.json?ref=main"
+    ]
+
+
+class MutableRegistry:
+    """Registry fake whose manifests disappear when their package version is deleted."""
+
+    def __init__(
+        self,
+        manifests: dict[str, dict[str, object]],
+        referrers: dict[str, list[str]],
+    ) -> None:
+        self.manifests = manifests
+        self.referrers = referrers
+        self.tags: dict[str, str] = {}
+
+    def resolve_tag(self, tag: str) -> str | None:
+        return self.tags.get(tag)
+
+    def get_manifest(self, image_digest: str) -> dict[str, object]:
+        if image_digest not in self.manifests:
+            raise HttpRequestError("manifest missing", 404)
+        return self.manifests[image_digest]
+
+    def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
+        if image_digest not in self.manifests:
+            raise HttpRequestError("manifest missing", 404)
+        return [{"digest": item} for item in self.referrers.get(image_digest, [])]
+
+
+class MutablePackages:
+    def __init__(
+        self,
+        versions: list[PackageVersion],
+        registry: MutableRegistry,
+        protection: list[ProtectionConfig | CleanupError],
+    ) -> None:
+        self.versions = versions
+        self.registry = registry
+        self.protection = protection
+        self.deleted: list[int] = []
+
+    def list_versions(self) -> tuple[PackageVersion, ...]:
+        return tuple(self.versions)
+
+    def get_version(self, version_id: int) -> PackageVersion:
+        match = next((item for item in self.versions if item.id == version_id), None)
+        if match is None:
+            raise HttpRequestError("GitHub Packages API request failed (404)", 404)
+        return match
+
+    def get_protection_config(self) -> ProtectionConfig:
+        result = self.protection[0] if len(self.protection) == 1 else self.protection.pop(0)
+        if isinstance(result, CleanupError):
+            raise result
+        return result
+
+    def delete_version(self, version_id: int) -> None:
+        target = next(item for item in self.versions if item.id == version_id)
+        self.versions.remove(target)
+        self.registry.manifests.pop(target.digest, None)
+        self.deleted.append(version_id)
+
+
+def artifact_manifest(subject: str | None = None) -> dict[str, object]:
+    manifest: dict[str, object] = {
+        "mediaType": "application/vnd.oci.artifact.manifest.v1+json",
+        "blobs": [],
+    }
+    if subject is not None:
+        manifest["subject"] = {"digest": subject}
+    return manifest
+
+
+def historical_closure_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+    protection: list[ProtectionConfig | CleanupError],
+    *,
+    second_old_root: bool = False,
+) -> tuple[MutablePackages, dict[str, PackageVersion]]:
+    """Newest root kept (N=1), deployed digest kept, old index + child + attestation deletable.
+
+    The old index's child and attestation are newer than the index itself, so newest-first
+    per-record deletion would remove the child before its parent index.
+    """
+    newest = version(1, 20, image_digest=digest("n"))
+    old_index = version(2, 10, image_digest=digest("i"))
+    child = version(3, 12, image_digest=digest("c"))
+    attestation = version(4, 11, image_digest=digest("a"))
+    deployed = version(5, 5, image_digest=digest("d"))
+    registry = MutableRegistry(
+        manifests={
+            newest.digest: artifact_manifest(),
+            old_index.digest: {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [{"digest": child.digest}],
+            },
+            child.digest: artifact_manifest(),
+            attestation.digest: artifact_manifest(subject=old_index.digest),
+            deployed.digest: artifact_manifest(),
+        },
+        referrers={old_index.digest: [attestation.digest]},
+    )
+    packages = MutablePackages(
+        [newest, old_index, child, attestation, deployed], registry, protection
+    )
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", lambda *_, **__: packages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", lambda *_, **__: registry)
+    scheduled_environment(monkeypatch, enabled="true")
+    named = {
+        "newest": newest,
+        "old_index": old_index,
+        "child": child,
+        "attestation": attestation,
+        "deployed": deployed,
+    }
+    if second_old_root:
+        old_root = version(6, 3, image_digest=digest("o"))
+        registry.manifests[old_root.digest] = artifact_manifest()
+        packages.versions.append(old_root)
+        named["old_root"] = old_root
+    return packages, named
+
+
+def delete_then(
+    monkeypatch: pytest.MonkeyPatch,
+    packages: MutablePackages,
+    after_id: int,
+    action: Callable[[], None],
+) -> None:
+    """Run ``action`` right after the version ``after_id`` is deleted."""
+    delete_version = packages.delete_version
+
+    def delete_and_mutate(version_id: int) -> None:
+        delete_version(version_id)
+        if version_id == after_id:
+            action()
+
+    monkeypatch.setattr(packages, "delete_version", delete_and_mutate)
+
+
+def file_protection(
+    *, deployed: Iterable[str] = (), protected: Iterable[str] = ()
+) -> ProtectionConfig:
+    return ProtectionConfig(
+        deployed_digests=frozenset(deployed), protected_digests=frozenset(protected)
+    )
+
+
+def retention_one_args() -> argparse.Namespace:
+    args = cleanup_args()
+    args.retention_count = 1
+    return args
+
+
+def test_destructive_run_deletes_whole_oci_closure_parent_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages: MutablePackages
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    group_ids = {named["old_index"].id, named["child"].id, named["attestation"].id}
+    assert set(packages.deleted) == group_ids
+    assert packages.deleted[0] == named["old_index"].id
+
+    after = _snapshot(
+        packages,
+        packages.registry,
+        1,
+        frozenset(),
+        frozenset({named["deployed"].digest}),
+    )
+    assert after.safety_complete
+    assert after.plan.deletion_candidates == ()
+    assert {item.id for item in after.versions} == {named["newest"].id, named["deployed"].id}
+
+
+def test_protection_update_after_initial_scan_prevents_deletion(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.extend(
+        [
+            file_protection(deployed={deployed}),
+            file_protection(deployed={deployed}, protected={named["old_index"].digest}),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == []
+    assert "became explicitly protected" in capsys.readouterr().out
+
+
+def test_protection_member_change_skips_whole_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.extend(
+        [
+            file_protection(deployed={deployed}),
+            file_protection(deployed={deployed}, protected={named["child"].digest}),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == []
+    assert "SKIP" in capsys.readouterr().out
+
+
+def test_protection_refresh_failure_prevents_deletion(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.extend(
+        [
+            file_protection(deployed={named["deployed"].digest}),
+            CleanupError("protection file request failed"),
+        ]
+    )
+
+    result = run(retention_one_args())
+
+    assert packages.deleted == []
+    assert result == 0
+    assert "protection file request failed" in capsys.readouterr().out
+
+
+def test_protection_refresh_removing_deployed_digest_stops_scheduled_deletion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.extend(
+        [file_protection(deployed={named["deployed"].digest}), file_protection()]
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == []
+
+
+def test_failed_delete_inside_group_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    delete_version = packages.delete_version
+
+    def flaky_delete(version_id: int) -> None:
+        if version_id == named["child"].id:
+            raise HttpRequestError("GitHub Packages API request failed (500)", 500)
+        delete_version(version_id)
+
+    monkeypatch.setattr(packages, "delete_version", flaky_delete)
+
+    result = run(retention_one_args())
+
+    output = capsys.readouterr().out
+    assert result == 1
+    assert packages.deleted == [named["old_index"].id]
+    assert "group deletion interrupted" in output
+
+
+def test_initial_protection_file_failure_fails_safe_before_snapshot(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, _ = historical_closure_fixture(
+        monkeypatch, [CleanupError("protected digest metadata is invalid")]
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 1
+    assert packages.deleted == []
+    assert "deleted versions: 0" in capsys.readouterr().out
+
+
+def test_protection_change_between_member_deletions_keeps_later_members(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={named["child"].digest})
+        ),
+    )
+
+    result = run(retention_one_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, named["attestation"].id} <= {
+        item.id for item in packages.versions
+    }
+    assert "became explicitly protected" in output
+
+
+def test_member_tagged_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    child = named["child"]
+
+    def tag_child() -> None:
+        index = packages.versions.index(child)
+        packages.versions[index] = PackageVersion(
+            id=child.id,
+            digest=child.digest,
+            tags=("v1.2.3",),
+            created_at=child.created_at,
+            metadata_complete=True,
+        )
+
+    delete_then(monkeypatch, packages, named["old_index"].id, tag_child)
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+
+
+def replace_version(packages: MutablePackages, replacement: PackageVersion) -> None:
+    index = next(i for i, item in enumerate(packages.versions) if item.id == replacement.id)
+    packages.versions[index] = replacement
+
+
+def test_other_version_tagged_between_deletions_protects_its_closure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    attestation = named["attestation"]
+    # The attestation's subject is the old index, whose closure contains the child.
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: replace_version(
+            packages,
+            PackageVersion(
+                id=attestation.id,
+                digest=attestation.digest,
+                tags=("v1.2.3",),
+                created_at=attestation.created_at,
+                metadata_complete=True,
+            ),
+        ),
+    )
+
+    run(retention_one_args())
+
+    remaining = {item.id for item in packages.versions}
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, attestation.id} <= remaining
+    assert "required by protected OCI object" in capsys.readouterr().out
+
+
+def test_unscanned_tagged_version_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    new_tagged = version(9, 21, tags=("v2.0.0",), image_digest=digest("t"))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.versions.append(new_tagged),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "appeared after group revalidation" in capsys.readouterr().out
+
+
+def test_new_untagged_root_referencing_next_member_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    # A concurrent publish pushes an untagged index that reuses the child manifest
+    # before any moving tag points at it.
+    new_index = version(9, 21, image_digest=digest("x"))
+
+    def publish_untagged_index() -> None:
+        packages.registry.manifests[new_index.digest] = {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [{"digest": named["child"].digest}],
+        }
+        packages.versions.append(new_index)
+
+    delete_then(monkeypatch, packages, named["old_index"].id, publish_untagged_index)
+
+    run(retention_one_args())
+
+    remaining = {item.id for item in packages.versions}
+    assert packages.deleted == [named["old_index"].id]
+    assert {named["child"].id, named["attestation"].id} <= remaining
+    assert "appeared after group revalidation" in capsys.readouterr().out
+
+
+def test_new_unrelated_untagged_version_stops_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    unrelated = version(9, 21, image_digest=digest("u"))
+
+    def publish_unrelated() -> None:
+        packages.registry.manifests[unrelated.digest] = artifact_manifest()
+        packages.versions.append(unrelated)
+
+    delete_then(monkeypatch, packages, named["old_index"].id, publish_unrelated)
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+
+
+def test_ambiguous_version_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    ambiguous = version(9, 21, image_digest=digest("q"), metadata_complete=False)
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.versions.append(ambiguous),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "ambiguous" in capsys.readouterr().out
+
+
+def test_member_becoming_latest_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.registry.tags.__setitem__("latest", named["child"].digest),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+
+
+def test_unscanned_protected_digest_between_deletions_stops_group(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={digest("z")})
+        ),
+    )
+
+    run(retention_one_args())
+
+    assert packages.deleted == [named["old_index"].id]
+    assert "not scanned" in capsys.readouterr().out
+
+
+def test_member_guard_failure_continues_with_next_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [], second_old_root=True)
+    deployed = named["deployed"].digest
+    packages.protection.append(file_protection(deployed={deployed}))
+    delete_then(
+        monkeypatch,
+        packages,
+        named["old_index"].id,
+        lambda: packages.protection.__setitem__(
+            0, file_protection(deployed={deployed}, protected={named["child"].digest})
+        ),
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["old_index"].id, named["old_root"].id]
+    assert named["child"].id in {item.id for item in packages.versions}
+
+
+def retention_race_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[MutablePackages, dict[str, PackageVersion]]:
+    """N=1: root A retained, unrelated roots B then C deletable, deployed digest kept."""
+    retained = version(1, 20, image_digest=digest("r"))
+    newer_candidate = version(2, 8, image_digest=digest("b"))
+    older_candidate = version(3, 3, image_digest=digest("o"))
+    deployed = version(4, 1, image_digest=digest("d"))
+    named = {
+        "retained": retained,
+        "newer_candidate": newer_candidate,
+        "older_candidate": older_candidate,
+        "deployed": deployed,
+    }
+    registry = MutableRegistry(
+        manifests={item.digest: artifact_manifest() for item in named.values()},
+        referrers={},
+    )
+    packages = MutablePackages(
+        list(named.values()), registry, [file_protection(deployed={deployed.digest})]
+    )
+    monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", lambda *_, **__: packages)
+    monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", lambda *_, **__: registry)
+    scheduled_environment(monkeypatch, enabled="true")
+    return packages, named
+
+
+def mutate_before_call(
+    monkeypatch: pytest.MonkeyPatch,
+    packages: MutablePackages,
+    method: str,
+    call: int,
+    action: Callable[[], None],
+) -> None:
+    """Run ``action`` just before the ``call``-th call of ``packages.<method>``.
+
+    Calls are the initial scan (1), the first group's preflight (2), then its member
+    guard (3), so ``call=3`` changes state after preflight but before the first delete.
+    """
+    original = getattr(packages, method)
+    calls = 0
+
+    def mutate_then_call() -> object:
+        nonlocal calls
+        calls += 1
+        if calls == call:
+            action()
+        return original()
+
+    monkeypatch.setattr(packages, method, mutate_then_call)
+
+
+def test_retained_root_tagged_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    tagged = version(1, 20, tags=("v1.2.3",), image_digest=named["retained"].digest)
+    mutate_before_call(
+        monkeypatch, packages, "list_versions", 3, lambda: replace_version(packages, tagged)
+    )
+
+    result = run(retention_one_args())
+
+    # B is now the newest eligible root, so only C (outside N=1) is deleted.
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]
+    assert "package state changed after group revalidation" in capsys.readouterr().out
+
+
+def test_retained_root_protected_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    protection = file_protection(
+        deployed={named["deployed"].digest}, protected={named["retained"].digest}
+    )
+    mutate_before_call(
+        monkeypatch,
+        packages,
+        "get_protection_config",
+        3,
+        lambda: packages.protection.__setitem__(0, protection),
+    )
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]
+
+
+def test_retained_root_removed_after_preflight_keeps_next_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    retained = named["retained"]
+
+    def remove_retained() -> None:
+        packages.versions.remove(retained)
+        packages.registry.manifests.pop(retained.digest)
+
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, remove_retained)
+
+    result = run(retention_one_args())
+
+    assert result == 0
+    assert packages.deleted == [named["older_candidate"].id]

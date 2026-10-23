@@ -6,7 +6,7 @@ on:
       retention_count:
         description: Number of newest eligible untagged history versions to retain
         required: false
-        default: "10"
+        default: "20"
         type: string
       dry_run:
         description: Report DELETE candidates without deleting versions
@@ -28,8 +28,11 @@ on:
         required: false
         default: ""
         type: string
-  # Weekly scheduled runs are always dry-run verification. Destructive cleanup requires
-  # workflow_dispatch with dry_run=false and the exact confirmation above.
+  # Weekly scheduled runs are dry-run unless the repository variable
+  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true" and .github/ghcr-protection.json on
+  # main lists a deployed digest. Manual destructive cleanup still requires dry_run=false
+  # and the exact confirmation above. The script re-reads the protection file from main
+  # before every deletion group, so protection updates take effect mid-run.
   schedule:
     - cron: "17 3 * * 0"
 
@@ -54,8 +57,11 @@ jobs:
       GHCR_DELETE_CONFIRMATION: ${{ inputs.confirm_deletion }}
       GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }}
       GHCR_DEPLOYED_DIGEST: ${{ inputs.deployed_digest }}
+      GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run safe GHCR retention cleanup
         shell: bash
@@ -69,6 +75,9 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" \
             && "$GHCR_DRY_RUN_INPUT" == "false" \
             && "$GHCR_DELETE_CONFIRMATION" == "DELETE_GHCR_HISTORY" ]]; then
+            args+=(--allow-delete)
+          elif [[ "$GITHUB_EVENT_NAME" == "schedule" \
+            && "$GHCR_SCHEDULED_DELETION_ENABLED" == "true" ]]; then
             args+=(--allow-delete)
           else
             args+=(--dry-run)
