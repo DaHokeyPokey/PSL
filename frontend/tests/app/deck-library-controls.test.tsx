@@ -338,6 +338,24 @@ describe("Deck Library color-identity filter", () => {
     expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
   });
 
+  it("uses neutral empty-state copy when search matches but the color filter removes every result", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "Mono");
+    expect(visibleDeckNames(library)).toEqual(["Mono White", "Mono Red Burn"]);
+
+    await user.click(colorPip(library, "blue"));
+
+    expect(visibleDeckNames(library)).toEqual([]);
+    expect(within(library).getByText("No decks match your search and color filters.")).toBeTruthy();
+    expect(within(library).queryByText("No decks match your search.")).toBeNull();
+    expect(within(library).queryByText("No decks match the selected colors.")).toBeNull();
+
+    await user.click(within(library).getByRole("button", { name: "Clear color filter" }));
+    expect(visibleDeckNames(library)).toEqual(["Mono White", "Mono Red Burn"]);
+  });
+
   it("toggles pips from the keyboard and exposes the pressed state", async () => {
     const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
     const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");

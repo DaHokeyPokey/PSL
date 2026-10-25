@@ -58,14 +58,15 @@ export function DeckLibraryPanel({
   const view = useDeckLibraryView(decks);
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
   const noVisibleMatches = view.visibleDecks.length === 0 && decks.length > 0;
-  // The search message wins when both a query and colors are active; colors alone get their own copy.
-  const noMatchMessage = !noVisibleMatches
-    ? null
-    : view.isFiltering
-      ? "No decks match your search."
-      : view.hasColorFilter
-        ? "No decks match the selected colors."
-        : null;
+  // Name the active filters so the copy never blames search when the color filter removed the matches.
+  let noMatchMessage: string | null = null;
+  if (noVisibleMatches && view.isFiltering && view.hasColorFilter) {
+    noMatchMessage = "No decks match your search and color filters.";
+  } else if (noVisibleMatches && view.isFiltering) {
+    noMatchMessage = "No decks match your search.";
+  } else if (noVisibleMatches && view.hasColorFilter) {
+    noMatchMessage = "No decks match the selected colors.";
+  }
 
   return (
     <section className="psl-deck-home-surface" aria-label="Decks">
