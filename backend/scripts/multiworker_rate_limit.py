@@ -51,7 +51,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from app.core.config import quote_postgres_identifier
+from app.core.config import IGNORE_LOCAL_ENV_FILE_VARIABLE, quote_postgres_identifier
 from app.core.security import hash_shared_correlation_value
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -113,6 +113,20 @@ _ACCESS_LINE = re.compile(
     r" (?P<method>[A-Z]+) (?P<path>/\S*) HTTP/"
 )
 _IPV4_LITERAL = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+# Uncompressed addresses need at least three colon-separated groups (so clock times and
+# ISO timestamps never match); compressed forms must contain "::" next to a hex group.
+_IPV6_LITERAL = re.compile(
+    r"(?<![0-9A-Za-z:.])(?:"
+    r"(?:[0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?"
+    r"|::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})"
+    r")(?![0-9A-Za-z])"
+)
+REDACTED_SECRET = "[redacted]"
+REDACTED_ADDRESS = "[redacted-ip]"
+# Written as the entire content of any artifact that still fails the privacy scan after
+# redaction, so an unsafe file can never reach the uploaded CI artifact.
+WITHHELD_MARKER = "[withheld]"
 _ROLE_PASSWORD_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _TERMINATE_ROLE_BACKENDS = (
     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
@@ -261,9 +275,27 @@ def find_sensitive_values(text_value: str, *, secrets: Iterable[str]) -> list[st
     findings: list[str] = []
     if _IPV4_LITERAL.search(text_value):
         findings.append("ipv4 literal")
+    if _IPV6_LITERAL.search(text_value):
+        findings.append("ipv6 literal")
     if any(secret and secret in text_value for secret in secrets):
         findings.append("secret value")
     return findings
+
+
+def redact_sensitive_values(text_value: str, *, secrets: Iterable[str]) -> str:
+    """Mask every configured secret and every IP literal so free-text diagnostics (exception
+    messages, SQL statement echoes, worker log lines) can be recorded and published."""
+    redacted = text_value
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        redacted = redacted.replace(secret, REDACTED_SECRET)
+    redacted = _IPV6_LITERAL.sub(REDACTED_ADDRESS, redacted)
+    return _IPV4_LITERAL.sub(REDACTED_ADDRESS, redacted)
+
+
+def describe_error(error: BaseException, *, secrets: Iterable[str]) -> str:
+    """Type name plus redacted message; SQLAlchemy errors echo the failing statement, which
+    for CREATE ROLE includes the generated password."""
+    return f"{type(error).__name__}: {redact_sensitive_values(str(error), secrets=secrets)}"
 
 
 def percentile(samples: Sequence[float], percent: float) -> float:
@@ -445,6 +477,8 @@ def build_worker_environment(
     env.update(
         {
             "PSL_ENVIRONMENT": config.environment,
+            # Workers must not read backend/.env for anything left unset here.
+            IGNORE_LOCAL_ENV_FILE_VARIABLE: "1",
             "PSL_DATABASE_URL": worker_database_url,
             "PSL_DATABASE_SCHEMA": config.database_schema,
             "PSL_AUTH_RATE_LIMIT_KEY": config.auth_rate_limit_key,
@@ -771,14 +805,43 @@ async def _cleanup_counters(connection: AsyncConnection, config: HarnessConfig) 
     await connection.commit()
 
 
-async def _ensure_operator_can_manage_roles(connection: AsyncConnection) -> None:
+_OPERATOR_PRIVILEGES = (
+    "SELECT r.rolsuper, r.rolcreaterole, "
+    "pg_has_role(current_user, 'pg_signal_backend', 'USAGE'), "
+    "(SELECT bool_and(t.tableowner = current_user) FROM pg_tables t "
+    "WHERE t.schemaname = :schema) "
+    "FROM pg_roles r WHERE r.rolname = current_user"
+)
+
+
+async def _ensure_operator_can_manage_roles(
+    connection: AsyncConnection, config: HarnessConfig
+) -> None:
+    """A superuser passes outright. On PostgreSQL 16 CREATEROLE alone is not enough: the
+    harness also terminates the worker role's backends (pg_signal_backend or inherited
+    membership) and grants the schema's tables (ownership), so each is checked explicitly."""
     result = await connection.execute(
-        text("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user")
+        text(_OPERATOR_PRIVILEGES), {"schema": config.database_schema}
     )
-    if not bool(result.scalar_one()):
+    superuser, createrole, can_signal, owns_tables = result.one()
+    if bool(superuser):
+        return
+    missing: list[str] = []
+    if not bool(createrole):
+        missing.append("CREATEROLE (to create, disable, and drop the dedicated worker role)")
+    if not bool(can_signal):
+        missing.append(
+            "membership in pg_signal_backend (to pg_terminate_backend the worker role's "
+            "connections during the storage-outage phase)"
+        )
+    if owns_tables is not None and not bool(owns_tables):
+        missing.append(
+            f"must own every table in schema {config.database_schema} "
+            "(to GRANT them to the worker role)"
+        )
+    if missing:
         raise HarnessRuntimeError(
-            "the operator database role must be a superuser or have CREATEROLE so the harness "
-            "can create, disable, and drop its dedicated worker role"
+            "the operator database role must be a superuser, or hold all of: " + "; ".join(missing)
         )
 
 
@@ -879,7 +942,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
     run_error: Exception | None = None
     try:
         async with engine.connect() as connection:
-            await _ensure_operator_can_manage_roles(connection)
+            await _ensure_operator_can_manage_roles(connection, config)
             version = await connection.execute(text("SELECT version()"))
             topology["postgres_version"] = str(version.scalar_one())
             await _cleanup_counters(connection, config)
@@ -975,16 +1038,16 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
     except Exception as exc:  # noqa: BLE001 - artifacts are written before re-raising
         run_error = exc
     finally:
-        cluster.stop()
-        if role_created:
-            try:
-                async with engine.connect() as connection:
-                    await _drop_worker_role(connection, role_name)
-                topology["worker_role_dropped"] = True
-            except Exception as exc:  # noqa: BLE001 - recorded as a verification failure
-                cleanup_errors.append(f"cleanup: failed to drop worker role: {type(exc).__name__}")
-        await engine.dispose()
+        await _teardown(
+            cluster=cluster,
+            engine=engine,
+            role_created=role_created,
+            role_name=role_name,
+            topology=topology,
+            cleanup_errors=cleanup_errors,
+        )
 
+    secrets_to_redact = (config.auth_rate_limit_key, PROBE_PASSWORD, role_password)
     topology["worker_pids_observed"] = sorted(
         set().union(*(set(phase.worker_pids) for phase in phases.values()))
     )
@@ -999,18 +1062,49 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
     )
     result.verification_failures = verify_scenario_result(result, config) + cleanup_errors
     if run_error is not None:
+        described = describe_error(run_error, secrets=secrets_to_redact)
         result.verification_failures.append(
-            f"run aborted after {len(phases)} phase(s): {type(run_error).__name__}: {run_error}"
+            f"run aborted after {len(phases)} phase(s): {described}"
         )
-    _write_artifacts(
-        result, output_dir, secrets=(config.auth_rate_limit_key, PROBE_PASSWORD, role_password)
-    )
+    _write_artifacts(result, output_dir, secrets=secrets_to_redact)
     if run_error is not None:
+        # Raised without the original as __cause__: a chained SQLAlchemy error would print
+        # the unredacted statement (including the generated role password) to the CI log.
         raise HarnessRuntimeError(
-            f"scenario aborted; partial artifacts written to {output_dir}: "
-            f"{type(run_error).__name__}: {run_error}"
-        ) from run_error
+            f"scenario aborted; partial artifacts written to {output_dir}: {described}"
+        ) from None
     return result
+
+
+async def _teardown(
+    *,
+    cluster: WorkerCluster,
+    engine: AsyncEngine,
+    role_created: bool,
+    role_name: str,
+    topology: dict[str, Any],
+    cleanup_errors: list[str],
+) -> None:
+    """Stop the workers, drop the dedicated role, and dispose the engine, each step running
+    even when the previous one fails. A LOGIN role with DML grants must never outlive the
+    run because process termination raced or timed out."""
+    try:
+        cluster.stop()
+    except Exception as exc:  # noqa: BLE001 - recorded, never allowed to skip role cleanup
+        cleanup_errors.append(f"cleanup: failed to stop worker cluster: {type(exc).__name__}")
+    finally:
+        try:
+            if role_created:
+                try:
+                    async with engine.connect() as connection:
+                        await _drop_worker_role(connection, role_name)
+                    topology["worker_role_dropped"] = True
+                except Exception as exc:  # noqa: BLE001 - recorded as a verification failure
+                    cleanup_errors.append(
+                        f"cleanup: failed to drop worker role: {type(exc).__name__}"
+                    )
+        finally:
+            await engine.dispose()
 
 
 def verify_scenario_result(result: ScenarioResult, config: HarnessConfig) -> list[str]:
@@ -1140,26 +1234,48 @@ def _write_artifacts(result: ScenarioResult, output_dir: Path, *, secrets: Seque
     result.artifact_paths["result_json"] = str(result_path)
     result.artifact_paths["summary_markdown"] = str(summary_path)
 
-    def scan() -> dict[str, list[str]]:
+    def write_generated() -> None:
+        result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
+        summary_path.write_text(_summary_markdown(result), encoding="utf-8")
+
+    def sanitize(names: Iterable[str]) -> dict[str, list[str]]:
+        """Redact each listed artifact in place; replace any file that still fails the scan
+        after redaction with a withheld notice. Returns the findings per artifact."""
         findings: dict[str, list[str]] = {}
-        for name, path in result.artifact_paths.items():
-            file_path = Path(path)
+        for name in names:
+            file_path = Path(result.artifact_paths[name])
             if not file_path.is_file():
                 continue
-            found = find_sensitive_values(
-                file_path.read_text(encoding="utf-8", errors="replace"), secrets=secrets
-            )
-            if found:
+            text_value = file_path.read_text(encoding="utf-8", errors="replace")
+            found = find_sensitive_values(text_value, secrets=secrets)
+            if not found:
+                continue
+            redacted = redact_sensitive_values(text_value, secrets=secrets)
+            if find_sensitive_values(redacted, secrets=secrets):
+                file_path.write_text(
+                    f"{WITHHELD_MARKER} {name} failed the privacy scan after redaction "
+                    f"({', '.join(found)}) and its content was not retained.\n",
+                    encoding="utf-8",
+                )
+                findings[name] = [f"{item} (withheld)" for item in found]
+            else:
+                file_path.write_text(redacted, encoding="utf-8")
                 findings[name] = found
         return findings
 
-    result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
-    summary_path.write_text(_summary_markdown(result), encoding="utf-8")
-    findings = scan()
+    write_generated()
+    findings = sanitize(list(result.artifact_paths))
     if findings:
+        # The generated files are rebuilt from the in-memory result, so its free text must
+        # be redacted too before they are rewritten with the findings and re-checked.
         result.privacy_findings = findings
-        result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
-        summary_path.write_text(_summary_markdown(result), encoding="utf-8")
+        result.verification_failures = [
+            redact_sensitive_values(failure, secrets=secrets)
+            for failure in result.verification_failures
+        ]
+        write_generated()
+        for name, found in sanitize(("result_json", "summary_markdown")).items():
+            result.privacy_findings[name] = found
 
 
 def run_scenario(config: HarnessConfig, *, output_dir: Path) -> ScenarioResult:

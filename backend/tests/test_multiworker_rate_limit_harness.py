@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -473,3 +475,279 @@ def test_verifier_rejects_phases_with_unanswered_requests() -> None:
     failures = harness.verify_scenario_result(result, config)
 
     assert any("login_after_recovery" in f and "other=2" in f for f in failures)
+
+
+# --- round-2 review: local env file, redaction, quarantine, teardown, preflight ---
+
+
+def test_worker_environment_disables_the_backend_local_env_file() -> None:
+    from app.core import config as app_config
+
+    env = harness.build_worker_environment(
+        _config(),
+        worker_database_url="postgresql+asyncpg://psl_mw_abc:s@127.0.0.1:55432/psl_integration",
+        parent_env={"PATH": "/usr/bin", app_config.IGNORE_LOCAL_ENV_FILE_VARIABLE: "0"},
+    )
+
+    assert env[app_config.IGNORE_LOCAL_ENV_FILE_VARIABLE] == "1"
+
+
+@pytest.mark.parametrize(
+    "text_value",
+    [
+        "client [::1]:5000 hit login",
+        "fe80::1 connected",
+        "2001:db8::ff00:42:8329",
+        "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+        "::ffff:10.0.0.1",
+    ],
+)
+def test_find_sensitive_values_flags_ipv6_literals(text_value: str) -> None:
+    assert "ipv6 literal" in harness.find_sensitive_values(text_value, secrets=())
+
+
+@pytest.mark.parametrize(
+    "text_value",
+    [
+        "started at 12:34:56",
+        "2026-10-25T02:51:30Z",
+        "C:\\Users\\runner\\work",
+        "pid=12 status=401 POST /api/v1/auth/login HTTP/1.1",
+        "psl_mw_1a2b3c",
+    ],
+)
+def test_find_sensitive_values_ignores_timestamps_paths_and_identifiers(text_value: str) -> None:
+    assert harness.find_sensitive_values(text_value, secrets=()) == []
+
+
+def test_redact_sensitive_values_masks_secrets_and_ip_literals() -> None:
+    secrets = ("role-password-sentinel", "probe-password")
+    text_value = (
+        "CREATE ROLE \"psl_mw_x\" LOGIN PASSWORD 'role-password-sentinel' "
+        "from 127.0.0.1 and [::1] with probe-password"
+    )
+
+    redacted = harness.redact_sensitive_values(text_value, secrets=secrets)
+
+    assert "role-password-sentinel" not in redacted
+    assert "probe-password" not in redacted
+    assert "127.0.0.1" not in redacted
+    assert "::1" not in redacted
+    assert "[redacted]" in redacted
+    assert harness.find_sensitive_values(redacted, secrets=secrets) == []
+    assert harness.redact_sensitive_values("pid=12 status=401", secrets=secrets) == (
+        "pid=12 status=401"
+    )
+
+
+def test_describe_error_redacts_sql_statement_text() -> None:
+    secrets = ("role-password-sentinel",)
+    error = RuntimeError(
+        '(asyncpg.exceptions.PostgresError) boom [SQL: CREATE ROLE "psl_mw_x" LOGIN '
+        "PASSWORD 'role-password-sentinel'] host 127.0.0.1"
+    )
+
+    described = harness.describe_error(error, secrets=secrets)
+
+    assert described.startswith("RuntimeError: ")
+    assert "role-password-sentinel" not in described
+    assert "127.0.0.1" not in described
+    assert "CREATE ROLE" in described
+
+
+def test_write_artifacts_redacts_leaked_values_from_every_file(tmp_path: Path) -> None:
+    config = _config()
+    result = _passing_result(config)
+    secrets = (config.auth_rate_limit_key, "role-password-sentinel")
+    worker_log = tmp_path / "uvicorn-workers.log"
+    worker_log.write_text(
+        "ACCESS pid=1 status=401 Unauthorized POST /api/v1/auth/login HTTP/1.1\n"
+        "ERROR password 'role-password-sentinel' from 10.0.0.9\n",
+        encoding="utf-8",
+    )
+    result.artifact_paths["worker_log"] = str(worker_log)
+    result.verification_failures = ["run aborted: boom role-password-sentinel at 127.0.0.1"]
+
+    harness._write_artifacts(result, tmp_path, secrets=secrets)
+
+    assert set(result.privacy_findings) == {"worker_log", "result_json", "summary_markdown"}
+    for name, path in result.artifact_paths.items():
+        text_value = Path(path).read_text(encoding="utf-8")
+        assert harness.find_sensitive_values(text_value, secrets=secrets) == [], name
+    redacted_log = worker_log.read_text(encoding="utf-8")
+    assert "ACCESS pid=1 status=401" in redacted_log, "clean lines are preserved"
+    assert "[redacted]" in redacted_log
+    payload = json.loads(Path(result.artifact_paths["result_json"]).read_text(encoding="utf-8"))
+    assert "role-password-sentinel" not in json.dumps(payload)
+    assert payload["privacy_findings"]["worker_log"] == ["ipv4 literal", "secret value"]
+
+
+def test_write_artifacts_withholds_files_that_cannot_be_proven_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config()
+    result = _passing_result(config)
+    worker_log = tmp_path / "uvicorn-workers.log"
+    worker_log.write_text("ACCESS pid=1 status=401 POST /x HTTP/1.1\n", encoding="utf-8")
+    result.artifact_paths["worker_log"] = str(worker_log)
+    monkeypatch.setattr(
+        harness, "find_sensitive_values", lambda text_value, *, secrets: ["unredactable"]
+    )
+
+    harness._write_artifacts(result, tmp_path, secrets=("x",))
+
+    for name, path in result.artifact_paths.items():
+        text_value = Path(path).read_text(encoding="utf-8")
+        assert text_value.startswith(harness.WITHHELD_MARKER), name
+        assert "ACCESS pid=1" not in text_value, name
+    assert all(
+        any("unredactable" in item for item in findings)
+        for findings in result.privacy_findings.values()
+    )
+
+
+class _FailingCluster:
+    def __init__(self) -> None:
+        self.stop_calls = 0
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        raise ProcessLookupError("process vanished between poll() and send_signal()")
+
+
+class _FakeEngine:
+    def __init__(self, connection: _FakeConnection) -> None:
+        self.connection = connection
+        self.disposed = False
+
+    def connect(self) -> Any:
+        engine = self
+
+        class _Ctx:
+            async def __aenter__(self) -> _FakeConnection:
+                return engine.connection
+
+            async def __aexit__(self, *_: Any) -> None:
+                return None
+
+        return _Ctx()
+
+    async def dispose(self) -> None:
+        self.disposed = True
+
+
+def test_teardown_drops_the_worker_role_and_disposes_even_when_cluster_stop_fails() -> None:
+    import asyncio
+
+    cluster = _FailingCluster()
+    connection = _FakeConnection()
+    engine = _FakeEngine(connection)
+    topology: dict[str, Any] = {"worker_role_dropped": False}
+    cleanup_errors: list[str] = []
+
+    asyncio.run(
+        harness._teardown(
+            cluster=cluster,  # type: ignore[arg-type]
+            engine=engine,  # type: ignore[arg-type]
+            role_created=True,
+            role_name="psl_mw_test",
+            topology=topology,
+            cleanup_errors=cleanup_errors,
+        )
+    )
+
+    assert cluster.stop_calls == 1
+    assert topology["worker_role_dropped"] is True
+    assert any("pg_terminate_backend" in sql for sql in connection.statements)
+    assert 'DROP ROLE "psl_mw_test"' in connection.statements
+    assert engine.disposed is True
+    assert cleanup_errors == ["cleanup: failed to stop worker cluster: ProcessLookupError"]
+
+
+def test_teardown_disposes_the_engine_even_when_the_role_drop_fails() -> None:
+    import asyncio
+
+    cluster = _FailingCluster()
+    connection = _FakeConnection(fail_on="DROP OWNED")
+    engine = _FakeEngine(connection)
+    topology: dict[str, Any] = {"worker_role_dropped": False}
+    cleanup_errors: list[str] = []
+
+    asyncio.run(
+        harness._teardown(
+            cluster=cluster,  # type: ignore[arg-type]
+            engine=engine,  # type: ignore[arg-type]
+            role_created=True,
+            role_name="psl_mw_test",
+            topology=topology,
+            cleanup_errors=cleanup_errors,
+        )
+    )
+
+    assert topology["worker_role_dropped"] is False
+    assert engine.disposed is True
+    assert cleanup_errors == [
+        "cleanup: failed to stop worker cluster: ProcessLookupError",
+        "cleanup: failed to drop worker role: RuntimeError",
+    ]
+
+
+class _PrivilegeRow:
+    def __init__(self, row: tuple[Any, ...]) -> None:
+        self._row = row
+
+    def one(self) -> tuple[Any, ...]:
+        return self._row
+
+
+class _PrivilegeConnection:
+    def __init__(self, row: tuple[Any, ...]) -> None:
+        self.row = row
+        self.statements: list[str] = []
+
+    async def execute(self, statement: Any, parameters: Any = None) -> _PrivilegeRow:
+        self.statements.append(" ".join(str(statement).split()))
+        return _PrivilegeRow(self.row)
+
+
+def _preflight(row: tuple[Any, ...]) -> list[str]:
+    import asyncio
+
+    connection = _PrivilegeConnection(row)
+    asyncio.run(
+        harness._ensure_operator_can_manage_roles(
+            connection,  # type: ignore[arg-type]
+            _config(),
+        )
+    )
+    return connection.statements
+
+
+def test_preflight_accepts_a_superuser_operator() -> None:
+    statements = _preflight((True, False, False, False))
+
+    assert "pg_tables" in statements[0]
+    assert "pg_signal_backend" in statements[0]
+
+
+def test_preflight_accepts_createrole_with_signal_membership_and_table_ownership() -> None:
+    _preflight((False, True, True, True))
+
+
+def test_preflight_accepts_createrole_when_the_schema_has_no_tables_yet() -> None:
+    _preflight((False, True, True, None))
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ((False, False, True, True), "CREATEROLE"),
+        ((False, True, False, True), "pg_signal_backend"),
+        ((False, True, True, False), "own every table"),
+    ],
+)
+def test_preflight_rejects_createrole_only_operators_missing_pg16_prerequisites(
+    row: tuple[Any, ...], message: str
+) -> None:
+    with pytest.raises(harness.HarnessRuntimeError, match=message):
+        _preflight(row)

@@ -10,6 +10,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
+# Set to 1/true/yes/on to stop local environments from reading backend/.env. Isolated
+# test topologies (the multi-worker rate-limit harness) use it so spawned processes can
+# only see the settings handed to them explicitly.
+IGNORE_LOCAL_ENV_FILE_VARIABLE = "PSL_IGNORE_LOCAL_ENV_FILE"
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _POSTGRES_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -113,6 +118,8 @@ class Settings(BaseSettings):
 
 
 def _should_load_local_env_file() -> bool:
+    if environ.get(IGNORE_LOCAL_ENV_FILE_VARIABLE, "").strip().casefold() in _TRUTHY_VALUES:
+        return False
     environment = environ.get("PSL_ENVIRONMENT", "local").strip().casefold()
     return environment in _LOCAL_ENVIRONMENTS
 
@@ -127,5 +134,7 @@ def get_settings() -> Settings:
 
 def quote_postgres_identifier(identifier: str) -> str:
     if not _POSTGRES_IDENTIFIER_PATTERN.fullmatch(identifier):
-        raise ValueError("PostgreSQL identifier must contain only letters, numbers, and underscores.")
+        raise ValueError(
+            "PostgreSQL identifier must contain only letters, numbers, and underscores."
+        )
     return f'"{identifier}"'
