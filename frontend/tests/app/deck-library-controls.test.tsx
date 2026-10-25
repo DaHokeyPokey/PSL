@@ -119,6 +119,22 @@ describe("Deck Library search and sort controls", () => {
     expect(deckWriteRequests(fetchMock)).toEqual([]);
   });
 
+  it("keeps the clear action visible for a whitespace-only query without filtering", async () => {
+    const fetchMock = deckLibraryFetch();
+    const { library, user } = await openDeckLibrary(fetchMock);
+
+    await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "   ");
+
+    expect(within(library).getByRole("button", { name: "Clear deck search" })).toBeTruthy();
+    expect(visibleDeckNames(library)).toEqual(["Burn", "Angels", "control deck"]);
+    expect(within(library).queryByText("No decks match your search.")).toBeNull();
+
+    await user.click(within(library).getByRole("button", { name: "Clear deck search" }));
+
+    expect((within(library).getByRole("searchbox", { name: "Search decks" }) as HTMLInputElement).value).toBe("");
+    expect(within(library).queryByRole("button", { name: "Clear deck search" })).toBeNull();
+  });
+
   it("shows a zero-match state distinct from having no decks while keeping Create deck visible", async () => {
     const fetchMock = deckLibraryFetch();
     const { library, user } = await openDeckLibrary(fetchMock);
@@ -126,7 +142,8 @@ describe("Deck Library search and sort controls", () => {
     await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "zzz");
 
     expect(within(library).queryAllByRole("article")).toHaveLength(0);
-    expect(within(library).getByText("No decks match your search.")).toBeTruthy();
+    const noMatchMessage = within(library).getByText("No decks match your search.");
+    expect(noMatchMessage.parentElement?.className).toContain("psl-deck-home-grid");
     expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
     expect(within(library).getByText("3 decks")).toBeTruthy();
     expect(within(library).queryByText("Loading decks.")).toBeNull();

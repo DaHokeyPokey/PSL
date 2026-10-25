@@ -42,6 +42,54 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   await page.getByRole("button", { name: "Open right decks" }).click();
   await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
 
+  // Reuse this login for the Deck Library layout check (#86) for the same rate-limit reason.
+  await test.step("keeps the Deck Library grid as the flexing scroll area beside the search/sort toolbar", async () => {
+    const assertDeckLibraryLayout = async () => {
+      const library = page.getByRole("region", { name: "Decks", exact: true });
+      await expect(library).toBeVisible();
+      await expect(library).toHaveCSS("display", "flex");
+      await expect(library).toHaveCSS("flex-direction", "column");
+
+      const toolbar = library.getByRole("toolbar", { name: "Deck library toolbar" });
+      const grid = library.locator(".psl-deck-home-grid");
+      await expect(toolbar).toBeVisible();
+      await expect(grid.getByRole("button", { name: "Create deck" })).toBeVisible();
+
+      const libraryBox = await library.boundingBox();
+      const toolbarBox = await toolbar.boundingBox();
+      const gridBox = await grid.boundingBox();
+      if (!libraryBox || !toolbarBox || !gridBox) {
+        throw new Error("Deck Library layout boxes were not measurable.");
+      }
+
+      // The toolbar must stay an intrinsic row: never stretched into the flexible track.
+      expect(toolbarBox.height, "toolbar height").toBeLessThan(120);
+      // The deck grid sits below the toolbar and fills the remaining surface without escaping it.
+      expect(gridBox.y, "grid top below toolbar").toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height - 1);
+      expect(gridBox.y + gridBox.height, "grid bottom inside library").toBeLessThanOrEqual(libraryBox.y + libraryBox.height + 1);
+      expect(gridBox.height, "grid is the dominant region").toBeGreaterThan(toolbarBox.height);
+    };
+
+    await assertDeckLibraryLayout();
+
+    await page.getByRole("searchbox", { name: "Search decks" }).fill("no-deck-matches-this-query");
+    await expect(page.getByText("No decks match your search.")).toBeVisible();
+    await assertDeckLibraryLayout();
+    await page.getByRole("button", { name: "Clear deck search" }).click();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Deck Builder workspace" }).click();
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await assertDeckLibraryLayout();
+
+    // Restore the wide layout and the open Deck Library so the deletion below still applies.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
+  });
+
   await page.getByRole("button", { name: `Delete ${deckName}` }).click();
   const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
   await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();

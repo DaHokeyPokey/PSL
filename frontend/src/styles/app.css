@@ -7618,10 +7618,18 @@ html.psl-document-vault {
 }
 
 .psl-deck-home-surface {
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 26rem;
-  align-content: start;
   border-radius: 18px;
+}
+
+.psl-deck-home-surface > * {
+  flex: 0 0 auto;
+}
+
+.psl-deck-home-surface > .psl-deck-home-grid {
+  flex: 1 1 auto;
 }
 
 .psl-source-home-surface {
@@ -9344,7 +9352,6 @@ textarea.textarea:focus-visible,
 .psl-vault-page .psl-deck-library-controls {
   display: flex;
   justify-content: flex-start;
-  margin-top: 0.5rem;
 }
 
 .psl-vault-page .psl-deck-library-controls .psl-library-toolbar {
@@ -9372,6 +9379,11 @@ textarea.textarea:focus-visible,
 .psl-vault-page .psl-deck-library-sort-summary {
   color: var(--psl-text-muted);
   font-size: 0.85rem;
+}
+
+.psl-deck-home-grid > .psl-deck-home-empty-state {
+  grid-column: 1 / -1;
+  width: 100%;
 }
 
 .psl-vault-page .psl-library-toggle-group {

@@ -94,7 +94,10 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
 
   return {
     clearQuery: () => setQuery(""),
-    hasQuery: query.trim().length > 0,
+    // hasQuery drives the clear action: any typed text, even whitespace, must be clearable.
+    hasQuery: query.length > 0,
+    // isFiltering drives the zero-match state: whitespace alone filters nothing.
+    isFiltering: query.trim().length > 0,
     query,
     setQuery,
     setSortField,

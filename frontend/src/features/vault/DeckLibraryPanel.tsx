@@ -51,7 +51,7 @@ export function DeckLibraryPanel({
 }: DeckLibraryPanelProps) {
   const view = useDeckLibraryView(decks);
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
-  const noDecksMatchSearch = view.hasQuery && view.visibleDecks.length === 0 && decks.length > 0;
+  const noDecksMatchSearch = view.isFiltering && view.visibleDecks.length === 0 && decks.length > 0;
 
   return (
     <section className="psl-deck-home-surface" aria-label="Decks">
@@ -193,8 +193,10 @@ export function DeckLibraryPanel({
             </div>
           </article>
         ))}
+        {noDecksMatchSearch ? (
+          <p className="psl-vault-empty-state psl-deck-home-empty-state">No decks match your search.</p>
+        ) : null}
       </div>
-      {noDecksMatchSearch ? <p className="psl-vault-empty-state">No decks match your search.</p> : null}
       {isLoadingDecks && decks.length === 0 ? <p className="psl-vault-empty-state">Loading decks.</p> : null}
     </section>
   );
