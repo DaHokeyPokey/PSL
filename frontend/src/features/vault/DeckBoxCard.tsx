@@ -15,9 +15,9 @@ export interface DeckBoxCardProps {
   onOpen: (deckId: string) => void;
 }
 
-type ColorIdentitySymbol = keyof typeof COLOR_SYMBOLS;
+export type ColorIdentitySymbol = keyof typeof COLOR_SYMBOLS;
 
-const COLOR_SYMBOLS = {
+export const COLOR_SYMBOLS = {
   B: "ms-b",
   C: "ms-c",
   G: "ms-g",
@@ -26,7 +26,7 @@ const COLOR_SYMBOLS = {
   W: "ms-w"
 } as const satisfies Record<string, MagicSymbolClass>;
 
-const COLOR_LABELS: Record<ColorIdentitySymbol, string> = {
+export const COLOR_LABELS: Record<ColorIdentitySymbol, string> = {
   B: "Black",
   C: "Colorless",
   G: "Green",
@@ -39,7 +39,8 @@ function isColorIdentitySymbol(value: string): value is ColorIdentitySymbol {
   return Object.prototype.hasOwnProperty.call(COLOR_SYMBOLS, value);
 }
 
-function deckBoxIdentitySymbols(colorIdentity: string[]): ColorIdentitySymbol[] {
+// Shared with the Deck Library color filter so filtering matches the pips shown on each deck box.
+export function deckBoxIdentitySymbols(colorIdentity: string[]): ColorIdentitySymbol[] {
   const symbols = [
     ...new Set(colorIdentity.map((symbol) => symbol.trim().toUpperCase()).filter(isColorIdentitySymbol))
   ];

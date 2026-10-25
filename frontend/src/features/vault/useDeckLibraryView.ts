@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
@@ -27,6 +28,37 @@ export function filterDecksByName(decks: VaultDeck[], query: string): VaultDeck[
   }
 
   return decks.filter((deck) => deck.name.toLocaleLowerCase().includes(normalizedQuery));
+}
+
+export const DECK_COLOR_FILTER_SYMBOLS: readonly ColorIdentitySymbol[] = ["W", "U", "B", "R", "G", "C"];
+
+// "C" (colorless) is mutually exclusive with colored pips: picking one clears the other kind.
+export function toggleColorFilterSymbol(
+  selection: ColorIdentitySymbol[],
+  symbol: ColorIdentitySymbol
+): ColorIdentitySymbol[] {
+  if (selection.includes(symbol)) {
+    return selection.filter((selected) => selected !== symbol);
+  }
+  if (symbol === "C") {
+    return ["C"];
+  }
+
+  return [...selection.filter((selected) => selected !== "C"), symbol];
+}
+
+// Exact identity match using the same normalization as the deck-box pips, so a deck with no
+// colored identity counts as colorless. Returns a new array and never reorders its input.
+export function filterDecksByColorIdentity(decks: VaultDeck[], selection: ColorIdentitySymbol[]): VaultDeck[] {
+  if (selection.length === 0) {
+    return decks;
+  }
+
+  const wanted = new Set(selection);
+  return decks.filter((deck) => {
+    const identity = deckBoxIdentitySymbols(deck.colorIdentity);
+    return identity.length === wanted.size && identity.every((symbol) => wanted.has(symbol));
+  });
 }
 
 function compareTimestamps(left: string, right: string): number {
@@ -87,13 +119,19 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
   const [sortField, setSortField] = useState<DeckLibrarySortField>("position");
   const [sortDirection, setSortDirection] = useState<DeckLibrarySortDirection>("asc");
 
+  const [colorFilter, setColorFilter] = useState<ColorIdentitySymbol[]>([]);
+
   const visibleDecks = useMemo(
-    () => sortDecks(filterDecksByName(decks, query), sortField, sortDirection),
-    [decks, query, sortDirection, sortField]
+    () =>
+      sortDecks(filterDecksByColorIdentity(filterDecksByName(decks, query), colorFilter), sortField, sortDirection),
+    [colorFilter, decks, query, sortDirection, sortField]
   );
 
   return {
+    clearColorFilter: () => setColorFilter([]),
     clearQuery: () => setQuery(""),
+    colorFilter,
+    hasColorFilter: colorFilter.length > 0,
     // hasQuery drives the clear action: any typed text, even whitespace, must be clearable.
     hasQuery: query.length > 0,
     // isFiltering drives the zero-match state: whitespace alone filters nothing.
@@ -104,6 +142,8 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
     sortDirection,
     sortField,
     sortSummary: deckLibrarySortSummary(sortField, sortDirection),
+    toggleColorFilter: (symbol: ColorIdentitySymbol) =>
+      setColorFilter((current) => toggleColorFilterSymbol(current, symbol)),
     toggleSortDirection: () => setSortDirection((current) => (current === "asc" ? "desc" : "asc")),
     visibleDecks
   };

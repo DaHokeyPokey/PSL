@@ -16,12 +16,14 @@ import {
 
 function deckListItem({
   cardCount,
+  colorIdentity,
   id,
   name,
   position,
   updatedAt
 }: {
   cardCount: number;
+  colorIdentity?: string[];
   id: string;
   name: string;
   position: number;
@@ -34,7 +36,8 @@ function deckListItem({
     card_count: cardCount,
     position,
     created_at: "2026-06-01T12:00:00Z",
-    updated_at: updatedAt
+    updated_at: updatedAt,
+    ...(colorIdentity ? { color_identity: colorIdentity } : {})
   };
 }
 
@@ -46,7 +49,7 @@ const DECK_LIST = [
   deckListItem({ cardCount: 75, id: "deck-control", name: "control deck", position: 2, updatedAt: "2026-06-05T12:00:00Z" })
 ];
 
-function deckLibraryFetch() {
+function deckLibraryFetch(deckList: unknown[] = DECK_LIST) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/auth/me")) {
@@ -56,7 +59,7 @@ function deckLibraryFetch() {
       return jsonResponse(profileVaultEnvelope());
     }
     if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
-      return jsonResponse(profileDeckListEnvelope(DECK_LIST));
+      return jsonResponse(profileDeckListEnvelope(deckList));
     }
     return jsonResponse({ detail: `Unhandled ${init?.method ?? "GET"} ${url.pathname}` }, { status: 500 });
   });
@@ -68,20 +71,20 @@ function deckWriteRequests(fetchMock: ReturnType<typeof deckLibraryFetch>): stri
     .filter((entry) => entry.includes("/decks") && !entry.startsWith("GET "));
 }
 
-async function openDeckLibrary(fetchMock: ReturnType<typeof deckLibraryFetch>) {
+async function openDeckLibrary(fetchMock: ReturnType<typeof deckLibraryFetch>, firstDeckName = "Burn") {
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   const user = userEvent.setup();
   renderVaultRoute();
   await screen.findByRole("group", { name: "Workspace panes" });
   await openPaneModule(user, "right", "Decks");
   const library = await screen.findByRole("region", { name: "Decks" });
-  await within(library).findByRole("button", { name: /^Burn.*cards/ });
+  await within(library).findByRole("button", { name: new RegExp(`^${firstDeckName}.*cards`) });
   return { library, user };
 }
 
 function visibleDeckNames(library: HTMLElement): string[] {
   return within(library)
-    .getAllByRole("article")
+    .queryAllByRole("article")
     .map((article) => article.getAttribute("aria-label")?.replace(/ deck$/, "") ?? "");
 }
 
@@ -197,5 +200,155 @@ describe("Deck Library search and sort controls", () => {
 
     expect(deckWriteRequests(fetchMock)).toEqual([]);
     expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.includes("/reorder"))).toBe(false);
+  });
+});
+
+// Persisted order mixes identities so exact matching, composition, and order restoration are all observable.
+// Colors are deliberately sent out of WUBRG order and in mixed case to exercise normalization.
+const COLOR_DECK_LIST = [
+  deckListItem({ cardCount: 60, colorIdentity: ["r", "W"], id: "deck-boros", name: "Boros Aggro", position: 0, updatedAt: "2026-06-01T12:00:00Z" }),
+  deckListItem({ cardCount: 60, colorIdentity: ["W"], id: "deck-white-weenie", name: "White Weenie", position: 1, updatedAt: "2026-06-02T12:00:00Z" }),
+  deckListItem({ cardCount: 60, colorIdentity: ["U", "W"], id: "deck-azorius", name: "Azorius Fliers", position: 2, updatedAt: "2026-06-03T12:00:00Z" }),
+  deckListItem({ cardCount: 40, colorIdentity: [], id: "deck-artifacts", name: "Artifact Pile", position: 3, updatedAt: "2026-06-04T12:00:00Z" }),
+  deckListItem({ cardCount: 60, colorIdentity: ["B", "U", "W"], id: "deck-esper", name: "Esper Control", position: 4, updatedAt: "2026-06-05T12:00:00Z" }),
+  deckListItem({ cardCount: 60, colorIdentity: ["W"], id: "deck-mono-white", name: "Mono White", position: 5, updatedAt: "2026-06-06T12:00:00Z" }),
+  deckListItem({ cardCount: 60, colorIdentity: ["R"], id: "deck-mono-red", name: "Mono Red Burn", position: 6, updatedAt: "2026-06-07T12:00:00Z" })
+];
+const ALL_COLOR_DECKS = [
+  "Boros Aggro",
+  "White Weenie",
+  "Azorius Fliers",
+  "Artifact Pile",
+  "Esper Control",
+  "Mono White",
+  "Mono Red Burn"
+];
+
+function colorPip(library: HTMLElement, colorName: string): HTMLButtonElement {
+  const group = within(library).getByRole("group", { name: "Filter decks by color identity" });
+  return within(group).getByRole("button", { name: `Filter ${colorName} decks` }) as HTMLButtonElement;
+}
+
+describe("Deck Library color-identity filter", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("renders unpressed W/U/B/R/G/C pips and shows every deck with no selection", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    for (const colorName of ["white", "blue", "black", "red", "green", "colorless"]) {
+      expect(colorPip(library, colorName).getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(within(library).queryByRole("button", { name: "Clear color filter" })).toBeNull();
+    expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
+  });
+
+  it("matches exact mono-color and multicolor identities, not decks that merely contain a color", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    await user.click(colorPip(library, "white"));
+    expect(colorPip(library, "white").getAttribute("aria-pressed")).toBe("true");
+    expect(visibleDeckNames(library)).toEqual(["White Weenie", "Mono White"]);
+
+    await user.click(colorPip(library, "blue"));
+    expect(visibleDeckNames(library)).toEqual(["Azorius Fliers"]);
+
+    await user.click(colorPip(library, "black"));
+    expect(visibleDeckNames(library)).toEqual(["Esper Control"]);
+
+    await user.click(colorPip(library, "blue"));
+    await user.click(colorPip(library, "black"));
+    await user.click(colorPip(library, "red"));
+    expect(visibleDeckNames(library)).toEqual(["Boros Aggro"]);
+  });
+
+  it("selects colorless decks with C and keeps C mutually exclusive with colored pips", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    await user.click(colorPip(library, "colorless"));
+    expect(visibleDeckNames(library)).toEqual(["Artifact Pile"]);
+
+    await user.click(colorPip(library, "red"));
+    expect(colorPip(library, "colorless").getAttribute("aria-pressed")).toBe("false");
+    expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("true");
+    expect(visibleDeckNames(library)).toEqual(["Mono Red Burn"]);
+
+    await user.click(colorPip(library, "white"));
+    await user.click(colorPip(library, "colorless"));
+    expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("false");
+    expect(colorPip(library, "white").getAttribute("aria-pressed")).toBe("false");
+    expect(colorPip(library, "colorless").getAttribute("aria-pressed")).toBe("true");
+    expect(visibleDeckNames(library)).toEqual(["Artifact Pile"]);
+
+    await user.click(colorPip(library, "colorless"));
+    expect(colorPip(library, "colorless").getAttribute("aria-pressed")).toBe("false");
+    expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
+  });
+
+  it("resets through one clear action and restores persisted order without any request", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+    const requestCountBeforeFiltering = fetchMock.mock.calls.length;
+
+    await user.click(colorPip(library, "white"));
+    await user.click(colorPip(library, "red"));
+    await user.click(within(library).getByRole("button", { name: "Clear color filter" }));
+
+    expect(colorPip(library, "white").getAttribute("aria-pressed")).toBe("false");
+    expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("false");
+    expect(within(library).queryByRole("button", { name: "Clear color filter" })).toBeNull();
+    expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
+    expect(within(library).getByText("7 decks")).toBeTruthy();
+    expect(fetchMock.mock.calls.length).toBe(requestCountBeforeFiltering);
+    expect(deckWriteRequests(fetchMock)).toEqual([]);
+  });
+
+  it("composes with deck-name search and visual sorting", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    await user.click(colorPip(library, "white"));
+    await user.selectOptions(within(library).getByRole("combobox", { name: "Sort decks" }), "name");
+    expect(visibleDeckNames(library)).toEqual(["Mono White", "White Weenie"]);
+
+    await user.click(within(library).getByRole("button", { name: "Sort direction: ascending" }));
+    expect(visibleDeckNames(library)).toEqual(["White Weenie", "Mono White"]);
+
+    await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "mono");
+    expect(visibleDeckNames(library)).toEqual(["Mono White"]);
+
+    await user.click(colorPip(library, "white"));
+    expect(visibleDeckNames(library)).toEqual(["Mono White", "Mono Red Burn"]);
+    expect(deckWriteRequests(fetchMock)).toEqual([]);
+  });
+
+  it("shows a distinct zero-match message for colors while keeping Create deck visible", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    await user.click(colorPip(library, "green"));
+
+    expect(visibleDeckNames(library)).toEqual([]);
+    const message = within(library).getByText("No decks match the selected colors.");
+    expect(message.parentElement?.className).toContain("psl-deck-home-grid");
+    expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+  });
+
+  it("toggles pips from the keyboard and exposes the pressed state", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+
+    colorPip(library, "red").focus();
+    await user.keyboard("{Enter}");
+    expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("true");
+    expect(visibleDeckNames(library)).toEqual(["Mono Red Burn"]);
+
+    await user.keyboard(" ");
+    expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("false");
+    expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
   });
 });
