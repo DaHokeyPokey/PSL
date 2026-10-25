@@ -1,6 +1,5 @@
 import {
   Archive,
-      Copy,
   Home,
   Save,
   Search,
@@ -20,12 +19,11 @@ import type {
 } from "react";
 
 import { ToastNotification } from "../../components/ToastNotification";
-import { DeckBoxCard } from "./DeckBoxCard";
+import { DeckLibraryPanel } from "./DeckLibraryPanel";
 import { LibraryDensityToggle, LibraryHeadingRow, LibraryToolbar, type LibraryDensity } from "./LibraryPrimitives";
 import {
       SourceResultControls,
   totalCardCountLabel,
-  vaultDeckTotalCardCount,
   sourceCardSelectionKey,
   vaultCardSelectionKey,
   vaultPagination,
@@ -602,17 +600,16 @@ function renderPaneHome(pane: VaultPane): ReactNode {
 
     if (deckPaneView === "home") {
       return (
-        <section className="psl-deck-home-surface" aria-label="Decks">
-          <div className="psl-deck-builder-header">
-            <div className="psl-deck-builder-title-block">
-              <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
-              {isLoadingDecks ? null : (
-                <span className="psl-deck-builder-subheading">
-                  {decks.length} {decks.length === 1 ? "deck" : "decks"}
-                </span>
-              )}
-            </div>
-            <div className="psl-vault-card-header-actions">
+        <DeckLibraryPanel
+          deckDropTargetClassName={deckDropTargetClassName}
+          deckError={deckError}
+          deckSuccess={deckSuccess}
+          decks={decks}
+          dropSourceCardsIntoDeck={dropSourceCardsIntoDeck}
+          enterDeckDropTarget={enterDeckDropTarget}
+          handleCopyDeck={handleCopyDeck}
+          headerActions={
+            <>
               <VaultModuleSwitchButtons
                 isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, "Deck")}
@@ -626,80 +623,19 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               >
                 <Home aria-hidden="true" size={15} />
               </button>
-            </div>
-          </div>
-          {deckError ? <div className="notification is-warning is-light">{deckError}</div> : null}
-          {deckSuccess ? (
-            <ToastNotification onDismiss={() => setDeckSuccess(null)} tone="success">
-              {deckSuccess}
-            </ToastNotification>
-          ) : null}
-          <div className="psl-deck-home-grid">
-            <button
-              aria-label="Create deck"
-              className="psl-deck-home-card psl-deck-home-create-card"
-              onClick={openCreateDeckDialog}
-              type="button"
-            >
-              <WalletCards aria-hidden="true" size={24} />
-              <span>{isSeasonWorkspace ? "Season deck" : "Deck"}</span>
-            </button>
-            {decks.map((deck) => (
-              <article
-                aria-label={`${deck.name} deck`}
-                className={`psl-deck-home-card psl-deck-home-existing-card ${deckDropTargetClassName(deck.deckId)}`.trim()}
-                key={deck.deckId}
-                onDragEnter={(event) => enterDeckDropTarget(event, deck.deckId)}
-                onDragLeave={(event) => leaveDeckDropTarget(event, deck.deckId)}
-                onDragOver={(event) => enterDeckDropTarget(event, deck.deckId)}
-                onDrop={(event) => dropSourceCardsIntoDeck(event, deck.deckId)}
-                onMouseUp={(event) => releaseSourceCardsIntoDeck(event, deck.deckId)}
-              >
-                <DeckBoxCard
-                  context={isSeasonWorkspace ? "season" : "profile"}
-                  deck={{
-                    cardCount: vaultDeckTotalCardCount(deck),
-                    colorIdentity: deck.colorIdentity,
-                    id: deck.deckId,
-                    minimumLegalCardCount: deck.deckSize,
-                    name: deck.name,
-                    representativeCard: deck.representativeCard
-                  }}
-                  onOpen={openDeck}
-                />
-                <div className="psl-deck-home-card-actions">
-                  <button
-                    aria-label={`Copy ${deck.name}`}
-                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                    disabled={isCopyingDeck}
-                    onClick={() => {
-                      void handleCopyDeck(deck);
-                    }}
-                    type="button"
-                  >
-                    <Copy aria-hidden="true" size={14} />
-                    <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
-                  </button>
-                  <button
-                    aria-label={`Delete ${deck.name}`}
-                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                    disabled={isDeletingDeck}
-                    onClick={() => {
-                      openDeleteDeckDialog(deck);
-                    }}
-                    type="button"
-                  >
-                    <Trash2 aria-hidden="true" size={14} />
-                    <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-          {isLoadingDecks && decks.length === 0 ? (
-            <p className="psl-vault-empty-state">Loading decks.</p>
-          ) : null}
-        </section>
+            </>
+          }
+          isCopyingDeck={isCopyingDeck}
+          isDeletingDeck={isDeletingDeck}
+          isLoadingDecks={isLoadingDecks}
+          isSeasonWorkspace={isSeasonWorkspace}
+          leaveDeckDropTarget={leaveDeckDropTarget}
+          openCreateDeckDialog={openCreateDeckDialog}
+          openDeck={openDeck}
+          openDeleteDeckDialog={openDeleteDeckDialog}
+          releaseSourceCardsIntoDeck={releaseSourceCardsIntoDeck}
+          setDeckSuccess={setDeckSuccess}
+        />
       );
     }
 

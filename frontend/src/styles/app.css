@@ -9341,6 +9341,39 @@ textarea.textarea:focus-visible,
   flex-wrap: wrap;
 }
 
+.psl-vault-page .psl-deck-library-controls {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 0.5rem;
+}
+
+.psl-vault-page .psl-deck-library-controls .psl-library-toolbar {
+  align-items: center;
+}
+
+.psl-vault-page .psl-deck-library-search {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 12rem;
+  margin-bottom: 0;
+}
+
+.psl-vault-page .psl-deck-library-search .control {
+  flex: 1 1 auto;
+}
+
+.psl-vault-page .psl-deck-library-sort-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.psl-vault-page .psl-deck-library-sort-summary {
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+}
+
 .psl-vault-page .psl-library-toggle-group {
   display: inline-flex;
   align-items: stretch;
