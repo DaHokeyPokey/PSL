@@ -136,7 +136,27 @@ jobs:
       - name: Upgrade empty PostgreSQL database
         run: uv run alembic upgrade head
       - name: Run PostgreSQL integration tests
+        env:
+          PSL_MULTIWORKER_OUTPUT_DIR: ${{ github.workspace }}/multiworker-results
         run: uv run python -m pytest tests/integration -m integration
+      - name: Summarize multi-worker rate-limit scenario
+        if: always()
+        shell: bash
+        run: |
+          summary="$GITHUB_WORKSPACE/multiworker-results/multiworker-rate-limit-summary.md"
+          if [ -f "$summary" ]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '## Multi-worker auth rate-limit scenario\n\nNo scenario summary produced; inspect the job log.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload multi-worker rate-limit artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: multiworker-rate-limit-results
+          path: multiworker-results
+          if-no-files-found: warn
+          retention-days: 14
 
   frontend:
     runs-on: ubuntu-latest

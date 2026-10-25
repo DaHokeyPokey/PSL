@@ -115,7 +115,10 @@ def test_local_and_test_environments_use_ephemeral_audit_correlation_keys() -> N
     assert test_settings.audit_correlation_key is None
     assert local_settings.resolved_audit_correlation_key
     assert test_settings.resolved_audit_correlation_key
-    assert local_settings.resolved_audit_correlation_key != test_settings.resolved_audit_correlation_key
+    assert (
+        local_settings.resolved_audit_correlation_key
+        != test_settings.resolved_audit_correlation_key
+    )
 
 
 def test_audit_correlation_key_is_redacted_from_diagnostics_logs_and_exceptions(
@@ -160,3 +163,68 @@ def test_bootstrap_admin_settings_load_from_environment(monkeypatch: pytest.Monk
     assert settings.bootstrap_admin_username == "owner"
     assert settings.bootstrap_admin_password == "Passw0rd!"
     assert settings.bootstrap_admin_display_name == "League Owner"
+
+
+def _write_secret_bearing_env_file(path: Path) -> None:
+    path.write_text(
+        "PSL_DATABASE_URL=postgresql+asyncpg://local-db/psl\n"
+        "PSL_RESEND_API_KEY=re_sentinel_from_env_file\n"
+        "PSL_BOOTSTRAP_ADMIN_PASSWORD=bootstrap-sentinel-from-env-file\n",
+        encoding="utf-8",
+    )
+
+
+def test_test_environment_loads_backend_env_file_without_the_ignore_flag(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    _write_secret_bearing_env_file(env_file)
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.setenv("PSL_ENVIRONMENT", "test")
+    monkeypatch.delenv(config.IGNORE_LOCAL_ENV_FILE_VARIABLE, raising=False)
+    monkeypatch.delenv("PSL_RESEND_API_KEY", raising=False)
+
+    settings = get_settings()
+
+    assert settings.resend_api_key == "re_sentinel_from_env_file"
+
+
+@pytest.mark.parametrize("flag_value", ["1", "true", "TRUE", "yes", "on"])
+def test_ignore_flag_prevents_test_environment_from_reading_backend_env_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    flag_value: str,
+) -> None:
+    env_file = tmp_path / ".env"
+    _write_secret_bearing_env_file(env_file)
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.setenv("PSL_ENVIRONMENT", "test")
+    monkeypatch.setenv(config.IGNORE_LOCAL_ENV_FILE_VARIABLE, flag_value)
+    for name in ("PSL_DATABASE_URL", "PSL_RESEND_API_KEY", "PSL_BOOTSTRAP_ADMIN_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = get_settings()
+
+    assert settings.environment == "test"
+    assert settings.database_url is None
+    assert settings.resend_api_key is None
+    assert settings.bootstrap_admin_password is None
+
+
+@pytest.mark.parametrize("flag_value", ["0", "false", "", "no"])
+def test_ignore_flag_falsy_values_keep_loading_backend_env_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    flag_value: str,
+) -> None:
+    env_file = tmp_path / ".env"
+    _write_secret_bearing_env_file(env_file)
+    monkeypatch.setattr(config, "_LOCAL_ENV_FILE", env_file, raising=False)
+    monkeypatch.setenv("PSL_ENVIRONMENT", "test")
+    monkeypatch.setenv(config.IGNORE_LOCAL_ENV_FILE_VARIABLE, flag_value)
+    monkeypatch.delenv("PSL_RESEND_API_KEY", raising=False)
+
+    settings = get_settings()
+
+    assert settings.resend_api_key == "re_sentinel_from_env_file"
