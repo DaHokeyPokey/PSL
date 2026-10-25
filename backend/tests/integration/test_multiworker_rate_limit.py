@@ -106,6 +106,14 @@ def test_every_429_in_every_phase_carries_the_rate_limit_exceeded_code(
     for name, phase in scenario.phases.items():
         assert phase.error_codes.get("rate_limit_exceeded", 0) == phase.throttled, name
         assert phase.error_codes.get("auth_rate_limiter_unavailable", 0) == phase.unavailable, name
+        # Bound per response, not as separate aggregates: every 429 carried the throttle
+        # code on that same response, every 503 the unavailable code, and nothing else did.
+        assert sum(phase.response_codes.values()) == phase.total_requests, name
+        assert phase.response_codes.get("429:rate_limit_exceeded", 0) == phase.throttled, name
+        assert (
+            phase.response_codes.get("503:auth_rate_limiter_unavailable", 0) == phase.unavailable
+        ), name
+        assert harness.response_contract_violations(phase) == [], name
         unexpected = set(phase.error_codes) - {
             "rate_limit_exceeded",
             "auth_rate_limiter_unavailable",
@@ -189,9 +197,17 @@ def test_artifacts_omit_raw_ips_passwords_tokens_and_keys(
 ) -> None:
     assert scenario.privacy_findings == {}
     secrets = (harness_config.auth_rate_limit_key, harness.PROBE_PASSWORD)
+    output_dir = Path(scenario.artifact_paths["result_json"]).parent
+    assert {path.name for path in output_dir.iterdir()} == {
+        "multiworker-rate-limit.json",
+        "multiworker-rate-limit-summary.md",
+        "uvicorn-workers.log",
+        "uvicorn-log-config.json",
+    }, "only verified artifacts may sit in the uploaded directory"
     for name in ("result_json", "summary_markdown", "worker_log", "log_config"):
         path = Path(scenario.artifact_paths[name])
         assert path.is_file(), name
+        assert path.parent == output_dir, name
         text = path.read_text(encoding="utf-8")
         assert harness.find_sensitive_values(text, secrets=secrets) == [], name
 

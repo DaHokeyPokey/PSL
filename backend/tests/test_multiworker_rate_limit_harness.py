@@ -280,6 +280,7 @@ def _phase(
     reached_status: int = 401,
     pids: tuple[int, ...] = (11, 12, 13),
     error_codes: dict[str, int] | None = None,
+    response_codes: dict[str, int] | None = None,
 ) -> harness.PhaseResult:
     status_counts: dict[int, int] = {}
     if reached:
@@ -294,6 +295,15 @@ def _phase(
             error_codes["rate_limit_exceeded"] = throttled
         if unavailable:
             error_codes["auth_rate_limiter_unavailable"] = unavailable
+    if response_codes is None:
+        response_codes = {}
+        if reached:
+            reached_code = "invalid_credentials" if reached_status == 401 else "-"
+            response_codes[f"{reached_status}:{reached_code}"] = reached
+        if throttled:
+            response_codes["429:rate_limit_exceeded"] = throttled
+        if unavailable:
+            response_codes["503:auth_rate_limiter_unavailable"] = unavailable
     return harness.PhaseResult(
         name=name,
         scope=scope,
@@ -306,6 +316,7 @@ def _phase(
         other=0,
         status_counts=status_counts,
         error_codes=error_codes,
+        response_codes=response_codes,
         duration_seconds=1.0,
         throughput_rps=float(total),
         p50_ms=10.0,
@@ -724,29 +735,249 @@ def _preflight(row: tuple[Any, ...]) -> list[str]:
 
 
 def test_preflight_accepts_a_superuser_operator() -> None:
-    statements = _preflight((True, False, False, False))
+    statements = _preflight((True, False, False, False, False, False, False))
 
     assert "pg_tables" in statements[0]
     assert "pg_signal_backend" in statements[0]
 
 
 def test_preflight_accepts_createrole_with_signal_membership_and_table_ownership() -> None:
-    _preflight((False, True, True, True))
+    _preflight((False, True, True, True, True, True, True))
 
 
 def test_preflight_accepts_createrole_when_the_schema_has_no_tables_yet() -> None:
-    _preflight((False, True, True, None))
+    _preflight((False, True, True, None, True, True, None))
 
 
 @pytest.mark.parametrize(
     ("row", "message"),
     [
-        ((False, False, True, True), "CREATEROLE"),
-        ((False, True, False, True), "pg_signal_backend"),
-        ((False, True, True, False), "own every table"),
+        ((False, False, True, True, True, True, True), "CREATEROLE"),
+        ((False, True, False, True, True, True, True), "pg_signal_backend"),
+        ((False, True, True, False, True, True, True), "own every table"),
     ],
 )
 def test_preflight_rejects_createrole_only_operators_missing_pg16_prerequisites(
+    row: tuple[Any, ...], message: str
+) -> None:
+    with pytest.raises(harness.HarnessRuntimeError, match=message):
+        _preflight(row)
+
+
+# --- round-3 review: direct transport, per-response codes, staged artifacts, preflight ---
+
+
+def test_http_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    # Control: a default client would honour the proxy for the loopback target.
+    default_client = httpx.AsyncClient(base_url="http://127.0.0.1:8765")
+    assert default_client._mounts, "test precondition: httpx mounts an environment proxy"
+
+    client = harness.build_http_client(_config(), limits=httpx.Limits(max_connections=4))
+
+    assert client.trust_env is False
+    assert client._mounts == {}
+    assert str(client.base_url).startswith("http://127.0.0.1:8765")
+
+
+def test_observations_are_paired_as_status_and_error_code() -> None:
+    observations = [
+        harness._Observation(status=401, elapsed_ms=1.0, error_code="invalid_credentials"),
+        harness._Observation(status=429, elapsed_ms=1.0, error_code="rate_limit_exceeded"),
+        harness._Observation(status=429, elapsed_ms=1.0, error_code="rate_limit_exceeded"),
+        harness._Observation(status=202, elapsed_ms=1.0, error_code=None),
+        harness._Observation(status=0, elapsed_ms=1.0, error_code="transport_error:ReadTimeout"),
+    ]
+
+    assert harness.pair_response_codes(observations) == {
+        "0:transport_error:ReadTimeout": 1,
+        "202:-": 1,
+        "401:invalid_credentials": 1,
+        "429:rate_limit_exceeded": 2,
+    }
+
+
+def test_verifier_rejects_swapped_codes_that_leave_aggregate_counts_unchanged() -> None:
+    config = _config()
+    result = _passing_result(config)
+    burst = config.burst_size
+    limit = config.max_attempts
+    swapped = replace(
+        result.phases["login_burst"],
+        # Aggregates are identical to a conforming burst: 35 x rate_limit_exceeded,
+        # 5 x invalid_credentials. Only the per-response pairing reveals the swap.
+        error_codes={"invalid_credentials": limit, "rate_limit_exceeded": burst - limit},
+        response_codes={
+            "401:invalid_credentials": limit - 1,
+            "401:rate_limit_exceeded": 1,
+            "429:rate_limit_exceeded": burst - limit - 1,
+            "429:invalid_credentials": 1,
+        },
+    )
+    result.phases["login_burst"] = swapped
+
+    failures = harness.verify_scenario_result(result, config)
+
+    assert any("429:invalid_credentials" in failure for failure in failures), failures
+    assert any("401:rate_limit_exceeded" in failure for failure in failures), failures
+
+
+def test_verifier_rejects_503_without_unavailable_code_on_the_same_response() -> None:
+    config = _config()
+    result = _passing_result(config)
+    outage = result.phases["login_during_storage_outage"]
+    result.phases["login_during_storage_outage"] = replace(
+        outage,
+        response_codes={
+            "503:auth_rate_limiter_unavailable": outage.total_requests - 1,
+            "503:rate_limit_exceeded": 1,
+        },
+    )
+
+    failures = harness.verify_scenario_result(result, config)
+
+    assert any("503:rate_limit_exceeded" in failure for failure in failures), failures
+
+
+def test_phase_response_codes_are_recorded_in_the_json_artifact() -> None:
+    phase = _passing_result(_config()).phases["login_burst"]
+
+    payload = phase.to_dict()
+
+    assert payload["response_codes"] == phase.response_codes
+    assert sum(payload["response_codes"].values()) == phase.total_requests
+
+
+def test_sensitive_values_include_operator_database_credentials() -> None:
+    config = _config()
+
+    values = harness.sensitive_values(config, role_password="role-password-sentinel")
+
+    assert "psl_ci_password" in values
+    assert config.database_url in values
+    assert config.auth_rate_limit_key in values
+    assert harness.PROBE_PASSWORD in values
+    assert "role-password-sentinel" in values
+
+
+def test_describe_error_masks_an_operator_dsn_in_a_database_exception() -> None:
+    config = _config()
+    error = RuntimeError(
+        "(asyncpg.exceptions.InvalidPasswordError) password authentication failed for user "
+        '"psl_ci" (connection string postgresql+asyncpg://psl_ci:psl_ci_password@'
+        "127.0.0.1:55432/psl_integration)"
+    )
+
+    described = harness.describe_error(
+        error, secrets=harness.sensitive_values(config, role_password="role-password-sentinel")
+    )
+
+    assert "psl_ci_password" not in described
+    assert "127.0.0.1" not in described
+    assert "password authentication failed" in described
+
+
+def test_write_artifacts_publishes_only_verified_files_from_the_staging_log(
+    tmp_path: Path,
+) -> None:
+    config = _config()
+    result = _passing_result(config)
+    secrets = (config.auth_rate_limit_key, "role-password-sentinel")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    output_dir = tmp_path / "upload"
+    staged_log = staging / "uvicorn-workers.log"
+    staged_log.write_text(
+        "ACCESS pid=1 status=401 Unauthorized POST /api/v1/auth/login HTTP/1.1\n"
+        "ERROR password 'role-password-sentinel'\n",
+        encoding="utf-8",
+    )
+    staged_config = staging / "uvicorn-log-config.json"
+    staged_config.write_text("{}", encoding="utf-8")
+    result.artifact_paths = {"worker_log": str(staged_log), "log_config": str(staged_config)}
+
+    harness._write_artifacts(result, output_dir, secrets=secrets)
+
+    published = {path.name for path in output_dir.iterdir()}
+    assert published == {
+        "multiworker-rate-limit.json",
+        "multiworker-rate-limit-summary.md",
+        "uvicorn-workers.log",
+        "uvicorn-log-config.json",
+    }, "no temp files and nothing unverified left in the upload directory"
+    assert Path(result.artifact_paths["worker_log"]) == output_dir / "uvicorn-workers.log"
+    for name, path in result.artifact_paths.items():
+        assert Path(path).parent == output_dir, name
+        assert harness.find_sensitive_values(Path(path).read_text(), secrets=secrets) == [], name
+    assert "role-password-sentinel" in staged_log.read_text(), "staging copy is not rewritten"
+    assert result.privacy_findings == {"worker_log": ["secret value"]}
+
+
+def test_write_artifacts_leaves_nothing_in_the_upload_directory_when_sanitation_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config()
+    result = _passing_result(config)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    output_dir = tmp_path / "upload"
+    staged_log = staging / "uvicorn-workers.log"
+    staged_log.write_text("ERROR password 'role-password-sentinel'\n", encoding="utf-8")
+    result.artifact_paths = {"worker_log": str(staged_log)}
+    result.verification_failures = ["boom role-password-sentinel"]
+    calls = {"count": 0}
+
+    def exploding_scan(text_value: str, *, secrets: Any) -> list[str]:
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("scanner interrupted")
+        return ["secret value"] if "role-password-sentinel" in text_value else []
+
+    monkeypatch.setattr(harness, "find_sensitive_values", exploding_scan)
+
+    with pytest.raises(RuntimeError, match="scanner interrupted"):
+        harness._write_artifacts(result, output_dir, secrets=("role-password-sentinel",))
+
+    assert not output_dir.exists() or list(output_dir.iterdir()) == []
+
+
+def test_worker_cluster_writes_its_log_into_the_staging_directory_not_the_output(
+    tmp_path: Path,
+) -> None:
+    staging = tmp_path / "staging"
+    cluster = harness.WorkerCluster(
+        _config(), staging, "postgresql+asyncpg://psl_mw_x:s@127.0.0.1:55432/psl_integration"
+    )
+
+    assert cluster.log_path == staging / "uvicorn-workers.log"
+    assert cluster.log_config_path == staging / "uvicorn-log-config.json"
+
+
+def test_preflight_query_checks_database_schema_and_sequence_grant_rights() -> None:
+    statements = _preflight((True, False, False, False, False, False, False))
+
+    assert "has_database_privilege" in statements[0]
+    assert "CONNECT WITH GRANT OPTION" in statements[0]
+    assert "has_schema_privilege" in statements[0]
+    assert "USAGE WITH GRANT OPTION" in statements[0]
+    assert "pg_sequences" in statements[0]
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ((False, True, True, True, False, True, True), "CONNECT WITH GRANT OPTION"),
+        ((False, True, True, True, True, False, True), "USAGE WITH GRANT OPTION"),
+        ((False, True, True, True, True, True, False), "own every sequence"),
+    ],
+)
+def test_preflight_rejects_operators_without_database_schema_or_sequence_rights(
     row: tuple[Any, ...], message: str
 ) -> None:
     with pytest.raises(harness.HarnessRuntimeError, match=message):

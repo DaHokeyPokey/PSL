@@ -32,10 +32,12 @@ import os
 import platform
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
@@ -128,6 +130,8 @@ REDACTED_ADDRESS = "[redacted-ip]"
 # redaction, so an unsafe file can never reach the uploaded CI artifact.
 WITHHELD_MARKER = "[withheld]"
 _ROLE_PASSWORD_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_EXPECTED_ERROR_CODES = {429: "rate_limit_exceeded", 503: "auth_rate_limiter_unavailable"}
+_LIMITER_ERROR_CODES = frozenset(_EXPECTED_ERROR_CODES.values())
 _TERMINATE_ROLE_BACKENDS = (
     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
     "WHERE usename = :role_name AND pid <> pg_backend_pid()"
@@ -380,6 +384,9 @@ class PhaseResult:
     other: int
     status_counts: dict[int, int]
     error_codes: dict[str, int]
+    # "<status>:<error code or ->" per response, so a 429 and the code it carried are
+    # verified together rather than as two independent totals.
+    response_codes: dict[str, int]
     duration_seconds: float
     throughput_rps: float
     p50_ms: float
@@ -401,6 +408,7 @@ class PhaseResult:
             "other": self.other,
             "status_counts": {str(k): v for k, v in self.status_counts.items()},
             "error_codes": dict(self.error_codes),
+            "response_codes": dict(self.response_codes),
             "duration_seconds": self.duration_seconds,
             "throughput_rps": self.throughput_rps,
             "p50_ms": self.p50_ms,
@@ -497,18 +505,21 @@ def build_worker_environment(
 class WorkerCluster:
     """Owns the Uvicorn supervisor process and its worker children."""
 
-    def __init__(self, config: HarnessConfig, output_dir: Path, worker_database_url: str) -> None:
+    def __init__(self, config: HarnessConfig, staging_dir: Path, worker_database_url: str) -> None:
+        """``staging_dir`` must not be the published output directory: the worker log is
+        written here unsanitized while the run is live and only a verified copy is
+        published by ``_write_artifacts``."""
         self.config = config
-        self.output_dir = output_dir
+        self.staging_dir = staging_dir
         self.worker_database_url = worker_database_url
-        self.log_path = output_dir / "uvicorn-workers.log"
-        self.log_config_path = output_dir / "uvicorn-log-config.json"
+        self.log_path = staging_dir / "uvicorn-workers.log"
+        self.log_config_path = staging_dir / "uvicorn-log-config.json"
         self._process: subprocess.Popen[bytes] | None = None
         self._log_handle: Any = None
 
     def start(self) -> None:
         ensure_safe_configuration(self.config)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.log_config_path.write_text(json.dumps(_log_config(), indent=2), encoding="utf-8")
         env = build_worker_environment(
             self.config,
@@ -638,6 +649,52 @@ async def _send(
     return _Observation(status=response.status_code, elapsed_ms=elapsed_ms, error_code=error_code)
 
 
+def pair_response_codes(observations: Iterable[_Observation]) -> dict[str, int]:
+    """Count (status, error code) pairs per response; "-" marks a response without a code."""
+    pairs = Counter(
+        f"{observation.status}:{observation.error_code or '-'}" for observation in observations
+    )
+    return dict(sorted(pairs.items()))
+
+
+def response_contract_violations(phase: PhaseResult) -> list[str]:
+    """Every 429 must carry rate_limit_exceeded and every 503 auth_rate_limiter_unavailable
+    on that same response, and no other response may carry either limiter code."""
+    violations: list[str] = []
+    for pair, count in phase.response_codes.items():
+        status_text, _, code = pair.partition(":")
+        status = int(status_text)
+        expected = _EXPECTED_ERROR_CODES.get(status)
+        if expected is not None and code != expected:
+            violations.append(f"{phase.name}: {count} response(s) {pair} did not carry {expected}")
+        elif expected is None and code in _LIMITER_ERROR_CODES:
+            violations.append(f"{phase.name}: {count} response(s) {pair} carried a limiter code")
+    return violations
+
+
+def build_http_client(config: HarnessConfig, *, limits: httpx.Limits) -> httpx.AsyncClient:
+    """Direct loopback transport only. ``trust_env=False`` stops HTTPX from honouring
+    HTTP_PROXY/ALL_PROXY, which would otherwise carry the "loopback" traffic through an
+    external proxy whenever NO_PROXY lacks a localhost exemption."""
+    return httpx.AsyncClient(
+        base_url=config.base_url,
+        timeout=config.request_timeout_seconds,
+        limits=limits,
+        trust_env=False,
+    )
+
+
+def sensitive_values(config: HarnessConfig, *, role_password: str) -> tuple[str, ...]:
+    """Everything that must never appear in a recorded diagnostic or published artifact:
+    the per-run limiter key, the probe credential, the worker role's password, and the
+    operator's database URL and password (database exceptions echo the DSN)."""
+    operator_url = make_url(config.database_url)
+    values = [config.auth_rate_limit_key, PROBE_PASSWORD, role_password, config.database_url]
+    if operator_url.password:
+        values.append(str(operator_url.password))
+    return tuple(value for value in values if value)
+
+
 async def _await_phase_access_lines(
     cluster: WorkerCluster, *, offset: int, path: str, expected: int, timeout: float = 5.0
 ) -> list[AccessLine]:
@@ -689,6 +746,7 @@ async def _burst(
         other=outcome.other,
         status_counts=outcome.status_counts,
         error_codes=dict(sorted(error_codes.items())),
+        response_codes=pair_response_codes(observations),
         duration_seconds=round(duration, 6),
         throughput_rps=round(count / duration, 3),
         p50_ms=round(percentile(latencies, 50), 3),
@@ -809,7 +867,11 @@ _OPERATOR_PRIVILEGES = (
     "SELECT r.rolsuper, r.rolcreaterole, "
     "pg_has_role(current_user, 'pg_signal_backend', 'USAGE'), "
     "(SELECT bool_and(t.tableowner = current_user) FROM pg_tables t "
-    "WHERE t.schemaname = :schema) "
+    "WHERE t.schemaname = :schema), "
+    "has_database_privilege(current_user, :database, 'CONNECT WITH GRANT OPTION'), "
+    "has_schema_privilege(current_user, :schema, 'USAGE WITH GRANT OPTION'), "
+    "(SELECT bool_and(s.sequenceowner = current_user) FROM pg_sequences s "
+    "WHERE s.schemaname = :schema) "
     "FROM pg_roles r WHERE r.rolname = current_user"
 )
 
@@ -819,11 +881,22 @@ async def _ensure_operator_can_manage_roles(
 ) -> None:
     """A superuser passes outright. On PostgreSQL 16 CREATEROLE alone is not enough: the
     harness also terminates the worker role's backends (pg_signal_backend or inherited
-    membership) and grants the schema's tables (ownership), so each is checked explicitly."""
+    membership) and grants the database, schema, tables, and sequences to the new role
+    (ownership or grant option on each), so every prerequisite is checked explicitly."""
+    database = make_url(config.database_url).database or ""
     result = await connection.execute(
-        text(_OPERATOR_PRIVILEGES), {"schema": config.database_schema}
+        text(_OPERATOR_PRIVILEGES),
+        {"schema": config.database_schema, "database": database},
     )
-    superuser, createrole, can_signal, owns_tables = result.one()
+    (
+        superuser,
+        createrole,
+        can_signal,
+        owns_tables,
+        can_grant_database,
+        can_grant_schema,
+        owns_sequences,
+    ) = result.one()
     if bool(superuser):
         return
     missing: list[str] = []
@@ -834,9 +907,18 @@ async def _ensure_operator_can_manage_roles(
             "membership in pg_signal_backend (to pg_terminate_backend the worker role's "
             "connections during the storage-outage phase)"
         )
+    if not bool(can_grant_database):
+        missing.append(f"CONNECT WITH GRANT OPTION on database {database}")
+    if not bool(can_grant_schema):
+        missing.append(f"USAGE WITH GRANT OPTION on schema {config.database_schema}")
     if owns_tables is not None and not bool(owns_tables):
         missing.append(
             f"must own every table in schema {config.database_schema} "
+            "(to GRANT them to the worker role)"
+        )
+    if owns_sequences is not None and not bool(owns_sequences):
+        missing.append(
+            f"must own every sequence in schema {config.database_schema} "
             "(to GRANT them to the worker role)"
         )
     if missing:
@@ -909,7 +991,10 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
 
     role_name, role_password = _new_worker_role()
     worker_url = _worker_database_url(config, role_name, role_password)
-    cluster = WorkerCluster(config, output_dir, worker_url)
+    # Workers log into a private staging directory; nothing lands in output_dir (the
+    # directory CI uploads unconditionally) until it has been redacted and verified.
+    staging_dir = Path(tempfile.mkdtemp(prefix="psl-multiworker-"))
+    cluster = WorkerCluster(config, staging_dir, worker_url)
     engine: AsyncEngine = create_async_engine(config.database_url, pool_pre_ping=True)
     phases: dict[str, PhaseResult] = {}
     topology: dict[str, Any] = {
@@ -950,11 +1035,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             role_created = True
 
         cluster.start()
-        async with httpx.AsyncClient(
-            base_url=config.base_url,
-            timeout=config.request_timeout_seconds,
-            limits=limits,
-        ) as client:
+        async with build_http_client(config, limits=limits) as client:
             await _wait_until_ready(client, cluster)
             warmup_pids, warmup_rounds, warmup_unanswered = await _warm_up(client, cluster)
             topology["warmup_worker_pids"] = sorted(warmup_pids)
@@ -1047,7 +1128,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             cleanup_errors=cleanup_errors,
         )
 
-    secrets_to_redact = (config.auth_rate_limit_key, PROBE_PASSWORD, role_password)
+    secrets_to_redact = sensitive_values(config, role_password=role_password)
     topology["worker_pids_observed"] = sorted(
         set().union(*(set(phase.worker_pids) for phase in phases.values()))
     )
@@ -1066,7 +1147,10 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
         result.verification_failures.append(
             f"run aborted after {len(phases)} phase(s): {described}"
         )
-    _write_artifacts(result, output_dir, secrets=secrets_to_redact)
+    try:
+        _write_artifacts(result, output_dir, secrets=secrets_to_redact)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
     if run_error is not None:
         # Raised without the original as __cause__: a chained SQLAlchemy error would print
         # the unredacted statement (including the generated role password) to the CI log.
@@ -1171,6 +1255,12 @@ def verify_scenario_result(result: ScenarioResult, config: HarnessConfig) -> lis
                 f"{name}: {unavailable_codes} of {phase.unavailable} 503 responses carried "
                 "auth_rate_limiter_unavailable"
             )
+        if sum(phase.response_codes.values()) != phase.total_requests:
+            failures.append(
+                f"{name}: {sum(phase.response_codes.values())} status/code pairs recorded "
+                f"for {phase.total_requests} requests"
+            )
+        failures.extend(response_contract_violations(phase))
 
     for row in result.counter_rows:
         if not row["client_key_hash"].startswith("hmac-sha256:"):
@@ -1227,55 +1317,82 @@ def _summary_markdown(result: ScenarioResult) -> str:
     return "\n".join(lines)
 
 
+_ARTIFACT_FILENAMES = {
+    "result_json": "multiworker-rate-limit.json",
+    "summary_markdown": "multiworker-rate-limit-summary.md",
+    "worker_log": "uvicorn-workers.log",
+    "log_config": "uvicorn-log-config.json",
+}
+
+
+def _sanitize_text(name: str, text_value: str, *, secrets: Sequence[str]) -> tuple[str, list[str]]:
+    """Return the publishable text and the findings. Clean text passes through; leaked
+    values are redacted; text that still fails the scan after redaction is replaced with a
+    withheld notice so its bytes are never published."""
+    found = find_sensitive_values(text_value, secrets=secrets)
+    if not found:
+        return text_value, []
+    redacted = redact_sensitive_values(text_value, secrets=secrets)
+    if find_sensitive_values(redacted, secrets=secrets):
+        notice = (
+            f"{WITHHELD_MARKER} {name} failed the privacy scan after redaction "
+            f"({', '.join(found)}) and its content was not retained.\n"
+        )
+        return notice, [f"{item} (withheld)" for item in found]
+    return redacted, found
+
+
+def _publish_atomically(path: Path, content: str) -> None:
+    """Write next to the target and rename, so a reader (or an interrupted run) never sees
+    a partially written file in the published directory."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(content, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _write_artifacts(result: ScenarioResult, output_dir: Path, *, secrets: Sequence[str]) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    result_path = output_dir / "multiworker-rate-limit.json"
-    summary_path = output_dir / "multiworker-rate-limit-summary.md"
-    result.artifact_paths["result_json"] = str(result_path)
-    result.artifact_paths["summary_markdown"] = str(summary_path)
+    """Build every artifact in memory, redact and verify it, and only then publish into
+    ``output_dir``. Staged inputs (the worker log and log config written during the run)
+    are read from wherever ``result.artifact_paths`` points and are never modified;
+    ``result.artifact_paths`` is rewritten to the published copies. If anything raises
+    before publication, ``output_dir`` receives nothing."""
+    staged: dict[str, str] = {}
+    for name in ("worker_log", "log_config"):
+        path = result.artifact_paths.get(name)
+        if path and Path(path).is_file():
+            staged[name] = Path(path).read_text(encoding="utf-8", errors="replace")
 
-    def write_generated() -> None:
-        result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
-        summary_path.write_text(_summary_markdown(result), encoding="utf-8")
+    def generated() -> dict[str, str]:
+        return {
+            "result_json": json.dumps(result.to_dict(), indent=2),
+            "summary_markdown": _summary_markdown(result),
+        }
 
-    def sanitize(names: Iterable[str]) -> dict[str, list[str]]:
-        """Redact each listed artifact in place; replace any file that still fails the scan
-        after redaction with a withheld notice. Returns the findings per artifact."""
-        findings: dict[str, list[str]] = {}
-        for name in names:
-            file_path = Path(result.artifact_paths[name])
-            if not file_path.is_file():
-                continue
-            text_value = file_path.read_text(encoding="utf-8", errors="replace")
-            found = find_sensitive_values(text_value, secrets=secrets)
-            if not found:
-                continue
-            redacted = redact_sensitive_values(text_value, secrets=secrets)
-            if find_sensitive_values(redacted, secrets=secrets):
-                file_path.write_text(
-                    f"{WITHHELD_MARKER} {name} failed the privacy scan after redaction "
-                    f"({', '.join(found)}) and its content was not retained.\n",
-                    encoding="utf-8",
-                )
-                findings[name] = [f"{item} (withheld)" for item in found]
-            else:
-                file_path.write_text(redacted, encoding="utf-8")
-                findings[name] = found
-        return findings
+    publishable: dict[str, str] = {}
+    findings: dict[str, list[str]] = {}
+    for name, text_value in {**staged, **generated()}.items():
+        publishable[name], found = _sanitize_text(name, text_value, secrets=secrets)
+        if found:
+            findings[name] = found
 
-    write_generated()
-    findings = sanitize(list(result.artifact_paths))
     if findings:
-        # The generated files are rebuilt from the in-memory result, so its free text must
-        # be redacted too before they are rewritten with the findings and re-checked.
+        # The generated files are rebuilt from the in-memory result, so its free text is
+        # redacted first and the rebuilt files are sanitized again before publication.
         result.privacy_findings = findings
         result.verification_failures = [
             redact_sensitive_values(failure, secrets=secrets)
             for failure in result.verification_failures
         ]
-        write_generated()
-        for name, found in sanitize(("result_json", "summary_markdown")).items():
-            result.privacy_findings[name] = found
+        for name, text_value in generated().items():
+            publishable[name], found = _sanitize_text(name, text_value, secrets=secrets)
+            if found:
+                result.privacy_findings[name] = found
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name, content in publishable.items():
+        published = output_dir / _ARTIFACT_FILENAMES[name]
+        _publish_atomically(published, content)
+        result.artifact_paths[name] = str(published)
 
 
 def run_scenario(config: HarnessConfig, *, output_dir: Path) -> ScenarioResult:
