@@ -353,6 +353,35 @@ describe("Deck Library table view", () => {
     });
   }, 10000);
 
+  it("adds a pointer-dragged source card to the row's deck without opening it", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query);
+    await createDeckFromHome(user, "Deck 1");
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    const library = await screen.findByRole("region", { name: "Decks" });
+    await user.click(within(viewToggle(library)).getByRole("button", { name: "Table view" }));
+    const detailRequestsBeforeDrop = deckDetailRequests(fetchMock as unknown as ReturnType<typeof tableFetch>);
+
+    const tile = await findNamedCardTile(searchPanel, COUNTERSPELL_CARD);
+    expect(within(tableRow(library, "Deck 1")).getAllByRole("cell")[2]?.textContent).toBe("0");
+    fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(tableRow(library, "Deck 1"), { clientX: 80, clientY: 80 });
+
+    await waitFor(() => {
+      expect(within(tableRow(library, "Deck 1")).getAllByRole("cell")[2]?.textContent).toBe("1");
+    });
+    expect(screen.getByRole("region", { name: "Decks" })).toBe(library);
+    expect(within(library).getByRole("table", { name: "Decks table" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Deck 1" })).toBeNull();
+    expect(deckDetailRequests(fetchMock as unknown as ReturnType<typeof tableFetch>)).toEqual(detailRequestsBeforeDrop);
+  }, 10000);
+
   it("scrolls the table horizontally on narrow widths instead of dropping columns", () => {
     expect(normalizedAppStyles).toContain(".psl-deck-library-table-scroll {\n  overflow-x: auto;");
     expect(normalizedAppStyles).toContain(".psl-deck-library-table {\n  width: 100%;\n  min-width: 40rem;");
