@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 
 import {
   jsonResponse,
+  normalizedAppStyles,
   openPaneModule,
   originalFetch,
   profileDeckListEnvelope,
@@ -147,6 +148,24 @@ describe("Deck Library search and sort controls", () => {
     expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
     expect(within(library).getByText("3 decks")).toBeTruthy();
     expect(within(library).queryByText("Loading decks.")).toBeNull();
+  });
+
+  it("groups the sort select with its direction toggle so they always wrap together", async () => {
+    const fetchMock = deckLibraryFetch();
+    const { library } = await openDeckLibrary(fetchMock);
+
+    const sortGroup = within(library).getByRole("combobox", { name: "Sort decks" }).closest(".psl-deck-library-sort-group");
+    expect(sortGroup).not.toBeNull();
+    expect(within(sortGroup as HTMLElement).getByRole("button", { name: /^Sort direction/ })).toBeTruthy();
+    expect(normalizedAppStyles).toContain(".psl-vault-page .psl-deck-library-sort-group {\n  display: inline-flex;\n  flex-wrap: nowrap;");
+  });
+
+  it("keeps toolbar buttons at intrinsic width so they never take a full toolbar row", () => {
+    // The shared Vault toolbar button is width: 100% (and again on narrow screens); inside the
+    // Deck Library toolbar that stretched the direction button onto its own row in CI (#86 e2e).
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {\n  width: auto;"
+    );
   });
 
   it("sorts by name, card count, and last updated with a direction toggle and never reorders decks", async () => {

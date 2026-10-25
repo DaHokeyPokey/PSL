@@ -9376,6 +9376,18 @@ textarea.textarea:focus-visible,
   gap: 0.4rem;
 }
 
+.psl-vault-page .psl-deck-library-sort-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {
+  width: auto;
+  flex: 0 0 auto;
+}
+
 .psl-vault-page .psl-deck-library-sort-summary {
   color: var(--psl-text-muted);
   font-size: 0.85rem;

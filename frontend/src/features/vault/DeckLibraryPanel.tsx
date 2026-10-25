@@ -94,35 +94,37 @@ export function DeckLibraryPanel({
               </button>
             ) : null}
           </div>
-          <label className="psl-vault-inline-select-label psl-deck-library-sort-control">
-            <span>Sort by</span>
-            <select
-              aria-label="Sort decks"
-              className="select psl-vault-inline-select"
-              onChange={(event) => view.setSortField(event.target.value as DeckLibrarySortField)}
-              value={view.sortField}
+          <div className="psl-deck-library-sort-group">
+            <label className="psl-vault-inline-select-label psl-deck-library-sort-control">
+              <span>Sort by</span>
+              <select
+                aria-label="Sort decks"
+                className="select psl-vault-inline-select"
+                onChange={(event) => view.setSortField(event.target.value as DeckLibrarySortField)}
+                value={view.sortField}
+              >
+                {DECK_LIBRARY_SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              aria-label={sortDirectionLabel}
+              className="button psl-vault-toolbar-button psl-deck-library-direction-button"
+              disabled={view.sortField === "position"}
+              onClick={view.toggleSortDirection}
+              title={sortDirectionLabel}
+              type="button"
             >
-              {DECK_LIBRARY_SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            aria-label={sortDirectionLabel}
-            className="button psl-vault-toolbar-button psl-deck-library-direction-button"
-            disabled={view.sortField === "position"}
-            onClick={view.toggleSortDirection}
-            title={sortDirectionLabel}
-            type="button"
-          >
-            {view.sortDirection === "asc" ? (
-              <ArrowDownAZ aria-hidden="true" size={15} />
-            ) : (
-              <ArrowUpAZ aria-hidden="true" size={15} />
-            )}
-          </button>
+              {view.sortDirection === "asc" ? (
+                <ArrowDownAZ aria-hidden="true" size={15} />
+              ) : (
+                <ArrowUpAZ aria-hidden="true" size={15} />
+              )}
+            </button>
+          </div>
           <span className="psl-deck-library-sort-summary">{view.sortSummary}</span>
         </LibraryToolbar>
       </div>
