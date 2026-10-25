@@ -93,11 +93,43 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await assertDeckLibraryLayout();
     await page.getByRole("button", { name: "Clear deck search" }).click();
 
+    // #87 table mode keeps the same contract: intrinsic toolbar, flexing region, and openable rows,
+    // with the table scrolling inside its own container instead of squeezing or dropping columns.
+    const assertDeckTableLayout = async ({ expectHorizontalScroll }: { expectHorizontalScroll: boolean }) => {
+      const library = page.getByRole("region", { name: "Decks", exact: true });
+      await library.getByRole("group", { name: "Deck library view" }).getByRole("button", { name: "Table view" }).click();
+      await expect(library.getByRole("table", { name: "Decks table" })).toBeVisible();
+      await expect(library.getByRole("button", { name: `Open ${deckName}` })).toBeVisible();
+
+      const toolbarBox = await library.getByRole("toolbar", { name: "Deck library toolbar" }).boundingBox();
+      const regionBox = await library.locator(".psl-deck-library-table-region").boundingBox();
+      const libraryBox = await library.boundingBox();
+      if (!toolbarBox || !regionBox || !libraryBox) {
+        throw new Error("Deck Library table layout boxes were not measurable.");
+      }
+      expect(regionBox.y - (toolbarBox.y + toolbarBox.height), "toolbar-to-table gap").toBeLessThanOrEqual(24);
+      expect(libraryBox.y + libraryBox.height - (regionBox.y + regionBox.height), "table fills the surface").toBeLessThanOrEqual(24);
+      expect(regionBox.x + regionBox.width, "table region stays inside the surface").toBeLessThanOrEqual(libraryBox.x + libraryBox.width + 1);
+
+      const scroll = library.locator(".psl-deck-library-table-scroll");
+      await expect(scroll).toHaveCSS("overflow-x", "auto");
+      const overflow = await scroll.evaluate((element) => element.scrollWidth - element.clientWidth);
+      if (expectHorizontalScroll) {
+        expect(overflow, "narrow table scrolls horizontally").toBeGreaterThan(0);
+      }
+
+      await library.getByRole("group", { name: "Deck library view" }).getByRole("button", { name: "Grid view" }).click();
+      await expect(library.getByRole("table", { name: "Decks table" })).toHaveCount(0);
+    };
+
+    await assertDeckTableLayout({ expectHorizontalScroll: false });
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/vault");
     await page.getByRole("button", { name: "Deck Builder workspace" }).click();
     await page.getByRole("button", { name: "Open right decks" }).click();
     await assertDeckLibraryLayout();
+    await assertDeckTableLayout({ expectHorizontalScroll: true });
 
     // Restore the wide layout and the open Deck Library so the deletion below still applies.
     await page.setViewportSize({ width: 1440, height: 900 });

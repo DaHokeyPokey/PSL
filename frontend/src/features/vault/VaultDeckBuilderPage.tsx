@@ -31,7 +31,7 @@ import {
   syncSelectedCardQuantities
 } from "./vaultDeckBuilderState";
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
-import type { LibraryDensity } from "./LibraryPrimitives";
+import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { createVaultWorkspaceRenderers } from "./VaultWorkspacePanels";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
@@ -113,6 +113,8 @@ export function VaultDeckBuilderPage({
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
   const [mobilePane, setMobilePane] = useState<VaultPane>("left");
   const [libraryDensity, setLibraryDensity] = useState<LibraryDensity>("large");
+  // Page-level (like density) so table mode survives opening and closing decks; in-memory per #86/#87.
+  const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
   const searchFilters = useVaultCardFilters({
     initialOrder: "collector_number_asc" as VaultCardOrder,
     initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
@@ -1280,6 +1282,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSeasonWorkspace,
     libraryDensity,
     setLibraryDensity,
+    deckLibraryView,
+    setDeckLibraryView,
     leaveDeckDropTarget,
     leaveVaultDropTarget,
     openCreateDeckDialog,

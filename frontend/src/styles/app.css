@@ -9405,6 +9405,141 @@ textarea.textarea:focus-visible,
   --psl-mana-token-font-size: 0.8rem;
 }
 
+.psl-deck-home-surface > .psl-deck-library-table-region {
+  flex: 1 1 auto;
+}
+
+/* Table mode keeps the grid's contract: the region below the toolbar is the only flexing scroll area. */
+.psl-deck-library-table-region {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.psl-deck-library-table-toolbar {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.psl-deck-library-table-toolbar .button.psl-vault-toolbar-button,
+.psl-deck-library-table-actions .button.psl-vault-toolbar-button {
+  width: auto;
+  min-height: 2.25rem;
+}
+
+/* Narrow panes scroll the table sideways rather than dropping required columns. */
+.psl-deck-library-table-scroll {
+  overflow-x: auto;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 10px;
+}
+
+.psl-deck-library-table {
+  width: 100%;
+  min-width: 40rem;
+  border-collapse: collapse;
+  color: var(--psl-text-strong);
+  font-size: 0.85rem;
+}
+
+.psl-deck-library-table th {
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.42);
+  color: var(--psl-text-muted);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.psl-deck-library-table td {
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.18);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.psl-deck-library-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.psl-deck-library-table-row {
+  cursor: pointer;
+}
+
+.psl-deck-library-table-row:hover,
+.psl-deck-library-table-row:focus-within {
+  background: rgba(214, 168, 73, 0.08);
+}
+
+.psl-deck-library-table-row.psl-deck-drop-target {
+  box-shadow: inset 0 0 0 1px rgba(214, 168, 73, 0.6);
+  cursor: copy;
+}
+
+.psl-deck-library-table-row.psl-deck-drop-target-active {
+  background: rgba(214, 168, 73, 0.16);
+  box-shadow: inset 0 0 0 2px var(--accent-gold);
+}
+
+.psl-deck-library-table-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.psl-deck-library-table-open:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+.psl-deck-library-table-art {
+  flex: 0 0 auto;
+  width: 2.4rem;
+  height: 1.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.psl-deck-library-table-art-empty {
+  display: inline-block;
+  background: rgba(57, 43, 37, 0.88);
+}
+
+.psl-deck-library-table-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.psl-deck-library-table-pip {
+  --psl-mana-token-box-size: 1.3rem;
+  --psl-mana-token-font-size: 0.75rem;
+}
+
+.psl-deck-library-table-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-deck-library-table-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
 .psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {
   width: auto;
   flex: 0 0 auto;
