@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
+import type { LibraryDensity } from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
@@ -112,6 +113,26 @@ export function deckLibrarySortSummary(field: DeckLibrarySortField, direction: D
   return `Sorted by ${fieldLabel}, ${direction === "asc" ? "ascending" : "descending"}`;
 }
 
+const DECK_LIBRARY_DENSITY_KEY = "psl.deckLibrary.density";
+
+// Storage can be blocked or hold stale values; any failure falls back to Large (#96).
+function readStoredDensity(): LibraryDensity {
+  try {
+    const stored = window.localStorage.getItem(DECK_LIBRARY_DENSITY_KEY);
+    return stored === "small" || stored === "large" ? stored : "large";
+  } catch {
+    return "large";
+  }
+}
+
+function storeDensity(density: LibraryDensity) {
+  try {
+    window.localStorage.setItem(DECK_LIBRARY_DENSITY_KEY, density);
+  } catch {
+    // Blocked storage keeps the in-memory choice for this visit.
+  }
+}
+
 export function useDeckLibraryView(decks: VaultDeck[]) {
   // View state is intentionally in-memory only (resolved for #86); it must never
   // become server state or alter persisted deck positions.
@@ -120,6 +141,7 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
   const [sortDirection, setSortDirection] = useState<DeckLibrarySortDirection>("asc");
 
   const [colorFilter, setColorFilter] = useState<ColorIdentitySymbol[]>([]);
+  const [density, setDensityState] = useState<LibraryDensity>(readStoredDensity);
 
   const visibleDecks = useMemo(
     () =>
@@ -131,12 +153,17 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
     clearColorFilter: () => setColorFilter([]),
     clearQuery: () => setQuery(""),
     colorFilter,
+    density,
     hasColorFilter: colorFilter.length > 0,
     // hasQuery drives the clear action: any typed text, even whitespace, must be clearable.
     hasQuery: query.length > 0,
     // isFiltering drives the zero-match state: whitespace alone filters nothing.
     isFiltering: query.trim().length > 0,
     query,
+    setDensity: (next: LibraryDensity) => {
+      setDensityState(next);
+      storeDensity(next);
+    },
     setQuery,
     setSortField,
     sortDirection,
