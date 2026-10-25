@@ -129,8 +129,18 @@ function storeDensity(density: LibraryDensity) {
   try {
     window.localStorage.setItem(DECK_LIBRARY_DENSITY_KEY, density);
   } catch {
-    // Blocked storage keeps the in-memory choice for this visit.
+    // Blocked storage keeps the page-level in-memory choice for this visit.
   }
+}
+
+// Owned by the page (like the grid/table view) so the choice survives opening a deck even when storage is blocked.
+export function useDeckLibraryDensity() {
+  const [density, setDensityState] = useState<LibraryDensity>(readStoredDensity);
+  const setDensity = (next: LibraryDensity) => {
+    setDensityState(next);
+    storeDensity(next);
+  };
+  return [density, setDensity] as const;
 }
 
 export function useDeckLibraryView(decks: VaultDeck[]) {
@@ -141,7 +151,6 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
   const [sortDirection, setSortDirection] = useState<DeckLibrarySortDirection>("asc");
 
   const [colorFilter, setColorFilter] = useState<ColorIdentitySymbol[]>([]);
-  const [density, setDensityState] = useState<LibraryDensity>(readStoredDensity);
 
   const visibleDecks = useMemo(
     () =>
@@ -153,17 +162,12 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
     clearColorFilter: () => setColorFilter([]),
     clearQuery: () => setQuery(""),
     colorFilter,
-    density,
     hasColorFilter: colorFilter.length > 0,
     // hasQuery drives the clear action: any typed text, even whitespace, must be clearable.
     hasQuery: query.length > 0,
     // isFiltering drives the zero-match state: whitespace alone filters nothing.
     isFiltering: query.trim().length > 0,
     query,
-    setDensity: (next: LibraryDensity) => {
-      setDensityState(next);
-      storeDensity(next);
-    },
     setQuery,
     setSortField,
     sortDirection,

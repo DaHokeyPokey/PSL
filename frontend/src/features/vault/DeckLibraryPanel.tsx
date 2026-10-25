@@ -5,7 +5,13 @@ import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { COLOR_LABELS, COLOR_SYMBOLS, DeckBoxCard } from "./DeckBoxCard";
 import { DeckLibraryTable } from "./DeckLibraryTable";
-import { LibraryDensityToggle, LibraryToolbar, LibraryViewToggle, type LibraryView } from "./LibraryPrimitives";
+import {
+  LibraryDensityToggle,
+  LibraryToolbar,
+  LibraryViewToggle,
+  type LibraryDensity,
+  type LibraryView
+} from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import {
   DECK_COLOR_FILTER_SYMBOLS,
@@ -29,7 +35,9 @@ export interface DeckLibraryPanelProps {
   isLoadingDecks: boolean;
   isSeasonWorkspace: boolean;
   leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
+  libraryDensity: LibraryDensity;
   libraryView: LibraryView;
+  onLibraryDensityChange: (density: LibraryDensity) => void;
   onLibraryViewChange: (view: LibraryView) => void;
   openCreateDeckDialog: () => void;
   openDeck: (deckId: string) => void;
@@ -52,7 +60,9 @@ export function DeckLibraryPanel({
   isLoadingDecks,
   isSeasonWorkspace,
   leaveDeckDropTarget,
+  libraryDensity,
   libraryView,
+  onLibraryDensityChange,
   onLibraryViewChange,
   openCreateDeckDialog,
   openDeck,
@@ -184,8 +194,8 @@ export function DeckLibraryPanel({
           <LibraryDensityToggle
             ariaLabel="Deck library density"
             disabled={libraryView === "table"}
-            onChange={view.setDensity}
-            value={view.density}
+            onChange={onLibraryDensityChange}
+            value={libraryDensity}
           />
           <span className="psl-deck-library-sort-summary">{view.sortSummary}</span>
         </LibraryToolbar>
@@ -231,7 +241,7 @@ export function DeckLibraryPanel({
           ) : null}
         </div>
       ) : (
-        <div className={`psl-deck-home-grid psl-deck-home-grid-density-${view.density}`}>
+        <div className={`psl-deck-home-grid psl-deck-home-grid-density-${libraryDensity}`}>
           <button
             aria-label="Create deck"
             className="psl-deck-home-card psl-deck-home-create-card"

@@ -131,10 +131,27 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       const grid = library.locator(".psl-deck-home-grid");
       const deckBox = library.getByRole("button", { name: new RegExp(`^${deckName}.*cards`) });
 
+      // overflow: hidden clips at the deck box's padding edge, so every pip must sit inside the border.
+      const assertIdentityPipsInsideDeckBox = async (densityName: string) => {
+        const pips = deckBox.locator(".psl-deck-box-card-identity-pip");
+        await expect(pips).toHaveCount(5);
+        const box = await deckBox.boundingBox();
+        for (const pip of await pips.all()) {
+          const pipBox = await pip.boundingBox();
+          if (!box || !pipBox) {
+            throw new Error("Identity pips were not measurable.");
+          }
+          expect(pipBox.x, `${densityName} pip left edge`).toBeGreaterThanOrEqual(box.x + 1);
+          expect(pipBox.x + pipBox.width, `${densityName} pip right edge`).toBeLessThanOrEqual(box.x + box.width - 1);
+        }
+      };
+
       await density.getByRole("button", { name: "Large density" }).click();
+      await assertIdentityPipsInsideDeckBox("Large");
       const largeBox = await deckBox.boundingBox();
       await density.getByRole("button", { name: "Small density" }).click();
       await expect(grid).toHaveClass(/psl-deck-home-grid-density-small/);
+      await assertIdentityPipsInsideDeckBox("Small");
       const smallBox = await deckBox.boundingBox();
       if (!largeBox || !smallBox) {
         throw new Error("Deck box was not measurable.");
@@ -150,6 +167,26 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       await density.getByRole("button", { name: "Large density" }).click();
     };
 
+    // Give the E2E deck the widest identity (all five colors) so pip fit is measured in both densities.
+    await page.route("**/api/v1/profile/me/decks", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const body = (await response.json()) as { decks: Array<{ name: string; color_identity: string[] }> };
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          decks: body.decks.map((deck) =>
+            deck.name === deckName ? { ...deck, color_identity: ["W", "U", "B", "R", "G"] } : deck
+          )
+        }
+      });
+    });
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Open right decks" }).click();
     await assertDeckDensityLayout();
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -159,6 +196,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await assertDeckLibraryLayout();
     await assertDeckTableLayout({ expectHorizontalScroll: true });
     await assertDeckDensityLayout();
+    await page.unroute("**/api/v1/profile/me/decks");
 
     // Restore the wide layout and the open Deck Library so the deletion below still applies.
     await page.setViewportSize({ width: 1440, height: 900 });
