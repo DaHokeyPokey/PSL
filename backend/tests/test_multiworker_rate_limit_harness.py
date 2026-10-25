@@ -1089,3 +1089,36 @@ def test_pinned_pool_sends_each_burst_request_on_its_own_pinned_client() -> None
     assert len({id(client) for client in clients}) == pool.config.burst_size
     assert pool.client(pool.config.burst_size) is clients[0]
     asyncio.run(pool.aclose())
+
+
+# --- approval follow-up: archived JSON must reference the published files portably ---
+
+
+def test_archived_json_lists_the_published_artifacts_as_relative_filenames(
+    tmp_path: Path,
+) -> None:
+    config = _config()
+    result = _passing_result(config)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "uvicorn-workers.log").write_text("ACCESS pid=1 status=401 POST /x HTTP/1.1\n")
+    (staging / "uvicorn-log-config.json").write_text("{}")
+    result.artifact_paths = {
+        "worker_log": str(staging / "uvicorn-workers.log"),
+        "log_config": str(staging / "uvicorn-log-config.json"),
+    }
+    output_dir = tmp_path / "upload"
+
+    harness._write_artifacts(result, output_dir, secrets=("x",))
+
+    payload = json.loads((output_dir / "multiworker-rate-limit.json").read_text())
+    assert payload["artifact_paths"] == {
+        "result_json": "multiworker-rate-limit.json",
+        "summary_markdown": "multiworker-rate-limit-summary.md",
+        "worker_log": "uvicorn-workers.log",
+        "log_config": "uvicorn-log-config.json",
+    }
+    for filename in payload["artifact_paths"].values():
+        assert (output_dir / filename).is_file(), filename
+    assert "staging" not in json.dumps(payload)
+    assert result.artifact_paths["worker_log"] == str(output_dir / "uvicorn-workers.log")

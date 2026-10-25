@@ -433,7 +433,8 @@ class ScenarioResult:
             "topology": dict(self.topology),
             "phases": {name: phase.to_dict() for name, phase in self.phases.items()},
             "counter_rows": list(self.counter_rows),
-            "artifact_paths": dict(self.artifact_paths),
+            # Portable: filenames next to this JSON, never absolute or staging paths.
+            "artifact_paths": {name: Path(path).name for name, path in self.artifact_paths.items()},
             "verification_failures": list(self.verification_failures),
             "privacy_findings": {k: list(v) for k, v in self.privacy_findings.items()},
         }
@@ -1423,6 +1424,13 @@ def _write_artifacts(result: ScenarioResult, output_dir: Path, *, secrets: Seque
         path = result.artifact_paths.get(name)
         if path and Path(path).is_file():
             staged[name] = Path(path).read_text(encoding="utf-8", errors="replace")
+    # From here on the result describes the published locations, so the JSON built below
+    # (and the in-memory result) never reference the staging directory, which is removed
+    # once publication finishes.
+    result.artifact_paths = {
+        name: str(output_dir / _ARTIFACT_FILENAMES[name])
+        for name in ("result_json", "summary_markdown", *staged)
+    }
 
     def generated() -> dict[str, str]:
         return {

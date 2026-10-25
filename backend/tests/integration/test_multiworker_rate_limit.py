@@ -221,7 +221,18 @@ def test_performance_evidence_and_topology_are_recorded(
     scenario: harness.ScenarioResult,
     harness_config: harness.HarnessConfig,
 ) -> None:
-    payload = json.loads(Path(scenario.artifact_paths["result_json"]).read_text(encoding="utf-8"))
+    result_path = Path(scenario.artifact_paths["result_json"])
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    # The archived JSON must describe the published files portably, never staging paths.
+    assert set(payload["artifact_paths"]) == {
+        "result_json",
+        "summary_markdown",
+        "worker_log",
+        "log_config",
+    }
+    for filename in payload["artifact_paths"].values():
+        assert Path(filename).name == filename, filename
+        assert (result_path.parent / filename).is_file(), filename
     topology = payload["topology"]
     assert topology["workers_configured"] == harness_config.workers
     assert topology["target"] == f"loopback:{harness_config.port}"
