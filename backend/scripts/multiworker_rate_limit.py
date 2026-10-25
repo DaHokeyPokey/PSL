@@ -1,9 +1,22 @@
 """Loopback-only multi-worker authentication rate-limit verification harness (issue #70).
 
 The harness starts several independent Uvicorn worker processes for the PSL API
-against an isolated PostgreSQL schema, drives concurrent authentication bursts
+against a throwaway PostgreSQL database, drives concurrent authentication bursts
 through them, and records correctness plus performance evidence. It refuses any
-non-loopback HTTP or database target and never runs outside ``PSL_ENVIRONMENT=test``.
+non-loopback HTTP or database target, any database other than the throwaway
+``psl_ci``/``psl_integration`` names, and never runs outside ``PSL_ENVIRONMENT=test``.
+
+Safety model:
+
+- The operator connection (``PSL_DATABASE_URL``) creates a dedicated, run-scoped
+  worker role. Workers connect as that role with a generated password. The
+  storage-outage phase disables and reconnects only that role, and the role is
+  dropped at the end of the run.
+- Counter cleanup, window rollover, and row inspection touch only the probe's
+  own HMAC client keys for the two probed scopes.
+- Worker processes receive an allowlisted environment: OS essentials plus the
+  ``PSL_*`` variables the scenario needs. No other inherited variables or
+  secrets are forwarded, and the limiter key is generated per run.
 
 Nothing here changes limiter semantics; it only observes the contracts from
 issue #15 / PR #43 through real HTTP traffic across worker processes.
@@ -25,10 +38,11 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 import uvicorn
@@ -38,15 +52,18 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from app.core.config import quote_postgres_identifier
+from app.core.security import hash_shared_correlation_value
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 ALLOWED_SCHEMAS = frozenset({"psl_ci", "psl_integration"})
+ALLOWED_DATABASES = frozenset({"psl_ci", "psl_integration"})
 DEFAULT_WORKERS = 4
 MIN_WORKERS = 2
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_WINDOW_SECONDS = 60.0
 DEFAULT_BURST_MULTIPLIER = 2
+WORKER_ROLE_PREFIX = "psl_mw_"
 
 LOGIN_PATH = "/api/v1/auth/login"
 PASSWORD_RESET_PATH = "/api/v1/auth/password-reset/request"
@@ -56,15 +73,51 @@ PASSWORD_RESET_SCOPE = "auth.password_reset_request"
 PROBE_IDENTIFIER = "multiworker-rate-limit-probe"
 PROBE_PASSWORD = "multiworker-probe-credential-never-valid"
 PROBE_EMAIL = "multiworker-rate-limit-probe@example.test"
+AUTH_BURST_PHASES = ("login_burst", "password_reset_burst")
+WARM_UP_ROUNDS = 5
+WARM_UP_TIMEOUT_SECONDS = 5.0
+KEEP_ALIVE_SECONDS = 120
 
 ROLLOVER_MECHANISM = "database expires_at boundary"
 STORAGE_OUTAGE_MECHANISM = (
-    "ALTER ROLE <app role> NOLOGIN plus pg_terminate_backend() of worker connections; "
-    "restored with ALTER ROLE <app role> LOGIN"
+    "ALTER ROLE <dedicated worker role> NOLOGIN plus pg_terminate_backend() of that role's "
+    "connections only; restored with ALTER ROLE <dedicated worker role> LOGIN; role dropped "
+    "at the end of the run"
 )
 
-_ACCESS_LINE = re.compile(r"^ACCESS pid=(?P<pid>\d+) status=(?P<status>\d+) (?P<request>.*)$")
+# Environment variables forwarded from the parent to worker processes. Everything else,
+# including every other PSL_* variable, is withheld.
+INHERITED_ENVIRONMENT_ALLOWLIST = (
+    "PATH",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "HOME",
+    "USERPROFILE",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "PYTHONIOENCODING",
+)
+
+# Uvicorn renders %(status_code)s as "<code> <reason phrase>", so the phrase is optional here.
+_ACCESS_LINE = re.compile(
+    r"^ACCESS pid=(?P<pid>\d+) status=(?P<status>\d+)(?: [A-Za-z'-]+)*"
+    r" (?P<method>[A-Z]+) (?P<path>/\S*) HTTP/"
+)
 _IPV4_LITERAL = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+_ROLE_PASSWORD_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_TERMINATE_ROLE_BACKENDS = (
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+    "WHERE usename = :role_name AND pid <> pg_backend_pid()"
+)
 
 
 class UnsafeHarnessConfigurationError(RuntimeError):
@@ -73,6 +126,12 @@ class UnsafeHarnessConfigurationError(RuntimeError):
 
 class HarnessRuntimeError(RuntimeError):
     """Raised when the worker cluster or a scenario phase cannot complete."""
+
+
+class SqlConnection(Protocol):
+    async def execute(self, statement: Any, parameters: Any = None) -> Any: ...
+
+    async def commit(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -99,6 +158,11 @@ class HarnessConfig:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"http://{host}:{self.port}"
 
+    @property
+    def probe_client_host(self) -> str:
+        """Client address the server sees for loopback requests from this harness."""
+        return "::1" if ":" in self.host else "127.0.0.1"
+
     @classmethod
     def from_env(cls, **overrides: Any) -> HarnessConfig:
         values: dict[str, Any] = {
@@ -114,8 +178,8 @@ class HarnessConfig:
             "environment": os.environ.get("PSL_ENVIRONMENT", "").strip(),
             "database_url": os.environ.get("PSL_DATABASE_URL", "").strip(),
             "database_schema": os.environ.get("PSL_DATABASE_SCHEMA", "").strip(),
-            "auth_rate_limit_key": os.environ.get("PSL_AUTH_RATE_LIMIT_KEY", "").strip()
-            or secrets.token_urlsafe(32),
+            # Always a fresh test-only key; an inherited PSL_AUTH_RATE_LIMIT_KEY is ignored.
+            "auth_rate_limit_key": secrets.token_urlsafe(32),
         }
         values.update(overrides)
         if values["port"] == 0:
@@ -172,6 +236,25 @@ def ensure_safe_configuration(config: HarnessConfig) -> None:
         raise UnsafeHarnessConfigurationError(
             "Multi-worker rate-limit harness requires a loopback PostgreSQL host."
         )
+    if database_url.database.strip().casefold() not in ALLOWED_DATABASES:
+        raise UnsafeHarnessConfigurationError(
+            "Multi-worker rate-limit harness requires a throwaway PostgreSQL database named "
+            "psl_ci or psl_integration; it creates and drops roles and disconnects sessions."
+        )
+
+
+def operator_role_name(config: HarnessConfig) -> str:
+    return make_url(config.database_url).username or ""
+
+
+def probe_client_key_hash(config: HarnessConfig, scope: str) -> str:
+    hashed = hash_shared_correlation_value(
+        config.probe_client_host,
+        purpose=f"{scope}-rate-limit-ip",
+        key=config.auth_rate_limit_key,
+    )
+    assert hashed is not None
+    return hashed
 
 
 def find_sensitive_values(text_value: str, *, secrets: Iterable[str]) -> list[str]:
@@ -189,6 +272,34 @@ def percentile(samples: Sequence[float], percent: float) -> float:
     ordered = sorted(samples)
     rank = max(1, math.ceil(percent / 100 * len(ordered)))
     return float(ordered[min(rank, len(ordered)) - 1])
+
+
+@dataclass(frozen=True)
+class AccessLine:
+    pid: int
+    status: int
+    method: str
+    path: str
+
+
+def parse_access_log(log_text: str) -> list[AccessLine]:
+    lines: list[AccessLine] = []
+    for raw in log_text.splitlines():
+        match = _ACCESS_LINE.match(raw.strip())
+        if match:
+            lines.append(
+                AccessLine(
+                    pid=int(match.group("pid")),
+                    status=int(match.group("status")),
+                    method=match.group("method"),
+                    path=match.group("path"),
+                )
+            )
+    return lines
+
+
+def worker_pids_for_path(lines: Iterable[AccessLine], path: str) -> set[int]:
+    return {line.pid for line in lines if line.path == path}
 
 
 @dataclass(frozen=True)
@@ -243,6 +354,7 @@ class PhaseResult:
     p95_ms: float
     p99_ms: float
     expected_reached_statuses: list[int]
+    worker_pids: list[int]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -263,6 +375,7 @@ class PhaseResult:
             "p95_ms": self.p95_ms,
             "p99_ms": self.p99_ms,
             "expected_reached_statuses": list(self.expected_reached_statuses),
+            "worker_pids": list(self.worker_pids),
         }
 
 
@@ -273,6 +386,7 @@ class ScenarioResult:
     counter_rows: list[dict[str, str]]
     artifact_paths: dict[str, str]
     verification_failures: list[str] = field(default_factory=list)
+    privacy_findings: dict[str, list[str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -281,11 +395,11 @@ class ScenarioResult:
             "counter_rows": list(self.counter_rows),
             "artifact_paths": dict(self.artifact_paths),
             "verification_failures": list(self.verification_failures),
+            "privacy_findings": {k: list(v) for k, v in self.privacy_findings.items()},
         }
 
 
-def _log_config(log_path: Path) -> dict[str, Any]:
-    del log_path  # workers inherit stdout/stderr; the path is documented for operators
+def _log_config() -> dict[str, Any]:
     return {
         "version": 1,
         "disable_existing_loggers": False,
@@ -321,12 +435,38 @@ def _log_config(log_path: Path) -> dict[str, Any]:
     }
 
 
+def build_worker_environment(
+    config: HarnessConfig,
+    *,
+    worker_database_url: str,
+    parent_env: Mapping[str, str],
+) -> dict[str, str]:
+    env = {name: parent_env[name] for name in INHERITED_ENVIRONMENT_ALLOWLIST if name in parent_env}
+    env.update(
+        {
+            "PSL_ENVIRONMENT": config.environment,
+            "PSL_DATABASE_URL": worker_database_url,
+            "PSL_DATABASE_SCHEMA": config.database_schema,
+            "PSL_AUTH_RATE_LIMIT_KEY": config.auth_rate_limit_key,
+            "PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS": str(config.max_attempts),
+            "PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS": str(config.window_seconds),
+            "PSL_EMAIL_PROVIDER": "local",
+            "PSL_FRONTEND_BASE_URL": "http://localhost:5173",
+            "PSL_DEBUG": "false",
+            "PSL_SQL_ECHO": "false",
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    return env
+
+
 class WorkerCluster:
     """Owns the Uvicorn supervisor process and its worker children."""
 
-    def __init__(self, config: HarnessConfig, output_dir: Path) -> None:
+    def __init__(self, config: HarnessConfig, output_dir: Path, worker_database_url: str) -> None:
         self.config = config
         self.output_dir = output_dir
+        self.worker_database_url = worker_database_url
         self.log_path = output_dir / "uvicorn-workers.log"
         self.log_config_path = output_dir / "uvicorn-log-config.json"
         self._process: subprocess.Popen[bytes] | None = None
@@ -335,24 +475,11 @@ class WorkerCluster:
     def start(self) -> None:
         ensure_safe_configuration(self.config)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.log_config_path.write_text(
-            json.dumps(_log_config(self.log_path), indent=2), encoding="utf-8"
-        )
-        env = dict(os.environ)
-        env.update(
-            {
-                "PSL_ENVIRONMENT": self.config.environment,
-                "PSL_DATABASE_URL": self.config.database_url,
-                "PSL_DATABASE_SCHEMA": self.config.database_schema,
-                "PSL_AUTH_RATE_LIMIT_KEY": self.config.auth_rate_limit_key,
-                "PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS": str(self.config.max_attempts),
-                "PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS": str(self.config.window_seconds),
-                "PSL_EMAIL_PROVIDER": "local",
-                "PSL_FRONTEND_BASE_URL": "http://localhost:5173",
-                "PSL_DEBUG": "false",
-                "PSL_SQL_ECHO": "false",
-                "PYTHONUNBUFFERED": "1",
-            }
+        self.log_config_path.write_text(json.dumps(_log_config(), indent=2), encoding="utf-8")
+        env = build_worker_environment(
+            self.config,
+            worker_database_url=self.worker_database_url,
+            parent_env=os.environ,
         )
         command = [
             sys.executable,
@@ -367,6 +494,8 @@ class WorkerCluster:
             str(self.config.workers),
             "--log-config",
             str(self.log_config_path),
+            "--timeout-keep-alive",
+            str(KEEP_ALIVE_SECONDS),
         ]
         self._log_handle = self.log_path.open("wb")
         self._process = subprocess.Popen(
@@ -398,13 +527,11 @@ class WorkerCluster:
     def log_tail(self, lines: int = 20) -> str:
         return "\n".join(self.log_text().splitlines()[-lines:])
 
-    def observed_worker_pids(self) -> set[int]:
-        pids: set[int] = set()
-        for line in self.log_text().splitlines():
-            match = _ACCESS_LINE.match(line.strip())
-            if match:
-                pids.add(int(match.group("pid")))
-        return pids
+    def log_offset(self) -> int:
+        return len(self.log_text())
+
+    def access_lines_since(self, offset: int) -> list[AccessLine]:
+        return parse_access_log(self.log_text()[offset:])
 
     def stop(self) -> None:
         process = self._process
@@ -450,7 +577,17 @@ async def _send(
     payload: dict[str, Any] | None,
 ) -> _Observation:
     started = time.perf_counter()
-    response = await client.request(method, path, json=payload)
+    try:
+        response = await client.request(method, path, json=payload)
+    except httpx.HTTPError as exc:
+        # A request that never gets a response is evidence, not an abort: record it with
+        # status 0 so the phase fails verification and the artifacts show what happened.
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        return _Observation(
+            status=0,
+            elapsed_ms=elapsed_ms,
+            error_code=f"transport_error:{type(exc).__name__}",
+        )
     elapsed_ms = (time.perf_counter() - started) * 1000
     error_code: str | None = None
     if response.status_code >= 400:
@@ -467,8 +604,20 @@ async def _send(
     return _Observation(status=response.status_code, elapsed_ms=elapsed_ms, error_code=error_code)
 
 
+async def _await_phase_access_lines(
+    cluster: WorkerCluster, *, offset: int, path: str, expected: int, timeout: float = 5.0
+) -> list[AccessLine]:
+    deadline = time.monotonic() + timeout
+    while True:
+        lines = [line for line in cluster.access_lines_since(offset) if line.path == path]
+        if len(lines) >= expected or time.monotonic() >= deadline:
+            return lines
+        await asyncio.sleep(0.05)
+
+
 async def _burst(
     client: httpx.AsyncClient,
+    cluster: WorkerCluster,
     *,
     name: str,
     scope: str,
@@ -477,11 +626,15 @@ async def _burst(
     count: int,
     reached_statuses: frozenset[int],
 ) -> PhaseResult:
+    offset = cluster.log_offset()
     started = time.perf_counter()
     observations = await asyncio.gather(
         *(_send(client, "POST", path, payload) for _ in range(count))
     )
     duration = max(time.perf_counter() - started, 1e-9)
+    access_lines = await _await_phase_access_lines(
+        cluster, offset=offset, path=path, expected=count
+    )
     outcome = classify_statuses(
         (observation.status for observation in observations),
         reached_statuses=reached_statuses,
@@ -508,6 +661,7 @@ async def _burst(
         p95_ms=round(percentile(latencies, 95), 3),
         p99_ms=round(percentile(latencies, 99), 3),
         expected_reached_statuses=sorted(reached_statuses),
+        worker_pids=sorted(worker_pids_for_path(access_lines, path)),
     )
 
 
@@ -531,19 +685,59 @@ async def _wait_until_ready(client: httpx.AsyncClient, cluster: WorkerCluster) -
     )
 
 
-async def _discover_workers(client: httpx.AsyncClient, cluster: WorkerCluster) -> set[int]:
-    deadline = time.monotonic() + 20.0
-    probes = cluster.config.workers * 8
-    while True:
-        await asyncio.gather(*(client.get(HEALTH_PATH) for _ in range(probes)))
-        pids = cluster.observed_worker_pids()
-        if len(pids) >= cluster.config.workers or time.monotonic() >= deadline:
-            return pids
-        await asyncio.sleep(0.2)
+async def _warm_up(client: httpx.AsyncClient, cluster: WorkerCluster) -> tuple[set[int], int, int]:
+    """Establish the burst-size pool of keep-alive connections, spread across workers by
+    opening them concurrently, and repeat until one full round is answered. Connection
+    establishment is the only step where Windows' multi-process accept can strand a
+    connection; stranded ones are closed by the client timeout and never reused. PIDs
+    seen here are never used as multi-worker evidence; only protected auth requests count.
+
+    Returns the health-check PIDs, the number of rounds, and the unanswered count."""
+    size = cluster.config.burst_size
+    unanswered_total = 0
+    pids: set[int] = set()
+    for round_number in range(1, WARM_UP_ROUNDS + 1):
+        offset = cluster.log_offset()
+
+        async def probe() -> bool:
+            try:
+                response = await client.get(HEALTH_PATH, timeout=WARM_UP_TIMEOUT_SECONDS)
+            except httpx.HTTPError:
+                return False
+            return response.status_code == 200
+
+        answered = await asyncio.gather(*(probe() for _ in range(size)))
+        unanswered = answered.count(False)
+        unanswered_total += unanswered
+        lines = await _await_phase_access_lines(
+            cluster, offset=offset, path=HEALTH_PATH, expected=size, timeout=2.0
+        )
+        pids |= worker_pids_for_path(lines, HEALTH_PATH)
+        if unanswered == 0:
+            return pids, round_number, unanswered_total
+    raise HarnessRuntimeError(
+        f"could not establish {size} answered connections in {WARM_UP_ROUNDS} warm-up rounds "
+        f"({unanswered_total} unanswered); log tail: {cluster.log_tail()}"
+    )
 
 
 def _counters_table(config: HarnessConfig) -> str:
     return f"{quote_postgres_identifier(config.database_schema)}.auth_rate_limit_counters"
+
+
+def _probe_rows_params(config: HarnessConfig) -> dict[str, str]:
+    return {
+        "login_scope": LOGIN_SCOPE,
+        "login_hash": probe_client_key_hash(config, LOGIN_SCOPE),
+        "reset_scope": PASSWORD_RESET_SCOPE,
+        "reset_hash": probe_client_key_hash(config, PASSWORD_RESET_SCOPE),
+    }
+
+
+_PROBE_ROWS_PREDICATE = (
+    "((scope = :login_scope AND client_key_hash = :login_hash) "
+    "OR (scope = :reset_scope AND client_key_hash = :reset_hash))"
+)
 
 
 async def _expire_window(connection: AsyncConnection, config: HarnessConfig, scope: str) -> None:
@@ -551,9 +745,9 @@ async def _expire_window(connection: AsyncConnection, config: HarnessConfig, sco
         text(
             f"UPDATE {_counters_table(config)} "
             "SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' "
-            "WHERE scope = :scope"
+            "WHERE scope = :scope AND client_key_hash = :client_key_hash"
         ),
-        {"scope": scope},
+        {"scope": scope, "client_key_hash": probe_client_key_hash(config, scope)},
     )
     await connection.commit()
 
@@ -562,42 +756,86 @@ async def _counter_rows(connection: AsyncConnection, config: HarnessConfig) -> l
     result = await connection.execute(
         text(
             f"SELECT scope, client_key_hash FROM {_counters_table(config)} "
-            "WHERE scope IN (:login, :reset) ORDER BY scope, client_key_hash"
+            f"WHERE {_PROBE_ROWS_PREDICATE} ORDER BY scope"
         ),
-        {"login": LOGIN_SCOPE, "reset": PASSWORD_RESET_SCOPE},
+        _probe_rows_params(config),
     )
     return [{"scope": str(scope), "client_key_hash": str(hashed)} for scope, hashed in result]
 
 
 async def _cleanup_counters(connection: AsyncConnection, config: HarnessConfig) -> None:
     await connection.execute(
-        text(f"DELETE FROM {_counters_table(config)} WHERE scope IN (:login, :reset)"),
-        {"login": LOGIN_SCOPE, "reset": PASSWORD_RESET_SCOPE},
+        text(f"DELETE FROM {_counters_table(config)} WHERE {_PROBE_ROWS_PREDICATE}"),
+        _probe_rows_params(config),
     )
     await connection.commit()
 
 
-def _app_role(config: HarnessConfig) -> str:
-    username = make_url(config.database_url).username or ""
-    return quote_postgres_identifier(username)
-
-
-async def _begin_storage_outage(connection: AsyncConnection, config: HarnessConfig) -> None:
-    await connection.execute(text(f"ALTER ROLE {_app_role(config)} NOLOGIN"))
-    await connection.commit()
-    await connection.execute(
-        text(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE datname = current_database() AND pid <> pg_backend_pid() "
-            "AND backend_type = 'client backend'"
+async def _ensure_operator_can_manage_roles(connection: AsyncConnection) -> None:
+    result = await connection.execute(
+        text("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user")
+    )
+    if not bool(result.scalar_one()):
+        raise HarnessRuntimeError(
+            "the operator database role must be a superuser or have CREATEROLE so the harness "
+            "can create, disable, and drop its dedicated worker role"
         )
+
+
+def _new_worker_role() -> tuple[str, str]:
+    role_name = f"{WORKER_ROLE_PREFIX}{secrets.token_hex(6)}"
+    password = secrets.token_urlsafe(24)
+    if not _ROLE_PASSWORD_PATTERN.fullmatch(password):
+        raise HarnessRuntimeError("generated role password contains unexpected characters")
+    return role_name, password
+
+
+def _worker_database_url(config: HarnessConfig, role_name: str, password: str) -> str:
+    url = make_url(config.database_url).set(username=role_name, password=password)
+    return url.render_as_string(hide_password=False)
+
+
+async def _create_worker_role(
+    connection: AsyncConnection, config: HarnessConfig, role_name: str, password: str
+) -> None:
+    role = quote_postgres_identifier(role_name)
+    schema = quote_postgres_identifier(config.database_schema)
+    database = quote_postgres_identifier(make_url(config.database_url).database or "")
+    await connection.execute(text(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+    await connection.execute(text(f"GRANT CONNECT ON DATABASE {database} TO {role}"))
+    await connection.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
+    await connection.execute(
+        text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {role}")
+    )
+    await connection.execute(
+        text(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA {schema} TO {role}")
     )
     await connection.commit()
 
 
-async def _end_storage_outage(connection: AsyncConnection, config: HarnessConfig) -> None:
-    await connection.execute(text(f"ALTER ROLE {_app_role(config)} LOGIN"))
+async def _drop_worker_role(connection: AsyncConnection, role_name: str) -> None:
+    role = quote_postgres_identifier(role_name)
+    await connection.execute(text(_TERMINATE_ROLE_BACKENDS), {"role_name": role_name})
+    await connection.execute(text(f"DROP OWNED BY {role}"))
+    await connection.execute(text(f"DROP ROLE {role}"))
     await connection.commit()
+
+
+@asynccontextmanager
+async def storage_outage(connection: SqlConnection, *, role_name: str) -> AsyncIterator[None]:
+    """Disable the dedicated worker role and drop its connections for the duration of the
+    block. LOGIN is restored on every exit path, including a failure partway through the
+    transition, so a partial outage can never strand the role."""
+    role = quote_postgres_identifier(role_name)
+    try:
+        await connection.execute(text(f"ALTER ROLE {role} NOLOGIN"))
+        await connection.commit()
+        await connection.execute(text(_TERMINATE_ROLE_BACKENDS), {"role_name": role_name})
+        await connection.commit()
+        yield
+    finally:
+        await connection.execute(text(f"ALTER ROLE {role} LOGIN"))
+        await connection.commit()
 
 
 async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
@@ -606,13 +844,17 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
     login_reached = frozenset({401})
     reset_reached = frozenset({202})
 
-    cluster = WorkerCluster(config, output_dir)
+    role_name, role_password = _new_worker_role()
+    worker_url = _worker_database_url(config, role_name, role_password)
+    cluster = WorkerCluster(config, output_dir, worker_url)
     engine: AsyncEngine = create_async_engine(config.database_url, pool_pre_ping=True)
     phases: dict[str, PhaseResult] = {}
     topology: dict[str, Any] = {
         "workers_configured": config.workers,
         "target": f"loopback:{config.port}",
         "database_schema": config.database_schema,
+        "worker_role": role_name,
+        "worker_role_dropped": False,
         "max_attempts": config.max_attempts,
         "window_seconds": config.window_seconds,
         "burst_size": config.burst_size,
@@ -621,16 +863,28 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
         "platform": platform.system(),
         "rollover_mechanism": ROLLOVER_MECHANISM,
         "storage_outage_mechanism": STORAGE_OUTAGE_MECHANISM,
+        "warmup_worker_pids": [],
     }
     counter_rows: list[dict[str, str]] = []
+    cleanup_errors: list[str] = []
+    # The warm-up opens burst_size connections concurrently so the kernel spreads them
+    # across worker processes; every burst then reuses that established, worker-pinned
+    # pool, and the server keep-alive timeout is raised so the pool survives the run.
     limits = httpx.Limits(
-        max_connections=config.burst_size, max_keepalive_connections=config.burst_size
+        max_connections=config.burst_size,
+        max_keepalive_connections=config.burst_size,
+        keepalive_expiry=KEEP_ALIVE_SECONDS,
     )
+    role_created = False
+    run_error: Exception | None = None
     try:
         async with engine.connect() as connection:
+            await _ensure_operator_can_manage_roles(connection)
             version = await connection.execute(text("SELECT version()"))
             topology["postgres_version"] = str(version.scalar_one())
             await _cleanup_counters(connection, config)
+            await _create_worker_role(connection, config, role_name, role_password)
+            role_created = True
 
         cluster.start()
         async with httpx.AsyncClient(
@@ -639,10 +893,14 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             limits=limits,
         ) as client:
             await _wait_until_ready(client, cluster)
-            await _discover_workers(client, cluster)
+            warmup_pids, warmup_rounds, warmup_unanswered = await _warm_up(client, cluster)
+            topology["warmup_worker_pids"] = sorted(warmup_pids)
+            topology["warmup_rounds"] = warmup_rounds
+            topology["warmup_unanswered_connections"] = warmup_unanswered
 
             phases["login_burst"] = await _burst(
                 client,
+                cluster,
                 name="login_burst",
                 scope=LOGIN_SCOPE,
                 path=LOGIN_PATH,
@@ -652,6 +910,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             )
             phases["password_reset_burst"] = await _burst(
                 client,
+                cluster,
                 name="password_reset_burst",
                 scope=PASSWORD_RESET_SCOPE,
                 path=PASSWORD_RESET_PATH,
@@ -661,6 +920,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             )
             phases["login_exhausted_recheck"] = await _burst(
                 client,
+                cluster,
                 name="login_exhausted_recheck",
                 scope=LOGIN_SCOPE,
                 path=LOGIN_PATH,
@@ -673,6 +933,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                 await _expire_window(connection, config, LOGIN_SCOPE)
             phases["login_after_rollover"] = await _burst(
                 client,
+                cluster,
                 name="login_after_rollover",
                 scope=LOGIN_SCOPE,
                 path=LOGIN_PATH,
@@ -682,10 +943,10 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             )
 
             async with engine.connect() as connection:
-                await _begin_storage_outage(connection, config)
-                try:
+                async with storage_outage(connection, role_name=role_name):
                     phases["login_during_storage_outage"] = await _burst(
                         client,
+                        cluster,
                         name="login_during_storage_outage",
                         scope=LOGIN_SCOPE,
                         path=LOGIN_PATH,
@@ -693,12 +954,11 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                         count=config.workers * 2,
                         reached_statuses=login_reached,
                     )
-                finally:
-                    await _end_storage_outage(connection, config)
                 await _expire_window(connection, config, LOGIN_SCOPE)
 
             phases["login_after_recovery"] = await _burst(
                 client,
+                cluster,
                 name="login_after_recovery",
                 scope=LOGIN_SCOPE,
                 path=LOGIN_PATH,
@@ -712,11 +972,22 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
         async with engine.connect() as connection:
             counter_rows = await _counter_rows(connection, config)
             await _cleanup_counters(connection, config)
+    except Exception as exc:  # noqa: BLE001 - artifacts are written before re-raising
+        run_error = exc
     finally:
         cluster.stop()
+        if role_created:
+            try:
+                async with engine.connect() as connection:
+                    await _drop_worker_role(connection, role_name)
+                topology["worker_role_dropped"] = True
+            except Exception as exc:  # noqa: BLE001 - recorded as a verification failure
+                cleanup_errors.append(f"cleanup: failed to drop worker role: {type(exc).__name__}")
         await engine.dispose()
 
-    topology["worker_pids_observed"] = sorted(cluster.observed_worker_pids())
+    topology["worker_pids_observed"] = sorted(
+        set().union(*(set(phase.worker_pids) for phase in phases.values()))
+    )
     result = ScenarioResult(
         topology=topology,
         phases=phases,
@@ -726,16 +997,36 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             "log_config": str(cluster.log_config_path),
         },
     )
-    result.verification_failures = verify_scenario_result(result, config)
-    _write_artifacts(result, output_dir)
+    result.verification_failures = verify_scenario_result(result, config) + cleanup_errors
+    if run_error is not None:
+        result.verification_failures.append(
+            f"run aborted after {len(phases)} phase(s): {type(run_error).__name__}: {run_error}"
+        )
+    _write_artifacts(
+        result, output_dir, secrets=(config.auth_rate_limit_key, PROBE_PASSWORD, role_password)
+    )
+    if run_error is not None:
+        raise HarnessRuntimeError(
+            f"scenario aborted; partial artifacts written to {output_dir}: "
+            f"{type(run_error).__name__}: {run_error}"
+        ) from run_error
     return result
 
 
 def verify_scenario_result(result: ScenarioResult, config: HarnessConfig) -> list[str]:
     failures: list[str] = []
-    pids = result.topology.get("worker_pids_observed", [])
-    if len(set(pids)) < MIN_WORKERS:
-        failures.append(f"only {len(set(pids))} worker process(es) served traffic")
+
+    for name in AUTH_BURST_PHASES:
+        phase = result.phases.get(name)
+        if phase is None:
+            failures.append(f"{name}: phase missing")
+            continue
+        distinct = len(set(phase.worker_pids))
+        if distinct < MIN_WORKERS:
+            failures.append(
+                f"{name}: protected requests were served by {distinct} worker process(es); "
+                f"expected at least {MIN_WORKERS}"
+            )
 
     def expect_shared_allowance(name: str) -> None:
         phase = result.phases.get(name)
@@ -767,14 +1058,25 @@ def verify_scenario_result(result: ScenarioResult, config: HarnessConfig) -> lis
     outage = result.phases.get("login_during_storage_outage")
     if outage is None:
         failures.append("login_during_storage_outage: phase missing")
-    else:
-        if outage.unavailable != outage.total_requests:
+    elif outage.unavailable != outage.total_requests:
+        failures.append(
+            f"login_during_storage_outage: {outage.unavailable} of {outage.total_requests} "
+            "requests failed closed with 503"
+        )
+
+    for name, phase in result.phases.items():
+        throttled_codes = phase.error_codes.get("rate_limit_exceeded", 0)
+        if throttled_codes != phase.throttled:
             failures.append(
-                f"login_during_storage_outage: {outage.unavailable} of {outage.total_requests} "
-                "requests failed closed with 503"
+                f"{name}: {throttled_codes} of {phase.throttled} 429 responses carried "
+                "rate_limit_exceeded"
             )
-        if outage.error_codes.get("auth_rate_limiter_unavailable", 0) != outage.total_requests:
-            failures.append("login_during_storage_outage: unexpected error codes")
+        unavailable_codes = phase.error_codes.get("auth_rate_limiter_unavailable", 0)
+        if unavailable_codes != phase.unavailable:
+            failures.append(
+                f"{name}: {unavailable_codes} of {phase.unavailable} 503 responses carried "
+                "auth_rate_limiter_unavailable"
+            )
 
     for row in result.counter_rows:
         if not row["client_key_hash"].startswith("hmac-sha256:"):
@@ -789,11 +1091,13 @@ def _summary_markdown(result: ScenarioResult) -> str:
         "# Multi-worker auth rate-limit scenario",
         "",
         f"- Workers configured: {topology.get('workers_configured')}",
-        f"- Worker processes observed serving traffic: "
+        f"- Worker processes that served protected auth requests: "
         f"{len(topology.get('worker_pids_observed', []))}",
         f"- Target: {topology.get('target')} (loopback only)",
         f"- PostgreSQL: {topology.get('postgres_version')}",
         f"- Schema: {topology.get('database_schema')}",
+        f"- Dedicated worker role: {topology.get('worker_role')} "
+        f"(dropped: {topology.get('worker_role_dropped')})",
         f"- Threshold: {topology.get('max_attempts')} attempts per "
         f"{topology.get('window_seconds')}s fixed window",
         f"- Burst size: {topology.get('burst_size')} concurrent requests",
@@ -802,14 +1106,15 @@ def _summary_markdown(result: ScenarioResult) -> str:
         f"- Rollover mechanism: {topology.get('rollover_mechanism')}",
         f"- Storage outage mechanism: {topology.get('storage_outage_mechanism')}",
         "",
-        "| Phase | Scope | Requests | Reached auth | 429 | 503 | 5xx | Throughput (req/s) "
-        "| p50 ms | p95 ms | p99 ms |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Phase | Scope | Requests | Reached auth | 429 | 503 | 5xx | Other | Workers | "
+        "Throughput (req/s) | p50 ms | p95 ms | p99 ms |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for phase in result.phases.values():
         lines.append(
             f"| {phase.name} | {phase.scope} | {phase.total_requests} | {phase.reached_auth} "
-            f"| {phase.throttled} | {phase.unavailable} | {phase.server_errors} "
+            f"| {phase.throttled} | {phase.unavailable} | {phase.server_errors} | {phase.other} "
+            f"| {len(set(phase.worker_pids))} "
             f"| {phase.throughput_rps} | {phase.p50_ms} | {phase.p95_ms} | {phase.p99_ms} |"
         )
     lines.append("")
@@ -818,18 +1123,43 @@ def _summary_markdown(result: ScenarioResult) -> str:
         lines.extend(f"- {failure}" for failure in result.verification_failures)
     else:
         lines.append("All verification checks passed.")
+    if result.privacy_findings:
+        lines.append("")
+        lines.append("## Privacy findings")
+        lines.extend(
+            f"- {name}: {', '.join(findings)}" for name, findings in result.privacy_findings.items()
+        )
     lines.append("")
     return "\n".join(lines)
 
 
-def _write_artifacts(result: ScenarioResult, output_dir: Path) -> None:
+def _write_artifacts(result: ScenarioResult, output_dir: Path, *, secrets: Sequence[str]) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     result_path = output_dir / "multiworker-rate-limit.json"
     summary_path = output_dir / "multiworker-rate-limit-summary.md"
     result.artifact_paths["result_json"] = str(result_path)
     result.artifact_paths["summary_markdown"] = str(summary_path)
+
+    def scan() -> dict[str, list[str]]:
+        findings: dict[str, list[str]] = {}
+        for name, path in result.artifact_paths.items():
+            file_path = Path(path)
+            if not file_path.is_file():
+                continue
+            found = find_sensitive_values(
+                file_path.read_text(encoding="utf-8", errors="replace"), secrets=secrets
+            )
+            if found:
+                findings[name] = found
+        return findings
+
     result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
     summary_path.write_text(_summary_markdown(result), encoding="utf-8")
+    findings = scan()
+    if findings:
+        result.privacy_findings = findings
+        result_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
+        summary_path.write_text(_summary_markdown(result), encoding="utf-8")
 
 
 def run_scenario(config: HarnessConfig, *, output_dir: Path) -> ScenarioResult:
@@ -840,9 +1170,10 @@ def run_scenario(config: HarnessConfig, *, output_dir: Path) -> ScenarioResult:
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Loopback-only multi-worker authentication rate-limit verification. "
-            "Reads PSL_ENVIRONMENT, PSL_DATABASE_URL, PSL_DATABASE_SCHEMA, and optional "
-            "PSL_AUTH_RATE_LIMIT_KEY from the environment."
+            "Loopback-only multi-worker authentication rate-limit verification. Reads "
+            "PSL_ENVIRONMENT, PSL_DATABASE_URL (operator role on a throwaway psl_ci or "
+            "psl_integration database), and PSL_DATABASE_SCHEMA from the environment. "
+            "The limiter key and the dedicated worker role are generated per run."
         )
     )
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -872,19 +1203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     result = run_scenario(config, output_dir=args.output_dir)
     print(_summary_markdown(result))
-    secrets_to_check = (config.auth_rate_limit_key, PROBE_PASSWORD)
-    leaks = [
-        f"{name}: {', '.join(findings)}"
-        for name, path in result.artifact_paths.items()
-        if (
-            findings := find_sensitive_values(
-                Path(path).read_text(encoding="utf-8"), secrets=secrets_to_check
-            )
-        )
-    ]
-    for leak in leaks:
-        print(f"privacy check failed for {leak}")
-    return 0 if not result.verification_failures and not leaks else 1
+    return 0 if not result.verification_failures and not result.privacy_findings else 1
 
 
 if __name__ == "__main__":

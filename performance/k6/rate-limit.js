@@ -59,6 +59,7 @@ const reachedAuth = new Counter("rate_limit_reached_auth");
 const throttled = new Counter("rate_limit_throttled");
 const unavailable = new Counter("rate_limit_unavailable");
 const unexpected = new Counter("rate_limit_unexpected");
+const wrongThrottleCode = new Counter("rate_limit_wrong_429_code");
 const burstLatency = new Trend("rate_limit_request_duration", true);
 
 // Expected pre-limit (401/202) and post-limit (429) responses are not failures.
@@ -78,8 +79,10 @@ export const options = {
     rate_limit_throttled: [`count==${BURST - MAX_ATTEMPTS}`],
     rate_limit_unavailable: ["count==0"],
     rate_limit_unexpected: ["count==0"],
+    rate_limit_wrong_429_code: ["count==0"],
     http_req_failed: ["rate==0"],
-    checks: ["rate>0.99"],
+    // Every check on every request must pass; a single wrong 429 body fails the run.
+    checks: ["rate==1"],
   },
 };
 
@@ -118,6 +121,9 @@ export default function () {
     reachedAuth.add(1);
   } else if (response.status === 429) {
     throttled.add(1);
+    if (errorCode !== "rate_limit_exceeded") {
+      wrongThrottleCode.add(1);
+    }
   } else if (response.status === 503) {
     unavailable.add(1);
   } else {

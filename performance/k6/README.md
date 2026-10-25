@@ -128,16 +128,29 @@ Issue #70 verifies that the PostgreSQL-backed authentication rate limiter (#15 /
 
 ### Harness
 
-The harness reads `PSL_ENVIRONMENT` (must be `test`), `PSL_DATABASE_URL` (loopback host only), and `PSL_DATABASE_SCHEMA` (`psl_ci` or `psl_integration`) from the environment. It generates a run-scoped test-only `PSL_AUTH_RATE_LIMIT_KEY` unless one is set, picks a free loopback port, and refuses any other target before starting a process. The schema must already be migrated (`uv run alembic upgrade head`). The application role must be allowed to run `ALTER ROLE` on itself for the storage-outage phase (PostgreSQL superuser, as in the CI service container).
+The harness reads `PSL_ENVIRONMENT` (must be `test`), `PSL_DATABASE_URL`, and `PSL_DATABASE_SCHEMA` from the environment and refuses to start any process unless all of these hold:
+
+- the HTTP target host is loopback (`127.0.0.1`, `localhost`, or `::1`);
+- the PostgreSQL host is loopback and the database is named `psl_ci` or `psl_integration` (a throwaway database; the harness creates and drops roles and disconnects sessions in it);
+- the schema is `psl_ci` or `psl_integration` and already migrated (`uv run alembic upgrade head`);
+- at least two workers are requested (default 4).
+
+The operator role in `PSL_DATABASE_URL` must be a superuser or hold `CREATEROLE` (true for the CI service container). The harness creates a dedicated, run-scoped worker role (`psl_mw_<random>`) with a generated password, grants it the schema's tables and sequences, and runs the Uvicorn workers as that role. The storage-outage phase sets only that role `NOLOGIN` and terminates only that role's connections; `LOGIN` is restored on every exit path, including a failure partway through the transition, and the role is dropped when the run ends. Counter cleanup, window rollover, and row inspection touch only the probe's own HMAC client keys for `auth.login` and `auth.password_reset_request`.
+
+Worker processes receive an allowlisted environment: `PATH` and OS essentials plus the `PSL_*` variables the scenario needs. No other inherited variable is forwarded, and the limiter key is generated per run (an inherited `PSL_AUTH_RATE_LIMIT_KEY` is ignored). Because `PSL_ENVIRONMENT=test` is a local environment, the backend still reads `backend/.env` for any setting the harness does not set explicitly; keep that file free of production secrets.
 
 ```powershell
 $env:PSL_ENVIRONMENT = "test"
-$env:PSL_DATABASE_URL = "postgresql+asyncpg://<local-role>:<local-password>@127.0.0.1:5432/psl_integration"
+$env:PSL_DATABASE_URL = "postgresql+asyncpg://<operator-role>:<local-password>@127.0.0.1:5432/psl_integration"
 $env:PSL_DATABASE_SCHEMA = "psl_integration"
 uv run python scripts/multiworker_rate_limit.py --output-dir "$env:TEMP/psl-multiworker" --workers 4 --max-attempts 5
 ```
 
-Exit code 1 means a verification check failed or an artifact contained a raw IPv4 literal, the limiter key, or the probe credential. Worker access logs carry the worker PID, status, and request line only, never the client address; the harness asserts that at least two distinct worker PIDs served traffic. On Windows the worker tree is stopped with `taskkill /T`, on POSIX with `SIGTERM`.
+Exit code 1 means a verification check failed or an artifact contained a raw IPv4 literal, the limiter key, the probe credential, or the worker role password. Verification requires, per phase, exactly `threshold` pre-limit responses, every `429` carrying `rate_limit_exceeded`, every `503` carrying `auth_rate_limiter_unavailable`, no other outcomes, and at least two distinct worker PIDs serving the protected `auth.login` and `auth.password_reset_request` bursts. Worker PIDs come from the access log of those protected requests only; health-check traffic is never counted as multi-worker evidence. Worker access logs carry PID, status, and request line, never the client address. Requests that receive no response are recorded as `transport_error:<type>` with status `0` and fail verification; artifacts are still written when a run aborts. On Windows the worker tree is stopped with `taskkill /T`, on POSIX with `SIGTERM`.
+
+In CI the `backend-postgres-integration` job runs the integration test with `PSL_MULTIWORKER_OUTPUT_DIR` set, appends the Markdown summary to the job summary, and uploads `multiworker-rate-limit.json`, the summary, the worker log, and the log config as the `multiworker-rate-limit-results` artifact for 14 days.
+
+Connection handling: the harness opens the burst-size pool of keep-alive connections concurrently during warm-up, so the kernel spreads them across worker processes, and every burst reuses that worker-pinned pool (the Uvicorn keep-alive timeout is raised for the run). Warm-up repeats until one full round is answered, because on Windows Uvicorn's multi-process accept occasionally strands a few connections of a concurrent fresh-connection burst (reproduced with health checks alone, four workers, no database; not seen on Linux). The number of warm-up rounds and unanswered connections is recorded in the topology. The manual k6 burst opens fresh connections and can show the same Windows symptom as `rate_limit_unexpected` timeouts; rerun it or use Linux.
 
 ### k6 burst
 
