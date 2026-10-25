@@ -1,11 +1,17 @@
 import { ArrowDownAZ, ArrowUpAZ, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
+import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
-import { DeckBoxCard } from "./DeckBoxCard";
+import { COLOR_LABELS, COLOR_SYMBOLS, DeckBoxCard } from "./DeckBoxCard";
 import { LibraryToolbar } from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
-import { DECK_LIBRARY_SORT_OPTIONS, type DeckLibrarySortField, useDeckLibraryView } from "./useDeckLibraryView";
+import {
+  DECK_COLOR_FILTER_SYMBOLS,
+  DECK_LIBRARY_SORT_OPTIONS,
+  type DeckLibrarySortField,
+  useDeckLibraryView
+} from "./useDeckLibraryView";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
 export interface DeckLibraryPanelProps {
@@ -51,7 +57,16 @@ export function DeckLibraryPanel({
 }: DeckLibraryPanelProps) {
   const view = useDeckLibraryView(decks);
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
-  const noDecksMatchSearch = view.isFiltering && view.visibleDecks.length === 0 && decks.length > 0;
+  const noVisibleMatches = view.visibleDecks.length === 0 && decks.length > 0;
+  // Name the active filters so the copy never blames search when the color filter removed the matches.
+  let noMatchMessage: string | null = null;
+  if (noVisibleMatches && view.isFiltering && view.hasColorFilter) {
+    noMatchMessage = "No decks match your search and color filters.";
+  } else if (noVisibleMatches && view.isFiltering) {
+    noMatchMessage = "No decks match your search.";
+  } else if (noVisibleMatches && view.hasColorFilter) {
+    noMatchMessage = "No decks match the selected colors.";
+  }
 
   return (
     <section className="psl-deck-home-surface" aria-label="Decks">
@@ -88,6 +103,41 @@ export function DeckLibraryPanel({
                 aria-label="Clear deck search"
                 className="button psl-vault-toolbar-button psl-deck-library-clear-button"
                 onClick={view.clearQuery}
+                type="button"
+              >
+                <X aria-hidden="true" size={14} />
+              </button>
+            ) : null}
+          </div>
+          <div className="psl-deck-library-color-group">
+            <div
+              aria-label="Filter decks by color identity"
+              className="psl-library-toggle-group psl-deck-library-color-filter"
+              role="group"
+            >
+              {DECK_COLOR_FILTER_SYMBOLS.map((symbol) => {
+                const label = `Filter ${COLOR_LABELS[symbol].toLocaleLowerCase()} decks`;
+                return (
+                  <button
+                    aria-label={label}
+                    aria-pressed={view.colorFilter.includes(symbol)}
+                    className="psl-library-toggle-button psl-deck-library-color-pip"
+                    key={symbol}
+                    onClick={() => view.toggleColorFilter(symbol)}
+                    title={label}
+                    type="button"
+                  >
+                    <MagicSymbol className="psl-deck-library-color-pip-symbol" symbolClass={COLOR_SYMBOLS[symbol]} />
+                  </button>
+                );
+              })}
+            </div>
+            {view.hasColorFilter ? (
+              <button
+                aria-label="Clear color filter"
+                className="button psl-vault-toolbar-button psl-deck-library-clear-colors-button"
+                onClick={view.clearColorFilter}
+                title="Clear color filter"
                 type="button"
               >
                 <X aria-hidden="true" size={14} />
@@ -195,8 +245,8 @@ export function DeckLibraryPanel({
             </div>
           </article>
         ))}
-        {noDecksMatchSearch ? (
-          <p className="psl-vault-empty-state psl-deck-home-empty-state">No decks match your search.</p>
+        {noMatchMessage ? (
+          <p className="psl-vault-empty-state psl-deck-home-empty-state">{noMatchMessage}</p>
         ) : null}
       </div>
       {isLoadingDecks && decks.length === 0 ? <p className="psl-vault-empty-state">Loading decks.</p> : null}

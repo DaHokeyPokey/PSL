@@ -9383,6 +9383,28 @@ textarea.textarea:focus-visible,
   gap: 0.5rem;
 }
 
+.psl-vault-page .psl-deck-library-color-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.psl-vault-page .psl-deck-library-color-pip {
+  min-width: 2rem;
+  padding: 0.25rem 0.35rem;
+}
+
+/* Pressed pips get an inset ring as well as the shared background, so selection is not color-only. */
+.psl-vault-page .psl-deck-library-color-pip[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent-gold);
+}
+
+.psl-deck-library-color-pip-symbol {
+  --psl-mana-token-box-size: 1.35rem;
+  --psl-mana-token-font-size: 0.8rem;
+}
+
 .psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {
   width: auto;
   flex: 0 0 auto;
