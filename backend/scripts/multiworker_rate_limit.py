@@ -40,7 +40,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -707,7 +707,7 @@ async def _await_phase_access_lines(
 
 
 async def _burst(
-    client: httpx.AsyncClient,
+    pool: _PinnedPool,
     cluster: WorkerCluster,
     *,
     name: str,
@@ -720,7 +720,7 @@ async def _burst(
     offset = cluster.log_offset()
     started = time.perf_counter()
     observations = await asyncio.gather(
-        *(_send(client, "POST", path, payload) for _ in range(count))
+        *(_send(pool.client(index), "POST", path, payload) for index in range(count))
     )
     duration = max(time.perf_counter() - started, 1e-9)
     access_lines = await _await_phase_access_lines(
@@ -777,40 +777,83 @@ async def _wait_until_ready(client: httpx.AsyncClient, cluster: WorkerCluster) -
     )
 
 
-async def _warm_up(client: httpx.AsyncClient, cluster: WorkerCluster) -> tuple[set[int], int, int]:
-    """Establish the burst-size pool of keep-alive connections, spread across workers by
-    opening them concurrently, and repeat until one full round is answered. Connection
-    establishment is the only step where Windows' multi-process accept can strand a
-    connection; stranded ones are closed by the client timeout and never reused. PIDs
-    seen here are never used as multi-worker evidence; only protected auth requests count.
+@dataclass(frozen=True)
+class WarmUpStats:
+    worker_pids: frozenset[int]
+    rounds: int
+    unanswered: int
 
-    Returns the health-check PIDs, the number of rounds, and the unanswered count."""
-    size = cluster.config.burst_size
-    unanswered_total = 0
-    pids: set[int] = set()
-    for round_number in range(1, WARM_UP_ROUNDS + 1):
-        offset = cluster.log_offset()
 
-        async def probe() -> bool:
-            try:
-                response = await client.get(HEALTH_PATH, timeout=WARM_UP_TIMEOUT_SECONDS)
-            except httpx.HTTPError:
-                return False
-            return response.status_code == 200
+class _PinnedPool:
+    """One single-connection HTTP client per burst slot, established one connection at a
+    time. A worker that wakes for a readable listening socket accepts every queued
+    connection in one go (asyncio drains up to backlog + 1 per wake-up), so connections
+    opened concurrently all land on whichever worker wakes first; opening them serially
+    gives every accept its own wake-up. A round is kept only when every connection was
+    answered and at least MIN_WORKERS distinct workers answered; otherwise every
+    connection is closed and the round repeats with brand-new connections. Health-check
+    PIDs seen here are never multi-worker evidence; only protected auth requests count."""
 
-        answered = await asyncio.gather(*(probe() for _ in range(size)))
-        unanswered = answered.count(False)
-        unanswered_total += unanswered
-        lines = await _await_phase_access_lines(
-            cluster, offset=offset, path=HEALTH_PATH, expected=size, timeout=2.0
+    def __init__(
+        self,
+        config: HarnessConfig,
+        *,
+        client_factory: Callable[[], httpx.AsyncClient] | None = None,
+    ) -> None:
+        self.config = config
+        self._factory = client_factory or self._default_client
+        self._clients: list[httpx.AsyncClient] = []
+
+    def _default_client(self) -> httpx.AsyncClient:
+        return build_http_client(
+            self.config,
+            limits=httpx.Limits(
+                max_connections=1,
+                max_keepalive_connections=1,
+                keepalive_expiry=KEEP_ALIVE_SECONDS,
+            ),
         )
-        pids |= worker_pids_for_path(lines, HEALTH_PATH)
-        if unanswered == 0:
-            return pids, round_number, unanswered_total
-    raise HarnessRuntimeError(
-        f"could not establish {size} answered connections in {WARM_UP_ROUNDS} warm-up rounds "
-        f"({unanswered_total} unanswered); log tail: {cluster.log_tail()}"
-    )
+
+    def client(self, index: int) -> httpx.AsyncClient:
+        if not self._clients:
+            raise HarnessRuntimeError("pinned connection pool has not been established")
+        return self._clients[index % len(self._clients)]
+
+    async def aclose(self) -> None:
+        clients, self._clients = self._clients, []
+        for client in clients:
+            await client.aclose()
+
+    async def establish(self, cluster: WorkerCluster) -> WarmUpStats:
+        size = self.config.burst_size
+        unanswered_total = 0
+        last_pids: set[int] = set()
+        for round_number in range(1, WARM_UP_ROUNDS + 1):
+            await self.aclose()
+            self._clients = [self._factory() for _ in range(size)]
+            offset = cluster.log_offset()
+            unanswered = 0
+            for client in self._clients:
+                try:
+                    response = await client.get(HEALTH_PATH, timeout=WARM_UP_TIMEOUT_SECONDS)
+                except httpx.HTTPError:
+                    unanswered += 1
+                    continue
+                if response.status_code != 200:
+                    unanswered += 1
+            unanswered_total += unanswered
+            lines = await _await_phase_access_lines(
+                cluster, offset=offset, path=HEALTH_PATH, expected=size - unanswered, timeout=2.0
+            )
+            last_pids = worker_pids_for_path(lines, HEALTH_PATH)
+            if unanswered == 0 and len(last_pids) >= MIN_WORKERS:
+                return WarmUpStats(frozenset(last_pids), round_number, unanswered_total)
+        raise HarnessRuntimeError(
+            f"could not pin {size} connections across at least {MIN_WORKERS} workers in "
+            f"{WARM_UP_ROUNDS} rounds (last round answered by {len(last_pids)} worker(s), "
+            f"{unanswered_total} unanswered connection(s) in total); log tail: "
+            f"{cluster.log_tail()}"
+        )
 
 
 def _counters_table(config: HarnessConfig) -> str:
@@ -1012,17 +1055,12 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
         "rollover_mechanism": ROLLOVER_MECHANISM,
         "storage_outage_mechanism": STORAGE_OUTAGE_MECHANISM,
         "warmup_worker_pids": [],
+        "warmup_rounds": 0,
+        "warmup_unanswered_connections": 0,
+        "warmups": {},
     }
     counter_rows: list[dict[str, str]] = []
     cleanup_errors: list[str] = []
-    # The warm-up opens burst_size connections concurrently so the kernel spreads them
-    # across worker processes; every burst then reuses that established, worker-pinned
-    # pool, and the server keep-alive timeout is raised so the pool survives the run.
-    limits = httpx.Limits(
-        max_connections=config.burst_size,
-        max_keepalive_connections=config.burst_size,
-        keepalive_expiry=KEEP_ALIVE_SECONDS,
-    )
     role_created = False
     run_error: Exception | None = None
     try:
@@ -1035,15 +1073,32 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             role_created = True
 
         cluster.start()
-        async with build_http_client(config, limits=limits) as client:
-            await _wait_until_ready(client, cluster)
-            warmup_pids, warmup_rounds, warmup_unanswered = await _warm_up(client, cluster)
-            topology["warmup_worker_pids"] = sorted(warmup_pids)
-            topology["warmup_rounds"] = warmup_rounds
-            topology["warmup_unanswered_connections"] = warmup_unanswered
+        pool = _PinnedPool(config)
+        try:
+            async with build_http_client(
+                config, limits=httpx.Limits(max_connections=1)
+            ) as ready_client:
+                await _wait_until_ready(ready_client, cluster)
 
+            async def pin(phase_name: str) -> None:
+                """Re-establish the per-connection pool right before a burst: throttled
+                and failed-closed responses end their connections, and reconnecting
+                concurrently would let one worker accept them all again."""
+                stats = await pool.establish(cluster)
+                topology["warmups"][phase_name] = {
+                    "worker_pids": sorted(stats.worker_pids),
+                    "rounds": stats.rounds,
+                    "unanswered_connections": stats.unanswered,
+                }
+                topology["warmup_worker_pids"] = sorted(
+                    set(topology["warmup_worker_pids"]) | stats.worker_pids
+                )
+                topology["warmup_rounds"] += stats.rounds
+                topology["warmup_unanswered_connections"] += stats.unanswered
+
+            await pin("login_burst")
             phases["login_burst"] = await _burst(
-                client,
+                pool,
                 cluster,
                 name="login_burst",
                 scope=LOGIN_SCOPE,
@@ -1052,8 +1107,9 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                 count=config.burst_size,
                 reached_statuses=login_reached,
             )
+            await pin("password_reset_burst")
             phases["password_reset_burst"] = await _burst(
-                client,
+                pool,
                 cluster,
                 name="password_reset_burst",
                 scope=PASSWORD_RESET_SCOPE,
@@ -1062,8 +1118,9 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                 count=config.burst_size,
                 reached_statuses=reset_reached,
             )
+            await pin("login_exhausted_recheck")
             phases["login_exhausted_recheck"] = await _burst(
-                client,
+                pool,
                 cluster,
                 name="login_exhausted_recheck",
                 scope=LOGIN_SCOPE,
@@ -1075,8 +1132,9 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
 
             async with engine.connect() as connection:
                 await _expire_window(connection, config, LOGIN_SCOPE)
+            await pin("login_after_rollover")
             phases["login_after_rollover"] = await _burst(
-                client,
+                pool,
                 cluster,
                 name="login_after_rollover",
                 scope=LOGIN_SCOPE,
@@ -1086,10 +1144,11 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                 reached_statuses=login_reached,
             )
 
+            await pin("login_during_storage_outage")
             async with engine.connect() as connection:
                 async with storage_outage(connection, role_name=role_name):
                     phases["login_during_storage_outage"] = await _burst(
-                        client,
+                        pool,
                         cluster,
                         name="login_during_storage_outage",
                         scope=LOGIN_SCOPE,
@@ -1100,8 +1159,9 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                     )
                 await _expire_window(connection, config, LOGIN_SCOPE)
 
+            await pin("login_after_recovery")
             phases["login_after_recovery"] = await _burst(
-                client,
+                pool,
                 cluster,
                 name="login_after_recovery",
                 scope=LOGIN_SCOPE,
@@ -1112,6 +1172,8 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             )
 
             cluster.ensure_running()
+        finally:
+            await pool.aclose()
 
         async with engine.connect() as connection:
             counter_rows = await _counter_rows(connection, config)

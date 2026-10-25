@@ -982,3 +982,110 @@ def test_preflight_rejects_operators_without_database_schema_or_sequence_rights(
 ) -> None:
     with pytest.raises(harness.HarnessRuntimeError, match=message):
         _preflight(row)
+
+
+# --- CI follow-up: pinned per-connection pool established serially before every burst ---
+
+
+class _FakeLogCluster:
+    """Stands in for WorkerCluster: the HTTP handler appends an access line per request and
+    chooses the worker PID, mirroring which worker accepted that connection."""
+
+    def __init__(self, config: harness.HarnessConfig) -> None:
+        self.config = config
+        self.lines: list[harness.AccessLine] = []
+
+    def log_offset(self) -> int:
+        return len(self.lines)
+
+    def access_lines_since(self, offset: int) -> list[harness.AccessLine]:
+        return self.lines[offset:]
+
+    def log_tail(self, lines: int = 20) -> str:
+        return ""
+
+    def ensure_running(self) -> None:
+        return None
+
+
+def _pool_with_handler(
+    pid_for_request: Any,
+) -> tuple[harness._PinnedPool, _FakeLogCluster, dict[str, int]]:
+    import httpx
+
+    config = _config(workers=4, max_attempts=2)  # burst_size 16
+    cluster = _FakeLogCluster(config)
+    stats = {"in_flight": 0, "max_in_flight": 0, "clients": 0, "requests": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        stats["in_flight"] += 1
+        stats["max_in_flight"] = max(stats["max_in_flight"], stats["in_flight"])
+        stats["requests"] += 1
+        pid = pid_for_request(stats["requests"])
+        cluster.lines.append(
+            harness.AccessLine(pid=pid, status=200, method="GET", path=request.url.path)
+        )
+        stats["in_flight"] -= 1
+        return httpx.Response(200, json={"status": "ok"})
+
+    def client_factory() -> httpx.AsyncClient:
+        stats["clients"] += 1
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=config.base_url)
+
+    return harness._PinnedPool(config, client_factory=client_factory), cluster, stats
+
+
+def test_pinned_pool_opens_one_connection_at_a_time_and_accepts_a_spread_round() -> None:
+    import asyncio
+
+    pool, cluster, stats = _pool_with_handler(lambda n: 100 + (n % 3))
+
+    result = asyncio.run(pool.establish(cluster))  # type: ignore[arg-type]
+
+    assert result.rounds == 1
+    assert result.unanswered == 0
+    assert result.worker_pids == {100, 101, 102}
+    assert stats["max_in_flight"] == 1, "connections must be established serially"
+    assert stats["clients"] == pool.config.burst_size
+    asyncio.run(pool.aclose())
+
+
+def test_pinned_pool_retries_with_fresh_connections_until_two_workers_answer() -> None:
+    import asyncio
+
+    size = _config(workers=4, max_attempts=2).burst_size
+    # Rounds 1 and 2 land every connection on one worker; round 3 spreads.
+    pool, cluster, stats = _pool_with_handler(lambda n: 7 if n <= 2 * size else 7 + (n % 2))
+
+    result = asyncio.run(pool.establish(cluster))  # type: ignore[arg-type]
+
+    assert result.rounds == 3
+    assert result.worker_pids == {7, 8}
+    assert stats["clients"] == 3 * size, "each retry must open brand-new connections"
+    asyncio.run(pool.aclose())
+
+
+def test_pinned_pool_fails_with_evidence_when_connections_never_spread() -> None:
+    import asyncio
+
+    pool, cluster, stats = _pool_with_handler(lambda n: 7)
+
+    with pytest.raises(harness.HarnessRuntimeError, match="1 worker") as excinfo:
+        asyncio.run(pool.establish(cluster))  # type: ignore[arg-type]
+
+    assert str(harness.WARM_UP_ROUNDS) in str(excinfo.value)
+    assert stats["clients"] == harness.WARM_UP_ROUNDS * pool.config.burst_size
+    asyncio.run(pool.aclose())
+
+
+def test_pinned_pool_sends_each_burst_request_on_its_own_pinned_client() -> None:
+    import asyncio
+
+    pool, cluster, stats = _pool_with_handler(lambda n: 100 + (n % 2))
+    asyncio.run(pool.establish(cluster))  # type: ignore[arg-type]
+
+    clients = [pool.client(index) for index in range(pool.config.burst_size)]
+
+    assert len({id(client) for client in clients}) == pool.config.burst_size
+    assert pool.client(pool.config.burst_size) is clients[0]
+    asyncio.run(pool.aclose())

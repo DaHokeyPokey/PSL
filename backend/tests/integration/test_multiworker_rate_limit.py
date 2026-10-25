@@ -67,6 +67,11 @@ def test_protected_auth_bursts_are_served_by_multiple_independent_worker_process
         *(set(phase.worker_pids) for phase in scenario.phases.values())
     ), "topology PIDs must come from protected auth requests, not health checks"
     assert isinstance(scenario.topology["warmup_worker_pids"], list)
+    warmups = scenario.topology["warmups"]
+    assert set(warmups) == set(scenario.phases), "every burst re-pins its connections"
+    for name, warmup in warmups.items():
+        assert len(warmup["worker_pids"]) >= 2, (name, warmup)
+        assert warmup["unanswered_connections"] == 0, (name, warmup)
 
 
 def test_same_client_same_scope_burst_shares_one_allowance_across_workers(
