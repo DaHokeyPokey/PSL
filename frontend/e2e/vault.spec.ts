@@ -42,6 +42,70 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   await page.getByRole("button", { name: "Open right decks" }).click();
   await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
 
+  // Reuse this login for the Deck Library layout check (#86) for the same rate-limit reason.
+  await test.step("keeps the Deck Library grid as the flexing scroll area beside the search/sort toolbar", async () => {
+    const assertDeckLibraryLayout = async () => {
+      const library = page.getByRole("region", { name: "Decks", exact: true });
+      await expect(library).toBeVisible();
+      await expect(library).toHaveCSS("display", "flex");
+      await expect(library).toHaveCSS("flex-direction", "column");
+
+      const toolbar = library.getByRole("toolbar", { name: "Deck library toolbar" });
+      const grid = library.locator(".psl-deck-home-grid");
+      await expect(toolbar).toBeVisible();
+      await expect(grid.getByRole("button", { name: "Create deck" })).toBeVisible();
+
+      const libraryBox = await library.boundingBox();
+      const toolbarBox = await toolbar.boundingBox();
+      const gridBox = await grid.boundingBox();
+      if (!libraryBox || !toolbarBox || !gridBox) {
+        throw new Error("Deck Library layout boxes were not measurable.");
+      }
+
+      // The toolbar is an intrinsic row: only the surface gap (0.85rem) separates it from the grid,
+      // so no stretched band can open up between the controls and the decks.
+      const toolbarToGridGap = gridBox.y - (toolbarBox.y + toolbarBox.height);
+      expect(toolbarToGridGap, "toolbar-to-grid gap").toBeGreaterThanOrEqual(-1);
+      expect(toolbarToGridGap, "toolbar-to-grid gap").toBeLessThanOrEqual(24);
+      // The deck grid is the flexing region: it reaches the bottom of the surface, leaving only padding and border.
+      const gridToSurfaceBottom = libraryBox.y + libraryBox.height - (gridBox.y + gridBox.height);
+      expect(gridToSurfaceBottom, "grid fills the surface").toBeGreaterThanOrEqual(-1);
+      expect(gridToSurfaceBottom, "grid fills the surface").toBeLessThanOrEqual(24);
+      expect(gridBox.height, "grid is the dominant region").toBeGreaterThan(toolbarBox.height);
+
+      // Toolbar buttons keep their intrinsic width, so the direction toggle stays beside the sort select.
+      const sortBox = await library.getByRole("combobox", { name: "Sort decks" }).boundingBox();
+      const directionBox = await library.getByRole("button", { name: /^Sort direction/ }).boundingBox();
+      if (!sortBox || !directionBox) {
+        throw new Error("Deck Library sort controls were not measurable.");
+      }
+      expect(directionBox.width, "direction button width").toBeLessThan(toolbarBox.width / 2);
+      expect(
+        Math.abs(directionBox.y + directionBox.height / 2 - (sortBox.y + sortBox.height / 2)),
+        "direction button shares the sort select row"
+      ).toBeLessThanOrEqual(4);
+    };
+
+    await assertDeckLibraryLayout();
+
+    await page.getByRole("searchbox", { name: "Search decks" }).fill("no-deck-matches-this-query");
+    await expect(page.getByText("No decks match your search.")).toBeVisible();
+    await assertDeckLibraryLayout();
+    await page.getByRole("button", { name: "Clear deck search" }).click();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Deck Builder workspace" }).click();
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await assertDeckLibraryLayout();
+
+    // Restore the wide layout and the open Deck Library so the deletion below still applies.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
+  });
+
   await page.getByRole("button", { name: `Delete ${deckName}` }).click();
   const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
   await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
