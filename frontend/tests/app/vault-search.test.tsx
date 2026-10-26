@@ -14,10 +14,115 @@ import {
   submitPaneSearch,
   addSearchCardToVault,
   createDeckFromHome,
+  requestUrl,
 
 } from "./vault-test-support";
 
+function cardSearchRequests(fetchMock: ReturnType<typeof vaultRouteFetch>): URL[] {
+  return fetchMock.mock.calls
+    .map(([input]) => requestUrl(input))
+    .filter((url) => url.pathname.endsWith("/cards/search"));
+}
+
 describe("Vault search and filters", () => {
+  it("sends no card search while editing the query or filters until Search is pressed", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+
+    await user.type(screen.getByLabelText("Card search"), "Serra");
+    await user.click(screen.getByRole("button", { name: "Mana" }));
+    await user.click(screen.getByRole("checkbox", { name: "W" }));
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    await user.click(screen.getByRole("checkbox", { name: "Uncommon" }));
+    await user.click(screen.getByRole("button", { name: "Total mana" }));
+    await user.click(screen.getByRole("checkbox", { name: "5" }));
+
+    expect(cardSearchRequests(fetchMock)).toHaveLength(0);
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
+    const requests = cardSearchRequests(fetchMock);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.searchParams.get("q")).toBe("Serra");
+    expect(requests[0]?.searchParams.get("colors")).toBe("W");
+    expect(requests[0]?.searchParams.get("rarity")).toBe("uncommon");
+    expect(requests[0]?.searchParams.get("mana_value")).toBe("5");
+  });
+
+  it("keeps the pre-search empty state distinct from a zero-match search", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
+    expect(within(searchPanel).queryByText("No cards match this search.")).toBeNull();
+
+    await user.type(screen.getByLabelText("Card search"), "no such card anywhere");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await within(searchPanel).findByText("No cards match this search.")).toBeTruthy();
+    expect(within(searchPanel).queryByText("Search to show cards.")).toBeNull();
+    expect(screen.getByText("0 out of 0 cards")).toBeTruthy();
+  });
+
+  it("pages, orders, and resizes with the submitted filters, not unsubmitted edits", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openSourceFromHome(user, "Card Search");
+
+    // "Edge" matches the two Edge of Eternities fixture sets: 150 cards, all rare.
+    const searchInput = screen.getByLabelText("Card search");
+    await user.type(searchInput, "Edge");
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    await user.click(screen.getByRole("checkbox", { name: "Rare" }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => {
+      expect(screen.getByText("1-25 out of 150 cards")).toBeTruthy();
+    });
+
+    // Unsubmitted edits to both the text query and a checkbox filter.
+    await user.clear(searchInput);
+    await user.type(searchInput, "Serra");
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    await user.click(screen.getByRole("checkbox", { name: "Uncommon" }));
+    expect(cardSearchRequests(fetchMock)).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Next source page" }));
+    await waitFor(() => {
+      expect(screen.getByText("26-50 out of 150 cards")).toBeTruthy();
+    });
+    await user.selectOptions(screen.getByLabelText("Order source cards"), "name_desc");
+    await waitFor(() => {
+      expect(cardSearchRequests(fetchMock)).toHaveLength(3);
+    });
+    await user.selectOptions(screen.getByLabelText("Cards per page"), "50");
+    await waitFor(() => {
+      expect(screen.getByText("1-50 out of 150 cards")).toBeTruthy();
+    });
+
+    const requests = cardSearchRequests(fetchMock);
+    expect(requests).toHaveLength(4);
+    expect(requests.map((url) => url.searchParams.get("q"))).toEqual(["Edge", "Edge", "Edge", "Edge"]);
+    expect(requests.map((url) => url.searchParams.get("rarity"))).toEqual(["rare", "rare", "rare", "rare"]);
+    expect(requests[1]?.searchParams.get("offset")).toBe("25");
+    expect(requests[2]?.searchParams.get("order")).toBe("name_desc");
+    expect(requests[3]?.searchParams.get("limit")).toBe("50");
+    expect((searchInput as HTMLInputElement).value).toBe("Serra");
+  });
+
   it("keeps Card Search and Vault source filters separate when switching source choices", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
