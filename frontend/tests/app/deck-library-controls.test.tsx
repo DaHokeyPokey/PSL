@@ -159,6 +159,23 @@ describe("Deck Library search and sort controls", () => {
     expect(within(library).queryByText("Loading decks.")).toBeNull();
   });
 
+  it("announces the zero-match message through an always-mounted status region in grid and table views", async () => {
+    const fetchMock = deckLibraryFetch();
+    const { library, user } = await openDeckLibrary(fetchMock);
+    const search = within(library).getByRole("searchbox", { name: "Search decks" });
+
+    // The live region must exist before the message appears, or screen readers skip the announcement.
+    expect(within(library).getByRole("status").textContent).toBe("");
+    await user.type(search, "zzz");
+    expect(within(library).getByRole("status").textContent).toBe("No decks match your search.");
+
+    await user.click(within(library).getByRole("button", { name: "Clear deck search" }));
+    await user.click(within(library).getByRole("button", { name: "Table view" }));
+    expect(within(library).getByRole("status").textContent).toBe("");
+    await user.type(search, "zzz");
+    expect(within(library).getByRole("status").textContent).toBe("No decks match your search.");
+  });
+
   it("groups the sort select with its direction toggle so they always wrap together", async () => {
     const fetchMock = deckLibraryFetch();
     const { library } = await openDeckLibrary(fetchMock);
