@@ -84,6 +84,7 @@ describe("Vault card table view", () => {
       "Set",
       "Rarity",
       "Quantity",
+      "Selected",
       "Actions"
     ]);
     // Card thumbnails keep a portrait card shape instead of the Deck Library's landscape art crop.
@@ -139,6 +140,41 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
     expect(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" })).toHaveProperty("checked", true);
+  });
+
+  it("picks selected copies in the table, keeps them across views, and drags that many into a deck", async () => {
+    globalThis.fetch = tableVaultFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openLoadedVault(user);
+    const deckPanel = await createDeckFromHome(user, "Copies Deck");
+    const viewGroup = within(vaultPanel).getByRole("group", { name: "Vault card view" });
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+
+    const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    expect(within(table).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
+    await user.click(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(within(table).getByLabelText("1 selected Lightning Bolt card").textContent).toBe("x1");
+    const addOne = within(table).getByRole("button", { name: "Add one Lightning Bolt" });
+    await user.click(addOne);
+    await user.click(addOne);
+    expect(within(table).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    // Lightning Bolt has 3 owned copies, so the count stops there.
+    expect(addOne).toHaveProperty("disabled", true);
+    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")[8]?.textContent).toBe("3");
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
+    const boltTile = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    const returnedTable = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    expect(within(returnedTable).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
+
+    dragSelectedTileToTarget(tableRow(returnedTable, "Lightning Bolt"), deckPanel);
+    await waitFor(() => {
+      expect(within(deckPanel).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    });
   });
 
   it("drags a table row into a deck", async () => {

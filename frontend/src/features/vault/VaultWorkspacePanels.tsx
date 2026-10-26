@@ -592,6 +592,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         ariaLabel={`${regionLabel} cards`}
                         cards={cards}
                         isSelected={(card) => selectedCardIds.includes(vaultCardSelectionKey(card))}
+                        onAdjustQuantity={(card, delta) =>
+                          adjustSourceCardQuantity("Vault", vaultCardSelectionKey(card), delta, card.quantity)
+                        }
                         onDelete={isSeasonWorkspace ? undefined : (card) => deleteVaultCard(card.ownershipId)}
                         onDragEnd={(card) => finishSourceCardDrag("Vault", [vaultCardSelectionKey(card)])}
                         onDragStart={(event, card) =>
@@ -603,6 +606,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         onSelect={setSelectedCard}
                         onSelectionChange={(card, isSelected) =>
                           toggleVaultCardSelection(vaultCardSelectionKey(card), isSelected)
+                        }
+                        selectedQuantity={(card) =>
+                          selectedSourceCardQuantity("Vault", vaultCardSelectionKey(card), card.quantity)
                         }
                       />
                     )

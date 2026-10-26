@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { Minus, Plus, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent } from "react";
 
 import { ManaCost, vaultCardFaceImageUri } from "./VaultCardPresentation";
@@ -8,6 +8,8 @@ export interface VaultCardTableProps {
   ariaLabel: string;
   cards: readonly OwnedVaultCard[];
   isSelected: (card: OwnedVaultCard) => boolean;
+  // Same selected-copy count and step the grid overlay uses; drags move this many copies.
+  onAdjustQuantity: (card: OwnedVaultCard, delta: number) => void;
   // Omitted for the Season Pool, which is read-only.
   onDelete?: (card: OwnedVaultCard) => void;
   onDragEnd: (card: OwnedVaultCard) => void;
@@ -15,6 +17,12 @@ export interface VaultCardTableProps {
   onMouseDown: (event: MouseEvent<HTMLElement>, card: OwnedVaultCard) => void;
   onSelect: (card: VaultCardSummary) => void;
   onSelectionChange: (card: OwnedVaultCard, isSelected: boolean) => void;
+  selectedQuantity: (card: OwnedVaultCard) => number;
+}
+
+// Keeps a control click from starting the row's pointer drag.
+function stopRowPointerDrag(event: MouseEvent<HTMLElement>) {
+  event.stopPropagation();
 }
 
 // Reuses the Deck Library table styles (#87) so both library tables look the same.
@@ -22,12 +30,14 @@ export function VaultCardTable({
   ariaLabel,
   cards,
   isSelected,
+  onAdjustQuantity,
   onDelete,
   onDragEnd,
   onDragStart,
   onMouseDown,
   onSelect,
-  onSelectionChange
+  onSelectionChange,
+  selectedQuantity
 }: VaultCardTableProps) {
   return (
     <div className="psl-deck-library-table-scroll">
@@ -45,6 +55,7 @@ export function VaultCardTable({
             <th scope="col">Set</th>
             <th scope="col">Rarity</th>
             <th scope="col">Quantity</th>
+            <th scope="col">Selected</th>
             {onDelete ? <th scope="col">Actions</th> : null}
           </tr>
         </thead>
@@ -52,6 +63,8 @@ export function VaultCardTable({
           {cards.map((card) => {
             // Front face only; inspect opens the full card, including transform backs.
             const imageUrl = vaultCardFaceImageUri(card, 0);
+            const selected = isSelected(card);
+            const copies = selected ? selectedQuantity(card) : 0;
 
             return (
               // Rows stay drag sources so table mode keeps the grid's source-to-deck action.
@@ -66,7 +79,7 @@ export function VaultCardTable({
                 <td>
                   <input
                     aria-label={`Select ${card.name}`}
-                    checked={isSelected(card)}
+                    checked={selected}
                     onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
                     type="checkbox"
                   />
@@ -105,6 +118,39 @@ export function VaultCardTable({
                 <td>{card.setCode}</td>
                 <td>{card.rarity}</td>
                 <td className="psl-deck-library-table-number">{card.quantity}</td>
+                <td>
+                  {selected ? (
+                    <div className="psl-deck-library-table-actions">
+                      <button
+                        aria-label={`Remove one ${card.name}`}
+                        className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                        draggable={false}
+                        onClick={() => onAdjustQuantity(card, -1)}
+                        onMouseDown={stopRowPointerDrag}
+                        type="button"
+                      >
+                        <Minus aria-hidden="true" size={14} />
+                      </button>
+                      <span
+                        aria-label={`${copies} selected ${card.name} card${copies === 1 ? "" : "s"}`}
+                        className="psl-deck-card-stack-count"
+                      >
+                        x{copies}
+                      </span>
+                      <button
+                        aria-label={`Add one ${card.name}`}
+                        className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                        disabled={copies >= card.quantity}
+                        draggable={false}
+                        onClick={() => onAdjustQuantity(card, 1)}
+                        onMouseDown={stopRowPointerDrag}
+                        type="button"
+                      >
+                        <Plus aria-hidden="true" size={14} />
+                      </button>
+                    </div>
+                  ) : null}
+                </td>
                 {onDelete ? (
                   <td>
                     <button
@@ -112,8 +158,7 @@ export function VaultCardTable({
                       className="button psl-vault-toolbar-button psl-deck-home-action-button"
                       draggable={false}
                       onClick={() => onDelete(card)}
-                      // Keep a delete click from starting the row's pointer drag.
-                      onMouseDown={(event) => event.stopPropagation()}
+                      onMouseDown={stopRowPointerDrag}
                       type="button"
                     >
                       <Trash2 aria-hidden="true" size={14} />
