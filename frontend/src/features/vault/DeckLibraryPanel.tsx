@@ -82,6 +82,12 @@ export function DeckLibraryPanel({
   } else if (noVisibleMatches && view.hasColorFilter) {
     noMatchMessage = "No decks match the selected colors.";
   }
+  // Always mounted so screen readers announce the message; screen-reader-only while empty so it takes no grid cell.
+  const noMatchStatus = (
+    <p className={noMatchMessage ? "psl-vault-empty-state psl-deck-home-empty-state" : "is-sr-only"} role="status">
+      {noMatchMessage}
+    </p>
+  );
 
   return (
     <section className="psl-deck-home-surface" aria-label="Decks">
@@ -210,7 +216,6 @@ export function DeckLibraryPanel({
         <div className="psl-deck-library-table-region">
           <div className="psl-deck-library-table-toolbar">
             <button
-              aria-label="Create deck"
               className="button psl-vault-toolbar-button psl-deck-library-table-create"
               onClick={openCreateDeckDialog}
               type="button"
@@ -236,9 +241,7 @@ export function DeckLibraryPanel({
               />
             </div>
           ) : null}
-          {noMatchMessage ? (
-            <p className="psl-vault-empty-state psl-deck-home-empty-state">{noMatchMessage}</p>
-          ) : null}
+          {noMatchStatus}
         </div>
       ) : (
         <div className={`psl-deck-home-grid psl-deck-home-grid-density-${libraryDensity}`}>
@@ -302,9 +305,7 @@ export function DeckLibraryPanel({
               </div>
             </article>
           ))}
-          {noMatchMessage ? (
-            <p className="psl-vault-empty-state psl-deck-home-empty-state">{noMatchMessage}</p>
-          ) : null}
+          {noMatchStatus}
         </div>
       )}
       {isLoadingDecks && decks.length === 0 ? <p className="psl-vault-empty-state">Loading decks.</p> : null}

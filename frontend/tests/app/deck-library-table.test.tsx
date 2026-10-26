@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+
+import { DeckLibraryPanel } from "../../src/features/vault/DeckLibraryPanel";
 
 import {
   COUNTERSPELL_CARD,
@@ -385,5 +387,37 @@ describe("Deck Library table view", () => {
   it("scrolls the table horizontally on narrow widths instead of dropping columns", () => {
     expect(normalizedAppStyles).toContain(".psl-deck-library-table-scroll {\n  overflow-x: auto;");
     expect(normalizedAppStyles).toContain(".psl-deck-library-table {\n  width: 100%;\n  min-width: 40rem;");
+  });
+
+  // Rendered directly: the season route needs season-pool fixtures that are irrelevant to the button's name.
+  it("names the season table create button by its visible text", () => {
+    render(
+      <DeckLibraryPanel
+        deckDropTargetClassName={() => ""}
+        deckError={null}
+        deckSuccess={null}
+        decks={[]}
+        dropSourceCardsIntoDeck={vi.fn()}
+        enterDeckDropTarget={vi.fn()}
+        handleCopyDeck={vi.fn()}
+        headerActions={null}
+        isCopyingDeck={false}
+        isDeletingDeck={false}
+        isLoadingDecks={false}
+        isSeasonWorkspace
+        leaveDeckDropTarget={vi.fn()}
+        libraryDensity="large"
+        libraryView="table"
+        onLibraryDensityChange={vi.fn()}
+        onLibraryViewChange={vi.fn()}
+        openCreateDeckDialog={vi.fn()}
+        openDeck={vi.fn()}
+        openDeleteDeckDialog={vi.fn()}
+        releaseSourceCardsIntoDeck={vi.fn()}
+        setDeckSuccess={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "Create season deck" })).toBeTruthy();
   });
 });
