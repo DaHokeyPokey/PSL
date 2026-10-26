@@ -1,0 +1,131 @@
+import { Trash2 } from "lucide-react";
+import type { DragEvent, MouseEvent } from "react";
+
+import { ManaCost, vaultCardFaceImageUri } from "./VaultCardPresentation";
+import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
+
+export interface VaultCardTableProps {
+  ariaLabel: string;
+  cards: readonly OwnedVaultCard[];
+  isSelected: (card: OwnedVaultCard) => boolean;
+  // Omitted for the Season Pool, which is read-only.
+  onDelete?: (card: OwnedVaultCard) => void;
+  onDragEnd: (card: OwnedVaultCard) => void;
+  onDragStart: (event: DragEvent<HTMLElement>, card: OwnedVaultCard) => void;
+  onMouseDown: (event: MouseEvent<HTMLElement>, card: OwnedVaultCard) => void;
+  onSelect: (card: VaultCardSummary) => void;
+  onSelectionChange: (card: OwnedVaultCard, isSelected: boolean) => void;
+}
+
+// Reuses the Deck Library table styles (#87) so both library tables look the same.
+export function VaultCardTable({
+  ariaLabel,
+  cards,
+  isSelected,
+  onDelete,
+  onDragEnd,
+  onDragStart,
+  onMouseDown,
+  onSelect,
+  onSelectionChange
+}: VaultCardTableProps) {
+  return (
+    <div className="psl-deck-library-table-scroll">
+      <table aria-label={ariaLabel} className="psl-deck-library-table psl-vault-card-table">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="is-sr-only">Select</span>
+            </th>
+            <th scope="col">Art</th>
+            <th scope="col">Name</th>
+            <th scope="col">Mana cost</th>
+            <th scope="col">Mana value</th>
+            <th scope="col">Type</th>
+            <th scope="col">Set</th>
+            <th scope="col">Rarity</th>
+            <th scope="col">Quantity</th>
+            {onDelete ? <th scope="col">Actions</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {cards.map((card) => {
+            // Front face only; inspect opens the full card, including transform backs.
+            const imageUrl = vaultCardFaceImageUri(card, 0);
+
+            return (
+              // Rows stay drag sources so table mode keeps the grid's source-to-deck action.
+              <tr
+                className="psl-deck-library-table-row psl-vault-card-table-row"
+                draggable
+                key={card.ownershipId}
+                onDragEnd={() => onDragEnd(card)}
+                onDragStart={(event) => onDragStart(event, card)}
+                onMouseDown={(event) => onMouseDown(event, card)}
+              >
+                <td>
+                  <input
+                    aria-label={`Select ${card.name}`}
+                    checked={isSelected(card)}
+                    onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
+                    type="checkbox"
+                  />
+                </td>
+                <td>
+                  {imageUrl ? (
+                    <img
+                      alt=""
+                      className="psl-deck-library-table-art psl-vault-card-table-art"
+                      draggable={false}
+                      loading="lazy"
+                      src={imageUrl}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="psl-deck-library-table-art psl-vault-card-table-art psl-deck-library-table-art-empty"
+                    />
+                  )}
+                </td>
+                <td>
+                  <button
+                    aria-label={`View details for ${card.name}`}
+                    className="psl-deck-library-table-open"
+                    onClick={() => onSelect(card)}
+                    type="button"
+                  >
+                    {card.name}
+                  </button>
+                </td>
+                <td>
+                  <ManaCost manaCost={card.manaCost} />
+                </td>
+                <td className="psl-deck-library-table-number">{card.manaValue}</td>
+                <td>{card.typeLine}</td>
+                <td>{card.setCode}</td>
+                <td>{card.rarity}</td>
+                <td className="psl-deck-library-table-number">{card.quantity}</td>
+                {onDelete ? (
+                  <td>
+                    <button
+                      aria-label={`Delete ${card.name}`}
+                      className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                      draggable={false}
+                      onClick={() => onDelete(card)}
+                      // Keep a delete click from starting the row's pointer drag.
+                      onMouseDown={(event) => event.stopPropagation()}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden="true" size={14} />
+                      <span>Delete</span>
+                    </button>
+                  </td>
+                ) : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -1,0 +1,165 @@
+import { describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import {
+  PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
+  TRANSFORM_SEARCH_CARD,
+  createDeckFromHome,
+  dragSelectedTileToTarget,
+  jsonResponse,
+  normalizedAppStyles,
+  openSourceFromHome,
+  paneContent,
+  profileVaultCardFixture,
+  profileVaultEnvelope,
+  renderVaultRoute,
+  requestUrl,
+  searchPaneCards,
+  vaultRouteFetch
+} from "./vault-test-support";
+
+const TRANSFORM_CARD_NAME = TRANSFORM_SEARCH_CARD.name;
+
+function tableVaultEnvelope() {
+  const envelope = profileVaultEnvelope({
+    items: [
+      { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 1 },
+      { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 },
+      { card: profileVaultCardFixture(TRANSFORM_SEARCH_CARD), personalQuantity: 1, seasonFloorQuantity: 0 }
+    ]
+  }) as { vault: { items: Array<{ card: { image_uris: unknown } }> } };
+  // The transform entry carries both faces so inspect can show the back face from the table.
+  (envelope.vault.items[2] as { card: { image_uris: unknown } }).card.image_uris = TRANSFORM_SEARCH_CARD.image_uris;
+  return envelope;
+}
+
+function tableVaultFetch() {
+  const routeFetch = vaultRouteFetch();
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method) {
+      return jsonResponse(tableVaultEnvelope());
+    }
+    return routeFetch(input, init);
+  });
+}
+
+async function openLoadedVault(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("group", { name: "Workspace panes" });
+  const vaultPanel = await openSourceFromHome(user, "Vault");
+  await searchPaneCards(user, vaultPanel);
+  await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+  return vaultPanel;
+}
+
+function tableRow(table: HTMLElement, cardName: string): HTMLElement {
+  return within(table).getByRole("button", { name: `View details for ${cardName}` }).closest("tr") as HTMLElement;
+}
+
+describe("Vault card table view", () => {
+  it("switches profile Vault cards to a table with the required columns without searching again", async () => {
+    const fetchMock = tableVaultFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openLoadedVault(user);
+
+    const viewGroup = within(vaultPanel).getByRole("group", { name: "Vault card view" });
+    expect(within(viewGroup).getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
+    const rangeText = paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent;
+    const requestCount = fetchMock.mock.calls.length;
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+
+    const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Select",
+      "Art",
+      "Name",
+      "Mana cost",
+      "Mana value",
+      "Type",
+      "Set",
+      "Rarity",
+      "Quantity",
+      "Actions"
+    ]);
+    // Card thumbnails keep a portrait card shape instead of the Deck Library's landscape art crop.
+    expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n  width: 1\.6rem;\n  height: 2\.25rem;/);
+    const boltCells = within(tableRow(table, "Lightning Bolt")).getAllByRole("cell");
+    expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
+    expect(boltCells.slice(4, 9).map((cell) => cell.textContent)).toEqual(["1", "Instant", "M10", "Common", "3"]);
+    expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(requestCount);
+    expect(paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent).toBe(rangeText);
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).queryByRole("table", { name: "Vault cards" })).toBeNull();
+
+    await searchPaneCards(user, vaultPanel, "Serra");
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    const filteredTable = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    expect(within(filteredTable).getByRole("button", { name: "View details for Serra Angel" })).toBeTruthy();
+    expect(within(filteredTable).queryByRole("button", { name: "View details for Lightning Bolt" })).toBeNull();
+
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    expect(within(searchPanel).queryByRole("group", { name: /card view/i })).toBeNull();
+  });
+
+  it("keeps selection, inspect, and profile delete working across views", async () => {
+    globalThis.fetch = tableVaultFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openLoadedVault(user);
+    const boltTile = within(vaultPanel).getByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+
+    const viewGroup = within(vaultPanel).getByRole("group", { name: "Vault card view" });
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    expect(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" })).toHaveProperty("checked", true);
+    await user.click(within(table).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    const transformArt = tableRow(table, TRANSFORM_CARD_NAME).querySelector("img");
+    expect(transformArt?.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
+    await user.click(within(table).getByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` }));
+    const dialog = screen.getByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" });
+    await user.click(within(dialog).getByRole("button", { name: /close/i }));
+
+    await user.click(within(table).getByRole("button", { name: `Delete ${TRANSFORM_CARD_NAME}` }));
+    await waitFor(() => {
+      expect(within(table).queryByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` })).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: "Save Vault" })).toHaveProperty("disabled", false);
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
+    const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    expect(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" })).toHaveProperty("checked", true);
+  });
+
+  it("drags a table row into a deck", async () => {
+    globalThis.fetch = tableVaultFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openLoadedVault(user);
+    const deckPanel = await createDeckFromHome(user, "Table Deck");
+
+    await user.click(
+      within(within(vaultPanel).getByRole("group", { name: "Vault card view" })).getByRole("button", {
+        name: "Table view"
+      })
+    );
+    const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    // Unselected, so only the row's own drag start can put the card in the drag.
+    dragSelectedTileToTarget(tableRow(table, "Lightning Bolt"), deckPanel);
+
+    await waitFor(() => {
+      expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    });
+  });
+});

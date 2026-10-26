@@ -493,7 +493,7 @@ describe("Vault and season persistence", () => {
     expect((screen.getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
   });
 
-  it("keeps Season Pool read-only across densities and preserves deck copy-limit feedback", async () => {
+  it("keeps Season Pool read-only across densities and table view and preserves deck copy-limit feedback", async () => {
     const savedDeckCard = BASE_SEARCH_CARDS[0];
     const cardSummary = {
       id: savedDeckCard?.id ?? "lightning-bolt-m10-146",
@@ -687,6 +687,16 @@ describe("Vault and season persistence", () => {
       expect(within(seasonPoolPanel).queryByRole("button", { name: "Bulk delete selected Vault cards" })).toBeNull();
       expect(within(currentCard).queryByRole("button", { name: `Delete ${cardSummary.name}` })).toBeNull();
     }
+
+    const seasonViewGroup = within(seasonPoolPanel).getByRole("group", { name: "Season Pool card view" });
+    await user.click(within(seasonViewGroup).getByRole("button", { name: "Table view" }));
+    const poolTable = within(seasonPoolPanel).getByRole("table", { name: "Season Pool cards" });
+    expect(within(poolTable).getByRole("checkbox", { name: `Select ${cardSummary.name}` }))
+      .toHaveProperty("checked", true);
+    expect(within(poolTable).queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    expect(within(poolTable).queryByRole("button", { name: `Delete ${cardSummary.name}` })).toBeNull();
+    expect(within(seasonPoolPanel).queryByRole("button", { name: "Save Vault" })).toBeNull();
+    await user.click(within(seasonViewGroup).getByRole("button", { name: "Grid view" }));
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(
