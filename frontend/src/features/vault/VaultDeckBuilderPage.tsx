@@ -114,6 +114,8 @@ export function VaultDeckBuilderPage({
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
   const [mobilePane, setMobilePane] = useState<VaultPane>("left");
   const [libraryDensity, setLibraryDensity] = useState<LibraryDensity>("large");
+  // Vault/Season Pool grid or table (#89); in-memory, so every load starts in grid.
+  const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
   // Page-level (like density) so table mode survives opening and closing decks; in-memory per #86/#87.
   const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
   const [deckLibraryDensity, setDeckLibraryDensity] = useDeckLibraryDensity();
@@ -1284,6 +1286,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSeasonWorkspace,
     libraryDensity,
     setLibraryDensity,
+    vaultCardView,
+    setVaultCardView,
     deckLibraryView,
     setDeckLibraryView,
     deckLibraryDensity,

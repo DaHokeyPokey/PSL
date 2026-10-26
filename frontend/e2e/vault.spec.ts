@@ -305,4 +305,79 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "50" });
     expect(searchRequests.every((request) => request.limit === "25")).toBe(true);
   });
+
+  // Same login again; covers #89 Vault table view in a real browser.
+  await test.step("switches Vault cards to a table and back without a new request or page change", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const imageUri = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
+    );
+    let vaultRequests = 0;
+    await page.route("**/api/v1/profile/me/vault", async (route) => {
+      vaultRequests += 1;
+      await route.fulfill({
+        json: {
+          vault: {
+            owner: { id: "user-1", username: "member", display_name: "Member" },
+            items: Array.from({ length: 30 }, (_, index) => ({
+              id: `table-entry-${index + 1}`,
+              owner_user_id: "user-1",
+              card: {
+                id: `table-card-${index + 1}`,
+                name: `Table Card ${String(index + 1).padStart(2, "0")}`,
+                set: { id: "table-set", code: "tst", name: "Table Test", released_at: null },
+                collector_number: String(index + 1),
+                rarity: "common",
+                mana_cost: "{1}",
+                cmc: "1",
+                type_line: "Artifact",
+                oracle_text: null,
+                image_uris: { normal: imageUri, small: imageUri }
+              },
+              personal_quantity: 2,
+              season_floor_quantity: 0,
+              total_quantity: 2,
+              updated_at: "2026-10-26T12:00:00Z"
+            }))
+          }
+        }
+      });
+    });
+
+    await page.goto("/vault");
+    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    await expect(leftPane).toBeVisible();
+    const paneWidth = () => leftPane.evaluate((element) => element.getBoundingClientRect().width);
+    const gridPaneWidth = await paneWidth();
+
+    await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();
+    const vaultPanel = leftPane.getByRole("region", { name: "Vault", exact: true });
+    await leftPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(vaultPanel.getByRole("img", { name: "Table Card 01", exact: true })).toBeVisible();
+    await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
+    await expect(vaultPanel.getByRole("img", { name: "Table Card 26", exact: true })).toBeVisible();
+    const rangeText = await leftPane.locator(".psl-vault-source-range").textContent();
+    const requestsBeforeSwitch = vaultRequests;
+
+    const viewGroup = vaultPanel.getByRole("group", { name: "Vault card view" });
+    await viewGroup.getByRole("button", { name: "Table view" }).click();
+    const table = vaultPanel.getByRole("table", { name: "Vault cards" });
+    await expect(table).toBeVisible();
+    for (const header of ["Art", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Quantity", "Actions"]) {
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
+    }
+    await expect(table.getByRole("button", { name: "View details for Table Card 26" })).toBeVisible();
+    await expect(table.getByRole("button", { name: "View details for Table Card 01" })).toHaveCount(0);
+    await expect(vaultPanel.getByRole("button", { name: "Large density" })).toBeDisabled();
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText(rangeText ?? "");
+    expect(vaultRequests).toBe(requestsBeforeSwitch);
+    // Wide tables scroll inside the pane instead of widening it.
+    expect(Math.abs((await paneWidth()) - gridPaneWidth)).toBeLessThan(1);
+
+    await viewGroup.getByRole("button", { name: "Grid view" }).click();
+    await expect(vaultPanel.getByRole("img", { name: "Table Card 26", exact: true })).toBeVisible();
+    await expect(table).toHaveCount(0);
+    expect(vaultRequests).toBe(requestsBeforeSwitch);
+  });
 });

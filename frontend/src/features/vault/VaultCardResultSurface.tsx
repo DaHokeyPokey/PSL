@@ -7,6 +7,8 @@ interface VaultCardResultSurfaceProps<TItem> {
   hasResults: boolean;
   items: readonly TItem[];
   renderItem: (item: TItem) => ReactNode;
+  // Replaces the card grid, e.g. with a table; fallback handling stays shared.
+  renderResults?: (items: readonly TItem[]) => ReactNode;
 }
 
 export function VaultCardResultSurface<TItem>({
@@ -15,13 +17,18 @@ export function VaultCardResultSurface<TItem>({
   fallback,
   hasResults,
   items,
-  renderItem
+  renderItem,
+  renderResults
 }: VaultCardResultSurfaceProps<TItem>) {
   return (
     <div className={className}>
       {beforeContent}
       {hasResults ? (
-        <div className="psl-vault-search-card-grid">{items.map(renderItem)}</div>
+        renderResults ? (
+          renderResults(items)
+        ) : (
+          <div className="psl-vault-search-card-grid">{items.map(renderItem)}</div>
+        )
       ) : (
         fallback
       )}

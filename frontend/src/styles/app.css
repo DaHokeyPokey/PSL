@@ -9540,6 +9540,12 @@ textarea.textarea:focus-visible,
   gap: 0.35rem;
 }
 
+/* Vault card thumbnails keep the portrait card shape; deck art above is a landscape crop. */
+.psl-vault-card-table-art {
+  width: 1.6rem;
+  height: 2.25rem;
+}
+
 .psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {
   width: auto;
   flex: 0 0 auto;
