@@ -146,7 +146,7 @@ Implemented frontend routes currently include:
 - `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, and invite controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
-Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage.
+Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage. The only browser storage is the non-sensitive Deck Library density preference (`psl.deckLibrary.density`).
 
 Authenticated shell behavior:
 
@@ -183,7 +183,9 @@ The app shell shows the Scryfall sync navigation item for users whose current se
 
 Card Search, Vault, and Season Pool source panels reuse the shared library heading, toolbar, and accessible density controls. The builder starts with Large density; switching Small/Large changes card presentation without changing API page size, submitted search, filters, ordering, or pagination. Season Pool remains read-only, including its ownership quantities and deck-copy-limit feedback.
 
-Focused regression coverage lives in `tests/app/vault-library-primitives.test.tsx`, `tests/app/vault-search.test.tsx`, and `tests/app/vault-persistence.test.tsx`. `e2e/vault.spec.ts` checks density and pagination in a half-width pane inside the existing signed-in Vault journey, avoiding an extra login against the auth rate limit. See the [shared workspace architecture](../docs/software/README.md#vault-and-season-pool-library).
+The Deck Library has deck name search, sort (library order, deck name, card count, last updated), an exact color-identity filter (W, U, B, R, G, or colorless), a grid/table view, and Small/Large deck-box density. Density is disabled in table view. Sorting and filtering never change saved deck order. Only density persists, in `localStorage` key `psl.deckLibrary.density`. If storage is blocked or holds an invalid value, density falls back to Large, and a choice made while storage is blocked still lasts for the visit.
+
+Focused regression coverage lives in `tests/app/vault-library-primitives.test.tsx`, `tests/app/vault-search.test.tsx`, `tests/app/vault-persistence.test.tsx`, `tests/app/deck-library-controls.test.tsx`, and `tests/app/deck-library-table.test.tsx`. `e2e/vault.spec.ts` checks density and pagination in a half-width pane inside the existing signed-in Vault journey, avoiding an extra login against the auth rate limit. The same journey checks the Deck Library grid and table layouts, and checks that a five-color deck's identity pips fit the deck box in both densities at 1440px and 390px. See the [shared workspace architecture](../docs/software/README.md#vault-and-season-pool-library).
 
 Story V2-006 task 005 wired the live saved-vault frontend:
 
