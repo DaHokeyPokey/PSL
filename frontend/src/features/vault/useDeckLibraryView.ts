@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
+import type { LibraryDensity } from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
@@ -110,6 +111,36 @@ export function deckLibrarySortSummary(field: DeckLibrarySortField, direction: D
   }
 
   return `Sorted by ${fieldLabel}, ${direction === "asc" ? "ascending" : "descending"}`;
+}
+
+const DECK_LIBRARY_DENSITY_KEY = "psl.deckLibrary.density";
+
+// Storage can be blocked or hold stale values; any failure falls back to Large (#96).
+function readStoredDensity(): LibraryDensity {
+  try {
+    const stored = window.localStorage.getItem(DECK_LIBRARY_DENSITY_KEY);
+    return stored === "small" || stored === "large" ? stored : "large";
+  } catch {
+    return "large";
+  }
+}
+
+function storeDensity(density: LibraryDensity) {
+  try {
+    window.localStorage.setItem(DECK_LIBRARY_DENSITY_KEY, density);
+  } catch {
+    // Blocked storage keeps the page-level in-memory choice for this visit.
+  }
+}
+
+// Owned by the page (like the grid/table view) so the choice survives opening a deck even when storage is blocked.
+export function useDeckLibraryDensity() {
+  const [density, setDensityState] = useState<LibraryDensity>(readStoredDensity);
+  const setDensity = (next: LibraryDensity) => {
+    setDensityState(next);
+    storeDensity(next);
+  };
+  return [density, setDensity] as const;
 }
 
 export function useDeckLibraryView(decks: VaultDeck[]) {

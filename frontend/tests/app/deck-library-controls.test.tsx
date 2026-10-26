@@ -6,6 +6,7 @@ import {
   jsonResponse,
   normalizedAppStyles,
   openPaneModule,
+  profileDeckDetailEnvelope,
   originalFetch,
   profileDeckListEnvelope,
   profileVaultEnvelope,
@@ -60,6 +61,11 @@ function deckLibraryFetch(deckList: unknown[] = DECK_LIST) {
     }
     if (url.pathname.endsWith("/profile/me/decks") && !init?.method) {
       return jsonResponse(profileDeckListEnvelope(deckList));
+    }
+    const detailMatch = url.pathname.match(/\/profile\/me\/decks\/([^/]+)$/);
+    if (detailMatch && !init?.method) {
+      const deck = (deckList as Array<{ id: string; name: string }>).find((candidate) => candidate.id === detailMatch[1]);
+      return jsonResponse(profileDeckDetailEnvelope({ deckId: detailMatch[1], name: deck?.name ?? detailMatch[1] }));
     }
     return jsonResponse({ detail: `Unhandled ${init?.method ?? "GET"} ${url.pathname}` }, { status: 500 });
   });
@@ -368,5 +374,117 @@ describe("Deck Library color-identity filter", () => {
     await user.keyboard(" ");
     expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("false");
     expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
+  });
+});
+
+const DENSITY_STORAGE_KEY = "psl.deckLibrary.density";
+
+function densityButton(library: HTMLElement, label: "Small density" | "Large density"): HTMLButtonElement {
+  const group = within(library).getByRole("group", { name: "Deck library density" });
+  return within(group).getByRole("button", { name: label }) as HTMLButtonElement;
+}
+
+function deckGridClassName(library: HTMLElement): string {
+  return library.querySelector(".psl-deck-home-grid")?.className ?? "";
+}
+
+describe("Deck Library density", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  it("defaults to Large and switches to Small without requests, reordering, or losing deck details and actions", async () => {
+    const fetchMock = deckLibraryFetch(COLOR_DECK_LIST);
+    const { library, user } = await openDeckLibrary(fetchMock, "Boros Aggro");
+    const requestCountBeforeSwitch = fetchMock.mock.calls.length;
+
+    expect(densityButton(library, "Large density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(library)).toContain("psl-deck-home-grid-density-large");
+
+    await user.click(densityButton(library, "Small density"));
+
+    expect(densityButton(library, "Small density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(library)).toContain("psl-deck-home-grid-density-small");
+    expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
+    for (const deckName of ALL_COLOR_DECKS) {
+      expect(within(library).getByRole("button", { name: new RegExp(`^${deckName}.*cards`) })).toBeTruthy();
+      expect(within(library).getByRole("button", { name: `Copy ${deckName}` })).toBeTruthy();
+      expect(within(library).getByRole("button", { name: `Delete ${deckName}` })).toBeTruthy();
+    }
+    expect(within(library).getByText("Colorless identity")).toBeTruthy();
+    expect(fetchMock.mock.calls.length).toBe(requestCountBeforeSwitch);
+    expect(deckWriteRequests(fetchMock)).toEqual([]);
+    expect(window.localStorage.getItem(DENSITY_STORAGE_KEY)).toBe("small");
+  });
+
+  it("restores a saved Small density on a fresh load", async () => {
+    window.localStorage.setItem(DENSITY_STORAGE_KEY, "small");
+    const { library } = await openDeckLibrary(deckLibraryFetch(COLOR_DECK_LIST), "Boros Aggro");
+
+    expect(densityButton(library, "Small density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(library)).toContain("psl-deck-home-grid-density-small");
+  });
+
+  it("falls back to Large for an unknown saved value", async () => {
+    window.localStorage.setItem(DENSITY_STORAGE_KEY, "huge");
+    const { library } = await openDeckLibrary(deckLibraryFetch(COLOR_DECK_LIST), "Boros Aggro");
+
+    expect(densityButton(library, "Large density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(library)).toContain("psl-deck-home-grid-density-large");
+  });
+
+  it("falls back to Large, still switches, and keeps the choice across opening a deck when storage is unavailable", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    const { library, user } = await openDeckLibrary(deckLibraryFetch(COLOR_DECK_LIST), "Boros Aggro");
+
+    expect(densityButton(library, "Large density").getAttribute("aria-pressed")).toBe("true");
+    await user.click(densityButton(library, "Small density"));
+    expect(densityButton(library, "Small density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(library)).toContain("psl-deck-home-grid-density-small");
+
+    await user.click(within(library).getByRole("button", { name: /^Boros Aggro.*cards/ }));
+    expect(await screen.findByRole("region", { name: "Boros Aggro" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    const libraryAfterReturn = await screen.findByRole("region", { name: "Decks" });
+    expect(densityButton(libraryAfterReturn, "Small density").getAttribute("aria-pressed")).toBe("true");
+    expect(deckGridClassName(libraryAfterReturn)).toContain("psl-deck-home-grid-density-small");
+  });
+
+  it("disables the density control in table mode", async () => {
+    const { library, user } = await openDeckLibrary(deckLibraryFetch(COLOR_DECK_LIST), "Boros Aggro");
+    const viewGroup = within(library).getByRole("group", { name: "Deck library view" });
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    expect(densityButton(library, "Small density").disabled).toBe(true);
+    expect(densityButton(library, "Large density").disabled).toBe(true);
+
+    await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
+    expect(densityButton(library, "Small density").disabled).toBe(false);
+  });
+
+  it("shrinks the pane-relative deck-box minimum and stacks actions for Small density", () => {
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 9.5rem;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  grid-template-columns: minmax(0, 1fr);"
+    );
+    // Five identity pips must fit the narrower Small box (review on PR #151).
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid-density-small .psl-deck-box-card {\n  min-height: 0;\n  padding-inline: 0.45rem;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid-density-small .psl-deck-box-card-identity {\n  flex-wrap: wrap;\n  max-width: 100%;"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-deck-home-grid-density-small .psl-deck-box-card-identity-pip {\n  --psl-mana-token-box-size: 1.1rem;"
+    );
   });
 });

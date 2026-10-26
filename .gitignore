@@ -75,3 +75,11 @@ backend/import_templates/
 .interface-design/
 specs/
 graphify-out/
+
+# Local-only harness files
+.codexignore
+.lazytrails-backups/
+.claude/*
+**/.claude/*
+CLAUDE.md
+**/CLAUDE.md
