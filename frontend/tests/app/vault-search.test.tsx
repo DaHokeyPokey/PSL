@@ -83,16 +83,21 @@ describe("Vault search and filters", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     await openSourceFromHome(user, "Card Search");
 
-    // "Edge" matches the two Edge of Eternities fixture sets: 150 cards.
+    // "Edge" matches the two Edge of Eternities fixture sets: 150 cards, all rare.
     const searchInput = screen.getByLabelText("Card search");
     await user.type(searchInput, "Edge");
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    await user.click(screen.getByRole("checkbox", { name: "Rare" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => {
       expect(screen.getByText("1-25 out of 150 cards")).toBeTruthy();
     });
 
+    // Unsubmitted edits to both the text query and a checkbox filter.
     await user.clear(searchInput);
     await user.type(searchInput, "Serra");
+    await user.click(screen.getByRole("button", { name: "Rarity" }));
+    await user.click(screen.getByRole("checkbox", { name: "Uncommon" }));
     expect(cardSearchRequests(fetchMock)).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Next source page" }));
@@ -111,6 +116,7 @@ describe("Vault search and filters", () => {
     const requests = cardSearchRequests(fetchMock);
     expect(requests).toHaveLength(4);
     expect(requests.map((url) => url.searchParams.get("q"))).toEqual(["Edge", "Edge", "Edge", "Edge"]);
+    expect(requests.map((url) => url.searchParams.get("rarity"))).toEqual(["rare", "rare", "rare", "rare"]);
     expect(requests[1]?.searchParams.get("offset")).toBe("25");
     expect(requests[2]?.searchParams.get("order")).toBe("name_desc");
     expect(requests[3]?.searchParams.get("limit")).toBe("50");
