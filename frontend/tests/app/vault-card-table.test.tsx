@@ -87,7 +87,7 @@ describe("Vault card table view", () => {
       "Actions"
     ]);
     // Card thumbnails keep a portrait card shape instead of the Deck Library's landscape art crop.
-    expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n  width: 1\.6rem;\n  height: 2\.25rem;/);
+    expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n {2}width: 1\.6rem;\n {2}height: 2\.25rem;/);
     const boltCells = within(tableRow(table, "Lightning Bolt")).getAllByRole("cell");
     expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
     expect(boltCells.slice(4, 9).map((cell) => cell.textContent)).toEqual(["1", "Instant", "M10", "Common", "3"]);
