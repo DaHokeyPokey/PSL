@@ -53,6 +53,7 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
 )
 from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.services import _load_allowed_season_set_ids
 
 SEASON_DECK_EXPORT_SUFFIX = " (Season Copy)"
 
@@ -397,19 +398,14 @@ async def _write_season_deck_save_failure_audit(
 
 def _validate_season_card_for_save(
     *,
-    season: Season,
+    allowed_set_ids: set[uuid.UUID],
     card: CardPrinting,
     set_record: ScryfallSet,
 ) -> None:
-    if season.selected_set_id is None or card.set_id != season.selected_set_id:
+    if card.set_id not in allowed_set_ids or set_record.id not in allowed_set_ids:
         raise SeasonDeckValidationError(
             code="card_not_in_selected_set",
-            message="Card printing is not in the season selected set.",
-        )
-    if set_record.id != season.selected_set_id:
-        raise SeasonDeckValidationError(
-            code="card_not_in_selected_set",
-            message="Card printing is not in the season selected set.",
+            message="Card printing is not in an allowed season set.",
         )
 
 
@@ -691,6 +687,8 @@ async def save_season_deck_cards(
                 message="Card printing is not available.",
             )
 
+        # Same set rule as the season card pool: the selected set plus the additional sets.
+        allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
         final_rows: list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]] = []
         for item in cards:
             if item.selected_card_id is not None:
@@ -698,7 +696,11 @@ async def save_season_deck_cards(
                 continue
 
             card, set_record = loaded_new_cards[item.card_printing_id]
-            _validate_season_card_for_save(season=season, card=card, set_record=set_record)
+            _validate_season_card_for_save(
+                allowed_set_ids=allowed_set_ids,
+                card=card,
+                set_record=set_record,
+            )
             selected_card = SeasonDeckCard(
                 id=uuid.uuid4(),
                 season_deck_id=deck.id,

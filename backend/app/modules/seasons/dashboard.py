@@ -108,6 +108,10 @@ async def get_commissioner_dashboard(
             actor_user_id=actor_user_id,
             actor_global_roles=(GlobalRole.ADMIN,) if actor_is_admin else (),
         )
+        if current_schedule is None:
+            # The failed auto-publish rolled the session back, which expires the loaded season.
+            reloaded = await db.execute(select(Season).where(Season.id == season_id))
+            season = cast(Season, reloaded.scalars().one())
     selected_set = (
         await _load_allowed_set(db, set_id=season.selected_set_id)
         if season.selected_set_id is not None
