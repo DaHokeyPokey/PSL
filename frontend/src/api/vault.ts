@@ -135,6 +135,25 @@ export async function loadCardPool({
   return normalizeCardPoolEnvelope(response);
 }
 
+// The card pool route caps limit at 100.
+export async function loadCompleteCardPool(
+  seasonId: string,
+  ownerUserId: string
+): Promise<CardPoolEntry[]> {
+  const entries: CardPoolEntry[] = [];
+  let offset = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    const pool = await loadCardPool({ limit: 100, offset, ownerUserId, seasonId });
+    entries.push(...pool.items);
+    hasMore = pool.pagination.hasMore;
+    offset += pool.pagination.limit || 100;
+  }
+
+  return entries;
+}
+
 export async function updateCardPoolEntry({
   cardPrintingId,
   finish,

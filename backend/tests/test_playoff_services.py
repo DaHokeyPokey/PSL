@@ -680,8 +680,10 @@ def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
         label="Quarterfinal 1",
         bracket_stage="championship",
         player_one_seed_number=3,
+        player_one_participant_id=uuid.uuid4(),
         player_one_user_id=winner_user.id,
         player_two_seed_number=6,
+        player_two_participant_id=uuid.uuid4(),
         player_two_user_id=loser_user.id,
         match_id=qf_match.id,
     )
@@ -689,11 +691,13 @@ def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
         id=uuid.uuid4(),
         bracket_id=bracket.id,
         schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
         round_number=2,
         match_number=3,
         label="Semifinal 1",
         bracket_stage="championship",
         player_one_seed_number=1,
+        player_one_participant_id=uuid.uuid4(),
         player_one_user_id=seed_one_user.id,
     )
     fifth_place = SeasonPlayoffMatch(
@@ -749,6 +753,10 @@ def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
     created_match = next(item for item in db.added if isinstance(item, SeasonMatch))
     assert created_match.player_one_user_id == seed_one_user.id
     assert created_match.player_two_user_id == winner_user.id
+    # The created match must point at real rows: season_matches has foreign keys on these.
+    assert created_match.round_id == semifinal.round_id
+    assert created_match.player_one_participant_id == semifinal.player_one_participant_id
+    assert created_match.player_two_participant_id == qf_slot.player_one_participant_id
     assert playoff_result is not None
     assert playoff_result.advanced_matches == (semifinal, fifth_place)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
