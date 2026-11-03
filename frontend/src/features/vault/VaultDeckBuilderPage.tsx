@@ -17,6 +17,7 @@ import {
   saveSeasonDeckCards
 } from "../../api/decks";
 import { loadProfileVault } from "../../api/profile";
+import { loadCompleteCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { Save } from "lucide-react";
 import {
@@ -48,7 +49,6 @@ import {
   facetDeckCards,
   filterSetsForQuery,
   groupSetFilterItems,
-  loadAllSeasonVaultEntries,
   loadAllVaultSets,
   mergeProfileDeckSummaries,
   mergeSeasonDeckSummaries,
@@ -597,7 +597,7 @@ export function VaultDeckBuilderPage({
     setIsLoadingProfileVault(true);
     setProfileVaultError(null);
     try {
-      const entries = await loadAllSeasonVaultEntries(seasonId, currentUserId);
+      const entries = await loadCompleteCardPool(seasonId, currentUserId);
       const nextOwnedCards = entries.map(ownedVaultCardFromSeasonCardPoolEntry);
       setSavedOwnedCards(nextOwnedCards);
       setOwnedCards(nextOwnedCards);

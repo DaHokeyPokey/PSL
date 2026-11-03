@@ -671,27 +671,19 @@ def _build_season_match(
     *,
     season_id: uuid.UUID,
     playoff_match: SeasonPlayoffMatch,
-    round_record: SeasonScheduleRound | None = None,
-    seed_by_user: dict[uuid.UUID, SeasonPlayoffSeed] | None = None,
 ) -> SeasonMatch | None:
     if playoff_match.player_one_user_id is None or playoff_match.player_two_user_id is None:
         return None
-    seed_by_user = seed_by_user or {}
-    player_one_seed = seed_by_user.get(playoff_match.player_one_user_id)
-    player_two_seed = seed_by_user.get(playoff_match.player_two_user_id)
+    # The bracket row carries its round and participant ids from generation and advancement.
     match = SeasonMatch(
         id=uuid.uuid4(),
         season_id=season_id,
         schedule_id=playoff_match.schedule_id,
-        round_id=round_record.id if round_record is not None else uuid.uuid4(),
+        round_id=playoff_match.round_id,
         status=SeasonMatchStatus.SCHEDULED,
         is_bye=False,
-        player_one_participant_id=(
-            player_one_seed.season_participant_id if player_one_seed is not None else uuid.uuid4()
-        ),
-        player_two_participant_id=(
-            player_two_seed.season_participant_id if player_two_seed is not None else uuid.uuid4()
-        ),
+        player_one_participant_id=playoff_match.player_one_participant_id,
+        player_two_participant_id=playoff_match.player_two_participant_id,
         player_one_user_id=playoff_match.player_one_user_id,
         player_two_user_id=playoff_match.player_two_user_id,
     )
@@ -842,7 +834,7 @@ async def generate_playoff_bracket(
             seeds.append(seed)
             db.add(seed)
 
-        seed_by_number, seed_by_user = _seed_maps(tuple(seeds))
+        seed_by_number, _ = _seed_maps(tuple(seeds))
         playoff_matches: list[SeasonPlayoffMatch] = []
         for planned in _planned_matches(season.playoff_slots):
             player_one_seed = (
@@ -894,8 +886,6 @@ async def generate_playoff_bracket(
             season_match = _build_season_match(
                 season_id=season.id,
                 playoff_match=playoff_match,
-                round_record=round_by_number[playoff_match.round_number],
-                seed_by_user=seed_by_user,
             )
             if season_match is not None:
                 db.add(season_match)

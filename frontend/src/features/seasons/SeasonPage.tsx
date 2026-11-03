@@ -18,7 +18,7 @@ import {
   type SeasonUserSummary,
   type StandingRow
 } from "../../api/seasons";
-import { loadCardPool, type CardPoolEntry } from "../../api/vault";
+import { loadCompleteCardPool, type CardPoolEntry } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
@@ -943,24 +943,6 @@ async function loadOptionalPlayoffBracket(seasonId: string): Promise<PlayoffBrac
     }
     throw caught;
   }
-}
-
-async function loadCompleteCardPool(
-  seasonId: string,
-  ownerUserId: string
-): Promise<CardPoolEntry[]> {
-  const entries: CardPoolEntry[] = [];
-  let offset = 0;
-  let hasMore = true;
-
-  while (hasMore) {
-    const pool = await loadCardPool({ limit: 100, offset, ownerUserId, seasonId });
-    entries.push(...pool.items);
-    hasMore = pool.pagination.hasMore;
-    offset += pool.pagination.limit || 100;
-  }
-
-  return entries;
 }
 
 function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {

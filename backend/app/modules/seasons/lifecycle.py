@@ -36,7 +36,7 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
@@ -556,6 +556,11 @@ async def _delete_published_season_owned_rows(
         delete(SeasonDeckCard).where(SeasonDeckCard.season_deck_id.in_(season_deck_ids))
     )
     await db.execute(delete(SeasonDeck).where(SeasonDeck.season_id == season_id))
+    await db.execute(
+        delete(SeasonCardPoolWeeklyIntakeEntry).where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id
+        )
+    )
     await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
     await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))
     await db.execute(

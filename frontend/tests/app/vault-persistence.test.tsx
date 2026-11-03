@@ -555,6 +555,14 @@ describe("Vault and season persistence", () => {
         });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+        // Mirror the backend route: limit is Query(ge=1, le=100).
+        const requestedLimit = Number(url.searchParams.get("limit"));
+        if (requestedLimit > 100) {
+          return jsonResponse(
+            { error: { code: "validation_error", message: "Request validation failed." } },
+            { status: 422 }
+          );
+        }
         return jsonResponse({
           pool: {
             season_id: "season-1",
@@ -575,7 +583,7 @@ describe("Vault and season persistence", () => {
               }
             ],
             pagination: {
-              limit: 200,
+              limit: requestedLimit,
               offset: 0,
               has_more: false
             }

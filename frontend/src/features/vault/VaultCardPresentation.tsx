@@ -66,7 +66,7 @@ import {
   type DeckDraftCard
 } from "../decks/deckDrafts";
 import { cloneDeckCards } from "./vaultDeckBuilderState";
-import { loadCardPool, type CardPoolEntry } from "../../api/vault";
+import type { CardPoolEntry } from "../../api/vault";
 import type { ProfileVaultEntry } from "../../api/profile";
 
 function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
@@ -1902,21 +1902,6 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
   };
-}
-
-export async function loadAllSeasonVaultEntries(seasonId: string, ownerUserId: string): Promise<CardPoolEntry[]> {
-  const allEntries: CardPoolEntry[] = [];
-  let offset = 0;
-  let hasMore = true;
-
-  while (hasMore) {
-    const pool = await loadCardPool({ limit: 200, offset, ownerUserId, seasonId });
-    allEntries.push(...pool.items);
-    hasMore = pool.pagination.hasMore;
-    offset += pool.pagination.limit;
-  }
-
-  return allEntries;
 }
 
 export function colorsFromManaCost(manaCost: string | null): string[] {
