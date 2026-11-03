@@ -27,6 +27,14 @@ from app.modules.cards.scryfall_sync import (
     ScryfallSyncAlreadyRunningError,
     sync_scryfall_cards,
 )
+from app.modules.seasons import services as season_services
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+)
 from app.modules.users.models import User, UserStatus
 
 pytestmark = pytest.mark.integration
@@ -481,3 +489,76 @@ def test_postgres_lock_releases_after_failure_and_cancellation(
                 await cancellation_lock.release()
 
     integration_loop.run_until_complete(check_release())
+
+
+def test_commissioner_dashboard_loads_after_auto_publish_rolls_back(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    season_id = uuid4()
+
+    async def check_dashboard() -> None:
+        today = datetime.now(UTC).date()
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=user_id,
+                    season_start_date=today - timedelta(days=7),
+                    season_end_date=today + timedelta(days=28),
+                    playoff_start_date=today + timedelta(days=35),
+                    playoff_end_date=today + timedelta(days=49),
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=user_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=datetime.now(UTC),
+                )
+            )
+
+        try:
+            # No draft schedule exists, so the dashboard's auto-publish fails and rolls back.
+            async with sessionmaker() as session:
+                result = await season_services.get_commissioner_dashboard(
+                    session,
+                    actor_user_id=user_id,
+                )
+            assert result.focus == "current"
+            assert result.current_week_label == "Schedule pending"
+            assert [member.user.id for member in result.members] == [user_id]
+        finally:
+            async with postgres_engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM season_participants WHERE season_id = :season_id"),
+                    {"season_id": season_id},
+                )
+                await connection.execute(
+                    text("DELETE FROM seasons WHERE id = :season_id"),
+                    {"season_id": season_id},
+                )
+                await connection.execute(
+                    text("DELETE FROM users WHERE id = :user_id"),
+                    {"user_id": user_id},
+                )
+
+    integration_loop.run_until_complete(check_dashboard())

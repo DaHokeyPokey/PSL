@@ -5,6 +5,8 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
@@ -278,6 +280,7 @@ def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
                 (alt_bolt, set_record),
                 (plains, set_record),
             ],
+            [],
             [pool_entry],
         ]
     )
@@ -329,6 +332,90 @@ def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
     audit = next(value for value in db.added if isinstance(value, AuditLog))
     assert audit.action == "deck.save"
     assert audit.resource_type == "season_deck"
+
+
+def test_save_season_deck_cards_accepts_card_from_additional_season_set() -> None:
+    user_id = uuid.uuid4()
+    selected_set = make_set()
+    additional_set = make_set()
+    season = make_season(selected_set_id=selected_set.id, created_by_user_id=user_id)
+    membership = make_participant(season_id=season.id, user_id=user_id)
+    deck = make_season_deck(season_id=season.id, user_id=user_id)
+    additional_card = make_card(additional_set.id, name="Shock", collector_number="7")
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [membership],
+            [deck],
+            [],
+            [(additional_card, additional_set)],
+            [additional_set.id],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        deck_services.save_season_deck_cards(
+            db,
+            season_id=season.id,
+            actor_user_id=user_id,
+            deck_id=deck.id,
+            cards=[
+                deck_services.ProfileDeckSaveCard(
+                    selected_card_id=None,
+                    card_printing_id=additional_card.id,
+                ),
+            ],
+            request_id="req-season-save-additional-set",
+            now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.card_count == 1
+    saved_cards = [value for value in db.added if isinstance(value, SeasonDeckCard)]
+    assert [card.card_printing_id for card in saved_cards] == [additional_card.id]
+
+
+def test_save_season_deck_cards_rejects_card_outside_season_sets() -> None:
+    user_id = uuid.uuid4()
+    selected_set = make_set()
+    additional_set = make_set()
+    unrelated_set = make_set()
+    season = make_season(selected_set_id=selected_set.id, created_by_user_id=user_id)
+    membership = make_participant(season_id=season.id, user_id=user_id)
+    deck = make_season_deck(season_id=season.id, user_id=user_id)
+    unrelated_card = make_card(unrelated_set.id, name="Shock", collector_number="7")
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [membership],
+            [deck],
+            [],
+            [(unrelated_card, unrelated_set)],
+            [additional_set.id],
+        ]
+    )
+
+    with pytest.raises(deck_services.SeasonDeckValidationError) as exc_info:
+        asyncio.run(
+            deck_services.save_season_deck_cards(
+                db,
+                season_id=season.id,
+                actor_user_id=user_id,
+                deck_id=deck.id,
+                cards=[
+                    deck_services.ProfileDeckSaveCard(
+                        selected_card_id=None,
+                        card_printing_id=unrelated_card.id,
+                    ),
+                ],
+                request_id="req-season-save-unrelated-set",
+                now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "card_not_in_selected_set"
+    assert not [value for value in db.added if isinstance(value, SeasonDeckCard)]
 
 
 def test_export_season_deck_to_profile_uses_collision_safe_name() -> None:
