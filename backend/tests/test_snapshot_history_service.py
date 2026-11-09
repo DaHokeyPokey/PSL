@@ -674,9 +674,9 @@ def test_weekly_standings_are_computed_through_that_week_when_no_snapshot_is_sto
             [(challenger_participant, challenger), (owner_participant, owner)],
             [],
             [schedule],
-            rounds,
-            matches,
-            results,
+            [*rounds],
+            [*matches],
+            [*results],
             [],
         ]
     )
