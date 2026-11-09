@@ -538,6 +538,26 @@ def _clear_result_resolution(result: SeasonMatchResult) -> None:
     result.resolution_source = None
 
 
+async def _rewind_playoff_if_needed(
+    db: ResultDbSession,
+    *,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+) -> None:
+    if schedule.kind is not SeasonScheduleKind.PLAYOFF:
+        return
+    from app.modules.seasons.playoffs import PlayoffValidationError, rewind_playoff_match_result
+
+    try:
+        await rewind_playoff_match_result(db, match_id=match.id)
+    except PlayoffValidationError as error:
+        raise ResultValidationError(
+            error.blockers,
+            code="playoff_result_locked",
+            message="This playoff result can't change once a later match has started or the bracket is final.",
+        ) from error
+
+
 async def _advance_playoff_if_needed(
     db: ResultDbSession,
     *,
@@ -980,6 +1000,7 @@ async def reset_match_result(
         _clear_result_resolution(result)
         match.status = SeasonMatchStatus.SCHEDULED
         match.result_activity_started_at = timestamp
+        await _rewind_playoff_if_needed(db, schedule=schedule, match=match)
         await db.flush()
         await _notify_match_recipients(
             db,
@@ -1117,6 +1138,7 @@ async def cancel_match(
             match_id=match.id,
             attempt_number=result.attempt_number,
         )
+        await _rewind_playoff_if_needed(db, schedule=schedule, match=match)
         await db.flush()
         await _notify_match_recipients(
             db,

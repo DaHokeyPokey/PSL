@@ -72,15 +72,6 @@ class SnapshotNotFoundError(SnapshotServiceError):
         )
 
 
-class WeeklySnapshotNotFoundError(SnapshotServiceError):
-    def __init__(self) -> None:
-        super().__init__(
-            status_code=404,
-            code="weekly_snapshot_not_found",
-            message="Weekly standings snapshot not found.",
-        )
-
-
 class SnapshotValidationError(SnapshotServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(status_code=422, code=code, message=message)
@@ -731,9 +722,14 @@ async def get_weekly_snapshot_standings(
         actor_global_roles=actor_global_roles,
     )
     snapshot = await _load_weekly_snapshot(db, season_id=season.id, week_number=week_number)
-    if snapshot is None:
-        raise WeeklySnapshotNotFoundError()
-    standings = snapshot.snapshot_json.get("standings")
+    # Nothing in the app captures weekly snapshots, so a missing week is computed from its results.
+    # shortcut: builds the whole snapshot to read its standings; narrow it if the week picker gets slow.
+    snapshot_json = (
+        snapshot.snapshot_json
+        if snapshot is not None
+        else await _build_snapshot_json(db, season=season, through_week_number=week_number)
+    )
+    standings = snapshot_json.get("standings")
     if not isinstance(standings, list):
         raise SnapshotValidationError(
             code="invalid_weekly_snapshot",
@@ -785,7 +781,6 @@ __all__ = [
     "SnapshotNotFoundError",
     "SnapshotServiceError",
     "SnapshotValidationError",
-    "WeeklySnapshotNotFoundError",
     "WeeklySnapshotWindow",
     "calculate_completed_week_window",
     "calculate_week_window",

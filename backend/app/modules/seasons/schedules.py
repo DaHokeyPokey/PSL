@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, cast
 
@@ -31,6 +31,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.shared import _participant_counts_as_member
 from app.modules.users.models import User, UserStatus
 
 
@@ -368,6 +369,19 @@ async def _load_active_participants(
         .order_by(SeasonParticipant.joined_at.asc(), SeasonParticipant.id.asc())
     )
     return tuple(cast(list[SeasonParticipant], result.scalars().all()))
+
+
+async def _load_schedule_players(
+    db: ScheduleDbSession,
+    *,
+    season: Season,
+) -> tuple[SeasonParticipant, ...]:
+    participants = await _load_active_participants(db, season_id=season.id)
+    return tuple(
+        participant
+        for participant in participants
+        if _participant_counts_as_member(season, participant)
+    )
 
 
 async def _require_member_or_admin(
@@ -1013,7 +1027,7 @@ async def generate_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1055,7 +1069,7 @@ async def shuffle_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1100,7 +1114,7 @@ async def replace_manual_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1184,10 +1198,20 @@ async def validate_draft_schedule(
     rounds = await _load_schedule_rounds(db, schedule_id=schedule.id)
     matches = await _load_schedule_matches(db, schedule_id=schedule.id)
     participants = await _load_schedule_participants(db, schedule_id=schedule.id)
-    return _validation_from_records(
+    validation = _validation_from_records(
         participant_user_ids=tuple(participant.user_id for participant in participants),
         rounds_by_id={round_record.id: round_record for round_record in rounds},
         matches=matches,
+    )
+    current_players = await _load_schedule_players(db, season=season)
+    if {player.user_id for player in current_players} == {
+        participant.user_id for participant in participants
+    }:
+        return validation
+    return replace(
+        validation,
+        is_valid=False,
+        blockers=(*validation.blockers, "schedule_membership_changed"),
     )
 
 

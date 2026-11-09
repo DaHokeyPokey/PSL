@@ -62,7 +62,7 @@ from .shared import (
     _participant_removal_window_open,
     _participation_capabilities,
     _require_commissioner_or_admin,
-    _season_participation_window_open,
+    _season_joining_open,
 )
 
 
@@ -314,7 +314,7 @@ async def send_season_invite(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
-        if not _season_participation_window_open(season, now=timestamp):
+        if not await _season_joining_open(db, season=season, now=timestamp):
             raise SeasonParticipationWindowError()
         invitee = await _load_user(db, user_id=invitee_user_id)
         actor = await _load_user(db, user_id=actor_user_id)
@@ -487,7 +487,7 @@ async def accept_season_invite(
         season = await _load_season_for_update(db, season_id=invite.season_id)
         if season is None:
             raise InvalidSeasonInviteTokenError()
-        if not _season_participation_window_open(season, now=timestamp):
+        if not await _season_joining_open(db, season=season, now=timestamp):
             raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
         if _count_active_members(season, active_participants) >= season.participant_limit:
@@ -577,7 +577,7 @@ async def accept_current_user_season_invite(
         season = await _load_season_for_update(db, season_id=invite.season_id)
         if season is None:
             raise InvalidSeasonInviteTokenError()
-        if not _season_participation_window_open(season, now=timestamp):
+        if not await _season_joining_open(db, season=season, now=timestamp):
             raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
         if _count_active_members(season, active_participants) >= season.participant_limit:

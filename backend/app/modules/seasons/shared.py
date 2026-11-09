@@ -28,6 +28,9 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
@@ -326,6 +329,24 @@ def _season_participation_window_open(season: Season, *, now: datetime | None = 
     if lifecycle.phase == "regular_season":
         return not _participation_cutoff_passed(season, now=now)
     return False
+
+async def _season_joining_open(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    now: datetime | None = None,
+) -> bool:
+    if not _season_participation_window_open(season, now=now):
+        return False
+    # A published schedule can't be replaced, so anyone joining after it would never get a match.
+    result = await db.execute(
+        select(SeasonSchedule.id).where(
+            SeasonSchedule.season_id == season.id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return result.scalars().first() is None
 
 def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
     return season.season_start_date is None or _business_today(now) < season.season_start_date
@@ -761,7 +782,7 @@ async def _participation_capabilities(
         actor_participant is not None
         and actor_participant.role is SeasonParticipantRole.COMMISSIONER
     )
-    participation_window_open = _season_participation_window_open(season, now=now)
+    participation_window_open = await _season_joining_open(db, season=season, now=now)
     return SeasonParticipationCapabilities(
         can_invite_users=actor_can_manage and participation_window_open,
         can_remove_participants=actor_can_manage

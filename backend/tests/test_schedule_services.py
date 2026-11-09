@@ -3,8 +3,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
+from typing import Any
+
+import pytest
 
 from app.modules.audit.models import AuditLog
+from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons.models import (
     Notification,
     Season,
@@ -25,11 +29,15 @@ from app.modules.seasons.schedules import (
     ScheduleForbiddenError,
     ScheduleMatchDraft,
     create_or_replace_draft_schedule,
+    generate_draft_schedule,
     generate_round_robin_draft,
     get_schedule,
     published_match_edit_blockers,
+    replace_manual_draft_schedule,
     set_agreed_match_time,
     set_main_table_match,
+    shuffle_draft_schedule,
+    validate_draft_schedule,
     validate_round_robin_schedule,
 )
 from app.modules.users.models import User, UserStatus
@@ -153,6 +161,54 @@ def _participant(season_id: uuid.UUID, user_id: uuid.UUID, index: int) -> Season
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="commissioner_action",
     )
+
+
+@pytest.mark.parametrize(
+    ("draft_action", "extra_kwargs"),
+    [
+        (generate_draft_schedule, {}),
+        (shuffle_draft_schedule, {}),
+        (replace_manual_draft_schedule, {"matches": ()}),
+    ],
+)
+def test_draft_schedules_leave_out_a_commissioner_who_opted_out(
+    monkeypatch: pytest.MonkeyPatch,
+    draft_action: Any,
+    extra_kwargs: dict[str, object],
+) -> None:
+    commissioner = _user(username="commissioner")
+    season = _season(commissioner.id, include_commissioner_as_member=False)
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    member_rows = [_participant(season.id, uuid.uuid4(), index) for index in (1, 2, 3)]
+    captured: dict[str, object] = {}
+
+    async def fake_create(db: object, **kwargs: object) -> object:
+        del db
+        captured.update(kwargs)
+        return object()
+
+    async def fake_build(db: object, **kwargs: object) -> object:
+        del db, kwargs
+        return object()
+
+    monkeypatch.setattr(schedule_services, "create_or_replace_draft_schedule", fake_create)
+    monkeypatch.setattr(schedule_services, "_build_created_schedule_result", fake_build)
+    db = FakeScheduleQuerySession(
+        [[season], [commissioner_row], [commissioner_row, *member_rows], []]
+    )
+
+    asyncio.run(
+        draft_action(
+            db,
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            replace_existing=True,
+            **extra_kwargs,
+        )
+    )
+
+    assert captured["participants"] == tuple(member_rows)
 
 
 def test_validate_round_robin_schedule_accepts_odd_count_with_non_scoring_byes() -> None:
@@ -338,6 +394,83 @@ def test_create_or_replace_draft_schedule_flushes_rounds_before_matches() -> Non
     assert db.flush_count >= 2
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+@pytest.mark.parametrize(
+    ("late_joiner_count", "expected_blockers"),
+    [(0, ()), (1, ("schedule_membership_changed",))],
+)
+def test_validate_draft_schedule_blocks_when_members_changed_after_the_draft(
+    late_joiner_count: int,
+    expected_blockers: tuple[str, ...],
+) -> None:
+    commissioner = _user(username="commissioner")
+    season = _season(commissioner.id, include_commissioner_as_member=False)
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    first_row, second_row = (
+        _participant(season.id, uuid.uuid4(), index) for index in (1, 2)
+    )
+    late_rows = [
+        _participant(season.id, uuid.uuid4(), 3 + index) for index in range(late_joiner_count)
+    ]
+    draft = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        status=SeasonScheduleStatus.DRAFT,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=draft.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=draft.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=first_row.id,
+        player_two_participant_id=second_row.id,
+        player_one_user_id=first_row.user_id,
+        player_two_user_id=second_row.user_id,
+    )
+    saved_players: list[object] = [
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=draft.id,
+            season_participant_id=row.id,
+            user_id=row.user_id,
+            display_order=order,
+        )
+        for order, row in enumerate((first_row, second_row), start=1)
+    ]
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [commissioner_row],
+            [draft],
+            [round_record],
+            [match],
+            saved_players,
+            [commissioner_row, first_row, second_row, *late_rows],
+        ]
+    )
+
+    validation = asyncio.run(
+        validate_draft_schedule(
+            db,
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert validation.blockers == expected_blockers
+    assert validation.is_valid is (not expected_blockers)
 
 
 def test_get_draft_schedule_allows_active_member_for_scheduled_season() -> None:

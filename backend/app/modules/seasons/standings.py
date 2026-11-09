@@ -11,6 +11,7 @@ from app.modules.seasons.models import (
     SeasonMatchResult,
     SeasonMatchResultStatus,
     SeasonParticipant,
+    SeasonParticipantRole,
     SeasonParticipantStatus,
 )
 from app.modules.users.models import User
@@ -50,10 +51,20 @@ def build_regular_season_standings(
     matches: tuple[SeasonMatch, ...],
     results: tuple[SeasonMatchResult, ...],
 ) -> tuple[StandingRow, ...]:
+    scheduled_user_ids = {
+        user_id
+        for match in matches
+        for user_id in (match.player_one_user_id, match.player_two_user_id, match.bye_user_id)
+    }
+    # A commissioner who opted out of playing is on no schedule and must not take a table or playoff spot.
     accumulators = {
         participant.user_id: _StandingAccumulator(user=user)
         for participant, user in participants
         if participant.status is SeasonParticipantStatus.ACTIVE
+        and (
+            participant.role is not SeasonParticipantRole.COMMISSIONER
+            or participant.user_id in scheduled_user_ids
+        )
     }
     matches_by_id = {match.id: match for match in matches}
     head_to_head_winners: dict[tuple[uuid.UUID, uuid.UUID], uuid.UUID] = {}
