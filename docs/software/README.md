@@ -76,7 +76,7 @@ uv run python scripts/export_openapi.py --check
 
 ### GHCR retention workflow
 
-`.github/workflows/cleanup-container-images.yml` runs a documented weekly Sunday 03:17 UTC schedule. Schedule runs are dry-run only. Manual dispatch exposes `retention_count` (default `10`), `dry_run` (default `true`), optional `protected_digests`, and optional `deployed_digest`. Deletion requires manual `dry_run=false` plus exact confirmation `DELETE_GHCR_HISTORY`.
+`.github/workflows/cleanup-container-images.yml` runs a documented weekly Sunday 03:17 UTC schedule. Schedule runs are dry-run unless the repository variable `GHCR_SCHEDULED_DELETION_ENABLED` is exactly `true` and `.github/ghcr-protection.json` on `main` lists a deployed digest. Manual dispatch exposes `retention_count` (default `20`), `dry_run` (default `true`), `confirm_deletion`, optional `protected_digests`, and optional `deployed_digest`. Manual deletion requires `dry_run=false` plus exact confirmation `DELETE_GHCR_HISTORY`.
 
 The cleanup engine classifies every package version as `KEEP`, `DELETE`, or `SKIP`. It keeps current `beta`/`latest`, every tagged version, explicit rollback/incident digests, deployed digests, and OCI child/related manifests, indexes, referrers, attestations, provenance, SBOM artifacts, configs, and layers. Only untagged history is eligible for retention. It identifies historical OCI roots, sorts roots by `created_at`, retains newest `N` roots, and keeps each retained root's full OCI closure; child/referrer records do not consume separate retention slots.
 
@@ -227,7 +227,7 @@ The Commissioner portal uses existing PSL styling and is organized as an operati
 - `/commissioner` focuses current, upcoming, or recently completed season data.
 - The current-season panel summarizes season identity, status, current week, schedule/compliance/standings signals, metrics, attention items, and actions.
 - Standings and schedule views are integrated with existing season data.
-- Create Season uses grouped set selectors. Primary deck set is single-select. Additional sets are multi-select in frontend UI state, but persistence still sends the first selected Additional set through the existing single secondary-set API field.
+- Create Season uses grouped set selectors. Primary deck set is single-select. Additional sets are multi-select and persist through `additional_selected_set_ids`; the first one is also sent as `secondary_selected_set_id`.
 - Upcoming Seasons supports scanning lined-up seasons, editing optional settings, managing invites, schedule actions, toast-based schedule-load errors, and explicit schedule generation/shuffle actions. Expanding a season does not auto-generate a draft schedule.
 
 ## Admin portal
@@ -251,7 +251,6 @@ The backend owns Scryfall integration. It stores allowed Scryfall sets and card 
 
 - Seasons page and season closeout workflow: needs fresh intake for target routes, roles, closeout rules, status transitions, standings/playoff handling, history behavior, notifications, permissions, reversibility, and validation.
 - Completed Seasons/history: placeholder behavior still needs product definition.
-- Additional sets persistence: frontend selection exists, but backend/API/schema persistence still uses the existing single secondary-set contract.
 - Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
 - Deployment initialization was decoupled from web startup in [Issue #9](https://github.com/DaHokeyPokey/PSL/issues/9). Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling.
 

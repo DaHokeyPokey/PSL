@@ -102,11 +102,11 @@ docker compose --profile ops run --name psl-migrate migrate \
 
 ### GHCR history cleanup
 
-`cleanup-container-images.yml` performs a weekly Sunday 03:17 UTC dry-run. Start it manually from **Actions → GHCR container image cleanup** to verify decisions; manual runs default to dry-run. A destructive run requires `dry_run=false` and the exact confirmation `DELETE_GHCR_HISTORY`.
+`cleanup-container-images.yml` runs weekly on Sunday at 03:17 UTC, as a dry-run unless the repository variable `GHCR_SCHEDULED_DELETION_ENABLED` is exactly `true` and `.github/ghcr-protection.json` on `main` lists a deployed digest. Start it manually from **Actions → GHCR container image cleanup** to verify decisions; manual runs default to dry-run. A destructive manual run requires `dry_run=false` and the exact confirmation `DELETE_GHCR_HISTORY`.
 
 Default retention is 20 newest eligible untagged historical image roots. Set `retention_count` to change `N`; child manifests, indexes, attestations, and referrers do not consume separate slots. Each retained root keeps its complete OCI closure. All tagged versions remain protected, including `beta`, `latest`, future release/semantic-version tags, and any explicit rollback or incident tag. Supply `deployed_digest` when deployment metadata identifies an image no longer selected by a moving tag. Supply `protected_digests` for temporary operational protection.
 
-Cleanup protects OCI indexes and child manifests, attestations, provenance, SBOM-related referrers, and other related objects required by protected images. It refreshes package metadata and protection state before each deletion. Incomplete pagination, metadata, tag resolution, deployment metadata, or OCI relationship scans cause `SKIP`, never deletion. Scheduled runs cannot delete versions.
+Cleanup protects OCI indexes and child manifests, attestations, provenance, SBOM-related referrers, and other related objects required by protected images. It refreshes package metadata and protection state before each deletion. Incomplete pagination, metadata, tag resolution, deployment metadata, or OCI relationship scans cause `SKIP`, never deletion. Scheduled runs delete versions only when both conditions above are met.
 
 The cleanup job uses repository `contents: read` and package `packages: write` only. It does not change Git tags or releases. For rollback, use the immutable publication digest:
 
@@ -296,7 +296,7 @@ Before documenting or implementing closeout as current behavior, define:
 
 ## Known pending schema/product decisions
 
-- Additional sets persistence: frontend UI can select multiple Additional sets, but backend/API/schema still persists the existing single `secondary_selected_set_id` contract. A future schema design must define association tables, migration/backfill/deprecation behavior, ordering, duplicate prevention, pack-count modeling, API request/response contracts, and downstream deck/card-pool/search legality.
+- Additional sets persistence (resolved): `season_additional_sets` stores each season's Additional sets in order, unique per season and set and per season and position. The API takes them as `additional_selected_set_ids`, and `secondary_selected_set_id` must match the first one.
 - Backend-defined card-pool compliance data: current UI cues are based on existing counts; explicit compliance rules/data still need design.
 - Completed Seasons and season closeout behavior: pending product definition.
 - Full production deployment and scheduler topology: deferred. The current Compose file is an app-only beta runtime with external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, migrations/admin bootstrap, backups, and secret handling.
