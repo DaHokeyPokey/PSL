@@ -249,7 +249,7 @@ def test_workflow_concurrency_cancels_superseded_channel_runs_from_start() -> No
     assert "group: image-publication-" not in ci
     assert "group: release-${{ github.ref }}" in release
     assert "cancel-in-progress: false" in release
-    assert "group: labeler-${{ github.event.pull_request.number }}" in labeler
+    assert "group: labeler-${{ github.event_name }}-${{ github.event.pull_request.number }}" in labeler
     assert "cancel-in-progress: true" in labeler
     assert "group: label-sync-${{ github.ref }}" in label_sync
     assert "cancel-in-progress: false" in label_sync
