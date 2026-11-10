@@ -384,8 +384,9 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    // The nav appears as soon as the session is set, just before the redirect reaches /home.
     expect(
-      within(mainNavigation).getByRole("heading", { name: "Progressive Sealed League" })
+      await within(mainNavigation).findByRole("heading", { name: "Progressive Sealed League" })
     ).toBeTruthy();
     expect(within(mainNavigation).getByRole("link", { name: "Home" })).toBeTruthy();
     expect((await screen.findAllByRole("img", { name: "PSL league symbol" })).length).toBe(2);
