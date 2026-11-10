@@ -469,17 +469,15 @@ def preview_main_import(files: ImportFiles) -> MainImportPreview:
                 "matches.csv requires at least one match row.",
             )
         )
-    else:
-        imported_weeks = set(players_by_week)
-        expected_weeks = set(range(1, max(imported_weeks) + 1))
-        if imported_weeks != expected_weeks:
-            errors.append(
-                ImportErrorDetail(
-                    "matches.csv",
-                    "non_contiguous_weeks",
-                    "Match week numbers must start at 1 and be contiguous.",
-                )
+    # Weeks are unique and at least 1, so count equals the highest week only if none are missing.
+    elif len(players_by_week) != max(players_by_week):
+        errors.append(
+            ImportErrorDetail(
+                "matches.csv",
+                "non_contiguous_weeks",
+                "Match week numbers must start at 1 and be contiguous.",
             )
+        )
 
     for used in players_by_week.values():
         if used != player_keys:

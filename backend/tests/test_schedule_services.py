@@ -793,6 +793,35 @@ def test_published_match_edit_blockers_reject_result_activity_and_resolved_state
     )
 
 
+def test_published_match_edit_blockers_lock_the_round_at_new_york_midnight() -> None:
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=uuid.uuid4(),
+        schedule_id=uuid.uuid4(),
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=uuid.uuid4(),
+        player_two_user_id=uuid.uuid4(),
+        result_activity_started_at=None,
+    )
+
+    # 03:59 UTC on Jun 1 is still 11:59 PM on May 31 in New York.
+    assert (
+        published_match_edit_blockers(
+            match=match,
+            round_start_date=date(2099, 6, 1),
+            now=datetime(2099, 6, 1, 3, 59, tzinfo=UTC),
+        )
+        == ()
+    )
+    assert "match_round_not_future" in published_match_edit_blockers(
+        match=match,
+        round_start_date=date(2099, 6, 1),
+        now=datetime(2099, 6, 1, 4, 0, tzinfo=UTC),
+    )
+
+
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two", display_name="Player Two")

@@ -4343,13 +4343,6 @@ h3,
   white-space: nowrap;
 }
 
-.psl-season-week-timezone {
-  color: var(--psl-text-muted);
-  font-size: 0.72rem;
-  font-style: italic;
-  font-weight: 700;
-}
-
 .psl-season-week-score-pill {
   display: inline-flex;
   align-items: center;

@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import uuid
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
 
 from sqlalchemy import select
@@ -32,7 +32,11 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import _load_pending_invites, _participant_counts_as_member
+from app.modules.seasons.shared import (
+    _business_today,
+    _load_pending_invites,
+    _participant_counts_as_member,
+)
 from app.modules.users.models import User, UserStatus
 
 
@@ -1332,8 +1336,7 @@ def published_match_edit_blockers(
     round_start_date: date | None,
     now: datetime | None = None,
 ) -> tuple[str, ...]:
-    timestamp = now or utc_now()
-    today = timestamp.astimezone(UTC).date()
+    today = _business_today(now)
     blockers: list[str] = []
 
     if match.is_bye:

@@ -306,6 +306,22 @@ export async function listAdminMembers(
   };
 }
 
+// The member route caps limit at 100.
+export async function loadAllAdminMembers(query?: string): Promise<AdminMemberSummary[]> {
+  const members: AdminMemberSummary[] = [];
+  let offset = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    const page = await listAdminMembers({ limit: 100, offset, query });
+    members.push(...page.items);
+    hasMore = page.pagination.hasMore;
+    offset += page.pagination.limit || 100;
+  }
+
+  return members;
+}
+
 export async function sendAdminAccountInvite(email: string): Promise<AdminAccountInviteResponse> {
   const response = await apiFetch<unknown>("/admin/account-invites", {
     body: { email },

@@ -807,6 +807,26 @@ def test_upsert_weekly_submission_rejects_player_edit_after_week_end() -> None:
     assert db.rollback_count == 1
 
 
+def test_weekly_intake_window_closes_at_new_york_midnight() -> None:
+    season = _season(_set_record().id, uuid.uuid4())
+
+    # 03:59 UTC on Jun 8 is still 11:59 PM on Jun 7 in New York, the last day of week 1.
+    card_pool_services._ensure_player_weekly_intake_window_open(
+        season=season,
+        week_number=1,
+        timestamp=datetime(2026, 6, 8, 3, 59, tzinfo=UTC),
+    )
+
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        card_pool_services._ensure_player_weekly_intake_window_open(
+            season=season,
+            week_number=1,
+            timestamp=datetime(2026, 6, 8, 4, 0, tzinfo=UTC),
+        )
+
+    assert exc_info.value.code == "weekly_intake_window_closed"
+
+
 def test_commissioner_weekly_adjustment_route_targets_owner_after_week_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -463,7 +463,7 @@ describe("Admin portal routes", () => {
     expect(await screen.findByText("member11")).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/admin/members?limit=25&offset=0",
+        "/api/v1/admin/members?limit=100&offset=0",
         expect.objectContaining({ credentials: "include" })
       );
     });
@@ -556,7 +556,7 @@ describe("Admin portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/admin/members?limit=25&offset=0&query=ember",
+        "/api/v1/admin/members?limit=100&offset=0&query=ember",
         expect.objectContaining({ credentials: "include" })
       );
       expect(fetchMock).toHaveBeenCalledWith(

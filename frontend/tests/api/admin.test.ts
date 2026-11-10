@@ -7,6 +7,7 @@ import {
   grantAdminMemberRole,
   listAdminAuditLogs,
   listAdminMembers,
+  loadAllAdminMembers,
   loadAdminRbacPermissions,
   loadAdminRbacRoles,
   loadAdminHealth,
@@ -266,6 +267,39 @@ describe("Admin API", () => {
         username: "player"
       })
     );
+  });
+
+  it("loads every Admin member across pages", async () => {
+    const member = (id: string) => ({
+      id,
+      username: id,
+      display_name: id,
+      status: "active",
+      email_verified: true,
+      last_login_at: null,
+      created_at: "2026-07-04T12:00:00Z",
+      roles: ["member"],
+      effective_permissions: []
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [member("user-1")], pagination: { limit: 100, offset: 0, has_more: true } })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [member("user-2")], pagination: { limit: 100, offset: 100, has_more: false } })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const members = await loadAllAdminMembers("player");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/admin/members?limit=100&offset=100&query=player",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(members.map((item) => item.id)).toEqual(["user-1", "user-2"]);
   });
 
   it("assigns and removes member roles through Admin endpoints", async () => {
