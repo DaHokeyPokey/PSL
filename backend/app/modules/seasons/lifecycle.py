@@ -59,6 +59,7 @@ from .shared import (
     _count_active_members,
     _date_on_or_after_week_day,
     _has_pending_invite,
+    _has_published_regular_schedule,
     _is_admin,
     _lifecycle_state,
     _load_active_participant,
@@ -670,7 +671,7 @@ async def update_season_settings(
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
-        season = await _load_season(db, season_id=season_id)
+        season = await _load_season_for_update(db, season_id=season_id)
         if season is None:
             raise SeasonNotFoundError()
         if season.status is SeasonStatus.DRAFT or season_start_date != season.season_start_date:
@@ -729,8 +730,23 @@ async def update_season_settings(
             playoff_end_date=playoff_end_date,
             playoff_slots=playoff_slots,
         )
+        if (
+            include_commissioner_as_member != season.include_commissioner_as_member
+            and await _has_published_regular_schedule(db, season_id=season.id)
+        ):
+            raise SeasonValidationError(
+                code="commissioner_member_count_locked",
+                message="Commissioner member counting cannot be changed once a schedule is published.",
+            )
         active_participants = await _load_active_participants(db, season_id=season.id)
         pending_invites = await _load_pending_invites(db, season_id=season.id)
+        # Invites can't be accepted once a schedule is published, so they stop holding slots.
+        slots_held_by_invites = (
+            len(pending_invites)
+            if pending_invites
+            and not await _has_published_regular_schedule(db, season_id=season.id)
+            else 0
+        )
         if (
             participant_limit
             < _count_active_members(
@@ -738,7 +754,7 @@ async def update_season_settings(
                 active_participants,
                 include_commissioner_as_member=include_commissioner_as_member,
             )
-            + len(pending_invites)
+            + slots_held_by_invites
         ):
             raise SeasonCapacityError()
         if name is not None:

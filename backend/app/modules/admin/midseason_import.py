@@ -1461,6 +1461,9 @@ async def finalize_main_import(
         schedule.published_by_user_id = actor_user_id
         await db.flush()
 
+        # publish_season can't see a hidden season. A rollback below restores the flag with the rest.
+        season.is_hidden_import = False
+        await db.flush()
         await publish_season(
             db,
             season_id=season.id,
@@ -1470,7 +1473,6 @@ async def finalize_main_import(
             allow_historical_start=True,
             commit=False,
         )
-        season.is_hidden_import = False
         import_record.status = "finalized"
         import_record.finalized_at = timestamp
         import_record.finalized_by_user_id = actor_user_id

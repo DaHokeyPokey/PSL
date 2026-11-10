@@ -606,6 +606,7 @@ def test_send_invite_excludes_commissioner_from_member_capacity_when_flag_disabl
         execute_results=[
             [season],
             [commissioner_participant],
+            [],
             [invitee],
             [actor],
             [],

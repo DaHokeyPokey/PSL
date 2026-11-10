@@ -5,14 +5,13 @@ import hashlib
 import importlib.util
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
-from app.modules.admin import midseason_import as import_services
 from app.modules.admin.midseason_import import (
     ImportFiles,
     MainImportValidationError,
@@ -45,6 +44,7 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
+    WeekDay,
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import (
@@ -893,10 +893,34 @@ def test_finalize_main_import_rejects_unmapped_placeholder() -> None:
     assert db.rollbacks == 1
 
 
-def test_finalize_main_import_publishes_hidden_ready_graph(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _HiddenImportFilteringSession(_WriteSession):
+    """Applies the hidden-import filter, which queued responses would otherwise ignore."""
+
+    def __init__(self, responses: list[Sequence[object]], *, season: Season) -> None:
+        super().__init__(responses)
+        self.season = season
+
+    async def execute(self, statement: object) -> _ExecuteResult:
+        result = await super().execute(statement)
+        where_clause = str(statement).split("WHERE", maxsplit=1)[-1]
+        if "is_hidden_import IS false" in where_clause and self.season.is_hidden_import:
+            return _ExecuteResult([])
+        return result
+
+
+def test_finalize_main_import_publishes_hidden_ready_graph() -> None:
     actor_id = uuid.uuid4()
+    selected_set = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="fdn",
+        name="Foundations",
+        set_type="expansion",
+        released_at=date(2019, 11, 1),
+        card_count=280,
+        digital=False,
+        is_allowed_for_beta=True,
+    )
     import_record = SeasonImport(
         id=uuid.uuid4(),
         season_id=uuid.uuid4(),
@@ -911,6 +935,21 @@ def test_finalize_main_import_publishes_hidden_ready_graph(
         name="Synthetic League",
         status=SeasonStatus.DRAFT,
         is_hidden_import=True,
+        created_by_user_id=actor_id,
+        selected_set_id=selected_set.id,
+        season_start_date=date(2020, 1, 4),
+        week_start_day=WeekDay.SATURDAY,
+        business_timezone="America/New_York",
+        season_end_date=date(2020, 2, 1),
+        playoff_start_date=date(2020, 2, 2),
+        playoff_end_date=date(2020, 2, 9),
+        playoff_slots=2,
+        participant_limit=8,
+        include_commissioner_as_member=True,
+        deck_minimum_size=40,
+        initial_pack_count=6,
+        season_pack_count=15,
+        secondary_season_pack_count=0,
     )
     participants = [
         SeasonParticipant(
@@ -998,7 +1037,7 @@ def test_finalize_main_import_publishes_hidden_ready_graph(
         )
         for participant, quantity in zip(participants, (6, 5), strict=True)
     ]
-    db = _WriteSession(
+    db = _HiddenImportFilteringSession(
         [
             [import_record],
             [season],
@@ -1013,18 +1052,16 @@ def test_finalize_main_import_publishes_hidden_ready_graph(
             users,
             pool_entries,
             [],
-        ]
+            [season],
+            [],
+            [selected_set],
+            [],
+            participants,
+            [],
+            [],
+        ],
+        season=season,
     )
-    publish_calls: list[dict[str, object]] = []
-
-    async def fake_publish(_db: object, **kwargs: object) -> object:
-        publish_calls.append(kwargs)
-        season.status = SeasonStatus.ACTIVE
-        season.published_at = datetime.now(UTC)
-        season.published_by_user_id = actor_id
-        return object()
-
-    monkeypatch.setattr(import_services, "publish_season", fake_publish, raising=False)
 
     finalized = asyncio.run(
         finalize_main_import(
@@ -1035,8 +1072,8 @@ def test_finalize_main_import_publishes_hidden_ready_graph(
         )
     )
 
-    assert publish_calls[0]["allow_historical_start"] is True
-    assert publish_calls[0]["commit"] is False
+    assert season.status is SeasonStatus.ACTIVE
+    assert season.published_by_user_id == actor_id
     assert all("FOR UPDATE" in str(statement) for statement in db.statements[5:11])
     assert {participant.status for participant in participants} == {
         SeasonParticipantStatus.ACTIVE

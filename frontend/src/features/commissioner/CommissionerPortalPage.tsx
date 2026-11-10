@@ -17,12 +17,14 @@ import { ApiClientError } from "../../api/client";
 import {
   cancelSeason,
   editPublishedMatch,
+  generateDraftSchedule,
   generatePlayoffBracket,
   loadCommissionerDashboard,
   loadPlayoffBracket,
   loadSeasonSchedule,
   loadSeasonStandings,
   setScheduleMainTable,
+  validateDraftSchedule,
   type CommissionerDashboardResponse,
   type PlayoffBracket,
   type ScheduleMatch,
@@ -143,6 +145,9 @@ function CommissionerDashboard() {
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
+  const [draftRosterChanged, setDraftRosterChanged] = useState(false);
+  const [isRegeneratingSchedule, setIsRegeneratingSchedule] = useState(false);
+  const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
   const [standings, setStandings] = useState<StandingRow[]>([]);
   const [isStandingsLoading, setIsStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState<string | null>(null);
@@ -192,6 +197,7 @@ function CommissionerDashboard() {
     setSchedule(null);
     setScheduleError(null);
     setScheduleNotice(null);
+    setDraftRosterChanged(false);
     setEditingMatchId(null);
     setEditForm(emptyMatchEditForm());
     setSchedulePageIndex(0);
@@ -210,8 +216,14 @@ function CommissionerDashboard() {
           setSchedule(response);
         }
       })
-      .catch((caught) => {
-        if (isMounted) {
+      .catch(async (caught) => {
+        const rosterChanged = await isDraftRosterStale(currentSeasonId, caught);
+        if (!isMounted) {
+          return;
+        }
+        if (rosterChanged) {
+          setDraftRosterChanged(true);
+        } else {
           setScheduleError(safeSeasonError(caught, "Schedule could not be loaded."));
         }
       })
@@ -224,7 +236,7 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId]);
+  }, [currentSeasonId, scheduleReloadKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -259,7 +271,7 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId]);
+  }, [currentSeasonId, scheduleReloadKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -362,6 +374,21 @@ function CommissionerDashboard() {
     value: DashboardMatchEditForm[K]
   ) {
     setEditForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function regenerateDraftSchedule() {
+    setIsRegeneratingSchedule(true);
+    setScheduleError(null);
+    try {
+      await generateDraftSchedule(currentSeasonId, true);
+      // Loading the dashboard publishes the fresh draft.
+      setDashboard(await loadCommissionerDashboard());
+      setScheduleReloadKey((key) => key + 1);
+    } catch (caught) {
+      setScheduleError(safeSeasonError(caught, "Schedule could not be regenerated."));
+    } finally {
+      setIsRegeneratingSchedule(false);
+    }
   }
 
   async function setMainTableMatch(match: ScheduleMatch, isMainTable: boolean) {
@@ -634,10 +661,12 @@ function CommissionerDashboard() {
       ) : null}
       {isCurrentSeason ? (
         <DashboardScheduleSection
+          draftRosterChanged={draftRosterChanged}
           editForm={editForm}
           editingMatchId={editingMatchId}
           error={scheduleError}
           isLoading={isScheduleLoading}
+          isRegenerating={isRegeneratingSchedule}
           isSaving={isSavingMatch}
           members={dashboard.members}
           notice={scheduleNotice}
@@ -650,6 +679,7 @@ function CommissionerDashboard() {
           }
           onMainTableChange={(match, isMainTable) => void setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
+          onRegenerate={() => void regenerateDraftSchedule()}
           onSave={() => void saveEditedMatch()}
           onUpdateEditField={updateEditField}
           pageIndex={schedulePageIndex}
@@ -757,10 +787,12 @@ function DashboardStandingsSection({
 }
 
 function DashboardScheduleSection({
+  draftRosterChanged,
   editForm,
   editingMatchId,
   error,
   isLoading,
+  isRegenerating,
   isSaving,
   members,
   notice,
@@ -769,16 +801,19 @@ function DashboardScheduleSection({
   onOpenMatch,
   onMainTableChange,
   onPageChange,
+  onRegenerate,
   onSave,
   onUpdateEditField,
   pageIndex,
   schedule,
   weeks
 }: {
+  draftRosterChanged: boolean;
   editForm: DashboardMatchEditForm;
   editingMatchId: string | null;
   error: string | null;
   isLoading: boolean;
+  isRegenerating: boolean;
   isSaving: boolean;
   members: CommissionerDashboardResponse["members"];
   notice: string | null;
@@ -787,6 +822,7 @@ function DashboardScheduleSection({
   onOpenMatch: (matchId: string) => void;
   onMainTableChange: (match: ScheduleMatch, isMainTable: boolean) => void;
   onPageChange: (pageIndex: number) => void;
+  onRegenerate: () => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
     field: K,
@@ -804,6 +840,15 @@ function DashboardScheduleSection({
     : [];
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
   const visibleWeek = weeks[safePageIndex];
+  // A fixture can include someone the member list hides, such as an opted-out commissioner.
+  const playerOptions = [
+    ...new Map([
+      ...members.map((member): [string, string] => [member.user.id, member.user.username]),
+      ...(schedule?.matches ?? [])
+        .flatMap((match) => [match.playerOne, match.playerTwo])
+        .flatMap((player): [string, string][] => (player ? [[player.id, player.username]] : []))
+    ])
+  ];
 
   return (
     <section className="psl-commissioner-panel psl-commissioner-dashboard-schedule" aria-label="Current season schedule">
@@ -825,7 +870,22 @@ function DashboardScheduleSection({
         </p>
       ) : null}
 
-      {!isLoading && !schedule ? <p className="psl-commissioner-empty-copy">Schedule pending.</p> : null}
+      {!isLoading && !schedule && !draftRosterChanged ? (
+        <p className="psl-commissioner-empty-copy">Schedule pending.</p>
+      ) : null}
+      {!isLoading && draftRosterChanged ? (
+        <div className="psl-commissioner-empty-copy" role="status">
+          <p>The player list changed after this draft was made, so it can&apos;t be published.</p>
+          <button
+            className="button psl-vault-action-button"
+            disabled={isRegenerating}
+            onClick={onRegenerate}
+            type="button"
+          >
+            Regenerate schedule
+          </button>
+        </div>
+      ) : null}
       {!isLoading && schedule && weeks.length === 0 ? (
         <p className="psl-commissioner-empty-copy">No schedule rounds.</p>
       ) : null}
@@ -955,9 +1015,9 @@ function DashboardScheduleSection({
                             onChange={(event) => onUpdateEditField("playerOneUserId", event.target.value)}
                             value={editForm.playerOneUserId}
                           >
-                            {members.map((member) => (
-                              <option key={member.user.id} value={member.user.id}>
-                                {member.user.username}
+                            {playerOptions.map(([playerId, username]) => (
+                              <option key={playerId} value={playerId}>
+                                {username}
                               </option>
                             ))}
                           </select>
@@ -969,9 +1029,9 @@ function DashboardScheduleSection({
                             onChange={(event) => onUpdateEditField("playerTwoUserId", event.target.value)}
                             value={editForm.playerTwoUserId}
                           >
-                            {members.map((member) => (
-                              <option key={member.user.id} value={member.user.id}>
-                                {member.user.username}
+                            {playerOptions.map(([playerId, username]) => (
+                              <option key={playerId} value={playerId}>
+                                {username}
                               </option>
                             ))}
                           </select>
@@ -1312,6 +1372,18 @@ function todayDateString(): string {
   const now = new Date();
   const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   return localDate.toISOString().slice(0, 10);
+}
+
+async function isDraftRosterStale(seasonId: string, loadError: unknown): Promise<boolean> {
+  if (!(loadError instanceof ApiClientError) || loadError.code !== "schedule_not_found") {
+    return false;
+  }
+  try {
+    const validation = await validateDraftSchedule(seasonId);
+    return validation.blockers.includes("schedule_membership_changed");
+  } catch {
+    return false;
+  }
 }
 
 async function loadOptionalPublishedPlayoffBracket(seasonId: string): Promise<PlayoffBracket | null> {

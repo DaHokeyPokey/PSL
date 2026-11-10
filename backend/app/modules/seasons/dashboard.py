@@ -35,6 +35,7 @@ from .shared import (
     _build_detail_result,
     _business_today,
     _load_allowed_set,
+    _participant_counts_as_member,
 )
 
 
@@ -131,7 +132,7 @@ async def get_commissioner_dashboard(
     dashboard_state = await _build_current_commissioner_dashboard_state(
         db,
         schedule=current_schedule,
-        season_id=season_id,
+        season=season,
     )
     return CommissionerDashboardResult(
         focus=focus,
@@ -144,13 +145,13 @@ async def _build_current_commissioner_dashboard_state(
     db: SeasonDbSession,
     *,
     schedule: SeasonSchedule | None,
-    season_id: uuid.UUID,
+    season: Season,
 ) -> tuple[str, tuple[CommissionerDashboardMemberResult, ...]]:
     participant_result = await db.execute(
         select(SeasonParticipant, User)
         .join(User, SeasonParticipant.user_id == User.id)
         .where(
-            SeasonParticipant.season_id == season_id,
+            SeasonParticipant.season_id == season.id,
             SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
         )
         .order_by(User.username.asc())
@@ -172,7 +173,7 @@ async def _build_current_commissioner_dashboard_state(
             results=results,
         )
 
-    pool_counts = await _load_season_card_pool_counts(db, season_id=season_id)
+    pool_counts = await _load_season_card_pool_counts(db, season_id=season.id)
     standing_by_user_id = {row.user.id: row for row in standings}
     members = tuple(
         _dashboard_member_result(
@@ -181,7 +182,10 @@ async def _build_current_commissioner_dashboard_state(
             pool_counts=pool_counts,
             standing=standing_by_user_id.get(user.id),
         )
-        for index, (_participant, user) in enumerate(participants)
+        # Standings above need everyone, or results against an opted-out commissioner are lost.
+        for index, (_participant, user) in enumerate(
+            row for row in participants if _participant_counts_as_member(season, row[0])
+        )
     )
     return current_week_label, members
 

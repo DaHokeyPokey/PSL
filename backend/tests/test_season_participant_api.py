@@ -12,8 +12,10 @@ from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Notification,
+    Season,
     SeasonInvite,
     SeasonInviteStatus,
     SeasonParticipant,
@@ -29,6 +31,7 @@ from app.modules.seasons.services import (
 )
 from tests.support.season_api_fixtures import (
     FakeDb,
+    FakeExecuteResult,
     FakeSeasonSession,
     _season,
     _set_record,
@@ -272,7 +275,7 @@ def test_invite_candidate_search_does_not_match_email_substrings() -> None:
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="commissioner_action",
     )
-    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant], []])
+    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant], [], []])
 
     asyncio.run(
         season_services.search_season_invite_candidates(
@@ -286,7 +289,7 @@ def test_invite_candidate_search_does_not_match_email_substrings() -> None:
         )
     )
 
-    user_search_predicate = str(db.executed_statements[2]).split("WHERE ", maxsplit=1)[1]
+    user_search_predicate = str(db.executed_statements[3]).split("WHERE ", maxsplit=1)[1]
     assert "users.email" not in user_search_predicate
     assert "users.username" in user_search_predicate
     assert "users.display_name" in user_search_predicate
@@ -414,6 +417,252 @@ def test_current_user_accepts_invite_by_id_without_token(
     assert response.json()["invite"]["id"] == str(invite.id)
     assert "token" not in response.text
 
+class PublishedScheduleSession(FakeSeasonSession):
+    """Answers the published-schedule lookup; every other query stays in queue order."""
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        if "season_schedules" in str(statement):
+            return FakeExecuteResult([uuid.uuid4()])
+        return await super().execute(statement)
+
+
+def _scheduled_future_season(commissioner_id: uuid.UUID) -> Season:
+    return _season(
+        _set_record().id,
+        commissioner_id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+
+
+def _commissioner_row(season: Season, commissioner_id: uuid.UUID) -> SeasonParticipant:
+    return SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=commissioner_id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+
+
+def test_invite_cannot_be_accepted_by_id_once_a_schedule_is_published() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:pending",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    db = PublishedScheduleSession(
+        execute_results=[[invite], [season], [], [invitee], [commissioner], []]
+    )
+
+    with pytest.raises(season_services.SeasonParticipationWindowError):
+        asyncio.run(
+            season_services.accept_current_user_season_invite(
+                db,
+                actor_user_id=invitee.id,
+                invite_id=invite.id,
+                request_id="request-accept",
+                now=datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+            )
+        )
+
+    assert not [item for item in db.added if isinstance(item, SeasonParticipant)]
+
+
+def test_invite_cannot_be_accepted_by_token_once_a_schedule_is_published() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash=season_shared.season_invite_token_hash("raw-token"),
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    db = PublishedScheduleSession(
+        execute_results=[[invite], [season], [], [invitee], [commissioner], []]
+    )
+
+    with pytest.raises(season_services.SeasonParticipationWindowError):
+        asyncio.run(
+            season_services.accept_season_invite(
+                db,
+                actor_user_id=invitee.id,
+                raw_invite_token="raw-token",
+                request_id="request-accept",
+                now=datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+            )
+        )
+
+    assert not [item for item in db.added if isinstance(item, SeasonParticipant)]
+
+
+def test_invite_cannot_be_sent_once_a_schedule_is_published() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    commissioner_row = _commissioner_row(season, commissioner.id)
+    db = PublishedScheduleSession(
+        execute_results=[
+            [season],
+            [commissioner_row],
+            [invitee],
+            [commissioner],
+            [],
+            [],
+            [commissioner_row],
+            [],
+        ]
+    )
+
+    with pytest.raises(season_services.SeasonParticipationWindowError):
+        asyncio.run(
+            season_services.send_season_invite(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                invitee_user_id=invitee.id,
+                invite_base_url="https://app.example.test/season-invites",
+                request_id="request-send",
+                now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert not [item for item in db.added if isinstance(item, SeasonInvite)]
+
+
+def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+
+    capabilities = asyncio.run(
+        season_shared._participation_capabilities(
+            PublishedScheduleSession(execute_results=[]),
+            season=season,
+            actor_user_id=commissioner.id,
+            actor_participant=_commissioner_row(season, commissioner.id),
+            actor_is_admin=False,
+            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert capabilities.can_invite_users is False
+
+
+def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
+    commissioner = _user(username="commish")
+    member = _user(username="member")
+    season = _scheduled_future_season(commissioner.id)
+    member_row = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite_acceptance",
+    )
+    db = PublishedScheduleSession(
+        execute_results=[[season], [_commissioner_row(season, commissioner.id)], [member_row]]
+    )
+
+    with pytest.raises(season_services.SeasonParticipantRemovalWindowError):
+        asyncio.run(
+            season_services.remove_season_participant(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                participant_user_id=member.id,
+                request_id="request-remove",
+                now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert member_row.status is SeasonParticipantStatus.ACTIVE
+    assert "FOR UPDATE" in str(db.executed_statements[0])
+    assert "is_hidden_import" in str(db.executed_statements[0]).split("WHERE", maxsplit=1)[1]
+
+
+def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+
+    capabilities = asyncio.run(
+        season_shared._participation_capabilities(
+            PublishedScheduleSession(execute_results=[]),
+            season=season,
+            actor_user_id=commissioner.id,
+            actor_participant=_commissioner_row(season, commissioner.id),
+            actor_is_admin=False,
+            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert capabilities.can_remove_participants is False
+
+
+@pytest.mark.parametrize("decline_path", ["by_id", "by_token"])
+def test_decline_refuses_an_invite_cancelled_while_waiting_for_the_season_lock(
+    decline_path: str,
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash=season_shared.season_invite_token_hash("raw-token"),
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[[invite], [season], [SeasonInviteStatus.CANCELED], [commissioner]]
+    )
+    declined_at = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
+    decline = (
+        season_services.decline_current_user_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            invite_id=invite.id,
+            now=declined_at,
+        )
+        if decline_path == "by_id"
+        else season_services.decline_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            raw_invite_token="raw-token",
+            now=declined_at,
+        )
+    )
+
+    with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+        asyncio.run(decline)
+
+    assert invite.status is SeasonInviteStatus.PENDING
+    assert "FOR UPDATE" in str(db.executed_statements[1])
+    assert db.commit_count == 0
+
+
 def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner() -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")
@@ -441,6 +690,7 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
         execute_results=[
             [accepted_invite],
             [season],
+            [],
             [],
             [invitee],
             [commissioner],
@@ -493,6 +743,7 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
         execute_results=[
             [declined_invite],
             [season],
+            [SeasonInviteStatus.PENDING],
             [invitee],
             [commissioner],
             [commissioner_participant],

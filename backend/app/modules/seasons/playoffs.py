@@ -1238,6 +1238,17 @@ def _set_destination_slot(
         destination.player_two_seed_number = seed_number
 
 
+def _clear_destination_slot(destination: SeasonPlayoffMatch, *, slot: str | None) -> None:
+    if slot == "player_one":
+        destination.player_one_user_id = None
+        destination.player_one_participant_id = None
+        destination.player_one_seed_number = None
+    elif slot == "player_two":
+        destination.player_two_user_id = None
+        destination.player_two_participant_id = None
+        destination.player_two_seed_number = None
+
+
 def _playoff_loser_user_id(
     *,
     playoff_match: SeasonPlayoffMatch,
@@ -1280,6 +1291,9 @@ async def advance_playoff_match_result(
             return PlayoffAdvanceResult(bracket_match=playoff_match, advanced_matches=())
 
         winner_user_id = result.winner_user_id
+        # A corrected winner must unwind the old one so the bracket and the next match agree.
+        if playoff_match.winner_user_id not in (None, winner_user_id):
+            await rewind_playoff_match_result(db, match_id=match_id)
         loser_user_id = _playoff_loser_user_id(
             playoff_match=playoff_match,
             winner_user_id=winner_user_id,
@@ -1329,6 +1343,52 @@ async def advance_playoff_match_result(
     except Exception:
         await db.rollback()
         raise
+
+
+async def rewind_playoff_match_result(
+    db: PlayoffDbSession,
+    *,
+    match_id: uuid.UUID,
+) -> None:
+    playoff_match = await _load_playoff_match_by_match_id(db, match_id=match_id)
+    if playoff_match is None or playoff_match.winner_user_id is None:
+        return
+    bracket_result = await db.execute(
+        select(SeasonPlayoffBracket).where(SeasonPlayoffBracket.id == playoff_match.bracket_id)
+    )
+    bracket = cast(SeasonPlayoffBracket | None, bracket_result.scalars().first())
+    if bracket is None:
+        raise PlayoffNotFoundError()
+    if bracket.status is SeasonPlayoffBracketStatus.FINALIZED:
+        raise PlayoffValidationError(("playoff_bracket_finalized",))
+
+    destinations: list[tuple[SeasonPlayoffMatch, str | None]] = []
+    for destination_id, slot in (
+        (playoff_match.winner_to_match_id, playoff_match.winner_to_slot),
+        (playoff_match.loser_to_match_id, playoff_match.loser_to_slot),
+    ):
+        if destination_id is None:
+            continue
+        destination = await _load_playoff_match(db, playoff_match_id=destination_id)
+        if destination is None:
+            continue
+        if (
+            destination.match_id is not None
+            and await _load_match_result(db, match_id=destination.match_id) is not None
+        ):
+            raise PlayoffValidationError(("playoff_later_match_started",))
+        destinations.append((destination, slot))
+
+    for destination, slot in destinations:
+        _clear_destination_slot(destination, slot=slot)
+        unplayed_match_id = destination.match_id
+        if unplayed_match_id is not None:
+            # The bracket row references the match, so it must let go before the match is deleted.
+            destination.match_id = None
+            await db.flush()
+            await db.execute(delete(SeasonMatch).where(SeasonMatch.id == unplayed_match_id))
+    playoff_match.winner_user_id = None
+    playoff_match.loser_user_id = None
 
 
 async def finalize_playoff_bracket(
@@ -1525,4 +1585,5 @@ __all__ = [
     "get_regular_season_snapshot_for_playoff",
     "publish_playoff_bracket",
     "reopen_playoff_bracket",
+    "rewind_playoff_match_result",
 ]

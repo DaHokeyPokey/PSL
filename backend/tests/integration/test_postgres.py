@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -27,12 +27,29 @@ from app.modules.cards.scryfall_sync import (
     ScryfallSyncAlreadyRunningError,
     sync_scryfall_cards,
 )
+from app.modules.seasons import results as result_services
+from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
+    SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleParticipant,
+    SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonStatus,
 )
 from app.modules.users.models import User, UserStatus
@@ -562,3 +579,464 @@ def test_commissioner_dashboard_loads_after_auto_publish_rolls_back(
                 )
 
     integration_loop.run_until_complete(check_dashboard())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("action_name", ["reset_match_result", "cancel_match"])
+def test_undoing_a_playoff_result_rewinds_the_bracket_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    action_name: str,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    action = getattr(result_services, action_name)
+    commissioner_id, semifinal_winner_id, semifinal_loser_id, other_finalist_id = (
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+    )
+    season_id, schedule_id, bracket_id = uuid4(), uuid4(), uuid4()
+    semifinal_round_id, final_round_id = uuid4(), uuid4()
+    semifinal_match_id, final_match_id = uuid4(), uuid4()
+    semifinal_slot_id, final_slot_id = uuid4(), uuid4()
+    participant_ids = {
+        semifinal_winner_id: uuid4(),
+        semifinal_loser_id: uuid4(),
+        other_finalist_id: uuid4(),
+    }
+
+    async def check_rewind() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, *participant_ids):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today - timedelta(days=70),
+                    season_end_date=today - timedelta(days=14),
+                    playoff_start_date=today - timedelta(days=7),
+                    playoff_end_date=today + timedelta(days=7),
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            for user_id, participant_id in participant_ids.items():
+                session.add(
+                    SeasonParticipant(
+                        id=participant_id,
+                        season_id=season_id,
+                        user_id=user_id,
+                        role=SeasonParticipantRole.MEMBER,
+                        status=SeasonParticipantStatus.ACTIVE,
+                        joined_at=now,
+                    )
+                )
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.PLAYOFF,
+                    status=SeasonScheduleStatus.PUBLISHED,
+                    version=1,
+                )
+            )
+            await session.flush()
+            for round_id, round_number, label in (
+                (semifinal_round_id, 1, "Semifinals"),
+                (final_round_id, 2, "Final"),
+            ):
+                session.add(
+                    SeasonScheduleRound(
+                        id=round_id,
+                        schedule_id=schedule_id,
+                        round_number=round_number,
+                        label=label,
+                        round_start_date=today,
+                    )
+                )
+            await session.flush()
+            for match_id, round_id, status, player_one_id, player_two_id in (
+                (
+                    semifinal_match_id,
+                    semifinal_round_id,
+                    SeasonMatchStatus.COMPLETED,
+                    semifinal_winner_id,
+                    semifinal_loser_id,
+                ),
+                (
+                    final_match_id,
+                    final_round_id,
+                    SeasonMatchStatus.SCHEDULED,
+                    semifinal_winner_id,
+                    other_finalist_id,
+                ),
+            ):
+                session.add(
+                    SeasonMatch(
+                        id=match_id,
+                        season_id=season_id,
+                        schedule_id=schedule_id,
+                        round_id=round_id,
+                        status=status,
+                        is_bye=False,
+                        player_one_participant_id=participant_ids[player_one_id],
+                        player_two_participant_id=participant_ids[player_two_id],
+                        player_one_user_id=player_one_id,
+                        player_two_user_id=player_two_id,
+                    )
+                )
+            await session.flush()
+            session.add(
+                SeasonMatchResult(
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    match_id=semifinal_match_id,
+                    status=SeasonMatchResultStatus.CONFIRMED,
+                    attempt_number=1,
+                    winner_user_id=semifinal_winner_id,
+                    player_one_game_wins=2,
+                    player_two_game_wins=0,
+                    resolved_at=now,
+                    resolution_source="corrected",
+                )
+            )
+            session.add(
+                SeasonPlayoffBracket(
+                    id=bracket_id,
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    status=SeasonPlayoffBracketStatus.PUBLISHED,
+                    size=4,
+                    generated_at=now,
+                    generated_by_user_id=commissioner_id,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonPlayoffMatch(
+                    id=final_slot_id,
+                    bracket_id=bracket_id,
+                    schedule_id=schedule_id,
+                    round_id=final_round_id,
+                    round_number=2,
+                    match_number=3,
+                    label="Final",
+                    bracket_stage="championship",
+                    match_id=final_match_id,
+                    player_one_seed_number=1,
+                    player_one_participant_id=participant_ids[semifinal_winner_id],
+                    player_one_user_id=semifinal_winner_id,
+                    player_two_seed_number=2,
+                    player_two_participant_id=participant_ids[other_finalist_id],
+                    player_two_user_id=other_finalist_id,
+                    winner_place=1,
+                    loser_place=2,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonPlayoffMatch(
+                    id=semifinal_slot_id,
+                    bracket_id=bracket_id,
+                    schedule_id=schedule_id,
+                    round_id=semifinal_round_id,
+                    round_number=1,
+                    match_number=1,
+                    label="Semifinal 1",
+                    bracket_stage="championship",
+                    match_id=semifinal_match_id,
+                    player_one_participant_id=participant_ids[semifinal_winner_id],
+                    player_one_user_id=semifinal_winner_id,
+                    player_two_participant_id=participant_ids[semifinal_loser_id],
+                    player_two_user_id=semifinal_loser_id,
+                    winner_user_id=semifinal_winner_id,
+                    loser_user_id=semifinal_loser_id,
+                    winner_to_match_id=final_slot_id,
+                    winner_to_slot="player_one",
+                )
+            )
+
+        async with sessionmaker() as session:
+            await action(
+                session,
+                season_id=season_id,
+                match_id=semifinal_match_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        async with sessionmaker() as session:
+            semifinal_slot = await session.get(SeasonPlayoffMatch, semifinal_slot_id)
+            final_slot = await session.get(SeasonPlayoffMatch, final_slot_id)
+            assert semifinal_slot is not None
+            assert final_slot is not None
+            assert semifinal_slot.winner_user_id is None
+            assert semifinal_slot.loser_user_id is None
+            assert final_slot.player_one_user_id is None
+            assert final_slot.player_two_user_id == other_finalist_id
+            assert final_slot.match_id is None
+            assert await session.get(SeasonMatch, final_match_id) is None
+
+    integration_loop.run_until_complete(check_rewind())
+
+
+async def _wait_for_a_blocked_connection(sessionmaker: Any) -> None:
+    async with sessionmaker() as observer:
+        for _ in range(200):
+            blocked = await observer.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            # A new transaction is needed for a fresh view of pg_stat_activity.
+            await observer.rollback()
+            if blocked:
+                return
+            await asyncio.sleep(0.05)
+    pytest.fail("No connection reached a row lock in time.")
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_publish_schedule_rereads_a_commissioner_flag_changed_after_the_season_was_loaded(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id, first_id, second_id = uuid4(), uuid4(), uuid4()
+    season_id, schedule_id, round_id = uuid4(), uuid4(), uuid4()
+    participant_ids = {first_id: uuid4(), second_id: uuid4()}
+
+    async def check_publication() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, *participant_ids):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today,
+                    season_end_date=today + timedelta(days=56),
+                    playoff_start_date=today + timedelta(days=63),
+                    playoff_end_date=today + timedelta(days=77),
+                    participant_limit=8,
+                    include_commissioner_as_member=False,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            for user_id, participant_id in participant_ids.items():
+                session.add(
+                    SeasonParticipant(
+                        id=participant_id,
+                        season_id=season_id,
+                        user_id=user_id,
+                        role=SeasonParticipantRole.MEMBER,
+                        status=SeasonParticipantStatus.ACTIVE,
+                        joined_at=now,
+                    )
+                )
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.REGULAR_SEASON,
+                    status=SeasonScheduleStatus.DRAFT,
+                    version=1,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonScheduleRound(
+                    id=round_id,
+                    schedule_id=schedule_id,
+                    round_number=1,
+                    label="Week 1",
+                    round_start_date=today,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonMatch(
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    round_id=round_id,
+                    status=SeasonMatchStatus.SCHEDULED,
+                    is_bye=False,
+                    player_one_participant_id=participant_ids[first_id],
+                    player_two_participant_id=participant_ids[second_id],
+                    player_one_user_id=first_id,
+                    player_two_user_id=second_id,
+                )
+            )
+            for display_order, (user_id, participant_id) in enumerate(
+                participant_ids.items(), start=1
+            ):
+                session.add(
+                    SeasonScheduleParticipant(
+                        schedule_id=schedule_id,
+                        season_participant_id=participant_id,
+                        user_id=user_id,
+                        display_order=display_order,
+                    )
+                )
+
+        async with sessionmaker() as dashboard_session:
+            # The dashboard loads the season before auto-publish takes its lock.
+            preloaded = await dashboard_session.get(Season, season_id)
+            assert preloaded is not None
+            assert preloaded.include_commissioner_as_member is False
+
+            async with sessionmaker.begin() as settings_session:
+                await settings_session.execute(
+                    update(Season)
+                    .where(Season.id == season_id)
+                    .values(include_commissioner_as_member=True)
+                )
+
+            with pytest.raises(schedule_services.ScheduleValidationError) as error:
+                await schedule_services.publish_schedule(
+                    dashboard_session,
+                    season_id=season_id,
+                    actor_user_id=commissioner_id,
+                    actor_global_roles=(),
+                )
+
+        assert "schedule_membership_changed" in error.value.blockers
+
+    integration_loop.run_until_complete(check_publication())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_decline_waits_for_publication_and_keeps_its_cancellation(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id, invitee_id, season_id, invite_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def check_race() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, invitee_id):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.SCHEDULED,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today + timedelta(days=7),
+                    season_end_date=today + timedelta(days=63),
+                    playoff_start_date=today + timedelta(days=70),
+                    playoff_end_date=today + timedelta(days=84),
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            session.add(
+                SeasonInvite(
+                    id=invite_id,
+                    season_id=season_id,
+                    invitee_user_id=invitee_id,
+                    invited_by_user_id=commissioner_id,
+                    token_hash=f"integration-{invite_id}",
+                    status=SeasonInviteStatus.PENDING,
+                    expires_at=now + timedelta(days=7),
+                )
+            )
+
+        async with sessionmaker() as publisher, sessionmaker() as decliner:
+            # Publication holds this lock while it cancels pending invites.
+            assert await season_shared._load_season_for_update(publisher, season_id=season_id)
+            decline = asyncio.create_task(
+                season_services.decline_current_user_season_invite(
+                    decliner,
+                    actor_user_id=invitee_id,
+                    invite_id=invite_id,
+                )
+            )
+            await _wait_for_a_blocked_connection(sessionmaker)
+
+            await schedule_services._cancel_pending_invites(
+                publisher,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                request_id=None,
+                timestamp=now,
+            )
+            await publisher.commit()
+
+            with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+                await asyncio.wait_for(decline, timeout=10)
+
+        async with sessionmaker() as session:
+            invite = await session.get(SeasonInvite, invite_id)
+            assert invite is not None
+            assert invite.status is SeasonInviteStatus.CANCELED
+
+    integration_loop.run_until_complete(check_race())

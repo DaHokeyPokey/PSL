@@ -28,6 +28,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.snapshots import (
     capture_final_snapshot,
     capture_weekly_snapshot,
+    get_weekly_snapshot_standings,
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
@@ -78,6 +79,12 @@ class FakeSnapshotSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class NoCardPoolQueriesSession(FakeSnapshotSession):
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        assert "season_card_pool" not in str(statement)
+        return await super().execute(statement)
 
 
 class QueryAwareSnapshotSession(FakeSnapshotSession):
@@ -604,6 +611,93 @@ def test_weekly_snapshot_standings_only_include_results_through_week_window() ->
             "total_points": 1,
             "power_ranking": "-",
         },
+    ]
+
+
+def test_weekly_standings_are_computed_through_that_week_when_no_snapshot_is_stored() -> None:
+    owner = _user(username="owner", email="owner@example.com", display_name="Pool Owner")
+    challenger = _user(username="challenger", display_name="Challenger")
+    set_record = _set_record()
+    season = _season(set_record.id, owner.id)
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    challenger_participant = _participant(season_id=season.id, user_id=challenger.id)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    rounds = [
+        SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            round_number=week,
+            label=f"Week {week}",
+            round_start_date=date(2026, 3, 7 * week),
+        )
+        for week in (1, 2)
+    ]
+    matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=round_row.id,
+            status=SeasonMatchStatus.COMPLETED,
+            is_bye=False,
+            player_one_participant_id=owner_participant.id,
+            player_two_participant_id=challenger_participant.id,
+            player_one_user_id=owner.id,
+            player_two_user_id=challenger.id,
+        )
+        for round_row in rounds
+    ]
+    results = [
+        SeasonMatchResult(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            match_id=match.id,
+            status=SeasonMatchResultStatus.CONFIRMED,
+            attempt_number=1,
+            winner_user_id=winner.id,
+            player_one_game_wins=owner_games,
+            player_two_game_wins=challenger_games,
+            resolved_at=datetime(2026, 3, 13, 22, 0, tzinfo=UTC),
+            resolution_source="automatic_confirmation",
+        )
+        for match, winner, owner_games, challenger_games in (
+            (matches[0], owner, 2, 1),
+            (matches[1], challenger, 0, 2),
+        )
+    ]
+    db = NoCardPoolQueriesSession(
+        execute_results=[
+            [season],
+            [owner_participant],
+            [],
+            [(challenger_participant, challenger), (owner_participant, owner)],
+            [schedule],
+            [*rounds],
+            [*matches],
+            [*results],
+        ]
+    )
+
+    standings = asyncio.run(
+        get_weekly_snapshot_standings(
+            db,
+            season_id=season.id,
+            week_number=1,
+            actor_user_id=owner.id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert [(row["username"], row["match_record"]) for row in standings] == [
+        ("owner", "1-0"),
+        ("challenger", "0-1"),
     ]
 
 

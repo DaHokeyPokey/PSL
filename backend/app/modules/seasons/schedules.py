@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, cast
 
@@ -17,6 +17,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     Season,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -31,6 +32,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.shared import _load_pending_invites, _participant_counts_as_member
 from app.modules.users.models import User, UserStatus
 
 
@@ -333,7 +335,8 @@ async def _load_season(
 ) -> Season | None:
     statement = select(Season).where(Season.id == season_id)
     if for_update:
-        statement = statement.with_for_update()
+        # The session may already hold a copy of this row from before the lock.
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     result = await db.execute(statement)
     return cast(Season | None, result.scalars().first())
 
@@ -368,6 +371,19 @@ async def _load_active_participants(
         .order_by(SeasonParticipant.joined_at.asc(), SeasonParticipant.id.asc())
     )
     return tuple(cast(list[SeasonParticipant], result.scalars().all()))
+
+
+async def _load_schedule_players(
+    db: ScheduleDbSession,
+    *,
+    season: Season,
+) -> tuple[SeasonParticipant, ...]:
+    participants = await _load_active_participants(db, season_id=season.id)
+    return tuple(
+        participant
+        for participant in participants
+        if _participant_counts_as_member(season, participant)
+    )
 
 
 async def _require_member_or_admin(
@@ -1013,7 +1029,7 @@ async def generate_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1055,7 +1071,7 @@ async def shuffle_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1100,7 +1116,7 @@ async def replace_manual_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    participants = await _load_active_participants(db, season_id=season.id)
+    participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
         season_id=season.id,
@@ -1184,11 +1200,50 @@ async def validate_draft_schedule(
     rounds = await _load_schedule_rounds(db, schedule_id=schedule.id)
     matches = await _load_schedule_matches(db, schedule_id=schedule.id)
     participants = await _load_schedule_participants(db, schedule_id=schedule.id)
-    return _validation_from_records(
+    validation = _validation_from_records(
         participant_user_ids=tuple(participant.user_id for participant in participants),
         rounds_by_id={round_record.id: round_record for round_record in rounds},
         matches=matches,
     )
+    current_players = await _load_schedule_players(db, season=season)
+    if {player.user_id for player in current_players} == {
+        participant.user_id for participant in participants
+    }:
+        return validation
+    return replace(
+        validation,
+        is_valid=False,
+        blockers=(*validation.blockers, "schedule_membership_changed"),
+    )
+
+
+async def _cancel_pending_invites(
+    db: ScheduleDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    request_id: str | None,
+    timestamp: datetime,
+) -> None:
+    # Joining closes at publication, so these could otherwise never be accepted yet still hold slots.
+    for invite in await _load_pending_invites(db, season_id=season_id):
+        invite.status = SeasonInviteStatus.CANCELED
+        invite.canceled_at = timestamp
+        invite.canceled_by_user_id = actor_user_id
+        await write_audit_event(
+            db,
+            action="invite.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season_id,
+            request_id=request_id,
+            metadata={
+                "invitee_user_id": str(invite.invitee_user_id),
+                "reason": "schedule_published",
+            },
+        )
 
 
 async def publish_schedule(
@@ -1246,6 +1301,13 @@ async def publish_schedule(
         draft_schedule.published_at = timestamp
         draft_schedule.published_by_user_id = actor_user_id
         await db.flush()
+        await _cancel_pending_invites(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
         await write_audit_event(
             db,
             action="schedule.publish",

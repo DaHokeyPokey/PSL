@@ -549,3 +549,43 @@ def test_regular_season_standings_use_confirmed_results_only_and_points_formula(
         (3, "carol", "0-0", 0, 0),
     ]
     assert all(row.power_ranking == "-" for row in rows)
+
+
+def test_standings_keep_only_commissioners_who_are_on_the_schedule() -> None:
+    played = _user(username="played", display_name="Played")
+    on_bye = _user(username="onbye", display_name="On Bye")
+    member = _user(username="member", display_name="Member")
+    opted_out = _user(username="optedout", display_name="Opted Out")
+    season_id = uuid.uuid4()
+    commissioner = SeasonParticipantRole.COMMISSIONER
+    participants = (
+        (_participant(season_id=season_id, user_id=played.id, role=commissioner), played),
+        (_participant(season_id=season_id, user_id=on_bye.id, role=commissioner), on_bye),
+        (_participant(season_id=season_id, user_id=member.id), member),
+        (_participant(season_id=season_id, user_id=opted_out.id, role=commissioner), opted_out),
+    )
+    matches = (
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season_id,
+            schedule_id=uuid.uuid4(),
+            round_id=uuid.uuid4(),
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_user_id=played.id,
+            player_two_user_id=member.id,
+        ),
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season_id,
+            schedule_id=uuid.uuid4(),
+            round_id=uuid.uuid4(),
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=True,
+            bye_user_id=on_bye.id,
+        ),
+    )
+
+    rows = build_regular_season_standings(participants=participants, matches=matches, results=())
+
+    assert {row.user.username for row in rows} == {"played", "onbye", "member"}
