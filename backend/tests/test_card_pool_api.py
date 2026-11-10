@@ -1367,6 +1367,81 @@ def test_record_commissioner_weekly_adjustment_after_week_end_updates_owner_tota
     assert db.rollback_count == 0
 
 
+@pytest.mark.parametrize(
+    ("personal_quantity", "sync_action", "total_quantity"),
+    [(0, "deleted", 0), (3, "updated", 3)],
+)
+def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
+    personal_quantity: int,
+    sync_action: str,
+    total_quantity: int,
+) -> None:
+    actor = _user(username="commissioner")
+    owner = _user(username="owner", email="owner@example.com")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    actor_participant = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    card = _card_record(set_record.id)
+    pool_entry = _pool_entry(
+        season_id=season.id,
+        user_id=owner.id,
+        card_printing_id=card.id,
+        quantity=2,
+    )
+    profile_entry = _profile_entry(
+        user_id=owner.id,
+        card_printing_id=card.id,
+        personal_quantity=personal_quantity,
+        season_floor_quantity=2,
+    )
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [actor_participant],
+            [owner_participant],
+            [(card, set_record)],
+            [pool_entry],
+            [0],
+            [profile_entry],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        record_commissioner_weekly_adjustment(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            owner_user_id=owner.id,
+            week_number=1,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=-2,
+            request_id="weekly-adjustment-3",
+            now=datetime(2026, 6, 9, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    deleted_profile_stack = any(
+        "DELETE FROM profile_vault_entries" in str(statement)
+        for statement in db.executed_statements
+    )
+    assert pool_entry.quantity == 0
+    assert profile_entry.season_floor_quantity == (2 if sync_action == "deleted" else 0)
+    assert deleted_profile_stack is (sync_action == "deleted")
+    assert audit_logs[0].metadata_json["season_floor_quantity"] == 0
+    assert audit_logs[0].metadata_json["profile_sync_action"] == sync_action
+    assert audit_logs[0].metadata_json["profile_personal_quantity"] == personal_quantity
+    assert audit_logs[0].metadata_json["profile_total_quantity"] == total_quantity
+
+
 def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
 ) -> None:
     actor = _user()

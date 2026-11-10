@@ -68,6 +68,7 @@ export function SeasonPage() {
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
+  const [hasLoadedFirstPool, setHasLoadedFirstPool] = useState(false);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
   const [leagueTableError, setLeagueTableError] = useState<string | null>(null);
   const [, setIsLeagueTableLoading] = useState(false);
@@ -84,6 +85,7 @@ export function SeasonPage() {
     setIsLoading(true);
     setError(null);
     setData(null);
+    setHasLoadedFirstPool(false);
 
     void loadSeason(seasonId)
       .then(async (season) => {
@@ -114,22 +116,8 @@ export function SeasonPage() {
           loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
           loadOptionalPlayoffBracket(seasonId)
         ]);
-        const initialMatchWeek = buildMatchWeeks(schedule)[0] ?? null;
-        const initialPoolResults = await Promise.all(
-          playersForWeek(initialMatchWeek).map(async (player) => {
-            const entries = await loadCompleteCardPool(seasonId, player.id);
-            return {
-              row: {
-                ...poolBreakdownFromEntries(entries),
-                name: displayUserSummary(player),
-                userId: player.id
-              }
-            };
-          })
-        );
         if (isMounted) {
           setLeagueTableStandings(standings);
-          setPoolRows(initialPoolResults.map((result) => result.row));
           setData({
             bracket,
             participants: participantsResponse.items,
@@ -320,6 +308,7 @@ export function SeasonPage() {
       .finally(() => {
         if (isMounted) {
           setIsPoolLoading(false);
+          setHasLoadedFirstPool(true);
         }
       });
 
@@ -329,6 +318,11 @@ export function SeasonPage() {
   }, [currentUserId, seasonId, selectedMatchPlayers]);
 
   if (!data && !error) {
+    return null;
+  }
+
+  // Stay blank until week one's pools settle, so the panels paint together.
+  if (data && !isUpcomingPage && selectedMatchPlayers.length > 0 && !hasLoadedFirstPool) {
     return null;
   }
 

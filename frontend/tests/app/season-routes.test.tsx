@@ -867,6 +867,59 @@ describe("season routes", () => {
     expect(await screen.findByRole("region", { name: "Card Pool" })).toBeTruthy();
   });
 
+  it("loads each week-one player's pool once on first visit", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockImplementation((url: string) =>
+        Promise.resolve(
+          jsonResponse(
+            url.includes("/card-pools/user-2")
+              ? cardPoolEnvelope("user-2", "Member", 4)
+              : cardPoolEnvelope("user-1", "Planeswalker", 3)
+          )
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    expect(within(poolRegion).getByRole("row", { name: /Member/ })).toBeTruthy();
+    const poolRequests = fetchMock.mock.calls
+      .map(([url]) => url as string)
+      .filter((url) => url.includes("/card-pools/"));
+    expect(poolRequests).toEqual([
+      "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0"
+    ]);
+  });
+
+  it("keeps the season page when a week-one pool cannot load", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockRejectedValue(new Error("pool unavailable"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    expect(await within(poolRegion).findByText("We could not load pool breakdown.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "League Table" })).toBeTruthy();
+    expect(screen.queryByText("We could not load this season.")).toBeNull();
+  });
+
   it("keeps the weekly matches panel bordered while flattening the week header row", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const panelRule = css.match(/\.psl-season-active-page \.psl-season-match-table-panel \{[^}]+\}/)?.[0] ?? "";
@@ -898,8 +951,6 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
       .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))
@@ -951,8 +1002,6 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
       .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))

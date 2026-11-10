@@ -277,7 +277,7 @@ Alembic revision `20260524_0002` creates `scryfall_sets`, `card_printings`, `scr
 Story 002 task 002 added the backend-owned Scryfall sync service:
 
 - `ScryfallClient.fetch_sets()` requests `/sets`.
-- `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload. `ScryfallClient.fetch_default_cards()` remains a list-returning helper for callers that explicitly need materialized card data.
+- `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload.
 - HTTP requests retry transient failures for up to three total attempts.
 - `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `duel_deck`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and holds a fixed-key PostgreSQL session-level advisory lock for the full sync.
 - `run_scryfall_sync_job()` acquires that lock on a dedicated connection before requesting provider data, so multiple workers cannot download or mutate the same bulk sync concurrently. Manual conflicts return HTTP 409; scheduled conflicts are logged as skipped. Lock acquisition failures return a safe HTTP 503 for manual requests and never start provider work.

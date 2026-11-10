@@ -22,7 +22,6 @@ import {
   cancelMatch,
   forfeitMatch,
   loadMatchResult,
-  loadSeasonSchedule,
   loadSeasonStandings,
   resetMatchResult,
   resolveMatchResult,
@@ -41,11 +40,6 @@ interface MatchResultPanelProps {
   isResultEntryLocked?: boolean;
   match: ScheduleMatch;
   season: SeasonDetail;
-}
-
-interface DisputeItem {
-  match: ScheduleMatch;
-  result: MatchResult;
 }
 
 export function MatchResultPanel({
@@ -258,118 +252,6 @@ export function SeasonStandingsPanel({ season }: { season: SeasonDetail }) {
         ) : null}
       </div>
     </article>
-  );
-}
-
-export function CommissionerDisputesSection({ season }: { season: SeasonDetail }) {
-  const [items, setItems] = useState<DisputeItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [mutatingMatchId, setMutatingMatchId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-    setIsLoading(true);
-    setError(null);
-    void loadDisputeItems(season.id)
-      .then((loadedItems) => {
-        if (isMounted) {
-          setItems(loadedItems);
-        }
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load disputes."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [season.id]);
-
-  async function handleResolve(match: ScheduleMatch, payload: ResolveMatchResultPayload) {
-    setError(null);
-    setSuccess(null);
-    setMutatingMatchId(match.id);
-    try {
-      const updatedResult = await resolveMatchResult(season.id, match.id, payload);
-      setItems((currentItems) =>
-        currentItems.map((item) =>
-          item.match.id === match.id ? { ...item, result: updatedResult } : item
-        )
-      );
-      setSuccess("Result resolved.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not resolve this dispute."));
-    } finally {
-      setMutatingMatchId(null);
-    }
-  }
-
-  return (
-    <div className="psl-commissioner-section-stack">
-      <section className="psl-commissioner-panel" aria-labelledby="commissioner-disputes-heading">
-        <div className="psl-section-header">
-          <div>
-            <h2 className="title is-4" id="commissioner-disputes-heading">
-              Disputes
-            </h2>
-            <p className="subtitle is-6">Review conflicting result submissions.</p>
-          </div>
-        </div>
-
-        {success ? (
-          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-            {success}
-          </ToastNotification>
-        ) : null}
-        {error ? <div className="notification is-warning is-light">{error}</div> : null}
-        {!isLoading && !error && items.length === 0 ? (
-          <div className="notification is-light">No open disputes.</div>
-        ) : null}
-        {!isLoading && !error && items.length > 0 ? (
-          <div className="psl-result-list">
-            {items.map((item) => (
-              <article className="psl-result-item" key={item.match.id}>
-                <div className="psl-section-header">
-                  <div>
-                    <h3 className="title is-5">{matchDisplayLabel(item.match)}</h3>
-                    <p className="subtitle is-6">{item.match.roundLabel}</p>
-                  </div>
-                  <ResultStatusTag result={item.result} />
-                </div>
-                <ResultSummary match={item.match} result={item.result} />
-                {item.result.status === "disputed" ? (
-                  <div className="psl-result-manager-actions">
-                    {item.result.submissions.map((submission) => (
-                      <button
-                        className="button is-primary is-light"
-                        disabled={mutatingMatchId === item.match.id}
-                        key={submission.id}
-                        onClick={() => handleResolve(item.match, { submissionId: submission.id })}
-                        type="button"
-                      >
-                        <ShieldCheck aria-hidden="true" size={17} />
-                        <span>
-                          Resolve with {submissionOwnerName(item.match, submission)} submission
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </article>
-            ))}
-          </div>
-        ) : null}
-      </section>
-    </div>
   );
 }
 
@@ -865,26 +747,6 @@ async function loadOptionalMatchResult(
   }
 }
 
-async function loadDisputeItems(seasonId: string): Promise<DisputeItem[]> {
-  const schedule = await loadSeasonSchedule(seasonId, "published");
-  const matchResults = await Promise.all(
-    schedule.matches
-      .filter((match) => !match.isBye)
-      .map(async (match) => ({
-        match,
-        result: await loadOptionalMatchResult(seasonId, match.id)
-      }))
-  );
-  return matchResults.filter(isDisputeItem);
-}
-
-function isDisputeItem(value: {
-  match: ScheduleMatch;
-  result: MatchResult | null;
-}): value is DisputeItem {
-  return value.result?.status === "disputed";
-}
-
 function scoreForWinner(
   match: ScheduleMatch,
   winnerUserId: string,
@@ -972,12 +834,6 @@ function playerNameById(match: ScheduleMatch, userId: string): string {
 
 function playerName(player: { displayName: string | null; username: string }): string {
   return player.displayName ?? player.username;
-}
-
-function matchDisplayLabel(match: ScheduleMatch): string {
-  const first = match.playerOne ? playerName(match.playerOne) : "Player one";
-  const second = match.playerTwo ? playerName(match.playerTwo) : "Player two";
-  return `${first} vs ${second}`;
 }
 
 function formatLifecyclePhase(value: string): string {

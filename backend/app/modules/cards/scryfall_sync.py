@@ -55,9 +55,6 @@ class ScryfallSyncClient(Protocol):
     async def fetch_sets(self) -> Sequence[JsonMapping]:
         pass
 
-    async def fetch_default_cards(self) -> Sequence[JsonMapping]:
-        pass
-
     def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
         pass
 

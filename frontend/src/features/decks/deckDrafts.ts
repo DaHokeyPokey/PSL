@@ -96,11 +96,6 @@ export function buildSeasonDeckDraftSummary(
   });
 }
 
-export function removeGroupFromDraftCards(cards: DeckDraftCard[], groupName: string): DeckDraftCard[] {
-  const normalizedGroupName = normalizeCardName(groupName);
-  return cards.filter((card) => normalizeCardName(card.card.name) !== normalizedGroupName);
-}
-
 export function appendCardsToDraft(cards: DeckDraftCard[], cardsToAdd: DeckCardSummary[]): DeckDraftCard[] {
   return [
     ...cards,

@@ -213,7 +213,7 @@ def test_ci_controls_uv_version_and_reports_installed_version() -> None:
     pyproject = (ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     workflow = _workflow_text("ci.yml")
 
-    assert 'required-version = "==0.11.16"' in pyproject
+    assert 'required-version = "==0.13.5"' in pyproject
     assert workflow.count("version-file: backend/pyproject.toml") == 4
     assert "id: setup-uv" in workflow
     assert "steps.setup-uv.outputs.uv-version" in workflow

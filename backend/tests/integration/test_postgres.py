@@ -361,9 +361,6 @@ class EmptyScryfallClient:
     async def fetch_sets(self) -> list[dict[str, object]]:
         return []
 
-    async def fetch_default_cards(self) -> list[dict[str, object]]:
-        return []
-
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         if False:
             yield {}
