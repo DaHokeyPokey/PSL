@@ -34,7 +34,7 @@ Current status:
 - Story V2-008 subtask 037 added backend-backed Create Season date defaults and regular-season-end-driven playoff start defaults.
 - The current authenticated shell uses `/home` as a real landing page, adds an honest `/history` placeholder route, derives `Season / Playoffs` links from current-season profile data, shows unread notification counts on the Profile card, and keeps home/profile/vault/history navigation in the avatar-menu flow.
 - The current profile dashboard exposes editable username/title/avatar controls, current-season summary cards, separate league/playoff stat panels, a Notifications view for unread invite messages, sidebar placeholders, and a placeholder `League Insights` section.
-- Current landing page exposes login only. Account creation remains implemented from Story 001, but the user-facing account creation workflow is under review and the landing page no longer links to `/signup`.
+- Current landing page exposes login only. Account creation is invite-only through `/signup` invite links, and the landing page does not link to `/signup`.
 - React with Vite and TypeScript where needed is the approved frontend direction.
 - Bulma plus app-specific CSS/CSS Modules is the approved beta styling direction.
 - lucide-react is the approved beta icon direction.
@@ -126,8 +126,8 @@ The Docker build copies only frontend build inputs (`package*.json`, `index.html
 Implemented frontend routes currently include:
 
 - `/login` - `Username/Email` plus password login form.
-- `/reset-password` - placeholder route until the approved reset flow/API slice exists.
-- `/signup` - existing self-registration form from Story 001; not linked from the landing page while the account creation workflow is being redesigned.
+- `/reset-password` - password reset: requests a reset email, or, when opened from a reset link, captures the token, removes it from the visible browser location with route replacement, and submits the new password.
+- `/signup` - invite-only registration: without an invite token it shows an invite-only notice; with one it captures the token, removes it from the visible browser location with route replacement, and creates the account. Not linked from the landing page.
 - `/verification-required` - safe pending-verification state.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
 - `/home` - protected landing page with cards for `Profile`, `Season / Playoffs`, `Vault / Deck Builder`, `History`, and permission-gated Commissioner/Admin entry points; the Profile card shows a red unread-notification badge when the current user has unread messages.
