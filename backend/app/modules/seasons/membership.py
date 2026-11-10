@@ -15,6 +15,7 @@ from app.modules.auth.email import build_season_invite_preview
 from app.modules.auth.models import GlobalRole
 from app.modules.seasons.models import (
     NotificationType,
+    Season,
     SeasonInvite,
     SeasonInviteStatus,
     SeasonParticipant,
@@ -647,6 +648,23 @@ async def accept_current_user_season_invite(
         await db.rollback()
         raise
 
+async def _lock_season_for_decline(
+    db: SeasonDbSession,
+    *,
+    invite: SeasonInvite,
+) -> Season:
+    # Take publication's lock before any write, so the two can't deadlock.
+    season = await _load_season_for_update(db, season_id=invite.season_id)
+    if season is None:
+        raise InvalidSeasonInviteTokenError()
+    # Selecting the column skips the session's copy, which may predate the lock.
+    status_result = await db.execute(
+        select(SeasonInvite.status).where(SeasonInvite.id == invite.id)
+    )
+    if status_result.scalars().first() is not SeasonInviteStatus.PENDING:
+        raise InvalidSeasonInviteTokenError()
+    return season
+
 async def decline_season_invite(
     db: SeasonDbSession,
     *,
@@ -664,10 +682,10 @@ async def decline_season_invite(
         )
         if invite is None or invite.invitee_user_id != actor_user_id:
             raise InvalidSeasonInviteTokenError()
-        season = await _load_season(db, season_id=invite.season_id)
+        season = await _lock_season_for_decline(db, invite=invite)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
-        if season is None or invitee is None or inviter is None:
+        if invitee is None or inviter is None:
             raise InvalidSeasonInviteTokenError()
         invite.status = SeasonInviteStatus.DECLINED
         invite.declined_at = timestamp
@@ -722,10 +740,10 @@ async def decline_current_user_season_invite(
             or invite.status is not SeasonInviteStatus.PENDING
         ):
             raise InvalidSeasonInviteTokenError()
-        season = await _load_season(db, season_id=invite.season_id)
+        season = await _lock_season_for_decline(db, invite=invite)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
-        if season is None or invitee is None or inviter is None:
+        if invitee is None or inviter is None:
             raise InvalidSeasonInviteTokenError()
         invite.status = SeasonInviteStatus.DECLINED
         invite.declined_at = timestamp

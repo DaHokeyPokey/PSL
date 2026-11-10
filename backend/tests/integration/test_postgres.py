@@ -28,9 +28,13 @@ from app.modules.cards.scryfall_sync import (
     sync_scryfall_cards,
 )
 from app.modules.seasons import results as result_services
+from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -797,3 +801,94 @@ def test_undoing_a_playoff_result_rewinds_the_bracket_in_postgres(
             assert await session.get(SeasonMatch, final_match_id) is None
 
     integration_loop.run_until_complete(check_rewind())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_decline_waits_for_publication_and_keeps_its_cancellation(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id, invitee_id, season_id, invite_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def check_race() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, invitee_id):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.SCHEDULED,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today + timedelta(days=7),
+                    season_end_date=today + timedelta(days=63),
+                    playoff_start_date=today + timedelta(days=70),
+                    playoff_end_date=today + timedelta(days=84),
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            session.add(
+                SeasonInvite(
+                    id=invite_id,
+                    season_id=season_id,
+                    invitee_user_id=invitee_id,
+                    invited_by_user_id=commissioner_id,
+                    token_hash=f"integration-{invite_id}",
+                    status=SeasonInviteStatus.PENDING,
+                    expires_at=now + timedelta(days=7),
+                )
+            )
+
+        async with sessionmaker() as publisher, sessionmaker() as decliner:
+            # Publication holds this lock while it cancels pending invites.
+            assert await season_shared._load_season_for_update(publisher, season_id=season_id)
+            decline = asyncio.create_task(
+                season_services.decline_current_user_season_invite(
+                    decliner,
+                    actor_user_id=invitee_id,
+                    invite_id=invite_id,
+                )
+            )
+            await asyncio.sleep(0.5)
+            assert not decline.done()
+
+            await schedule_services._cancel_pending_invites(
+                publisher,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                request_id=None,
+                timestamp=now,
+            )
+            await publisher.commit()
+
+            with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+                await asyncio.wait_for(decline, timeout=10)
+
+        async with sessionmaker() as session:
+            invite = await session.get(SeasonInvite, invite_id)
+            assert invite is not None
+            assert invite.status is SeasonInviteStatus.CANCELED
+
+    integration_loop.run_until_complete(check_race())

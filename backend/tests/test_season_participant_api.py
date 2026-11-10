@@ -597,6 +597,7 @@ def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
 
     assert member_row.status is SeasonParticipantStatus.ACTIVE
     assert "FOR UPDATE" in str(db.executed_statements[0])
+    assert "is_hidden_import" in str(db.executed_statements[0]).split("WHERE", maxsplit=1)[1]
 
 
 def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
@@ -615,6 +616,51 @@ def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
     )
 
     assert capabilities.can_remove_participants is False
+
+
+@pytest.mark.parametrize("decline_path", ["by_id", "by_token"])
+def test_decline_refuses_an_invite_cancelled_while_waiting_for_the_season_lock(
+    decline_path: str,
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash=season_shared.season_invite_token_hash("raw-token"),
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(
+        execute_results=[[invite], [season], [SeasonInviteStatus.CANCELED], [commissioner]]
+    )
+    declined_at = datetime(2026, 6, 25, 13, 0, tzinfo=UTC)
+    decline = (
+        season_services.decline_current_user_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            invite_id=invite.id,
+            now=declined_at,
+        )
+        if decline_path == "by_id"
+        else season_services.decline_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            raw_invite_token="raw-token",
+            now=declined_at,
+        )
+    )
+
+    with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+        asyncio.run(decline)
+
+    assert invite.status is SeasonInviteStatus.PENDING
+    assert "FOR UPDATE" in str(db.executed_statements[1])
+    assert db.commit_count == 0
 
 
 def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner() -> None:
@@ -697,6 +743,7 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
         execute_results=[
             [declined_invite],
             [season],
+            [SeasonInviteStatus.PENDING],
             [invitee],
             [commissioner],
             [commissioner_participant],

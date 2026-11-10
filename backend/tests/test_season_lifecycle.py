@@ -12,6 +12,8 @@ from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import services as season_services
 from app.modules.seasons.models import (
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -501,8 +503,14 @@ async def publish_locked_update(
 class PublishedScheduleSession(FakeSeasonSession):
     """Answers the published-schedule lookup; every other query stays in queue order."""
 
-    def __init__(self, execute_results: list[list[object]]) -> None:
+    def __init__(
+        self,
+        execute_results: list[list[object]],
+        *,
+        has_published_schedule: bool = True,
+    ) -> None:
         super().__init__(execute_results)
+        self.has_published_schedule = has_published_schedule
         self.statements: list[str] = []
         self.published_lookups = 0
 
@@ -510,7 +518,7 @@ class PublishedScheduleSession(FakeSeasonSession):
         self.statements.append(str(statement))
         if "season_schedules" in self.statements[-1]:
             self.published_lookups += 1
-            return FakeExecuteResult([uuid.uuid4()])
+            return FakeExecuteResult([uuid.uuid4()] if self.has_published_schedule else [])
         return await super().execute(statement)
 
 
@@ -606,6 +614,88 @@ def test_other_settings_stay_editable_once_a_schedule_is_published() -> None:
     # Reaching the later name check proves an unchanged flag isn't blocked.
     assert exc_info.value.code == "season_name_not_unique"
     assert db.published_lookups == 0
+
+
+def test_settings_update_cannot_reach_a_hidden_import_draft() -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    db = PublishedScheduleSession(execute_results=[[]])
+
+    with pytest.raises(season_services.SeasonNotFoundError):
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=True,
+            )
+        )
+
+    assert "is_hidden_import" in db.statements[0].split("WHERE", maxsplit=1)[1]
+
+
+def _full_season_with_pending_invite(
+    *,
+    has_published_schedule: bool,
+) -> tuple[Season, PublishedScheduleSession]:
+    set_record = _set_record()
+    season = _season(
+        uuid.uuid4(),
+        set_record.id,
+        status=SeasonStatus.SCHEDULED,
+        participant_limit=4,
+    )
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=uuid.uuid4(),
+        invited_by_user_id=season.created_by_user_id,
+        token_hash="sha256:pending",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
+    )
+    duplicate = _season(uuid.uuid4(), None, name="Friday Sealed", status=SeasonStatus.SCHEDULED)
+    db = PublishedScheduleSession(
+        execute_results=[
+            [season],
+            [_participant(season.id, season.created_by_user_id)],
+            [set_record],
+            [],
+            [_participant(season.id, uuid.uuid4()) for _ in range(4)],
+            [invite],
+            [duplicate],
+        ],
+        has_published_schedule=has_published_schedule,
+    )
+    return season, db
+
+
+def test_pending_invites_stop_holding_slots_once_a_schedule_is_published() -> None:
+    season, db = _full_season_with_pending_invite(has_published_schedule=True)
+
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=True,
+            )
+        )
+
+    # Reaching the later name check proves the capacity check passed.
+    assert exc_info.value.code == "season_name_not_unique"
+
+
+def test_pending_invites_hold_slots_before_a_schedule_is_published() -> None:
+    season, db = _full_season_with_pending_invite(has_published_schedule=False)
+
+    with pytest.raises(season_services.SeasonCapacityError):
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=True,
+            )
+        )
 
 
 def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> None:
