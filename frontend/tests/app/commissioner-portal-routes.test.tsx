@@ -434,6 +434,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Commissioner portal routes", () => {
@@ -922,6 +923,47 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
     expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
+  });
+
+  it.each([
+    { canEdit: true, now: "2099-07-11T03:59:00Z" },
+    { canEdit: false, now: "2099-07-11T04:00:00Z" }
+  ])("locks a round's match editor at New York midnight ($now)", async ({ canEdit, now }) => {
+    // Only Date is faked, so Testing Library's polling keeps running.
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 3",
+          members: []
+        })
+      )
+      .mockResolvedValueOnce(scheduleEnvelope({}, "2099-07-11", "2099-07-18"))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    await within(schedule).findByText("Week 1 of 3");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("commish vs embermage")).toBeTruthy();
+
+    expect(
+      within(schedule).queryByRole("button", { name: "Edit match commish vs embermage" }) !== null
+    ).toBe(canEdit);
   });
 
   it("keeps a scheduled player the member list hides available in the match editor", async () => {

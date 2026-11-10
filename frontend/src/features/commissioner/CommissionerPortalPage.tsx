@@ -1369,9 +1369,16 @@ function formatScheduleWeekLabel(value: string): string {
 }
 
 function todayDateString(): string {
-  const now = new Date();
-  const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
-  return localDate.toISOString().slice(0, 10);
+  const [month, day, year] = new Intl.DateTimeFormat("en-US", {
+    day: "2-digit",
+    month: "2-digit",
+    // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
+    timeZone: "America/New_York",
+    year: "numeric"
+  })
+    .format(new Date())
+    .split("/");
+  return `${year}-${month}-${day}`;
 }
 
 async function isDraftRosterStale(seasonId: string, loadError: unknown): Promise<boolean> {
