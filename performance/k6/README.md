@@ -31,7 +31,7 @@ The multi-worker authentication rate-limit scenario below is the only coverage t
 
 ## Pull-request smoke gate
 
-`.github/workflows/ci.yml` runs `k6-smoke` for pull requests with the same isolated topology:
+`k6-smoke` runs with the same isolated topology in `.github/workflows/ci.yml` on pushes to `main` and `feature/**`, and in `.github/workflows/ci-validation.yml` when `.github/workflows/ci-pr.yml` validates fork and Dependabot pull requests:
 
 - PostgreSQL 16 service using database/schema `psl_k6`.
 - Alembic migration followed by guarded `seed_k6.py` fixture setup.
