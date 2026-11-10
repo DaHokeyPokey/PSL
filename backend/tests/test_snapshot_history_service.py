@@ -81,6 +81,12 @@ class FakeSnapshotSession:
         self.rollback_count += 1
 
 
+class NoCardPoolQueriesSession(FakeSnapshotSession):
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        assert "season_card_pool" not in str(statement)
+        return await super().execute(statement)
+
+
 class QueryAwareSnapshotSession(FakeSnapshotSession):
     def __init__(self, *, query_results: dict[str, list[object]], fallback_results: list[list[object]]) -> None:
         super().__init__(fallback_results)
@@ -666,18 +672,16 @@ def test_weekly_standings_are_computed_through_that_week_when_no_snapshot_is_sto
             (matches[1], challenger, 0, 2),
         )
     ]
-    db = FakeSnapshotSession(
+    db = NoCardPoolQueriesSession(
         execute_results=[
             [season],
             [owner_participant],
             [],
             [(challenger_participant, challenger), (owner_participant, owner)],
-            [],
             [schedule],
             [*rounds],
             [*matches],
             [*results],
-            [],
         ]
     )
 

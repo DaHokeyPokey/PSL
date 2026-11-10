@@ -824,6 +824,106 @@ def test_commissioner_dashboard_leaves_out_a_commissioner_who_opted_out(
     assert [member.user.username for member in result.members] == ["embermage", "runeseer"]
 
 
+def test_commissioner_dashboard_keeps_results_against_an_opted_out_commissioner_on_the_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commissioner = _user(username="commish")
+    member = _user(username="embermage", display_name="Ember Mage")
+    set_record = _set_record()
+    season = _season(
+        set_record.id,
+        commissioner.id,
+        name="Current Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 6, 1),
+        season_end_date=date(2026, 8, 31),
+        include_commissioner_as_member=False,
+    )
+    commissioner_row, member_row = (
+        SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=user.id,
+            role=role,
+            status=SeasonParticipantStatus.ACTIVE,
+            joined_via="commissioner_action",
+            joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+        for user, role in (
+            (commissioner, SeasonParticipantRole.COMMISSIONER),
+            (member, SeasonParticipantRole.MEMBER),
+        )
+    )
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_one = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 6, 6),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_one.id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_participant_id=member_row.id,
+        player_two_participant_id=commissioner_row.id,
+        player_one_user_id=member.id,
+        player_two_user_id=commissioner.id,
+    )
+    match_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=member.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [schedule],
+            [set_record],
+            [commissioner_row, member_row],
+            [],
+            [],
+            [(commissioner_row, commissioner), (member_row, member)],
+            [round_one],
+            [match],
+            [match_result],
+            [],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_dashboard(
+            db,
+            actor_user_id=commissioner.id,
+        )
+    )
+
+    assert [(row.user.username, row.match_record) for row in result.members] == [
+        ("embermage", "1-0"),
+    ]
+
+
 def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

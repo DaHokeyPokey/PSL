@@ -330,26 +330,43 @@ def _season_participation_window_open(season: Season, *, now: datetime | None = 
         return not _participation_cutoff_passed(season, now=now)
     return False
 
+async def _has_published_regular_schedule(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> bool:
+    # A published schedule can't be replaced, so its roster can no longer change.
+    result = await db.execute(
+        select(SeasonSchedule.id).where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return result.scalars().first() is not None
+
 async def _season_joining_open(
     db: SeasonDbSession,
     *,
     season: Season,
     now: datetime | None = None,
 ) -> bool:
-    if not _season_participation_window_open(season, now=now):
-        return False
-    # A published schedule can't be replaced, so anyone joining after it would never get a match.
-    result = await db.execute(
-        select(SeasonSchedule.id).where(
-            SeasonSchedule.season_id == season.id,
-            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
-            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
-        )
-    )
-    return result.scalars().first() is None
+    return _season_participation_window_open(
+        season, now=now
+    ) and not await _has_published_regular_schedule(db, season_id=season.id)
 
 def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
     return season.season_start_date is None or _business_today(now) < season.season_start_date
+
+async def _season_removal_open(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    now: datetime | None = None,
+) -> bool:
+    return _participant_removal_window_open(
+        season, now=now
+    ) and not await _has_published_regular_schedule(db, season_id=season.id)
 
 def _playoff_round_count(playoff_slots: int) -> int:
     if playoff_slots == 6:
@@ -782,10 +799,13 @@ async def _participation_capabilities(
         actor_participant is not None
         and actor_participant.role is SeasonParticipantRole.COMMISSIONER
     )
-    participation_window_open = await _season_joining_open(db, season=season, now=now)
+    roster_locked = await _has_published_regular_schedule(db, season_id=season.id)
     return SeasonParticipationCapabilities(
-        can_invite_users=actor_can_manage and participation_window_open,
+        can_invite_users=actor_can_manage
+        and not roster_locked
+        and _season_participation_window_open(season, now=now),
         can_remove_participants=actor_can_manage
+        and not roster_locked
         and _participant_removal_window_open(season, now=now),
     )
 

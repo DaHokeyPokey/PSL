@@ -156,11 +156,7 @@ async def _build_current_commissioner_dashboard_state(
         )
         .order_by(User.username.asc())
     )
-    participants = tuple(
-        row
-        for row in cast(list[tuple[SeasonParticipant, User]], participant_result.all())
-        if _participant_counts_as_member(season, row[0])
-    )
+    participants = tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all()))
     standings: tuple[StandingRow, ...] = ()
     current_week_label = "Schedule pending"
     if schedule is not None:
@@ -186,7 +182,10 @@ async def _build_current_commissioner_dashboard_state(
             pool_counts=pool_counts,
             standing=standing_by_user_id.get(user.id),
         )
-        for index, (_participant, user) in enumerate(participants)
+        # Standings above need everyone, or results against an opted-out commissioner are lost.
+        for index, (_participant, user) in enumerate(
+            row for row in participants if _participant_counts_as_member(season, row[0])
+        )
     )
     return current_week_label, members
 

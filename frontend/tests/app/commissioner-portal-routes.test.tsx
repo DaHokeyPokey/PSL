@@ -924,6 +924,82 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
   });
 
+  function unpublishedScheduleFetchMock(draftBlockers: string[]) {
+    let isPublished = false;
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "schedule.write"]);
+      }
+      if (url.includes("/commissioner/dashboard")) {
+        return commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: isPublished ? "Week 1" : null,
+          members: []
+        });
+      }
+      if (url.includes("/schedule/draft/validation")) {
+        return jsonResponse({
+          validation: {
+            is_valid: draftBlockers.length === 0,
+            blockers: draftBlockers,
+            expected_rounds: 3,
+            expected_pairings: 6
+          }
+        });
+      }
+      if (url.includes("/schedule/draft/generate") && init?.method === "POST") {
+        isPublished = true;
+        return scheduleEnvelope({}, "2099-07-11", "2099-07-18");
+      }
+      if (url.includes("/schedule?view=published")) {
+        return isPublished
+          ? scheduleEnvelope({}, "2099-07-11", "2099-07-18")
+          : jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
+      }
+      if (url.includes("/standings")) {
+        return standingsResponse();
+      }
+      return jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+    });
+  }
+
+  it("offers to regenerate the schedule when the player list changed after the draft", async () => {
+    const fetchMock = unpublishedScheduleFetchMock(["schedule_membership_changed"]);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    const regenerate = await within(schedule).findByRole("button", { name: "Regenerate schedule" });
+    expect(within(schedule).getByText(/player list changed/i)).toBeTruthy();
+    expect(within(schedule).queryByRole("alert")).toBeNull();
+
+    fireEvent.click(regenerate);
+
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/schedule/draft/generate",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("does not offer to regenerate the schedule when the draft matches the player list", async () => {
+    globalThis.fetch = unpublishedScheduleFetchMock([]) as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    await waitFor(() => expect(within(schedule).getByRole("alert")).toBeTruthy());
+    expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
+  });
+
   it("sets the main table match from the current-season schedule", async () => {
     const fetchMock = vi
       .fn()

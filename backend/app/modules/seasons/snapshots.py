@@ -558,6 +558,50 @@ def _build_history_snapshot(rows: list[SeasonHistoryEvent]) -> list[dict[str, ob
     ]
 
 
+def _rows_through_week(
+    *,
+    round_rows: list[SeasonScheduleRound],
+    match_rows: list[SeasonMatch],
+    result_rows: list[SeasonMatchResult],
+    through_week_number: int,
+) -> tuple[list[SeasonMatch], list[SeasonMatchResult]]:
+    round_by_id = {round_row.id: round_row for round_row in round_rows}
+    matches = [
+        match
+        for match in match_rows
+        if match.round_id is not None
+        and round_by_id.get(match.round_id) is not None
+        and round_by_id[match.round_id].round_number <= through_week_number
+    ]
+    match_ids = {match.id for match in matches}
+    return matches, [result for result in result_rows if result.match_id in match_ids]
+
+
+async def _computed_weekly_standings(
+    db: SnapshotDbSession,
+    *,
+    season: Season,
+    week_number: int,
+) -> list[dict[str, object]]:
+    participant_rows = await _load_participant_rows(db, season_id=season.id)
+    regular_schedule = await _load_regular_schedule(db, season_id=season.id)
+    if regular_schedule is None:
+        return []
+    match_rows, result_rows = _rows_through_week(
+        round_rows=await _load_schedule_round_rows(db, schedule_id=regular_schedule.id),
+        match_rows=await _load_match_rows(db, schedule_id=regular_schedule.id),
+        result_rows=await _load_result_rows(db, schedule_id=regular_schedule.id),
+        through_week_number=week_number,
+    )
+    return _build_standings_snapshot(
+        build_regular_season_standings(
+            participants=tuple(participant_rows),
+            matches=tuple(match_rows),
+            results=tuple(result_rows),
+        )
+    )
+
+
 async def _build_snapshot_json(
     db: SnapshotDbSession,
     *,
@@ -588,16 +632,12 @@ async def _build_snapshot_json(
         match_rows = await _load_match_rows(db, schedule_id=regular_schedule.id)
         result_rows = await _load_result_rows(db, schedule_id=regular_schedule.id)
         if through_week_number is not None:
-            round_by_id = {round_row.id: round_row for round_row in round_rows}
-            match_rows = [
-                match
-                for match in match_rows
-                if match.round_id is not None
-                and round_by_id.get(match.round_id) is not None
-                and round_by_id[match.round_id].round_number <= through_week_number
-            ]
-            match_ids = {match.id for match in match_rows}
-            result_rows = [result for result in result_rows if result.match_id in match_ids]
+            match_rows, result_rows = _rows_through_week(
+                round_rows=round_rows,
+                match_rows=match_rows,
+                result_rows=result_rows,
+                through_week_number=through_week_number,
+            )
         standings = build_regular_season_standings(
             participants=tuple(participant_rows),
             matches=tuple(match_rows),
@@ -723,13 +763,9 @@ async def get_weekly_snapshot_standings(
     )
     snapshot = await _load_weekly_snapshot(db, season_id=season.id, week_number=week_number)
     # Nothing in the app captures weekly snapshots, so a missing week is computed from its results.
-    # shortcut: builds the whole snapshot to read its standings; narrow it if the week picker gets slow.
-    snapshot_json = (
-        snapshot.snapshot_json
-        if snapshot is not None
-        else await _build_snapshot_json(db, season=season, through_week_number=week_number)
-    )
-    standings = snapshot_json.get("standings")
+    if snapshot is None:
+        return await _computed_weekly_standings(db, season=season, week_number=week_number)
+    standings = snapshot.snapshot_json.get("standings")
     if not isinstance(standings, list):
         raise SnapshotValidationError(
             code="invalid_weekly_snapshot",

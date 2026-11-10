@@ -885,6 +885,8 @@ def _semifinal_rewind_rows() -> dict[str, Any]:
         "final_slot": final_slot,
         "third_place_slot": third_place_slot,
         "result": result,
+        "winner": winner,
+        "loser": loser,
         "other_finalist": other_finalist,
     }
 
@@ -1020,6 +1022,161 @@ def test_undoing_a_playoff_result_is_refused_once_the_bracket_is_finalized(
     assert error.value.blockers == ("playoff_bracket_finalized",)
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+class RoutedPlayoffSession(FakePlayoffSession):
+    """Answers lookups by the ids in each query, so these tests don't depend on query order."""
+
+    def __init__(self, rows: list[object], *, bracket_row: SeasonPlayoffMatch) -> None:
+        super().__init__([])
+        self.rows = rows
+        self.bracket_row = bracket_row
+        self.flushed_match_id = bracket_row.match_id
+        self.deleted_statements: list[Delete] = []
+
+    async def flush(self) -> None:
+        await super().flush()
+        self.flushed_match_id = self.bracket_row.match_id
+
+    async def execute(self, statement: Any) -> FakeExecuteResult:
+        if isinstance(statement, Delete):
+            assert self.flushed_match_id is None
+            self.deleted_statements.append(statement)
+            return FakeExecuteResult([])
+        entity = statement.column_descriptions[0]["entity"]
+        params = set(statement.compile().params.values())
+        return FakeExecuteResult(
+            [
+                row
+                for row in self.rows
+                if isinstance(row, entity)
+                and params
+                & {row.id, getattr(row, "match_id", None), getattr(row, "user_id", None)}
+            ]
+        )
+
+
+def _routed_session(rows: dict[str, Any], *extra_rows: object) -> RoutedPlayoffSession:
+    return RoutedPlayoffSession(
+        [
+            rows["season"],
+            rows["commissioner_row"],
+            rows["schedule"],
+            rows["bracket"],
+            rows["semifinal_match"],
+            rows["semifinal_slot"],
+            rows["final_slot"],
+            rows["third_place_slot"],
+            rows["result"],
+            *extra_rows,
+        ],
+        bracket_row=rows["final_slot"],
+    )
+
+
+def _final_result(rows: dict[str, Any]) -> SeasonMatchResult:
+    return SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=rows["season"].id,
+        schedule_id=rows["schedule"].id,
+        match_id=rows["final_slot"].match_id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+
+
+async def _correct_with_resolve(db: Any, rows: dict[str, Any]) -> object:
+    return await result_services.resolve_match_result(
+        db,
+        **_result_action_kwargs(rows),
+        score=result_services.MatchResultScore(
+            winner_user_id=rows["loser"].id,
+            player_one_game_wins=0,
+            player_two_game_wins=2,
+        ),
+    )
+
+
+async def _correct_with_forfeit(db: Any, rows: dict[str, Any]) -> object:
+    return await result_services.forfeit_match(
+        db,
+        **_result_action_kwargs(rows),
+        winner_user_id=rows["loser"].id,
+    )
+
+
+@pytest.mark.parametrize("correct_result", [_correct_with_resolve, _correct_with_forfeit])
+def test_correcting_a_playoff_winner_replaces_an_unplayed_next_match(
+    monkeypatch: pytest.MonkeyPatch,
+    correct_result: Any,
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _semifinal_rewind_rows()
+    old_final_match_id = rows["final_slot"].match_id
+    db = _routed_session(rows)
+
+    asyncio.run(correct_result(db, rows))
+
+    created_match = next(item for item in db.added if isinstance(item, SeasonMatch))
+    assert rows["semifinal_slot"].winner_user_id == rows["loser"].id
+    assert rows["final_slot"].player_one_user_id == rows["loser"].id
+    assert rows["final_slot"].player_two_user_id == rows["other_finalist"].id
+    assert rows["third_place_slot"].player_one_user_id == rows["winner"].id
+    assert len(db.deleted_statements) == 1
+    assert rows["final_slot"].match_id == created_match.id != old_final_match_id
+    assert created_match.player_one_user_id == rows["loser"].id
+
+
+@pytest.mark.parametrize("correct_result", [_correct_with_resolve, _correct_with_forfeit])
+@pytest.mark.parametrize(
+    ("finalized", "expected_blocker"),
+    [(False, "playoff_later_match_started"), (True, "playoff_bracket_finalized")],
+)
+def test_correcting_a_playoff_winner_is_refused_when_the_bracket_has_moved_on(
+    monkeypatch: pytest.MonkeyPatch,
+    correct_result: Any,
+    finalized: bool,
+    expected_blocker: str,
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _semifinal_rewind_rows()
+    if finalized:
+        rows["bracket"].status = SeasonPlayoffBracketStatus.FINALIZED
+    db = _routed_session(rows, _final_result(rows))
+
+    with pytest.raises(result_services.ResultValidationError) as error:
+        asyncio.run(correct_result(db, rows))
+
+    assert error.value.blockers == (expected_blocker,)
+    assert rows["final_slot"].player_one_user_id == rows["winner"].id
+    assert db.commit_count == 0
+
+
+def test_correcting_only_the_score_is_allowed_after_a_later_match_has_a_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _semifinal_rewind_rows()
+    final_match_id = rows["final_slot"].match_id
+    db = _routed_session(rows, _final_result(rows))
+
+    asyncio.run(
+        result_services.resolve_match_result(
+            db,
+            **_result_action_kwargs(rows),
+            score=result_services.MatchResultScore(
+                winner_user_id=rows["winner"].id,
+                player_one_game_wins=2,
+                player_two_game_wins=1,
+            ),
+        )
+    )
+
+    assert rows["result"].player_two_game_wins == 1
+    assert rows["final_slot"].player_one_user_id == rows["winner"].id
+    assert rows["final_slot"].match_id == final_match_id
+    assert db.deleted_statements == []
+    assert db.commit_count == 1
 
 
 def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits() -> None:

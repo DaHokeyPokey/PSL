@@ -538,6 +538,14 @@ def _clear_result_resolution(result: SeasonMatchResult) -> None:
     result.resolution_source = None
 
 
+def _playoff_locked_error(blockers: tuple[str, ...]) -> ResultValidationError:
+    return ResultValidationError(
+        blockers,
+        code="playoff_result_locked",
+        message="This playoff result can't change once a later match has started or the bracket is final.",
+    )
+
+
 async def _rewind_playoff_if_needed(
     db: ResultDbSession,
     *,
@@ -551,11 +559,7 @@ async def _rewind_playoff_if_needed(
     try:
         await rewind_playoff_match_result(db, match_id=match.id)
     except PlayoffValidationError as error:
-        raise ResultValidationError(
-            error.blockers,
-            code="playoff_result_locked",
-            message="This playoff result can't change once a later match has started or the bracket is final.",
-        ) from error
+        raise _playoff_locked_error(error.blockers) from error
 
 
 async def _advance_playoff_if_needed(
@@ -569,16 +573,19 @@ async def _advance_playoff_if_needed(
 ) -> None:
     if schedule.kind is not SeasonScheduleKind.PLAYOFF:
         return
-    from app.modules.seasons.playoffs import advance_playoff_match_result
+    from app.modules.seasons.playoffs import PlayoffValidationError, advance_playoff_match_result
 
-    await advance_playoff_match_result(
-        db,
-        match_id=match.id,
-        actor_user_id=actor_user_id,
-        request_id=request_id,
-        now=timestamp,
-        commit=False,
-    )
+    try:
+        await advance_playoff_match_result(
+            db,
+            match_id=match.id,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            now=timestamp,
+            commit=False,
+        )
+    except PlayoffValidationError as error:
+        raise _playoff_locked_error(error.blockers) from error
 
 
 async def submit_match_result(

@@ -1291,6 +1291,9 @@ async def advance_playoff_match_result(
             return PlayoffAdvanceResult(bracket_match=playoff_match, advanced_matches=())
 
         winner_user_id = result.winner_user_id
+        # A corrected winner must unwind the old one so the bracket and the next match agree.
+        if playoff_match.winner_user_id not in (None, winner_user_id):
+            await rewind_playoff_match_result(db, match_id=match_id)
         loser_user_id = _playoff_loser_user_id(
             playoff_match=playoff_match,
             winner_user_id=winner_user_id,

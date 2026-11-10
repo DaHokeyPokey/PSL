@@ -566,6 +566,57 @@ def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:
     assert capabilities.can_invite_users is False
 
 
+def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
+    commissioner = _user(username="commish")
+    member = _user(username="member")
+    season = _scheduled_future_season(commissioner.id)
+    member_row = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=member.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite_acceptance",
+    )
+    db = PublishedScheduleSession(
+        execute_results=[[season], [_commissioner_row(season, commissioner.id)], [member_row]]
+    )
+
+    with pytest.raises(season_services.SeasonParticipantRemovalWindowError):
+        asyncio.run(
+            season_services.remove_season_participant(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                participant_user_id=member.id,
+                request_id="request-remove",
+                now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert member_row.status is SeasonParticipantStatus.ACTIVE
+    assert "FOR UPDATE" in str(db.executed_statements[0])
+
+
+def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+
+    capabilities = asyncio.run(
+        season_shared._participation_capabilities(
+            PublishedScheduleSession(execute_results=[]),
+            season=season,
+            actor_user_id=commissioner.id,
+            actor_participant=_commissioner_row(season, commissioner.id),
+            actor_is_admin=False,
+            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert capabilities.can_remove_participants is False
+
+
 def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner() -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")
