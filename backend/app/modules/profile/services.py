@@ -4,14 +4,13 @@ import asyncio
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
 from sqlalchemy import func, select
 
 from app.core.config import Settings
-from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import services as auth_services
@@ -35,6 +34,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.shared import _business_today
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault import profile_vault as vault_profile_vault
@@ -429,7 +429,7 @@ def _current_round(
 ) -> SeasonScheduleRound | None:
     if not rounds:
         return None
-    today = (now or utc_now()).astimezone(UTC).date()
+    today = _business_today(now)
     active = [round_record for round_record in rounds if round_record.round_start_date is not None]
     started_rounds = [
         round_record

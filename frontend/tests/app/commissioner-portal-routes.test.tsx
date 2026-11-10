@@ -1619,6 +1619,16 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("embermage")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ember@example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/invites/search?limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/invites/search?q=ember%40example.test&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
 
     expect(await screen.findByText("embermage")).toBeTruthy();
     expect(screen.getByText("sentmage")).toBeTruthy();

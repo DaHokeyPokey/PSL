@@ -3,8 +3,8 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   grantAdminMemberRole,
-  listAdminMembers,
   loadAdminRbacRoles,
+  loadAllAdminMembers,
   revokeAdminMemberRole,
   sendAdminAccountInvite,
   type AdminMemberSummary,
@@ -87,14 +87,14 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     let isMounted = true;
     setIsLoading(true);
     setError(null);
-    void Promise.all([listAdminMembers(), loadAdminRbacRoles()])
-      .then(([memberResponse, roleResponse]) => {
+    void Promise.all([loadAllAdminMembers(), loadAdminRbacRoles()])
+      .then(([allMembers, roleResponse]) => {
         if (!isMounted) {
           return;
         }
-        setMembers(memberResponse.items);
+        setMembers(allMembers);
         setRoles(roleResponse.roles);
-        setSelectedRoleByUserId(defaultRoleSelections(memberResponse.items));
+        setSelectedRoleByUserId(defaultRoleSelections(allMembers));
       })
       .catch((caught) => {
         if (isMounted) {
@@ -142,10 +142,10 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await listAdminMembers({ query: searchQuery });
-      setMembers(response.items);
+      const allMembers = await loadAllAdminMembers(searchQuery);
+      setMembers(allMembers);
       setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(response.items));
+      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
     } catch (caught) {
       setError(formatError(caught));
     } finally {
@@ -177,10 +177,10 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
         pendingRoleAssignment.member.id,
         pendingRoleAssignment.roleSlug
       );
-      const response = await listAdminMembers({ query: searchQuery });
-      setMembers(response.items);
+      const allMembers = await loadAllAdminMembers(searchQuery);
+      setMembers(allMembers);
       setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(response.items));
+      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
       setSelectedRoleByUserId((current) => ({ ...current, [pendingRoleAssignment.member.id]: "" }));
       setNotice(`Role assigned to ${pendingRoleAssignment.member.username}.`);
       setPendingRoleAssignment(null);
@@ -200,10 +200,10 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     setError(null);
     try {
       await revokeAdminMemberRole(pendingRoleRemoval.member.id, pendingRoleRemoval.roleSlug);
-      const response = await listAdminMembers({ query: searchQuery });
-      setMembers(response.items);
+      const allMembers = await loadAllAdminMembers(searchQuery);
+      setMembers(allMembers);
       setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(response.items));
+      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
       setNotice(`Role removed from ${pendingRoleRemoval.member.username}.`);
       setPendingRoleRemoval(null);
       queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());

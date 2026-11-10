@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
+from app.modules.admin import midseason_import
 from app.modules.admin.midseason_import import (
     ImportFiles,
     MainImportValidationError,
@@ -1232,6 +1233,31 @@ def test_preview_main_import_rejects_non_contiguous_weeks() -> None:
             b"match_key,week_number,player_one_key,player_two_key,"
             b"player_one_game_wins,player_two_game_wins\n"
             b"m1,2,p1,p2,2,1\n"
+        ),
+    )
+
+    preview = preview_main_import(files)
+
+    assert preview.is_valid is False
+    assert preview.errors[0].code == "non_contiguous_weeks"
+
+
+def test_preview_main_import_rejects_huge_week_without_building_a_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A real range up to this week number would allocate over a gigabyte, so fail instead.
+    def refuse_range(*args: int) -> range:
+        raise AssertionError(f"range{args} was built from an imported week number")
+
+    monkeypatch.setattr(midseason_import, "range", refuse_range, raising=False)
+    files = ImportFiles(
+        season=VALID_FILES.season,
+        season_sets=VALID_FILES.season_sets,
+        players=VALID_FILES.players,
+        matches=(
+            b"match_key,week_number,player_one_key,player_two_key,"
+            b"player_one_game_wins,player_two_game_wins\n"
+            b"m1,20260105,p1,p2,2,1\n"
         ),
     )
 

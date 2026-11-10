@@ -57,6 +57,8 @@ const MAX_COPIES_OPTIONS = [
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 15);
+// shortcut: shows the first 100 members by name and the search box finds the rest, page on hasMore if the league outgrows that.
+const INVITE_CANDIDATE_LIMIT = 100;
 const PLAYOFF_SLOT_OPTIONS = ["2", "4", "6", "8"];
 
 export function UpcomingSeasonsPage() {
@@ -158,7 +160,7 @@ export function UpcomingSeasonsPage() {
 
     setIsSearchingMembers(true);
     setHasLoadedCandidates(false);
-    void searchSeasonInviteCandidates(selectedSeason.id, { limit: 25 })
+    void searchSeasonInviteCandidates(selectedSeason.id, { limit: INVITE_CANDIDATE_LIMIT })
       .then((response) => {
         if (!isMounted) {
           return;
@@ -446,7 +448,7 @@ export function UpcomingSeasonsPage() {
     try {
       const response = await searchSeasonInviteCandidates(selectedSeason.id, {
         query: searchQuery,
-        limit: 25
+        limit: INVITE_CANDIDATE_LIMIT
       });
       setCandidates(response.items);
       setSelectedCandidateIds(new Set());

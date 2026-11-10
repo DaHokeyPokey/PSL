@@ -1099,8 +1099,8 @@ describe("season routes", () => {
     expect(within(matchTableRegion).getByRole("link", { name: "Match details for Planeswalker vs Member" })).toBeTruthy();
     expect(within(matchTableRegion).getByText("Match details")).toBeTruthy();
     expect(within(matchTableRegion).getByText("Time")).toBeTruthy();
-    expect(within(matchTableRegion).getByText("Sat, Jun 6, 7:00 PM")).toBeTruthy();
-    expect(within(matchTableRegion).getByText("(EST)")).toBeTruthy();
+    expect(within(matchTableRegion).getByText("Sat, Jun 6, 3:00 PM EDT")).toBeTruthy();
+    expect(within(matchTableRegion).queryByText("(EST)")).toBeNull();
     expect(within(matchTableRegion).getByText("Result")).toBeTruthy();
     expect(within(matchTableRegion).getAllByText("Planeswalker").length).toBeGreaterThan(0);
     expect(document.querySelector(".psl-season-week-score-pill")?.textContent).toBe("2-1");

@@ -680,7 +680,6 @@ function WeeklyMatchRow({
             <span>Time</span>
             <strong>
               <span>{matchTimeLabel}</span>
-              {matchTimeLabel !== "TBD" ? <span className="psl-season-week-timezone">(EST)</span> : null}
             </strong>
           </div>
           <div>
@@ -1125,7 +1124,9 @@ function formatDisplayDateTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
     month: "short",
-    timeZone: "UTC",
+    // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
+    timeZone: "America/New_York",
+    timeZoneName: "short",
     weekday: "short"
   }).format(new Date(value));
 }

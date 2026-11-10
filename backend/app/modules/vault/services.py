@@ -26,6 +26,7 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
+from app.modules.seasons.shared import _business_today
 from app.modules.users.models import User
 from app.modules.vault.models import (
     ProfileVaultEntry,
@@ -358,7 +359,7 @@ def _ensure_player_weekly_intake_window_open(
     week_number: int,
     timestamp: datetime,
 ) -> None:
-    if timestamp.date() >= _week_end_date(season=season, week_number=week_number):
+    if _business_today(timestamp) >= _week_end_date(season=season, week_number=week_number):
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
             message="Weekly intake edits are closed for this week.",

@@ -21,7 +21,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import avatars
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
-from app.modules.seasons.models import Season, SeasonStatus, WeekDay
+from app.modules.seasons.models import Season, SeasonScheduleRound, SeasonStatus, WeekDay
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
@@ -505,6 +505,18 @@ def test_inspect_avatar_upload_rejects_too_large_image() -> None:
         )
 
     assert exc_info.value.code == "avatar_too_large"
+
+
+def test_current_round_changes_at_new_york_midnight() -> None:
+    week_one = SeasonScheduleRound(round_number=1, round_start_date=date(2026, 6, 6))
+    week_two = SeasonScheduleRound(round_number=2, round_start_date=date(2026, 6, 13))
+    rounds = (week_one, week_two)
+    # 03:59 UTC on Jun 13 is still 11:59 PM on Jun 12 in New York.
+    before_midnight = datetime(2026, 6, 13, 3, 59, tzinfo=UTC)
+    midnight = datetime(2026, 6, 13, 4, 0, tzinfo=UTC)
+
+    assert profile_services._current_round(rounds, now=before_midnight) is week_one
+    assert profile_services._current_round(rounds, now=midnight) is week_two
 
 
 def test_admin_profile_current_season_links_active_season_without_participation() -> None:
