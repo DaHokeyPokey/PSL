@@ -645,10 +645,24 @@ async def _load_pending_invites(
     )
     return list(result.scalars().all())
 
+async def _load_live_invites(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    now: datetime,
+) -> list[SeasonInvite]:
+    # Expired invites stay PENDING until something closes them, but can no longer be accepted.
+    return [
+        invite
+        for invite in await _load_pending_invites(db, season_id=season_id)
+        if invite.expires_at > now
+    ]
+
 async def _load_pending_invite_results(
     db: SeasonDbSession,
     *,
     season: Season,
+    now: datetime,
 ) -> list[SeasonInviteMutationResult]:
     invitee_user = aliased(User)
     invited_by_user = aliased(User)
@@ -671,6 +685,7 @@ async def _load_pending_invite_results(
             actor=invited_by,
         )
         for invite, invitee, invited_by in rows
+        if invite.expires_at > now
     ]
 
 async def _load_active_participant(
@@ -701,21 +716,6 @@ async def _load_participant(
         )
     )
     return cast(SeasonParticipant | None, result.scalars().first())
-
-async def _has_pending_invite(
-    db: SeasonDbSession,
-    *,
-    season_id: uuid.UUID,
-    user_id: uuid.UUID,
-) -> bool:
-    result = await db.execute(
-        select(SeasonInvite).where(
-            SeasonInvite.season_id == season_id,
-            SeasonInvite.invitee_user_id == user_id,
-            SeasonInvite.status == SeasonInviteStatus.PENDING,
-        )
-    )
-    return result.scalars().first() is not None
 
 async def _load_pending_invite_for_user(
     db: SeasonDbSession,
@@ -887,7 +887,7 @@ async def _build_detail_result(
     actor_user_id: uuid.UUID,
 ) -> SeasonDetailResult:
     active_participants = await _load_active_participants(db, season_id=season.id)
-    pending_invites = await _load_pending_invites(db, season_id=season.id)
+    pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
     additional_selected_sets = await _load_season_additional_sets(db, season_id=season.id)
     if not additional_selected_sets and season.secondary_selected_set_id is not None:
         legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)

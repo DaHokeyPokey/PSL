@@ -13,6 +13,7 @@ from app.modules.auth.models import AccountActionToken, AccountActionTokenType
 TOKEN_HASH_PURPOSE = "account-action-token"
 EMAIL_VERIFICATION_TOKEN_TTL = timedelta(hours=1)
 PASSWORD_RESET_TOKEN_TTL = timedelta(minutes=15)
+ACCOUNT_INVITE_TOKEN_TTL = timedelta(days=7)
 
 ACCOUNT_ACTION_TOKEN_TTLS = {
     AccountActionTokenType.EMAIL_VERIFICATION: EMAIL_VERIFICATION_TOKEN_TTL,
@@ -47,6 +48,7 @@ def build_account_action_token(
     token_type: AccountActionTokenType,
     sent_to_email: str,
     now: datetime | None = None,
+    ttl: timedelta | None = None,
 ) -> CreatedAccountActionToken:
     created_at = now or utc_now()
     raw_token = generate_urlsafe_token()
@@ -56,7 +58,7 @@ def build_account_action_token(
         token_type=token_type,
         token_hash=account_action_token_hash(raw_token),
         sent_to_email=sent_to_email,
-        expires_at=created_at + ACCOUNT_ACTION_TOKEN_TTLS[token_type],
+        expires_at=created_at + (ttl or ACCOUNT_ACTION_TOKEN_TTLS[token_type]),
     )
     return CreatedAccountActionToken(raw_token=raw_token, token=token)
 
@@ -68,12 +70,14 @@ async def create_account_action_token(
     token_type: AccountActionTokenType,
     sent_to_email: str,
     now: datetime | None = None,
+    ttl: timedelta | None = None,
 ) -> CreatedAccountActionToken:
     created = build_account_action_token(
         user_id=user_id,
         token_type=token_type,
         sent_to_email=sent_to_email,
         now=now,
+        ttl=ttl,
     )
     timestamp = now or utc_now()
 

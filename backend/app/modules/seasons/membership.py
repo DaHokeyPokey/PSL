@@ -49,10 +49,10 @@ from .shared import (
     _load_active_participants,
     _load_invite,
     _load_invite_by_raw_token,
+    _load_live_invites,
     _load_participant,
     _load_pending_invite_for_user,
     _load_pending_invite_results,
-    _load_pending_invites,
     _load_season,
     _load_season_for_update,
     _load_user,
@@ -97,7 +97,7 @@ async def list_season_participants(
         now=timestamp,
     )
     pending_invites = (
-        await _load_pending_invite_results(db, season=season)
+        await _load_pending_invite_results(db, season=season, now=timestamp)
         if capabilities.can_invite_users
         else []
     )
@@ -211,7 +211,11 @@ async def search_season_invite_candidates(
         if user.id in active_participant_user_ids:
             invite_status: SeasonInviteCandidateStatus = "accepted"
             can_invite = False
-        elif candidate_invite is not None and candidate_invite.status is SeasonInviteStatus.PENDING:
+        elif (
+            candidate_invite is not None
+            and candidate_invite.status is SeasonInviteStatus.PENDING
+            and candidate_invite.expires_at > timestamp
+        ):
             invite_status = "pending"
             can_invite = False
         elif (
@@ -331,14 +335,23 @@ async def send_season_invite(
                 message="User is already a season participant.",
                 status_code=409,
             )
-        if await _load_pending_invite_for_user(db, season_id=season.id, user_id=invitee.id):
-            raise SeasonInviteValidationError(
-                code="invite_already_pending",
-                message="A pending invite already exists.",
-                status_code=409,
-            )
+        existing_invite = await _load_pending_invite_for_user(
+            db,
+            season_id=season.id,
+            user_id=invitee.id,
+        )
+        if existing_invite is not None:
+            if existing_invite.expires_at > timestamp:
+                raise SeasonInviteValidationError(
+                    code="invite_already_pending",
+                    message="A pending invite already exists.",
+                    status_code=409,
+                )
+            # The one-pending-invite-per-player index would reject the new row otherwise.
+            existing_invite.status = SeasonInviteStatus.EXPIRED
+            await db.flush()
         active_participants = await _load_active_participants(db, season_id=season.id)
-        pending_invites = await _load_pending_invites(db, season_id=season.id)
+        pending_invites = await _load_live_invites(db, season_id=season.id, now=timestamp)
         if (
             _count_active_members(season, active_participants) + len(pending_invites)
             >= season.participant_limit
@@ -573,6 +586,7 @@ async def accept_current_user_season_invite(
             invite is None
             or invite.invitee_user_id != actor_user_id
             or invite.status is not SeasonInviteStatus.PENDING
+            or invite.expires_at <= timestamp
         ):
             raise InvalidSeasonInviteTokenError()
         season = await _load_season_for_update(db, season_id=invite.season_id)
@@ -738,6 +752,7 @@ async def decline_current_user_season_invite(
             invite is None
             or invite.invitee_user_id != actor_user_id
             or invite.status is not SeasonInviteStatus.PENDING
+            or invite.expires_at <= timestamp
         ):
             raise InvalidSeasonInviteTokenError()
         season = await _lock_season_for_decline(db, invite=invite)
