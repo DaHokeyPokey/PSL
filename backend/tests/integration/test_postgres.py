@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -47,6 +47,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffMatch,
     SeasonSchedule,
     SeasonScheduleKind,
+    SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
@@ -803,6 +804,154 @@ def test_undoing_a_playoff_result_rewinds_the_bracket_in_postgres(
     integration_loop.run_until_complete(check_rewind())
 
 
+async def _wait_for_a_blocked_connection(sessionmaker: Any) -> None:
+    async with sessionmaker() as observer:
+        for _ in range(200):
+            blocked = await observer.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            # A new transaction is needed for a fresh view of pg_stat_activity.
+            await observer.rollback()
+            if blocked:
+                return
+            await asyncio.sleep(0.05)
+    pytest.fail("No connection reached a row lock in time.")
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_publish_schedule_rereads_a_commissioner_flag_changed_after_the_season_was_loaded(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id, first_id, second_id = uuid4(), uuid4(), uuid4()
+    season_id, schedule_id, round_id = uuid4(), uuid4(), uuid4()
+    participant_ids = {first_id: uuid4(), second_id: uuid4()}
+
+    async def check_publication() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, *participant_ids):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today,
+                    season_end_date=today + timedelta(days=56),
+                    playoff_start_date=today + timedelta(days=63),
+                    playoff_end_date=today + timedelta(days=77),
+                    participant_limit=8,
+                    include_commissioner_as_member=False,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            for user_id, participant_id in participant_ids.items():
+                session.add(
+                    SeasonParticipant(
+                        id=participant_id,
+                        season_id=season_id,
+                        user_id=user_id,
+                        role=SeasonParticipantRole.MEMBER,
+                        status=SeasonParticipantStatus.ACTIVE,
+                        joined_at=now,
+                    )
+                )
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.REGULAR_SEASON,
+                    status=SeasonScheduleStatus.DRAFT,
+                    version=1,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonScheduleRound(
+                    id=round_id,
+                    schedule_id=schedule_id,
+                    round_number=1,
+                    label="Week 1",
+                    round_start_date=today,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonMatch(
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    round_id=round_id,
+                    status=SeasonMatchStatus.SCHEDULED,
+                    is_bye=False,
+                    player_one_participant_id=participant_ids[first_id],
+                    player_two_participant_id=participant_ids[second_id],
+                    player_one_user_id=first_id,
+                    player_two_user_id=second_id,
+                )
+            )
+            for display_order, (user_id, participant_id) in enumerate(
+                participant_ids.items(), start=1
+            ):
+                session.add(
+                    SeasonScheduleParticipant(
+                        schedule_id=schedule_id,
+                        season_participant_id=participant_id,
+                        user_id=user_id,
+                        display_order=display_order,
+                    )
+                )
+
+        async with sessionmaker() as dashboard_session:
+            # The dashboard loads the season before auto-publish takes its lock.
+            preloaded = await dashboard_session.get(Season, season_id)
+            assert preloaded is not None
+            assert preloaded.include_commissioner_as_member is False
+
+            async with sessionmaker.begin() as settings_session:
+                await settings_session.execute(
+                    update(Season)
+                    .where(Season.id == season_id)
+                    .values(include_commissioner_as_member=True)
+                )
+
+            with pytest.raises(schedule_services.ScheduleValidationError) as error:
+                await schedule_services.publish_schedule(
+                    dashboard_session,
+                    season_id=season_id,
+                    actor_user_id=commissioner_id,
+                    actor_global_roles=(),
+                )
+
+        assert "schedule_membership_changed" in error.value.blockers
+
+    integration_loop.run_until_complete(check_publication())
+
+
 @pytest.mark.usefixtures("postgres_engine")
 def test_decline_waits_for_publication_and_keeps_its_cancellation(
     integration_loop: asyncio.AbstractEventLoop,
@@ -871,8 +1020,7 @@ def test_decline_waits_for_publication_and_keeps_its_cancellation(
                     invite_id=invite_id,
                 )
             )
-            await asyncio.sleep(0.5)
-            assert not decline.done()
+            await _wait_for_a_blocked_connection(sessionmaker)
 
             await schedule_services._cancel_pending_invites(
                 publisher,

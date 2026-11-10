@@ -335,7 +335,8 @@ async def _load_season(
 ) -> Season | None:
     statement = select(Season).where(Season.id == season_id)
     if for_update:
-        statement = statement.with_for_update()
+        # The session may already hold a copy of this row from before the lock.
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     result = await db.execute(statement)
     return cast(Season | None, result.scalars().first())
 

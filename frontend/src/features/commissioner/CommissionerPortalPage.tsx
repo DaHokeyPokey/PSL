@@ -840,6 +840,15 @@ function DashboardScheduleSection({
     : [];
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
   const visibleWeek = weeks[safePageIndex];
+  // A fixture can include someone the member list hides, such as an opted-out commissioner.
+  const playerOptions = [
+    ...new Map([
+      ...members.map((member): [string, string] => [member.user.id, member.user.username]),
+      ...(schedule?.matches ?? [])
+        .flatMap((match) => [match.playerOne, match.playerTwo])
+        .flatMap((player): [string, string][] => (player ? [[player.id, player.username]] : []))
+    ])
+  ];
 
   return (
     <section className="psl-commissioner-panel psl-commissioner-dashboard-schedule" aria-label="Current season schedule">
@@ -1006,9 +1015,9 @@ function DashboardScheduleSection({
                             onChange={(event) => onUpdateEditField("playerOneUserId", event.target.value)}
                             value={editForm.playerOneUserId}
                           >
-                            {members.map((member) => (
-                              <option key={member.user.id} value={member.user.id}>
-                                {member.user.username}
+                            {playerOptions.map(([playerId, username]) => (
+                              <option key={playerId} value={playerId}>
+                                {username}
                               </option>
                             ))}
                           </select>
@@ -1020,9 +1029,9 @@ function DashboardScheduleSection({
                             onChange={(event) => onUpdateEditField("playerTwoUserId", event.target.value)}
                             value={editForm.playerTwoUserId}
                           >
-                            {members.map((member) => (
-                              <option key={member.user.id} value={member.user.id}>
-                                {member.user.username}
+                            {playerOptions.map(([playerId, username]) => (
+                              <option key={playerId} value={playerId}>
+                                {username}
                               </option>
                             ))}
                           </select>

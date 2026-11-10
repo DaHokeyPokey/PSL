@@ -924,6 +924,50 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
   });
 
+  it("keeps a scheduled player the member list hides available in the match editor", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            include_commissioner_as_member: false,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 3",
+          members: [
+            {
+              user: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              position: 1,
+              match_record: "1-1",
+              total_card_pool_count: 48
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(scheduleEnvelope({}, "2099-07-11", "2099-07-18"))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match commish vs embermage" }));
+
+    const playerOne = within(schedule).getByLabelText("Player one") as HTMLSelectElement;
+    const playerTwo = within(schedule).getByLabelText("Player two") as HTMLSelectElement;
+    expect(playerOne.value).toBe("user-1");
+    expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["embermage", "commish"]);
+  });
+
   function unpublishedScheduleFetchMock(draftBlockers: string[]) {
     let hasFreshDraft = false;
     let isPublished = false;
