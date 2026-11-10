@@ -347,7 +347,7 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/{invite_id}/accept` - accepts a pending invite for the authenticated invitee without a token body.
 - `POST /api/v1/seasons/invites/{invite_id}/decline` - declines a pending invite for the authenticated invitee without a token body.
-- `GET /api/v1/seasons/notifications` - returns the current user's notifications.
+- `GET /api/v1/seasons/notifications` - returns the current user's notifications. Season invite notifications include `invite_actionable`, which is false once the invite has expired or closed.
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 

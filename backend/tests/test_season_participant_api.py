@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +11,7 @@ from app.db.session import get_db_session
 from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import require_verified_user
+from app.modules.seasons import membership as season_membership
 from app.modules.seasons import schedules as season_schedules
 from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
@@ -466,7 +467,15 @@ def test_invite_cannot_be_accepted_by_id_once_a_schedule_is_published() -> None:
         sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
     )
     db = PublishedScheduleSession(
-        execute_results=[[invite], [season], [], [invitee], [commissioner], []]
+        execute_results=[
+            [invite],
+            [season],
+            [SeasonInviteStatus.PENDING],
+            [],
+            [invitee],
+            [commissioner],
+            [],
+        ]
     )
 
     with pytest.raises(season_services.SeasonParticipationWindowError):
@@ -498,7 +507,15 @@ def test_invite_cannot_be_accepted_by_token_once_a_schedule_is_published() -> No
         sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
     )
     db = PublishedScheduleSession(
-        execute_results=[[invite], [season], [], [invitee], [commissioner], []]
+        execute_results=[
+            [invite],
+            [season],
+            [SeasonInviteStatus.PENDING],
+            [],
+            [invitee],
+            [commissioner],
+            [],
+        ]
     )
 
     with pytest.raises(season_services.SeasonParticipationWindowError):
@@ -807,6 +824,101 @@ def test_publication_still_closes_expired_invites() -> None:
     assert expired_invite.status is SeasonInviteStatus.CANCELED
 
 
+class InviteStatusAfterLockSession(FakeSeasonSession):
+    """Answers the re-read of the invite's status; every other query stays in queue order."""
+
+    def __init__(
+        self,
+        execute_results: list[list[object]],
+        *,
+        status_after_lock: SeasonInviteStatus,
+    ) -> None:
+        super().__init__(execute_results=execute_results)
+        self.status_after_lock = status_after_lock
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        if str(statement).startswith("SELECT season_invites.status"):
+            return FakeExecuteResult([self.status_after_lock])
+        return await super().execute(statement)
+
+
+def _accept_by(
+    path: str,
+    db: FakeSeasonSession,
+    *,
+    invite: SeasonInvite,
+    invitee: User,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    accept = (
+        season_services.accept_current_user_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            invite_id=invite.id,
+            now=now,
+        )
+        if path == "by_id"
+        else season_services.accept_season_invite(
+            db,
+            actor_user_id=invitee.id,
+            raw_invite_token="raw-token",
+            now=now,
+        )
+    )
+    return asyncio.run(accept)
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+def test_accept_refuses_an_invite_replaced_while_waiting_for_the_season_lock(path: str) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    db = InviteStatusAfterLockSession(
+        execute_results=[[invite], [season], [], [], [invitee], [commissioner], []],
+        status_after_lock=SeasonInviteStatus.EXPIRED,
+    )
+
+    with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+        _accept_by(
+            path,
+            db,
+            invite=invite,
+            invitee=invitee,
+            now=EXPIRED_AT - timedelta(seconds=1),
+        )
+
+    assert invite.status is SeasonInviteStatus.PENDING
+    assert not [item for item in db.added if isinstance(item, SeasonParticipant)]
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+def test_accept_refuses_an_invite_that_expires_while_waiting_for_the_season_lock(
+    path: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    db = InviteStatusAfterLockSession(
+        execute_results=[[invite], [season], [], [], [invitee], [commissioner], []],
+        status_after_lock=SeasonInviteStatus.PENDING,
+    )
+    clock = iter([EXPIRED_AT - timedelta(seconds=1)])
+    monkeypatch.setattr(season_membership, "utc_now", lambda: next(clock, EXPIRED_AT))
+
+    with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+        _accept_by(path, db, invite=invite, invitee=invitee)
+
+    assert invite.status is SeasonInviteStatus.PENDING
+    assert not [item for item in db.added if isinstance(item, SeasonParticipant)]
+    assert db.commit_count == 0
+
+
 def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:
     commissioner = _user(username="commish")
     season = _scheduled_future_season(commissioner.id)
@@ -949,6 +1061,7 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
         execute_results=[
             [accepted_invite],
             [season],
+            [SeasonInviteStatus.PENDING],
             [],
             [],
             [invitee],

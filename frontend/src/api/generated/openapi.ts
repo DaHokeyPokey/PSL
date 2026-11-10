@@ -2423,6 +2423,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Invite Actionable */
+            invite_actionable: boolean | null;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;

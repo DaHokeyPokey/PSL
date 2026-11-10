@@ -227,6 +227,7 @@ export interface SeasonNotification {
   body: string | null;
   resourceType: string | null;
   resourceId: string | null;
+  inviteClosed: boolean;
   metadata: Record<string, unknown>;
   readAt: string | null;
   archivedAt: string | null;
@@ -1316,6 +1317,7 @@ function normalizeNotification(value: ApiSchema<"NotificationResponse">): Season
     body: readNullableString(notification, "body"),
     resourceType: readNullableString(notification, "resource_type"),
     resourceId: readNullableString(notification, "resource_id"),
+    inviteClosed: notification.invite_actionable === false,
     metadata: normalizeMetadata(notification.metadata),
     readAt: readNullableString(notification, "read_at"),
     archivedAt: readNullableString(notification, "archived_at"),

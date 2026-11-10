@@ -12,6 +12,9 @@ from app.core.security import utc_now
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
+    NotificationType,
+    SeasonInvite,
+    SeasonInviteStatus,
 )
 
 from .shared import (
@@ -40,11 +43,33 @@ async def list_notifications(
         .offset(offset)
     )
     rows = list(result.scalars().all())
+    notifications = cast(list[Notification], rows[:limit])
     return NotificationPage(
-        notifications=cast(list[Notification], rows[:limit]),
+        notifications=notifications,
         limit=limit,
         offset=offset,
         has_more=len(rows) > limit,
+        actionable_invite_ids=await _load_actionable_invite_ids(db, notifications),
+    )
+
+async def _load_actionable_invite_ids(
+    db: SeasonDbSession,
+    notifications: list[Notification],
+) -> frozenset[uuid.UUID]:
+    invite_ids = [
+        notification.resource_id
+        for notification in notifications
+        if notification.type is NotificationType.SEASON_INVITE
+        and notification.resource_id is not None
+    ]
+    if not invite_ids:
+        return frozenset()
+    now = utc_now()
+    result = await db.execute(select(SeasonInvite).where(SeasonInvite.id.in_(invite_ids)))
+    return frozenset(
+        invite.id
+        for invite in cast(list[SeasonInvite], result.scalars().all())
+        if invite.status is SeasonInviteStatus.PENDING and invite.expires_at > now
     )
 
 async def mark_notification_read(

@@ -112,7 +112,10 @@ function profileResponse({
   });
 }
 
-function seasonInviteNotificationResponse(status = "unread"): Record<string, unknown> {
+function seasonInviteNotificationResponse(
+  status = "unread",
+  inviteActionable: boolean | null = true
+): Record<string, unknown> {
   return {
     id: "notification-1",
     season_id: "season-1",
@@ -123,6 +126,7 @@ function seasonInviteNotificationResponse(status = "unread"): Record<string, unk
     body: "You were invited to Friday Sealed.",
     resource_type: "season_invite",
     resource_id: "invite-1",
+    invite_actionable: inviteActionable,
     metadata: {
       invited_by_display_name: "Commander",
       invited_by_username: "commish",
@@ -692,6 +696,52 @@ describe("AppShell", () => {
       );
     });
     expect(await screen.findByText("Invite declined.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("shows a closed invite without answer buttons in the profile notification detail", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse("unread", false)],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read", null) });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed - Invite/i }));
+    await screen.findByText("No unread messages.");
+
+    expect(screen.getByText("This invite is no longer available.")).toBeTruthy();
+    expect(
+      screen.queryByText("You have been invited to accept or decline this season invite.")
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });

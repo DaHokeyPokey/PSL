@@ -498,9 +498,7 @@ async def accept_season_invite(
         )
         if invite is None or invite.invitee_user_id != actor_user_id:
             raise InvalidSeasonInviteTokenError()
-        season = await _load_season_for_update(db, season_id=invite.season_id)
-        if season is None:
-            raise InvalidSeasonInviteTokenError()
+        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         if not await _season_joining_open(db, season=season, now=timestamp):
             raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
@@ -589,9 +587,7 @@ async def accept_current_user_season_invite(
             or invite.expires_at <= timestamp
         ):
             raise InvalidSeasonInviteTokenError()
-        season = await _load_season_for_update(db, season_id=invite.season_id)
-        if season is None:
-            raise InvalidSeasonInviteTokenError()
+        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         if not await _season_joining_open(db, season=season, now=timestamp):
             raise SeasonParticipationWindowError()
         active_participants = await _load_active_participants(db, season_id=season.id)
@@ -662,10 +658,11 @@ async def accept_current_user_season_invite(
         await db.rollback()
         raise
 
-async def _lock_season_for_decline(
+async def _lock_season_for_invite_answer(
     db: SeasonDbSession,
     *,
     invite: SeasonInvite,
+    now: datetime | None,
 ) -> Season:
     # Take publication's lock before any write, so the two can't deadlock.
     season = await _load_season_for_update(db, season_id=invite.season_id)
@@ -675,7 +672,11 @@ async def _lock_season_for_decline(
     status_result = await db.execute(
         select(SeasonInvite.status).where(SeasonInvite.id == invite.id)
     )
-    if status_result.scalars().first() is not SeasonInviteStatus.PENDING:
+    # expires_at never changes after creation, but the wait for the lock can outlast it.
+    if (
+        status_result.scalars().first() is not SeasonInviteStatus.PENDING
+        or invite.expires_at <= (now or utc_now())
+    ):
         raise InvalidSeasonInviteTokenError()
     return season
 
@@ -696,7 +697,7 @@ async def decline_season_invite(
         )
         if invite is None or invite.invitee_user_id != actor_user_id:
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_decline(db, invite=invite)
+        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
         if invitee is None or inviter is None:
@@ -755,7 +756,7 @@ async def decline_current_user_season_invite(
             or invite.expires_at <= timestamp
         ):
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_decline(db, invite=invite)
+        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
         if invitee is None or inviter is None:

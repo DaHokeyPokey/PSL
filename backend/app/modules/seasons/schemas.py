@@ -575,13 +575,20 @@ class NotificationResponse(BaseModel):
     body: str | None
     resource_type: str | None
     resource_id: uuid.UUID | None
+    # Only the notification list fills this in, and only for season invites.
+    invite_actionable: bool | None
     metadata: dict[str, object]
     read_at: datetime | None
     archived_at: datetime | None
     created_at: datetime | None
 
     @classmethod
-    def from_notification(cls, notification: Notification) -> Self:
+    def from_notification(
+        cls,
+        notification: Notification,
+        *,
+        invite_actionable: bool | None = None,
+    ) -> Self:
         return cls(
             id=notification.id,
             season_id=notification.season_id,
@@ -592,6 +599,7 @@ class NotificationResponse(BaseModel):
             body=notification.body,
             resource_type=notification.resource_type,
             resource_id=notification.resource_id,
+            invite_actionable=invite_actionable,
             metadata=dict(notification.metadata_json),
             read_at=notification.read_at,
             archived_at=notification.archived_at,
@@ -607,7 +615,14 @@ class NotificationsResponse(BaseModel):
     def from_page(cls, page: NotificationPage) -> Self:
         return cls(
             items=[
-                NotificationResponse.from_notification(notification)
+                NotificationResponse.from_notification(
+                    notification,
+                    invite_actionable=(
+                        notification.resource_id in page.actionable_invite_ids
+                        if notification.type is NotificationType.SEASON_INVITE
+                        else None
+                    ),
+                )
                 for notification in page.notifications
             ],
             pagination=SearchPagination(

@@ -196,6 +196,7 @@ class NotificationPage:
     limit: int
     offset: int
     has_more: bool
+    actionable_invite_ids: frozenset[uuid.UUID]
 
 class SeasonServiceError(Exception):
     def __init__(self, *, status_code: int, code: str, message: str) -> None:
