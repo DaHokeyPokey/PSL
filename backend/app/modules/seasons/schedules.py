@@ -17,6 +17,7 @@ from app.modules.seasons.models import (
     NotificationStatus,
     NotificationType,
     Season,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -31,7 +32,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import _participant_counts_as_member
+from app.modules.seasons.shared import _load_pending_invites, _participant_counts_as_member
 from app.modules.users.models import User, UserStatus
 
 
@@ -1215,6 +1216,35 @@ async def validate_draft_schedule(
     )
 
 
+async def _cancel_pending_invites(
+    db: ScheduleDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    request_id: str | None,
+    timestamp: datetime,
+) -> None:
+    # Joining closes at publication, so these could otherwise never be accepted yet still hold slots.
+    for invite in await _load_pending_invites(db, season_id=season_id):
+        invite.status = SeasonInviteStatus.CANCELED
+        invite.canceled_at = timestamp
+        invite.canceled_by_user_id = actor_user_id
+        await write_audit_event(
+            db,
+            action="invite.cancel",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_invite",
+            resource_id=invite.id,
+            season_id=season_id,
+            request_id=request_id,
+            metadata={
+                "invitee_user_id": str(invite.invitee_user_id),
+                "reason": "schedule_published",
+            },
+        )
+
+
 async def publish_schedule(
     db: ScheduleDbSession,
     *,
@@ -1270,6 +1300,13 @@ async def publish_schedule(
         draft_schedule.published_at = timestamp
         draft_schedule.published_by_user_id = actor_user_id
         await db.flush()
+        await _cancel_pending_invites(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
         await write_audit_event(
             db,
             action="schedule.publish",

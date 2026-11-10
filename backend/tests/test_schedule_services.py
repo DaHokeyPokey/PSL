@@ -12,6 +12,8 @@ from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons.models import (
     Notification,
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchStatus,
     SeasonParticipant,
@@ -32,6 +34,7 @@ from app.modules.seasons.schedules import (
     generate_draft_schedule,
     generate_round_robin_draft,
     get_schedule,
+    publish_schedule,
     published_match_edit_blockers,
     replace_manual_draft_schedule,
     set_agreed_match_time,
@@ -396,23 +399,11 @@ def test_create_or_replace_draft_schedule_flushes_rounds_before_matches() -> Non
     assert db.rollback_count == 0
 
 
-@pytest.mark.parametrize(
-    ("late_joiner_count", "expected_blockers"),
-    [(0, ()), (1, ("schedule_membership_changed",))],
-)
-def test_validate_draft_schedule_blocks_when_members_changed_after_the_draft(
-    late_joiner_count: int,
-    expected_blockers: tuple[str, ...],
-) -> None:
-    commissioner = _user(username="commissioner")
-    season = _season(commissioner.id, include_commissioner_as_member=False)
-    commissioner_row = _participant(season.id, commissioner.id, 0)
-    first_row, second_row = (
-        _participant(season.id, uuid.uuid4(), index) for index in (1, 2)
-    )
-    late_rows = [
-        _participant(season.id, uuid.uuid4(), 3 + index) for index in range(late_joiner_count)
-    ]
+def _two_player_draft(
+    season: Season,
+    first_row: SeasonParticipant,
+    second_row: SeasonParticipant,
+) -> tuple[SeasonSchedule, SeasonScheduleRound, SeasonMatch, list[object]]:
     draft = SeasonSchedule(
         id=uuid.uuid4(),
         season_id=season.id,
@@ -448,6 +439,99 @@ def test_validate_draft_schedule_blocks_when_members_changed_after_the_draft(
         )
         for order, row in enumerate((first_row, second_row), start=1)
     ]
+    return draft, round_record, match, saved_players
+
+
+class RoutedScheduleSession(FakeScheduleSession):
+    """Answers each query by the model it selects, so the test doesn't depend on query order."""
+
+    def __init__(self, rows: list[object]) -> None:
+        super().__init__()
+        self.rows = rows
+
+    async def execute(self, statement: Any) -> FakeExecuteResult:
+        entity = statement.column_descriptions[0]["entity"]
+        params = list(statement.compile().params.values())
+        return FakeExecuteResult(
+            [
+                row
+                for row in self.rows
+                if isinstance(row, entity)
+                and (not isinstance(row, SeasonSchedule) or row.status in params)
+            ]
+        )
+
+
+def test_publish_schedule_cancels_pending_invites() -> None:
+    commissioner = _user(username="commissioner")
+    season = _season(commissioner.id, include_commissioner_as_member=False)
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    first_row, second_row = (_participant(season.id, uuid.uuid4(), index) for index in (1, 2))
+    draft, round_record, match, saved_players = _two_player_draft(season, first_row, second_row)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=uuid.uuid4(),
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:pending",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
+    )
+    db = RoutedScheduleSession(
+        [
+            season,
+            commissioner_row,
+            first_row,
+            second_row,
+            draft,
+            round_record,
+            match,
+            *saved_players,
+            invite,
+        ]
+    )
+    published_at = datetime(2099, 5, 20, 12, 0, tzinfo=UTC)
+
+    asyncio.run(
+        publish_schedule(
+            db,
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            request_id="request-publish",
+            now=published_at,
+        )
+    )
+
+    assert draft.status is SeasonScheduleStatus.PUBLISHED
+    assert invite.status is SeasonInviteStatus.CANCELED
+    assert invite.canceled_at == published_at
+    assert invite.canceled_by_user_id == commissioner.id
+    assert [item.action for item in db.added if isinstance(item, AuditLog)] == [
+        "invite.cancel",
+        "schedule.publish",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("late_joiner_count", "expected_blockers"),
+    [(0, ()), (1, ("schedule_membership_changed",))],
+)
+def test_validate_draft_schedule_blocks_when_members_changed_after_the_draft(
+    late_joiner_count: int,
+    expected_blockers: tuple[str, ...],
+) -> None:
+    commissioner = _user(username="commissioner")
+    season = _season(commissioner.id, include_commissioner_as_member=False)
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    first_row, second_row = (
+        _participant(season.id, uuid.uuid4(), index) for index in (1, 2)
+    )
+    late_rows = [
+        _participant(season.id, uuid.uuid4(), 3 + index) for index in range(late_joiner_count)
+    ]
+    draft, round_record, match, saved_players = _two_player_draft(season, first_row, second_row)
     db = FakeScheduleQuerySession(
         execute_results=[
             [season],

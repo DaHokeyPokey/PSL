@@ -498,6 +498,116 @@ async def publish_locked_update(
     )
 
 
+class PublishedScheduleSession(FakeSeasonSession):
+    """Answers the published-schedule lookup; every other query stays in queue order."""
+
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        super().__init__(execute_results)
+        self.statements: list[str] = []
+        self.published_lookups = 0
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        self.statements.append(str(statement))
+        if "season_schedules" in self.statements[-1]:
+            self.published_lookups += 1
+            return FakeExecuteResult([uuid.uuid4()])
+        return await super().execute(statement)
+
+
+def _duplicate_name_session(season: Season, set_record: ScryfallSet) -> PublishedScheduleSession:
+    participant = _participant(season.id, season.created_by_user_id)
+    duplicate = _season(uuid.uuid4(), None, name="Friday Sealed", status=SeasonStatus.SCHEDULED)
+    return PublishedScheduleSession(
+        execute_results=[
+            [season],
+            [participant],
+            [set_record],
+            [],
+            [participant],
+            [],
+            [duplicate],
+        ]
+    )
+
+
+async def _rename_with_commissioner_counting(
+    db: FakeSeasonSession,
+    *,
+    season: Season,
+    include_commissioner_as_member: bool,
+) -> object:
+    return await season_lifecycle.update_season_settings(
+        db,
+        season_id=season.id,
+        actor_user_id=season.created_by_user_id,
+        actor_is_admin=False,
+        selected_set_id=season.selected_set_id,
+        secondary_selected_set_id=season.secondary_selected_set_id,
+        name="Friday Sealed",
+        season_start_date=season.season_start_date,
+        week_start_day=season.week_start_day,
+        business_timezone=season.business_timezone,
+        season_end_date=season.season_end_date,
+        playoff_start_date=season.playoff_start_date,
+        playoff_end_date=season.playoff_end_date,
+        playoff_slots=season.playoff_slots,
+        participant_limit=season.participant_limit,
+        deck_minimum_size=season.deck_minimum_size,
+        initial_pack_count=season.initial_pack_count,
+        season_pack_count=season.season_pack_count,
+        secondary_season_pack_count=season.secondary_season_pack_count,
+        max_copies_per_card=season.max_copies_per_card,
+        include_commissioner_as_member=include_commissioner_as_member,
+    )
+
+
+@pytest.mark.parametrize("currently_included", [False, True])
+def test_commissioner_member_count_is_locked_once_a_schedule_is_published(
+    currently_included: bool,
+) -> None:
+    set_record = _set_record()
+    season = _season(
+        uuid.uuid4(),
+        set_record.id,
+        status=SeasonStatus.SCHEDULED,
+        include_commissioner_as_member=currently_included,
+    )
+    db = _duplicate_name_session(season, set_record)
+
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=not currently_included,
+            )
+        )
+
+    assert exc_info.value.code == "commissioner_member_count_locked"
+    assert season.include_commissioner_as_member is currently_included
+    assert "FOR UPDATE" in db.statements[0]
+    assert db.commit_count == 0
+
+
+def test_other_settings_stay_editable_once_a_schedule_is_published() -> None:
+    set_record = _set_record()
+    season = _season(uuid.uuid4(), set_record.id, status=SeasonStatus.SCHEDULED)
+    db = _duplicate_name_session(season, set_record)
+
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=True,
+            )
+        )
+
+    # Reaching the later name check proves an unchanged flag isn't blocked.
+    assert exc_info.value.code == "season_name_not_unique"
+    assert db.published_lookups == 0
+
+
 def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()

@@ -925,6 +925,7 @@ describe("Commissioner portal routes", () => {
   });
 
   function unpublishedScheduleFetchMock(draftBlockers: string[]) {
+    let hasFreshDraft = false;
     let isPublished = false;
     return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -932,6 +933,8 @@ describe("Commissioner portal routes", () => {
         return verifiedUserResponse(["season_settings.write", "schedule.write"]);
       }
       if (url.includes("/commissioner/dashboard")) {
+        // Like the real endpoint, loading the dashboard is what publishes a valid draft.
+        isPublished = isPublished || hasFreshDraft;
         return commissionerDashboardResponse({
           focus: "current",
           season: seasonDetail({
@@ -954,7 +957,7 @@ describe("Commissioner portal routes", () => {
         });
       }
       if (url.includes("/schedule/draft/generate") && init?.method === "POST") {
-        isPublished = true;
+        hasFreshDraft = true;
         return scheduleEnvelope({}, "2099-07-11", "2099-07-18");
       }
       if (url.includes("/schedule?view=published")) {
