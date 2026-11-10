@@ -78,9 +78,6 @@ class ScryfallClient:
             raise ScryfallClientError()
         return data
 
-    async def fetch_default_cards(self) -> list[JsonMapping]:
-        return [card async for card in self.iter_default_cards()]
-
     async def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
         bulk_payload = await self._request_json("/bulk-data/default-cards")
         if not isinstance(bulk_payload, Mapping):

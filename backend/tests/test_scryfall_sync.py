@@ -121,9 +121,6 @@ class FakeScryfallClient:
         self.fetch_sets_called = True
         return self.sets
 
-    async def fetch_default_cards(self) -> list[dict[str, object]]:
-        return self.cards
-
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         for card in self.cards:
             yield card
@@ -133,14 +130,9 @@ class StreamingOnlyScryfallClient:
     def __init__(self, *, sets: list[dict[str, object]], cards: list[dict[str, object]]) -> None:
         self.sets = sets
         self.cards = cards
-        self.fetch_default_cards_called = False
 
     async def fetch_sets(self) -> list[dict[str, object]]:
         return self.sets
-
-    async def fetch_default_cards(self) -> list[dict[str, object]]:
-        self.fetch_default_cards_called = True
-        raise AssertionError("sync should stream cards instead of materializing the bulk file")
 
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         for card in self.cards:
@@ -154,9 +146,6 @@ class FailingScryfallClient:
     async def fetch_sets(self) -> list[dict[str, object]]:
         raise self.error
 
-    async def fetch_default_cards(self) -> list[dict[str, object]]:
-        raise AssertionError("cards should not be fetched after set fetch failure")
-
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         raise AssertionError("cards should not be streamed after set fetch failure")
         yield {}
@@ -165,9 +154,6 @@ class FailingScryfallClient:
 class UnsafeFailingScryfallClient:
     async def fetch_sets(self) -> list[dict[str, object]]:
         raise RuntimeError("raw provider payload with internal filtering detail")
-
-    async def fetch_default_cards(self) -> list[dict[str, object]]:
-        raise AssertionError("cards should not be fetched after set fetch failure")
 
     async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
         raise AssertionError("cards should not be streamed after set fetch failure")
@@ -336,7 +322,7 @@ def test_sync_excludes_non_beta_sets_and_cards() -> None:
     assert [item.name for item in added_cards] == ["Test Card"]
 
 
-def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
+def test_sync_streams_default_cards() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(
         sets=[_set_payload()],
@@ -351,7 +337,6 @@ def test_sync_streams_default_cards_without_calling_whole_file_fetch() -> None:
     assert sync_run.cards_upserted_count == 1
     assert len(added_cards) == 1
     assert added_cards[0].name == "Streaming Test Card"
-    assert client.fetch_default_cards_called is False
 
 
 def test_sync_preserves_face_images_for_transform_cards() -> None:
@@ -519,7 +504,7 @@ def test_scryfall_client_downloads_default_cards_bulk_file(download_uri: str) ->
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            return await client.fetch_default_cards()
+            return [card async for card in client.iter_default_cards()]
 
     cards = asyncio.run(run_client())
 
@@ -565,7 +550,8 @@ def test_scryfall_client_rejects_invalid_bulk_download_urls(download_uri: str) -
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            await client.fetch_default_cards()
+            async for _card in client.iter_default_cards():
+                pass
 
     with pytest.raises(ScryfallClientError) as exc_info:
         asyncio.run(run_client())
@@ -607,7 +593,8 @@ def test_scryfall_client_does_not_follow_bulk_download_redirects() -> None:
             follow_redirects=True,
         ) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            await client.fetch_default_cards()
+            async for _card in client.iter_default_cards():
+                pass
 
     with pytest.raises(ScryfallClientError) as exc_info:
         asyncio.run(run_client())
@@ -725,9 +712,6 @@ def test_sync_rejects_lock_conflict_without_provider_download() -> None:
                 await release.wait()
                 return []
 
-            async def fetch_default_cards(self) -> list[dict[str, object]]:
-                return []
-
             async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
                 if False:
                     yield {}
@@ -807,9 +791,6 @@ def test_sync_releases_lock_when_cancelled() -> None:
             async def fetch_sets(self) -> list[dict[str, object]]:
                 started.set()
                 await asyncio.Event().wait()
-                return []
-
-            async def fetch_default_cards(self) -> list[dict[str, object]]:
                 return []
 
             async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:

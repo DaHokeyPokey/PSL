@@ -504,6 +504,68 @@ def _validate_card_for_season(
         )
 
 
+async def _sync_profile_vault_floor(
+    db: CardPoolDbSession,
+    *,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    timestamp: datetime,
+) -> dict[str, int | str]:
+    """Set the profile vault floor to the season pool total; return the audit metadata."""
+    season_floor_quantity = await _load_total_season_floor_quantity(
+        db,
+        owner_user_id=owner_user_id,
+        card_printing_id=card_printing_id,
+    )
+    profile_entry = await _load_profile_vault_entry(
+        db,
+        owner_user_id=owner_user_id,
+        card_printing_id=card_printing_id,
+    )
+    profile_sync_action = "noop"
+    profile_personal_quantity = 0
+    profile_total_quantity = 0
+    if season_floor_quantity <= 0:
+        if profile_entry is not None:
+            if profile_entry.personal_quantity > 0:
+                profile_entry.season_floor_quantity = 0
+                profile_entry.updated_at = timestamp
+                profile_sync_action = "updated"
+                profile_personal_quantity = profile_entry.personal_quantity
+                profile_total_quantity = profile_entry.personal_quantity
+            else:
+                await db.execute(
+                    delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
+                )
+                profile_sync_action = "deleted"
+    elif profile_entry is None:
+        db.add(
+            ProfileVaultEntry(
+                id=uuid.uuid4(),
+                user_id=owner_user_id,
+                card_printing_id=card_printing_id,
+                personal_quantity=0,
+                season_floor_quantity=season_floor_quantity,
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+        )
+        profile_sync_action = "created"
+        profile_total_quantity = season_floor_quantity
+    else:
+        profile_entry.season_floor_quantity = season_floor_quantity
+        profile_entry.updated_at = timestamp
+        profile_sync_action = "updated"
+        profile_personal_quantity = profile_entry.personal_quantity
+        profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
+    return {
+        "season_floor_quantity": season_floor_quantity,
+        "profile_sync_action": profile_sync_action,
+        "profile_personal_quantity": profile_personal_quantity,
+        "profile_total_quantity": profile_total_quantity,
+    }
+
+
 async def update_card_pool_entry(
     db: CardPoolDbSession,
     *,
@@ -593,52 +655,12 @@ async def update_card_pool_entry(
             entry.quantity = quantity
             entry.updated_at = timestamp
         await db.flush()
-        season_floor_quantity = await _load_total_season_floor_quantity(
+        profile_sync = await _sync_profile_vault_floor(
             db,
             owner_user_id=effective_owner_user_id,
             card_printing_id=card.id,
+            timestamp=timestamp,
         )
-        profile_entry = await _load_profile_vault_entry(
-            db,
-            owner_user_id=effective_owner_user_id,
-            card_printing_id=card.id,
-        )
-        profile_sync_action = "noop"
-        profile_personal_quantity = 0
-        profile_total_quantity = 0
-        if season_floor_quantity <= 0:
-            if profile_entry is not None:
-                if profile_entry.personal_quantity > 0:
-                    profile_entry.season_floor_quantity = 0
-                    profile_entry.updated_at = timestamp
-                    profile_sync_action = "updated"
-                    profile_personal_quantity = profile_entry.personal_quantity
-                    profile_total_quantity = profile_entry.personal_quantity
-                else:
-                    await db.execute(
-                        delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
-                    )
-                    profile_sync_action = "deleted"
-        elif profile_entry is None:
-            db.add(
-                ProfileVaultEntry(
-                    id=uuid.uuid4(),
-                    user_id=effective_owner_user_id,
-                    card_printing_id=card.id,
-                    personal_quantity=0,
-                    season_floor_quantity=season_floor_quantity,
-                    created_at=timestamp,
-                    updated_at=timestamp,
-                )
-            )
-            profile_sync_action = "created"
-            profile_total_quantity = season_floor_quantity
-        else:
-            profile_entry.season_floor_quantity = season_floor_quantity
-            profile_entry.updated_at = timestamp
-            profile_sync_action = "updated"
-            profile_personal_quantity = profile_entry.personal_quantity
-            profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
 
         await write_audit_event(
             db,
@@ -654,11 +676,8 @@ async def update_card_pool_entry(
                 "card_printing_id": str(card.id),
                 "finish": finish.value,
                 "quantity": quantity,
-                "season_floor_quantity": season_floor_quantity,
                 "elevated_edit": effective_owner_user_id != actor_user_id,
-                "profile_sync_action": profile_sync_action,
-                "profile_personal_quantity": profile_personal_quantity,
-                "profile_total_quantity": profile_total_quantity,
+                **profile_sync,
             },
         )
         await db.commit()
@@ -758,52 +777,12 @@ async def _record_weekly_intake_for_owner(
     db.add(intake_entry)
     await db.flush()
 
-    season_floor_quantity = await _load_total_season_floor_quantity(
+    profile_sync = await _sync_profile_vault_floor(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card.id,
+        timestamp=timestamp,
     )
-    profile_entry = await _load_profile_vault_entry(
-        db,
-        owner_user_id=owner_user_id,
-        card_printing_id=card.id,
-    )
-    profile_sync_action = "noop"
-    profile_personal_quantity = 0
-    profile_total_quantity = 0
-    if season_floor_quantity <= 0:
-        if profile_entry is not None:
-            if profile_entry.personal_quantity > 0:
-                profile_entry.season_floor_quantity = 0
-                profile_entry.updated_at = timestamp
-                profile_sync_action = "updated"
-                profile_personal_quantity = profile_entry.personal_quantity
-                profile_total_quantity = profile_entry.personal_quantity
-            else:
-                await db.execute(
-                    delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
-                )
-                profile_sync_action = "deleted"
-    elif profile_entry is None:
-        db.add(
-            ProfileVaultEntry(
-                id=uuid.uuid4(),
-                user_id=owner_user_id,
-                card_printing_id=card.id,
-                personal_quantity=0,
-                season_floor_quantity=season_floor_quantity,
-                created_at=timestamp,
-                updated_at=timestamp,
-            )
-        )
-        profile_sync_action = "created"
-        profile_total_quantity = season_floor_quantity
-    else:
-        profile_entry.season_floor_quantity = season_floor_quantity
-        profile_entry.updated_at = timestamp
-        profile_sync_action = "updated"
-        profile_personal_quantity = profile_entry.personal_quantity
-        profile_total_quantity = profile_entry.personal_quantity + season_floor_quantity
 
     await write_audit_event(
         db,
@@ -821,11 +800,8 @@ async def _record_weekly_intake_for_owner(
             "week_number": week_number,
             "quantity_delta": quantity_delta,
             "new_quantity": entry.quantity,
-            "season_floor_quantity": season_floor_quantity,
             "entry_type": entry_type,
-            "profile_sync_action": profile_sync_action,
-            "profile_personal_quantity": profile_personal_quantity,
-            "profile_total_quantity": profile_total_quantity,
+            **profile_sync,
         },
     )
     return WeeklyIntakeResult(
