@@ -1807,6 +1807,17 @@
             "title": "Id",
             "type": "string"
           },
+          "invite_actionable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Actionable"
+          },
           "metadata": {
             "additionalProperties": true,
             "title": "Metadata",
@@ -1880,6 +1891,7 @@
           "body",
           "resource_type",
           "resource_id",
+          "invite_actionable",
           "metadata",
           "read_at",
           "archived_at",

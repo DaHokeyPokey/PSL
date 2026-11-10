@@ -58,7 +58,6 @@ from .shared import (
     _business_today,
     _count_active_members,
     _date_on_or_after_week_day,
-    _has_pending_invite,
     _has_published_regular_schedule,
     _is_admin,
     _lifecycle_state,
@@ -66,7 +65,7 @@ from .shared import (
     _load_active_participants,
     _load_additional_sets,
     _load_allowed_set,
-    _load_pending_invites,
+    _load_live_invites,
     _load_season,
     _load_season_additional_sets,
     _load_season_for_update,
@@ -739,7 +738,7 @@ async def update_season_settings(
                 message="Commissioner member counting cannot be changed once a schedule is published.",
             )
         active_participants = await _load_active_participants(db, season_id=season.id)
-        pending_invites = await _load_pending_invites(db, season_id=season.id)
+        pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
         # Invites can't be accepted once a schedule is published, so they stop holding slots.
         slots_held_by_invites = (
             len(pending_invites)
@@ -887,10 +886,8 @@ async def update_season_settings(
             pending_invite_count=len(pending_invites),
             current_user_role=actor_participant.role if actor_participant else None,
             user_is_participant=actor_participant is not None,
-            user_has_pending_invite=await _has_pending_invite(
-                db,
-                season_id=season.id,
-                user_id=actor_user_id,
+            user_has_pending_invite=any(
+                invite.invitee_user_id == actor_user_id for invite in pending_invites
             ),
             lifecycle=_lifecycle_state(season),
         )

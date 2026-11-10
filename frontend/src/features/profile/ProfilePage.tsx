@@ -763,9 +763,14 @@ function ProfileNotificationsPanel({
                   {`From ${notificationSender(selectedNotification)}`}
                 </p>
                 <h3>{notificationSubject(selectedNotification)}</h3>
-                <p>You have been invited to accept or decline this season invite.</p>
+                <p>
+                  {selectedNotification.inviteClosed
+                    ? "This invite is no longer available."
+                    : "You have been invited to accept or decline this season invite."}
+                </p>
               </div>
-              {isSeasonInviteNotification(selectedNotification) ? (
+              {isSeasonInviteNotification(selectedNotification) &&
+              !selectedNotification.inviteClosed ? (
                 selectedInviteActionStatus ? (
                   <p className="psl-profile-notifications-success" role="status">
                     {inviteActionMessage(selectedInviteActionStatus)}

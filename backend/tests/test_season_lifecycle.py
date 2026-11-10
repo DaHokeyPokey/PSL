@@ -635,6 +635,7 @@ def test_settings_update_cannot_reach_a_hidden_import_draft() -> None:
 def _full_season_with_pending_invite(
     *,
     has_published_schedule: bool,
+    invite_expires_at: datetime | None = None,
 ) -> tuple[Season, PublishedScheduleSession]:
     set_record = _set_record()
     season = _season(
@@ -650,7 +651,7 @@ def _full_season_with_pending_invite(
         invited_by_user_id=season.created_by_user_id,
         token_hash="sha256:pending",
         status=SeasonInviteStatus.PENDING,
-        expires_at=datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
+        expires_at=invite_expires_at or datetime(2099, 6, 8, 12, 0, tzinfo=UTC),
         sent_at=datetime(2099, 5, 1, 12, 0, tzinfo=UTC),
     )
     duplicate = _season(uuid.uuid4(), None, name="Friday Sealed", status=SeasonStatus.SCHEDULED)
@@ -696,6 +697,25 @@ def test_pending_invites_hold_slots_before_a_schedule_is_published() -> None:
                 include_commissioner_as_member=True,
             )
         )
+
+
+def test_expired_invites_do_not_hold_slots_before_a_schedule_is_published() -> None:
+    season, db = _full_season_with_pending_invite(
+        has_published_schedule=False,
+        invite_expires_at=datetime(2020, 1, 1, 12, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
+        asyncio.run(
+            _rename_with_commissioner_counting(
+                db,
+                season=season,
+                include_commissioner_as_member=True,
+            )
+        )
+
+    # Reaching the later name check proves the capacity check passed.
+    assert exc_info.value.code == "season_name_not_unique"
 
 
 def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> None:

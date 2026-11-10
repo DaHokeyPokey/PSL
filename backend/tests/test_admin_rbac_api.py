@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import utc_now
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.admin import routes as admin_routes
@@ -19,6 +20,7 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import EmailPreview
 from app.modules.auth.models import (
+    AccountActionToken,
     AccountActionTokenType,
     GlobalRole,
     ModulePermission,
@@ -137,6 +139,7 @@ def make_role(
     slug: str = "scorekeeper",
     protected: bool = False,
     admin: bool = False,
+    system: bool = False,
 ) -> Role:
     return Role(
         id=uuid.uuid4(),
@@ -144,7 +147,7 @@ def make_role(
         display_name=slug.replace("_", " ").title(),
         description="Role description.",
         is_protected=protected,
-        is_system=False,
+        is_system=system,
         is_default=False,
         is_admin_role=admin,
     )
@@ -619,6 +622,30 @@ def test_create_account_invite_commit_false_does_not_commit_existing_verified_us
     assert session.rollback_count == 1
 
 
+def test_create_account_invite_link_lasts_seven_days(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = FakeSession([[], []])
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(admin_services, "_write_account_invite_audit", fake_audit)
+    before = utc_now()
+
+    asyncio.run(
+        admin_services.create_account_invite(
+            cast(admin_services.AdminDbSession, session),
+            actor_user_id=uuid.uuid4(),
+            email="friend@example.test",
+            invitation_base_url="http://localhost:5173",
+        )
+    )
+
+    token = next(item for item in session.added if isinstance(item, AccountActionToken))
+    assert before + timedelta(days=7) <= token.expires_at <= utc_now() + timedelta(days=7)
+
+
 def test_create_custom_role_route_returns_safe_role(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1028,6 +1055,25 @@ def test_delete_role_blocks_protected_role() -> None:
     assert exc_info.value.status_code == 403
     assert exc_info.value.code == "protected_role"
     assert db.added == []
+    assert db.commit_count == 0
+
+
+def test_delete_role_blocks_built_in_role_that_is_not_protected() -> None:
+    commissioner_role = make_role(slug="commissioner", system=True)
+    db = FakeSession(execute_results=[[commissioner_role]])
+
+    with pytest.raises(admin_services.AdminRbacServiceError) as exc_info:
+        asyncio.run(
+            admin_services.delete_role(
+                cast(AsyncSession, db),
+                actor_user_id=uuid.uuid4(),
+                role_slug="commissioner",
+                request_id=None,
+            )
+        )
+
+    assert exc_info.value.code == "protected_role"
+    assert commissioner_role.deleted_at is None
     assert db.commit_count == 0
 
 

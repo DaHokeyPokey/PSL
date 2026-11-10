@@ -27,7 +27,7 @@ from app.modules.auth.services import (
     AuthRequestContext,
     normalize_email,
 )
-from app.modules.auth.tokens import create_account_action_token
+from app.modules.auth.tokens import ACCOUNT_INVITE_TOKEN_TTL, create_account_action_token
 from app.modules.cards.models import ScryfallSyncRun
 from app.modules.cards.scryfall_sync import scryfall_sync_is_running
 from app.modules.users.models import User, UserStatus
@@ -412,6 +412,7 @@ async def create_account_invite(
             user_id=user.id,
             token_type=AccountActionTokenType.EMAIL_VERIFICATION,
             sent_to_email=normalized_email,
+            ttl=ACCOUNT_INVITE_TOKEN_TTL,
         )
         preview = build_email_verification_preview(
             recipient_email=normalized_email,
@@ -553,7 +554,7 @@ async def delete_role(
     role = await _load_role_by_slug(db, role_slug=role_slug)
     if role is None:
         raise RoleNotFoundError()
-    if role.is_protected:
+    if role.is_protected or role.is_system:
         raise ProtectedRoleError()
 
     role.deleted_at = utc_now()

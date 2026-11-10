@@ -384,8 +384,9 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    // The nav appears as soon as the session is set, just before the redirect reaches /home.
     expect(
-      within(mainNavigation).getByRole("heading", { name: "Progressive Sealed League" })
+      await within(mainNavigation).findByRole("heading", { name: "Progressive Sealed League" })
     ).toBeTruthy();
     expect(within(mainNavigation).getByRole("link", { name: "Home" })).toBeTruthy();
     expect((await screen.findAllByRole("img", { name: "PSL league symbol" })).length).toBe(2);
@@ -617,4 +618,91 @@ describe("auth route behavior", () => {
       expect.objectContaining({ method: "POST" })
     );
   });
+
+  it("returns to the season invite link after logging in", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = sessionAwareFetch({ loggedIn: false });
+    const user = userEvent.setup();
+
+    renderAt("/season-invites#token=invite-token", (path) => paths.push(path));
+    await submitLogin(user);
+
+    expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(paths).not.toContain("/home");
+  });
+
+  it("goes home when logging back in after a logout", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = sessionAwareFetch({ loggedIn: true });
+    const user = userEvent.setup();
+
+    renderAt("/profile", (path) => paths.push(path));
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await submitLogin(user);
+
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
+  });
+
+  it("ignores a saved login destination that leaves the site", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = sessionAwareFetch({ loggedIn: true });
+
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/login", state: { from: { pathname: "//evil.example" } } }]}
+      >
+        <PathRecorder onPathChange={(path) => paths.push(path)} />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
+  });
 });
+
+function sessionAwareFetch({ loggedIn }: { loggedIn: boolean }): typeof fetch {
+  let isLoggedIn = loggedIn;
+
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+
+    if (url === "/api/v1/auth/me" && method === "GET") {
+      return isLoggedIn
+        ? verifiedUserResponse()
+        : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+    }
+
+    if (url === "/api/v1/auth/login" && method === "POST") {
+      isLoggedIn = true;
+      return verifiedUserResponse();
+    }
+
+    if (url === "/api/v1/auth/logout" && method === "POST") {
+      isLoggedIn = false;
+      return new Response(undefined, { status: 204 });
+    }
+
+    if (url === "/api/v1/profile/me" && method === "GET") {
+      return profileResponse();
+    }
+
+    if (url.startsWith("/api/v1/seasons/notifications") && method === "GET") {
+      return notificationsResponse();
+    }
+
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  }) as unknown as typeof fetch;
+}
+
+async function submitLogin(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByLabelText("Username or email"), "player@example.test");
+  await user.type(screen.getByLabelText("Password"), "Passw0rd!");
+  await user.click(screen.getByRole("button", { name: "Log in" }));
+}

@@ -27,9 +27,8 @@ export function LoginPage() {
       const nextSession = await loginUser({ identifier, password });
       setSession(nextSession);
 
-      if (nextSession.status === "authenticated") {
-        navigate("/home", { replace: true });
-      } else if (nextSession.status === "unverified") {
+      // RedirectAuthenticated handles a successful login once the session is set.
+      if (nextSession.status === "unverified") {
         navigate("/verification-required", { replace: true });
       } else if (nextSession.status === "disabled") {
         setErrorMessage("This account cannot access PSL.");

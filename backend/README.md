@@ -347,7 +347,7 @@ Story 004A task 005 added active season routes under the configured API prefix, 
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/{invite_id}/accept` - accepts a pending invite for the authenticated invitee without a token body.
 - `POST /api/v1/seasons/invites/{invite_id}/decline` - declines a pending invite for the authenticated invitee without a token body.
-- `GET /api/v1/seasons/notifications` - returns the current user's notifications.
+- `GET /api/v1/seasons/notifications` - returns the current user's notifications. Season invite notifications include `invite_actionable`, which is false once the invite has expired or closed.
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 
@@ -407,7 +407,7 @@ For local development, `backend/.env` may define `PSL_DATABASE_URL` and local wa
 Refined beta backend scope:
 
 - Email-or-username password auth, required email verification, password reset, disabled-account enforcement, and PostgreSQL-stored opaque session hashes.
-- Verification tokens expire after 1 hour; password reset tokens expire after 15 minutes.
+- Verification tokens expire after 1 hour, Admin account invite links after 7 days, and password reset tokens after 15 minutes.
 - Session cookies use HttpOnly, SameSite=Lax, 14-day normal expiration, Secure in production HTTPS, and a localhost non-Secure development exception.
 - Logout revokes the current session; password reset or password change revokes all sessions.
 - Password policy is 8-128 characters, accepts high-entropy passphrases without composition requirements, and uses Argon2id hashes, generic login errors, PostgreSQL-backed fixed-window throttling for auth endpoints, fail-closed limiter unavailability behavior, and common-password/context/pattern checks.
@@ -416,7 +416,7 @@ Refined beta backend scope:
 - Draft publish/archive lifecycle behavior with one-current-season conflict checks, Eastern-time week boundaries, and first-week join cutoffs.
 - In-app notifications for invites, invite outcomes, disputes, and reminders.
 - First-class Scryfall set/card storage with Admin manual sync and once-daily scheduled sync, one-sync-at-a-time coordination, transient retry/backoff up to 3 attempts, safe status/errors, partial-failure preservation of existing data, and successful-sync cache namespace invalidation if caching exists.
-- Season-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own selected-set quantities, participants/Admins can browse the season selected set, participants/Admins can view safe pool data, and Story 004A frontend work added quantity/view controls.
+- Season-scoped player card pools instead of a beta profile-wide card vault. Owners can update only their own quantities for cards in the season's selected or additional sets, participants/Admins can browse the season selected set, participants/Admins can view safe pool data, and Story 004A frontend work added quantity/view controls.
 - Season-scoped decks, up to 5 non-archived decks per user per season, with deck minimum and optional max-copies-per-card validation by card identity/oracle ID.
 - Commissioner manual scheduling and randomized round-robin generation into weekly round windows after `season_start_date`, with `week_start_day` defaulting to Saturday and optional agreed `scheduled_at`.
 - Two-stage player match result submissions, auto-confirmation when submissions match, and commissioner dispute resolution.

@@ -1,4 +1,5 @@
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { Navigate, Outlet, useLocation, type Path } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
 import { hasAnyPermission, hasPermission } from "../auth/permissions";
@@ -6,13 +7,18 @@ import { hasAnyPermission, hasPermission } from "../auth/permissions";
 export function RequireAuthenticated() {
   const session = useAuthSession();
   const location = useLocation();
+  // Only a visitor who arrived logged out comes back here; someone who just logged out starts over.
+  const [wasAuthenticated, setWasAuthenticated] = useState(false);
+  if (session.status === "authenticated" && !wasAuthenticated) {
+    setWasAuthenticated(true);
+  }
 
   if (session.status === "loading") {
     return <RouteStatus message="Checking your PSL session..." />;
   }
 
   if (session.status === "unauthenticated") {
-    return <Navigate replace state={{ from: location }} to="/login" />;
+    return <Navigate replace state={wasAuthenticated ? undefined : { from: location }} to="/login" />;
   }
 
   if (session.status === "unverified") {
@@ -30,15 +36,23 @@ export function RequireAuthenticated() {
   return <Outlet />;
 }
 
+function pathAfterLogin(state: unknown): string {
+  const from = (state as { from?: Partial<Path> } | null)?.from;
+  const path = `${from?.pathname ?? ""}${from?.search ?? ""}${from?.hash ?? ""}`;
+  // "//host" is protocol-relative, so it would leave this site.
+  return path.startsWith("/") && !path.startsWith("//") ? path : "/home";
+}
+
 export function RedirectAuthenticated() {
   const session = useAuthSession();
+  const location = useLocation();
 
   if (session.status === "loading") {
     return <RouteStatus message="Checking your PSL session..." />;
   }
 
   if (session.status === "authenticated") {
-    return <Navigate replace to="/home" />;
+    return <Navigate replace to={pathAfterLogin(location.state)} />;
   }
 
   if (session.status === "unverified") {
