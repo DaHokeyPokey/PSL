@@ -1,0 +1,231 @@
+import { useState } from "react";
+import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { VaultCardInspector } from "../../src/features/vault/VaultCardInspector";
+import type { VaultCardSummary } from "../../src/features/vault/vaultDeckBuilderTypes";
+import {
+  COUNTERSPELL_CARD,
+  TRANSFORM_SEARCH_CARD,
+  normalizedAppStyles,
+  openSourceFromHome,
+  renderVaultRoute,
+  searchPaneCards,
+  vaultRouteFetch
+} from "./vault-test-support";
+
+const STANDARD_CARD: VaultCardSummary = {
+  cardId: "serra-angel-m10-39",
+  collectorNumber: "39",
+  colors: ["W"],
+  finishes: ["Nonfoil", "Foil"],
+  imageUris: { normal: "https://cards.example.test/serra-angel.jpg" },
+  keywords: ["Flying", "Vigilance"],
+  layout: "normal",
+  manaCost: "{3}{W}{W}",
+  manaValue: "5",
+  name: "Serra Angel",
+  oracleText: "Flying, vigilance",
+  power: "4",
+  rarity: "Uncommon",
+  setCode: "M10",
+  setName: "Magic 2010",
+  toughness: "4",
+  typeLine: "Creature - Angel"
+};
+
+const TRANSFORM_CARD: VaultCardSummary = {
+  ...STANDARD_CARD,
+  cardId: TRANSFORM_SEARCH_CARD.id,
+  collectorNumber: "1",
+  imageUris: TRANSFORM_SEARCH_CARD.image_uris,
+  keywords: ["Flying", "Transform", "Earthbend"],
+  layout: "transform",
+  manaCost: "{2}{G}{W}{U}",
+  name: TRANSFORM_SEARCH_CARD.name,
+  oracleText: null,
+  power: null,
+  rarity: "Mythic",
+  setCode: "TLA",
+  setName: "Avatar: The Last Airbender",
+  toughness: null,
+  typeLine: ""
+};
+
+const SPARSE_CARD: VaultCardSummary = {
+  cardId: "plains-m10-230",
+  collectorNumber: "230",
+  colors: [],
+  finishes: [],
+  imageUris: {},
+  keywords: [],
+  layout: null,
+  manaCost: "",
+  manaValue: "0",
+  name: "Plains",
+  oracleText: null,
+  power: null,
+  rarity: "",
+  setCode: "M10",
+  setName: "Magic 2010",
+  toughness: null,
+  typeLine: "Basic Land - Plains"
+};
+
+function InspectorHarness({ card }: { card: VaultCardSummary }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setIsOpen(true)} type="button">
+        Open inspector
+      </button>
+      {isOpen ? <VaultCardInspector card={card} onClose={() => setIsOpen(false)} /> : null}
+    </>
+  );
+}
+
+function inspectorRegions(dialog: HTMLElement) {
+  return {
+    image: within(dialog).getByRole("group", { name: "Card image" }),
+    printing: within(dialog).getByRole("group", { name: "Card printing" }),
+    rules: within(dialog).getByRole("group", { name: "Card rules" })
+  };
+}
+
+function cssMediaBlock(query: string): string {
+  const start = normalizedAppStyles.indexOf(`@media ${query} {`);
+  expect(start).toBeGreaterThan(-1);
+  return normalizedAppStyles.slice(start, normalizedAppStyles.indexOf("\n}\n", start));
+}
+
+describe("Vault card inspector", () => {
+  it("shows a standard card in image, rules, and printing regions", () => {
+    render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Serra Angel details" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const { image, printing, rules } = inspectorRegions(dialog);
+
+    expect(within(image).getByRole("img", { name: "Serra Angel" }).getAttribute("src")).toBe(
+      "https://cards.example.test/serra-angel.jpg"
+    );
+    expect(within(image).queryByRole("button", { name: /Show back/ })).toBeNull();
+
+    expect(within(rules).getByRole("heading", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(rules).getByLabelText("Mana cost 3 W W")).toBeTruthy();
+    expect(within(rules).getByText("Creature - Angel")).toBeTruthy();
+    expect(within(rules).getByText("Flying, vigilance")).toBeTruthy();
+    expect(within(rules).getByText("4 / 4")).toBeTruthy();
+
+    expect(within(printing).getByText("Magic 2010 (M10) #39")).toBeTruthy();
+    expect(within(printing).getByText("Uncommon")).toBeTruthy();
+    for (const tag of ["Nonfoil", "Foil", "Creature", "Angel", "Flying", "Vigilance"]) {
+      expect(within(printing).getByText(tag)).toBeTruthy();
+    }
+  });
+
+  it("switches a transform card between faces with a pressed-state control", async () => {
+    const user = userEvent.setup();
+    render(<VaultCardInspector card={TRANSFORM_CARD} onClose={() => undefined} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" });
+    const { image, rules } = inspectorRegions(dialog);
+    const showBack = within(image).getByRole("button", { name: `Show back of ${TRANSFORM_CARD.name}` });
+    expect(showBack.getAttribute("aria-pressed")).toBe("false");
+    expect(within(rules).getByText("Legendary Creature - Human Avatar Ally")).toBeTruthy();
+    expect(within(rules).getByText("4 / 4")).toBeTruthy();
+
+    await user.click(showBack);
+
+    const showFront = within(image).getByRole("button", { name: `Show front of ${TRANSFORM_CARD.name}` });
+    expect(showFront.getAttribute("aria-pressed")).toBe("true");
+    expect(within(image).getByRole("img").getAttribute("src")).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
+    expect(within(rules).getByText("Legendary Creature - Avatar")).toBeTruthy();
+    expect(within(rules).getByText("5 / 5")).toBeTruthy();
+    expect(within(rules).queryByText("Legendary Creature - Human Avatar Ally")).toBeNull();
+  });
+
+  it("leaves out missing metadata instead of inventing it", () => {
+    render(<VaultCardInspector card={SPARSE_CARD} onClose={() => undefined} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Plains details" });
+    const { printing, rules } = inspectorRegions(dialog);
+    expect(within(rules).getByRole("heading", { name: "Plains" })).toBeTruthy();
+    expect(within(rules).getByText("Basic Land - Plains")).toBeTruthy();
+    expect(within(rules).queryByLabelText(/^Mana cost/)).toBeNull();
+    expect(within(rules).queryByText(/\//)).toBeNull();
+    expect(within(printing).getByText("Magic 2010 (M10) #230")).toBeTruthy();
+    expect(dialog.querySelector(".psl-card-keyword-tag")).toBeNull();
+    expect(dialog.querySelector(".psl-card-inspector-oracle")).toBeNull();
+  });
+
+  it("moves focus in, keeps Tab inside, and closes with Escape, the close button, or the background", async () => {
+    const user = userEvent.setup();
+    render(<InspectorHarness card={TRANSFORM_CARD} />);
+    const opener = screen.getByRole("button", { name: "Open inspector" });
+    const dialogName = "Aang, at the Crossroads/Aang, Destined Savior details";
+
+    await user.click(opener);
+    let dialog = screen.getByRole("dialog", { name: dialogName });
+    const closeButton = within(dialog).getByRole("button", { name: "Close card details" });
+    expect(document.activeElement).toBe(closeButton);
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: /Show back/ }));
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: /Show back/ }));
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: dialogName })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    await user.click(opener);
+    dialog = screen.getByRole("dialog", { name: dialogName });
+    await user.click(within(dialog).getByRole("button", { name: "Close card details" }));
+    expect(screen.queryByRole("dialog", { name: dialogName })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    await user.click(opener);
+    dialog = screen.getByRole("dialog", { name: dialogName });
+    const background = screen
+      .getAllByRole("button", { name: "Close card details" })
+      .find((button) => !dialog.contains(button));
+    await user.click(background as HTMLElement);
+    expect(screen.queryByRole("dialog", { name: dialogName })).toBeNull();
+  });
+
+  it("opens from Card Search without another request and returns focus to the card on Escape", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query);
+    const detailsButton = await within(searchPanel).findByRole("button", {
+      name: `View details for ${COUNTERSPELL_CARD.name}`
+    });
+    const requestCount = fetchMock.mock.calls.length;
+
+    await user.click(detailsButton);
+    const dialog = screen.getByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` });
+    expect(within(inspectorRegions(dialog).rules).getByRole("heading", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
+    expect(fetchMock.mock.calls.length).toBe(requestCount);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` })).toBeNull();
+    expect(document.activeElement).toBe(detailsButton);
+  });
+
+  it("lays the regions out in three columns and stacks them on narrow screens", () => {
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-card-inspector-body \{\n {2}display: grid;\n {2}grid-template-columns: minmax\(12rem, 18rem\) minmax\(0, 1\.4fr\) minmax\(0, 1fr\);/
+    );
+    expect(cssMediaBlock("(max-width: 768px)")).toMatch(
+      /\n {2}\.psl-card-inspector-body \{\n {4}grid-template-columns: 1fr;/
+    );
+  });
+});
