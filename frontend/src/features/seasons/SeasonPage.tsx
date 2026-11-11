@@ -68,7 +68,8 @@ export function SeasonPage() {
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
-  const [hasLoadedFirstPool, setHasLoadedFirstPool] = useState(false);
+  // The season whose first pool load settled; a stale load can only name the season left behind.
+  const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
   const [leagueTableError, setLeagueTableError] = useState<string | null>(null);
   const [, setIsLeagueTableLoading] = useState(false);
@@ -85,7 +86,7 @@ export function SeasonPage() {
     setIsLoading(true);
     setError(null);
     setData(null);
-    setHasLoadedFirstPool(false);
+    setFirstPoolSeasonId(null);
 
     void loadSeason(seasonId)
       .then(async (season) => {
@@ -311,7 +312,7 @@ export function SeasonPage() {
       .finally(() => {
         if (isMounted) {
           setIsPoolLoading(false);
-          setHasLoadedFirstPool(true);
+          setFirstPoolSeasonId(poolSeasonId);
         }
       });
 
@@ -325,7 +326,7 @@ export function SeasonPage() {
   }
 
   // Stay blank until week one's pools settle, so the panels paint together.
-  if (data && !isUpcomingPage && selectedMatchPlayers.length > 0 && !hasLoadedFirstPool) {
+  if (data && !isUpcomingPage && selectedMatchPlayers.length > 0 && firstPoolSeasonId !== data.season.id) {
     return null;
   }
 
