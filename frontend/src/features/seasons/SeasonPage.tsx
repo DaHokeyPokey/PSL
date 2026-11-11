@@ -270,8 +270,11 @@ export function SeasonPage() {
     };
   }, [isUpcomingPage, seasonId]);
 
+  // Key pools on the loaded season, not the route: after a season switch the
+  // old roster is still in `data` for one render.
+  const poolSeasonId = data?.season.id;
   useEffect(() => {
-    if (!seasonId || selectedMatchPlayers.length === 0) {
+    if (!poolSeasonId || selectedMatchPlayers.length === 0) {
       setPoolRows([]);
       setPoolError(null);
       setIsPoolLoading(false);
@@ -284,7 +287,7 @@ export function SeasonPage() {
 
     void Promise.all(
       selectedMatchPlayers.map(async (player) => {
-        const entries = await loadCompleteCardPool(seasonId, player.id);
+        const entries = await loadCompleteCardPool(poolSeasonId, player.id);
         return {
           entries,
           row: {
@@ -315,7 +318,7 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [currentUserId, seasonId, selectedMatchPlayers]);
+  }, [currentUserId, poolSeasonId, selectedMatchPlayers]);
 
   if (!data && !error) {
     return null;

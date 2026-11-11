@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -898,6 +898,51 @@ describe("season routes", () => {
       "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0"
     ]);
+  });
+
+  it("does not request the next season's pools with the previous season's roster", async () => {
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockImplementation((url: string) =>
+        url.includes("/seasons/season-2")
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByRole("region", { name: "Card Pool" });
+
+    act(() => goTo("/seasons/season-2"));
+
+    await waitFor(() => {
+      expect(
+        requestedUrls().some(
+          (url) => url.includes("/seasons/season-2") && !url.includes("/card-pools/")
+        )
+      ).toBe(true);
+    });
+    expect(requestedUrls().filter((url) => url.includes("/seasons/season-2/card-pools/"))).toEqual(
+      []
+    );
   });
 
   it("keeps the season page when a week-one pool cannot load", async () => {
