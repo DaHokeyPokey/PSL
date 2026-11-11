@@ -578,6 +578,7 @@ def test_dockerfile_and_ci_follow_frontend_nvmrc_node_version() -> None:
     for workflow_name in ("ci.yml", "ci-validation.yml"):
         workflow = _without_comment_lines(_workflow_text(workflow_name))
         setup_node_steps = workflow.count("actions/setup-node@")
+        pins = re.findall(r"^\s+node-version-file:\s*(\S+)\s*(?:#.*)?$", workflow, re.MULTILINE)
         assert setup_node_steps > 0
-        assert workflow.count("node-version-file: frontend/.nvmrc") == setup_node_steps
+        assert pins == ["frontend/.nvmrc"] * setup_node_steps
         assert "node-version:" not in workflow
