@@ -563,13 +563,21 @@ def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
     assert "docker-avatar-volume-validation" in workflow.split("  docker-image:\n", 1)[1]
 
 
+def _without_comment_lines(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
 def test_dockerfile_and_ci_follow_frontend_nvmrc_node_version() -> None:
     node_version = (ROOT / "frontend" / ".nvmrc").read_text(encoding="utf-8").strip()
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    assert f"FROM node:{node_version}-bookworm-slim AS frontend-build" in dockerfile
+    build_stage_versions = re.findall(
+        r"^FROM node:(\S+)-bookworm-slim AS frontend-build$", dockerfile, re.MULTILINE
+    )
+    assert build_stage_versions == [node_version]
     for workflow_name in ("ci.yml", "ci-validation.yml"):
-        workflow = _workflow_text(workflow_name)
-        assert workflow.count("actions/setup-node@") > 0
-        assert workflow.count("node-version-file: frontend/.nvmrc") == workflow.count("actions/setup-node@")
+        workflow = _without_comment_lines(_workflow_text(workflow_name))
+        setup_node_steps = workflow.count("actions/setup-node@")
+        assert setup_node_steps > 0
+        assert workflow.count("node-version-file: frontend/.nvmrc") == setup_node_steps
         assert "node-version:" not in workflow
