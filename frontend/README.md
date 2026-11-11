@@ -47,6 +47,8 @@ Current status:
 
 Run from `frontend/`. On this Windows/PowerShell setup, use `npm.cmd` because `npm.ps1` may be blocked by execution policy.
 
+CI and the Docker build use the Node major version in `frontend/.nvmrc` (`nvm use` reads it). Vitest also runs on newer Node because `tests/setup.ts` restores jsdom's `localStorage`, which Node 25+ hides behind its own global.
+
 ```powershell
 npm.cmd install
 npm.cmd run lint

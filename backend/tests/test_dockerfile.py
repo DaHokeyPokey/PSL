@@ -561,3 +561,15 @@ def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
     workflow = _workflow_text("ci.yml")
     assert "  docker-avatar-volume-validation:\n" in workflow
     assert "docker-avatar-volume-validation" in workflow.split("  docker-image:\n", 1)[1]
+
+
+def test_dockerfile_and_ci_follow_frontend_nvmrc_node_version() -> None:
+    node_version = (ROOT / "frontend" / ".nvmrc").read_text(encoding="utf-8").strip()
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert f"FROM node:{node_version}-bookworm-slim AS frontend-build" in dockerfile
+    for workflow_name in ("ci.yml", "ci-validation.yml"):
+        workflow = _workflow_text(workflow_name)
+        assert workflow.count("actions/setup-node@") > 0
+        assert workflow.count("node-version-file: frontend/.nvmrc") == workflow.count("actions/setup-node@")
+        assert "node-version:" not in workflow
