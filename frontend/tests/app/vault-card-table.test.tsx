@@ -70,8 +70,14 @@ describe("Vault card table view", () => {
     expect(within(viewGroup).getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
     const rangeText = paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent;
     const requestCount = fetchMock.mock.calls.length;
+    const densityButtons = within(
+      within(vaultPanel).getByRole("group", { name: "Library density" })
+    ).getAllByRole("button") as HTMLButtonElement[];
+    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
 
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    // Density only sizes grid tiles, so table view disables it.
+    expect(densityButtons.map((button) => button.disabled)).toEqual([true, true]);
 
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
@@ -99,6 +105,7 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).queryByRole("table", { name: "Vault cards" })).toBeNull();
+    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
 
     await searchPaneCards(user, vaultPanel, "Serra");
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
