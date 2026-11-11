@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -898,6 +898,118 @@ describe("season routes", () => {
       "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0"
     ]);
+  });
+
+  it("does not request the next season's pools with the previous season's roster", async () => {
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockImplementation((url: string) =>
+        url.includes("/seasons/season-2")
+          ? new Promise<Response>(() => undefined)
+          : Promise.resolve(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByRole("region", { name: "Card Pool" });
+
+    act(() => goTo("/seasons/season-2"));
+
+    await waitFor(() => {
+      expect(
+        requestedUrls().some(
+          (url) => url.includes("/seasons/season-2") && !url.includes("/card-pools/")
+        )
+      ).toBe(true);
+    });
+    expect(requestedUrls().filter((url) => url.includes("/seasons/season-2/card-pools/"))).toEqual(
+      []
+    );
+  });
+
+  it("keeps the next season blank until its own pools load when the previous pools settle mid-switch", async () => {
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const seasonOnePoolReleases: Array<() => void> = [];
+    const heldSeasonOnePool = (ownerId: string) =>
+      new Promise<Response>((resolve) => {
+        seasonOnePoolReleases.push(() => resolve(jsonResponse(cardPoolEnvelope(ownerId))));
+      });
+    const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockImplementationOnce(() => heldSeasonOnePool("user-1"))
+      .mockImplementationOnce(() => heldSeasonOnePool("user-2"))
+      .mockImplementationOnce(() => {
+        // Season 1's pools settle after season 2's loader has started, before React re-renders.
+        seasonOnePoolReleases.forEach((release) => release());
+        return Promise.resolve(
+          jsonResponse({ ...seasonTwo, season: { ...seasonTwo.season, id: "season-2" } })
+        );
+      })
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockImplementation(() => new Promise<Response>(() => undefined));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(requestedUrls().filter((url) => url.includes("/seasons/season-1/card-pools/"))).toHaveLength(
+        2
+      );
+    });
+
+    // act() flushes effects and re-renders in one pass, which hides the race; let React schedule normally.
+    const reactGlobals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnvironment = reactGlobals.IS_REACT_ACT_ENVIRONMENT;
+    reactGlobals.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      goTo("/seasons/season-2");
+      await waitFor(() => {
+        expect(requestedUrls().some((url) => url.includes("/seasons/season-2/card-pools/"))).toBe(
+          true
+        );
+      });
+      expect(screen.queryByRole("heading", { name: "League Table" })).toBeNull();
+    } finally {
+      reactGlobals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    }
   });
 
   it("keeps the season page when a week-one pool cannot load", async () => {
