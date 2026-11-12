@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { VaultCardInspector } from "../../src/features/vault/VaultCardInspector";
@@ -169,13 +169,16 @@ describe("Vault card inspector", () => {
     await user.click(opener);
     let dialog = screen.getByRole("dialog", { name: dialogName });
     const closeButton = within(dialog).getByRole("button", { name: "Close card details" });
+    const showBack = within(dialog).getByRole("button", { name: /Show back/ });
     expect(document.activeElement).toBe(closeButton);
     await user.tab();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: /Show back/ }));
+    expect(document.activeElement).toBe(dialog.querySelector(".psl-card-inspector-body"));
+    await user.tab();
+    expect(document.activeElement).toBe(showBack);
     await user.tab();
     expect(document.activeElement).toBe(closeButton);
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: /Show back/ }));
+    expect(document.activeElement).toBe(showBack);
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: dialogName })).toBeNull();
@@ -196,6 +199,26 @@ describe("Vault card inspector", () => {
     expect(screen.queryByRole("dialog", { name: dialogName })).toBeNull();
   });
 
+  it("keeps the scrollable body in the Tab cycle when Close is the only button", async () => {
+    const user = userEvent.setup();
+    render(<InspectorHarness card={STANDARD_CARD} />);
+
+    await user.click(screen.getByRole("button", { name: "Open inspector" }));
+    const dialog = screen.getByRole("dialog", { name: "Serra Angel details" });
+    const closeButton = within(dialog).getByRole("button", { name: "Close card details" });
+    const body = dialog.querySelector(".psl-card-inspector-body");
+    expect(document.activeElement).toBe(closeButton);
+    await user.tab();
+    expect(document.activeElement).toBe(body);
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(body);
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-card-inspector-body:focus-visible \{\n {2}outline: 2px solid var\(--focus-ring\);/
+    );
+  });
+
   it("opens from Card Search without another request and returns focus to the card on Escape", async () => {
     const fetchMock = vaultRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -210,7 +233,8 @@ describe("Vault card inspector", () => {
     });
     const requestCount = fetchMock.mock.calls.length;
 
-    await user.click(detailsButton);
+    // fireEvent.click leaves focus where it was, like Safari's button click.
+    fireEvent.click(detailsButton);
     const dialog = screen.getByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` });
     expect(within(inspectorRegions(dialog).rules).getByRole("heading", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
     expect(fetchMock.mock.calls.length).toBe(requestCount);

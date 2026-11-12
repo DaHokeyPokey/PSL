@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -134,9 +134,12 @@ describe("Vault card table view", () => {
 
     const transformArt = tableRow(table, TRANSFORM_CARD_NAME).querySelector("img");
     expect(transformArt?.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
-    await user.click(within(table).getByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` }));
+    const detailsButton = within(table).getByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` });
+    // fireEvent.click leaves focus where it was, like Safari's button click.
+    fireEvent.click(detailsButton);
     const dialog = screen.getByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" });
     await user.click(within(dialog).getByRole("button", { name: /close/i }));
+    expect(document.activeElement).toBe(detailsButton);
 
     await user.click(within(table).getByRole("button", { name: `Delete ${TRANSFORM_CARD_NAME}` }));
     await waitFor(() => {

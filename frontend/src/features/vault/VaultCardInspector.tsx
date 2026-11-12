@@ -87,7 +87,8 @@ export function VaultCardInspector({
           onClick={onClose}
           type="button"
         />
-        <div className="modal-card-body psl-card-inspector-body psl-vault-card-modal-body">
+        {/* Focusable so keyboard users can scroll details that overflow short screens. */}
+        <div className="modal-card-body psl-card-inspector-body psl-vault-card-modal-body" tabIndex={0}>
           <div aria-label="Card image" className="psl-card-inspector-art" role="group">
             <div
               className={`psl-card-modal-image-frame${canFlip ? " psl-card-modal-image-frame-flippable" : ""}`}
@@ -162,7 +163,7 @@ export function VaultCardInspector({
   );
 }
 
-// The inspector holds only buttons, so they are its whole tab order.
+// The inspector's tab order is its buttons plus the focusable scroll body.
 function dialogFocusables(dialog: HTMLElement | null): HTMLElement[] {
-  return Array.from(dialog?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? []);
+  return Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]') ?? []);
 }

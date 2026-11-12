@@ -227,7 +227,11 @@ export function VaultSearchCardTile({
           onDragStart={onDragStart}
           onMouseDown={onMouseDown}
           onMouseUp={onMouseUp}
-          onClick={() => onSelect(card)}
+          onClick={(event) => {
+            // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+            event.currentTarget.focus();
+            onSelect(card);
+          }}
           type="button"
         >
           <VaultCardImage card={card} className="psl-vault-search-card-image" faceIndex={shownFaceIndex} />
