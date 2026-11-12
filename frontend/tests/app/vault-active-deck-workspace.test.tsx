@@ -309,6 +309,30 @@ describe("Active deck workspace", () => {
     expect(screen.getByRole("region", { name: "Left pane" }).className).toContain("psl-vault-mobile-pane-active");
   });
 
+  it.each([
+    { workspace: "profile", source: "Vault" },
+    { workspace: "season", source: "Season Pool" }
+  ])("labels the empty left pane as home while the right pane shows the $workspace source", async ({ workspace, source }) => {
+    const isSeason = workspace === "season";
+    globalThis.fetch = (isSeason ? seasonFetch() : profileFetch("owned-bolt")) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    if (isSeason) {
+      renderSeasonVaultRoute();
+    } else {
+      renderVaultRoute();
+    }
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: new RegExp(`^open right ${source}$`, "i") }));
+
+    const buttons = within(switcher).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Left home workspace",
+      `${source} workspace`
+    ]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["1Left home", `2${source}`]);
+  });
+
   it("shows the ownership warning once a Vault save succeeds after a failed load", async () => {
     globalThis.fetch = profileFetch("error") as unknown as typeof fetch;
     const user = userEvent.setup();

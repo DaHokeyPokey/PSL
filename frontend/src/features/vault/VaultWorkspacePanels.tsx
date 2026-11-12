@@ -73,7 +73,7 @@ export function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false)
   }
 }
 
-function vaultPaneHomeLabel(pane: VaultPane): string {
+export function vaultPaneHomeLabel(pane: VaultPane): string {
   return pane === "left" ? "Left home" : "Right home";
 }
 

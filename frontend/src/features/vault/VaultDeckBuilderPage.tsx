@@ -34,7 +34,7 @@ import {
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
-import { createVaultWorkspaceRenderers, vaultModuleLabel } from "./VaultWorkspacePanels";
+import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import { VaultCardInspector } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
@@ -1402,7 +1402,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     if (module === "Deck" || (module === null && pane === mobileDeckPane)) {
       return "Deck";
     }
-    return module ? vaultModuleLabel(module, isSeasonWorkspace) : sourceLabel;
+    if (module) {
+      return vaultModuleLabel(module, isSeasonWorkspace);
+    }
+    // An empty pane must not borrow the source name while the other pane shows the source.
+    return otherPaneModule(pane) === "Vault" ? vaultPaneHomeLabel(pane) : sourceLabel;
   }
 
 return (
