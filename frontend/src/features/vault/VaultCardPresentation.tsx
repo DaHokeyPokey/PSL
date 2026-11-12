@@ -227,7 +227,11 @@ export function VaultSearchCardTile({
           onDragStart={onDragStart}
           onMouseDown={onMouseDown}
           onMouseUp={onMouseUp}
-          onClick={() => onSelect(card)}
+          onClick={(event) => {
+            // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+            event.currentTarget.focus();
+            onSelect(card);
+          }}
           type="button"
         >
           <VaultCardImage card={card} className="psl-vault-search-card-image" faceIndex={shownFaceIndex} />
@@ -803,121 +807,6 @@ export function setSourceCardDragImage(event: DragEvent<HTMLElement>, card: Vaul
   window.setTimeout(() => {
     preview.remove();
   }, 250);
-}
-
-export function VaultCardDetailModal({
-  card,
-  onClose
-}: {
-  card: VaultCardSummary;
-  onClose: () => void;
-}) {
-  const displayName = cardDisplayName(card.name);
-  const [shownFaceIndex, setShownFaceIndex] = useState(0);
-  const faceDetails = vaultCardFaceDetails(card, shownFaceIndex);
-  const canFlip = vaultCardFaceImageUri(card, 1) !== null;
-  const isShowingBackFace = shownFaceIndex > 0;
-  const typeTags = cardTypeTags(faceDetails.typeLine);
-  const keywordTags = faceDetails.keywords;
-
-  function toggleFace() {
-    setShownFaceIndex((current) => (current > 0 ? 0 : 1));
-  }
-
-  return (
-    <div className="modal is-active psl-vault-card-detail-modal">
-      <button
-        aria-label="Close card details"
-        className="modal-background psl-modal-background-button psl-vault-card-modal-background"
-        onClick={onClose}
-        type="button"
-      />
-      <section
-        aria-label={`${displayName} details`}
-        aria-modal="true"
-        className="modal-card psl-card-modal psl-vault-card-modal"
-        role="dialog"
-      >
-        <button
-          aria-label="Close card details"
-          className="delete psl-card-modal-close psl-vault-card-modal-close"
-          onClick={onClose}
-          type="button"
-        />
-        <header className="modal-card-head psl-card-modal-head psl-vault-card-modal-head">
-          <div className="psl-card-modal-title-row">
-            <h2 className="modal-card-title">{displayName}</h2>
-            <p className="subtitle is-6 psl-card-modal-set-line">
-              {card.setName} ({card.setCode}) #{card.collectorNumber}
-            </p>
-          </div>
-        </header>
-        <div className="modal-card-body psl-card-modal-body psl-vault-card-modal-body">
-          <div
-            className={`psl-card-modal-image-frame${canFlip ? " psl-card-modal-image-frame-flippable" : ""}`}
-          >
-            <VaultCardImage card={card} className="psl-card-modal-image" faceIndex={shownFaceIndex} />
-            {canFlip ? (
-              <button
-                aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
-                aria-pressed={isShowingBackFace}
-                className="psl-profile-edit-button psl-vault-transform-button psl-card-modal-flip-button"
-                onClick={toggleFace}
-                type="button"
-              >
-                <VaultTransformIcon isShowingBackFace={isShowingBackFace} />
-              </button>
-            ) : null}
-          </div>
-          <div className="content psl-card-modal-details">
-            {faceDetails.oracleText ? (
-              <div className="psl-card-modal-oracle">
-                {oracleParagraphs(faceDetails.oracleText).map((paragraph, index) => (
-                  <p className="psl-card-modal-oracle-paragraph" key={`${index}-${paragraph}`}>
-                    {formatOracleParagraph(paragraph)}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-            {faceDetails.power || faceDetails.toughness ? (
-              <p className="psl-card-modal-power">
-                {faceDetails.power ?? "-"} / {faceDetails.toughness ?? "-"}
-              </p>
-            ) : null}
-            <div className="psl-card-modal-tag-stack">
-              <div className="tags psl-card-modal-metadata">
-                {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
-                {card.rarity ? <RarityTag rarity={card.rarity} /> : null}
-                {card.finishes.map((finish) => (
-                  <span className="tag is-success is-light" key={finish}>
-                    {finish}
-                  </span>
-                ))}
-              </div>
-              {typeTags.length > 0 ? (
-                <div className="tags psl-card-modal-type-tags">
-                  {typeTags.map((typeTag) => (
-                    <span className="tag psl-card-type-tag" key={typeTag}>
-                      {typeTag}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {keywordTags.length > 0 ? (
-                <div className="tags psl-card-modal-keyword-tags">
-                  {keywordTags.map((keywordTag) => (
-                    <span className="tag psl-card-keyword-tag" key={keywordTag}>
-                      {keywordTag}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
 }
 
 export function VaultTransformIcon({ isShowingBackFace }: { isShowingBackFace: boolean }) {

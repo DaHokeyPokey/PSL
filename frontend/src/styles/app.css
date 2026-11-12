@@ -171,7 +171,8 @@ a {
 
 button:focus-visible,
 a:focus-visible,
-.button:focus-visible {
+.button:focus-visible,
+.psl-card-inspector-body:focus-visible {
   outline: 2px solid var(--focus-ring);
 }
 
@@ -1789,9 +1790,9 @@ h3,
   border: 0;
 }
 
-.psl-card-modal-body {
+.psl-card-inspector-body {
   display: grid;
-  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 1.25rem;
 }
 
@@ -7991,23 +7992,29 @@ html.psl-document-vault {
     0 0 2rem rgba(214, 168, 73, 0.18);
 }
 
-.psl-vault-card-modal-head,
 .psl-vault-card-modal-body {
   border-color: rgba(184, 134, 47, 0.56);
+  border-radius: 14px;
   background: var(--card-bg);
   color: #fff8e6;
 }
 
-.psl-vault-card-modal-head {
-  border-radius: 14px 14px 0 0;
+.psl-card-inspector {
+  width: min(72rem, calc(100vw - 2rem));
 }
 
-.psl-vault-card-modal .modal-card-title {
+.psl-card-inspector .psl-card-inspector-name {
+  margin: 0;
   color: #fff8e6;
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 1.35rem;
   font-weight: 800;
   line-height: 1.1;
+}
+
+.psl-card-inspector .psl-card-inspector-type-line {
+  color: #fff8e6;
+  font-weight: 700;
 }
 
 .psl-vault-card-modal .psl-card-modal-set-line,
@@ -8995,7 +9002,7 @@ html.psl-document-vault {
 
   .psl-card-search-form,
   .psl-card-filter-row,
-  .psl-card-modal-body {
+  .psl-card-inspector-body {
     grid-template-columns: 1fr;
   }
 

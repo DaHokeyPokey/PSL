@@ -35,9 +35,9 @@ import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFi
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { createVaultWorkspaceRenderers } from "./VaultWorkspacePanels";
+import { VaultCardInspector } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
-  VaultCardDetailModal,
   VaultConfirmationDialog,
   buildOwnedQuantityByCardIdMap,
   cardMatchesManaColor,
@@ -1553,7 +1553,7 @@ return (
         <p>This removes the selected deck stacks from the current draft.</p>
       </VaultConfirmationDialog>
       {selectedCard ? (
-        <VaultCardDetailModal card={selectedCard} onClose={() => setSelectedCard(null)} />
+        <VaultCardInspector card={selectedCard} onClose={() => setSelectedCard(null)} />
       ) : null}
     </section>
   );

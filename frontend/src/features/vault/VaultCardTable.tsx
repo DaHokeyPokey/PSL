@@ -104,7 +104,11 @@ export function VaultCardTable({
                   <button
                     aria-label={`View details for ${card.name}`}
                     className="psl-deck-library-table-open"
-                    onClick={() => onSelect(card)}
+                    onClick={(event) => {
+                      // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+                      event.currentTarget.focus();
+                      onSelect(card);
+                    }}
                     type="button"
                   >
                     {card.name}

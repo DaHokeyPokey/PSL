@@ -375,6 +375,21 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     // Wide tables scroll inside the pane instead of widening it.
     expect(Math.abs((await paneWidth()) - gridPaneWidth)).toBeLessThan(1);
 
+    // #93: on a short screen the inspector body overflows; Tab must reach it when Close is the only button.
+    await page.setViewportSize({ width: 1440, height: 420 });
+    const detailsButton = table.getByRole("button", { name: "View details for Table Card 26" });
+    await detailsButton.click();
+    const inspector = page.getByRole("dialog", { name: "Table Card 26 details" });
+    const inspectorBody = inspector.locator(".psl-card-inspector-body");
+    await expect(inspector.getByRole("button", { name: "Close card details" })).toBeFocused();
+    expect(await inspectorBody.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(inspectorBody).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+    await expect(detailsButton).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     await viewGroup.getByRole("button", { name: "Grid view" }).click();
     await expect(vaultPanel.getByRole("img", { name: "Table Card 26", exact: true })).toBeVisible();
     await expect(table).toHaveCount(0);

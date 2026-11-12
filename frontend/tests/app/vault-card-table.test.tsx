@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -70,8 +70,14 @@ describe("Vault card table view", () => {
     expect(within(viewGroup).getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
     const rangeText = paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent;
     const requestCount = fetchMock.mock.calls.length;
+    const densityButtons = within(
+      within(vaultPanel).getByRole("group", { name: "Library density" })
+    ).getAllByRole("button") as HTMLButtonElement[];
+    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
 
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    // Density only sizes grid tiles, so table view disables it.
+    expect(densityButtons.map((button) => button.disabled)).toEqual([true, true]);
 
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
@@ -99,6 +105,7 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).queryByRole("table", { name: "Vault cards" })).toBeNull();
+    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
 
     await searchPaneCards(user, vaultPanel, "Serra");
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
@@ -127,9 +134,12 @@ describe("Vault card table view", () => {
 
     const transformArt = tableRow(table, TRANSFORM_CARD_NAME).querySelector("img");
     expect(transformArt?.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
-    await user.click(within(table).getByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` }));
+    const detailsButton = within(table).getByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` });
+    // fireEvent.click leaves focus where it was, like Safari's button click.
+    fireEvent.click(detailsButton);
     const dialog = screen.getByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" });
     await user.click(within(dialog).getByRole("button", { name: /close/i }));
+    expect(document.activeElement).toBe(detailsButton);
 
     await user.click(within(table).getByRole("button", { name: `Delete ${TRANSFORM_CARD_NAME}` }));
     await waitFor(() => {
