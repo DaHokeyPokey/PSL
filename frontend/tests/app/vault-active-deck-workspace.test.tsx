@@ -8,6 +8,8 @@ import {
   COUNTERSPELL_CARD,
   addSearchCardToDeck,
   createDeckFromHome,
+  dragSelectedTileToTarget,
+  findNamedCardTile,
   jsonResponse,
   normalizedAppStyles,
   openDeckFromHome,
@@ -16,6 +18,7 @@ import {
   renderSeasonVaultRoute,
   renderVaultRoute,
   requestUrl,
+  searchPaneCards,
   vaultRouteFetch,
   verifiedUserResponse
 } from "./vault-test-support";
@@ -26,6 +29,9 @@ function profileFetch(vault: VaultResponse) {
   const baseFetch = vaultRouteFetch();
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+      if (init?.method === "PUT") {
+        return jsonResponse(profileVaultEnvelope());
+      }
       if (vault === "error") {
         return jsonResponse({ error: { code: "server_error", message: "Vault unavailable." } }, { status: 500 });
       }
@@ -277,6 +283,62 @@ describe("Active deck workspace", () => {
     }
     expect(cssMediaBlock("screen and (max-width: 1050px)")).toMatch(
       /\n {2}\.psl-active-deck-actions \.button \{\n {4}min-height: var\(--control-size\);/
+    );
+  });
+
+  it("numbers the mobile steps from the open panes when the deck sits on the left", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    await createDeckFromHome(user, "Burn", "left");
+    await openSourceFromHome(user, "Card Search", "right");
+
+    const [sourceButton, deckButton] = within(switcher).getAllByRole("button");
+    expect(sourceButton?.getAttribute("aria-label")).toBe("Card Search workspace");
+    expect(sourceButton?.textContent).toBe("1Card Search");
+    expect(sourceButton?.getAttribute("aria-controls")).toBe("deck-builder-workspace-pane");
+    expect(deckButton?.getAttribute("aria-label")).toBe("Deck Builder workspace");
+    expect(deckButton?.textContent).toBe("2Deck");
+    expect(deckButton?.getAttribute("aria-controls")).toBe("vault-workspace-pane");
+
+    await user.click(sourceButton as HTMLElement);
+    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
+    await user.click(deckButton as HTMLElement);
+    expect(screen.getByRole("region", { name: "Left pane" }).className).toContain("psl-vault-mobile-pane-active");
+  });
+
+  it("shows the ownership warning once a Vault save succeeds after a failed load", async () => {
+    globalThis.fetch = profileFetch("error") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
+    const tile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: `Select ${BASE_LIGHTNING_BOLT_CARD.name}` }));
+    dragSelectedTileToTarget(tile, vaultPanel);
+
+    const saveVault = screen.getByRole("button", { name: "Save Vault" });
+    await waitFor(() => {
+      expect(saveVault).toHaveProperty("disabled", false);
+    });
+    await user.click(saveVault);
+    await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+
+    await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
+    const deckPanel = await createDeckFromHome(user, "Control", "right");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+
+    expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
+  });
+
+  it("keeps every header toolbar button compact, including at 768px", () => {
+    expect(normalizedAppStyles).toMatch(
+      /\n\.psl-active-deck-controls \.button\.psl-vault-toolbar-button \{\n {2}width: auto;/
     );
   });
 });

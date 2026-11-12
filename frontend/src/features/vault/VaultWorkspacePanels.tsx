@@ -62,7 +62,7 @@ import {
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
 
-function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
+export function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
   switch (module) {
     case "Search":
       return "Card Search";

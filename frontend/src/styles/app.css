@@ -8201,7 +8201,7 @@ html.psl-document-vault {
   gap: 0.45rem;
 }
 
-.psl-active-deck-actions .button.psl-vault-toolbar-button {
+.psl-active-deck-controls .button.psl-vault-toolbar-button {
   width: auto;
 }
 

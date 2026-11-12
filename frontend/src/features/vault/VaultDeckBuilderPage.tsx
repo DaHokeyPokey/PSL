@@ -34,7 +34,7 @@ import {
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
-import { createVaultWorkspaceRenderers } from "./VaultWorkspacePanels";
+import { createVaultWorkspaceRenderers, vaultModuleLabel } from "./VaultWorkspacePanels";
 import { VaultCardInspector } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
@@ -970,6 +970,7 @@ export function VaultDeckBuilderPage({
     setSubmittedVaultFilters,
     setOwnedCards,
     setSavedOwnedCards,
+    setIsWorkspaceVaultLoaded,
     setProfileVaultError,
     setIsSavingProfileVault,
     setVaultPage,
@@ -1393,34 +1394,40 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     vaultDropTargetClassName,
   });
 
+  // The deck can open in either pane: step 1 is the source pane, step 2 the deck pane.
+  const mobileDeckPane: VaultPane = leftPaneModule === "Deck" ? "left" : "right";
+  const mobileStepPanes: VaultPane[] = mobileDeckPane === "left" ? ["right", "left"] : ["left", "right"];
+  function mobilePaneLabel(pane: VaultPane): string {
+    const module = paneModule(pane);
+    if (module === "Deck" || (module === null && pane === mobileDeckPane)) {
+      return "Deck";
+    }
+    return module ? vaultModuleLabel(module, isSeasonWorkspace) : sourceLabel;
+  }
+
 return (
     <section
       className="section psl-page-section psl-vault-page"
       onMouseUp={finishUnhandledPointerDrag}
     >
       <div aria-label="Workspace panes" className="psl-vault-mobile-pane-switcher" role="group">
-        <button
-          aria-controls="vault-workspace-pane"
-          aria-label={`${sourceLabel} workspace`}
-          aria-pressed={mobilePane === "left"}
-          className="button psl-vault-mobile-pane-button"
-          onClick={() => setMobilePane("left")}
-          type="button"
-        >
-          <span aria-hidden="true" className="psl-vault-mobile-pane-step">1</span>
-          {sourceLabel}
-        </button>
-        <button
-          aria-controls="deck-builder-workspace-pane"
-          aria-label="Deck Builder workspace"
-          aria-pressed={mobilePane === "right"}
-          className="button psl-vault-mobile-pane-button"
-          onClick={() => setMobilePane("right")}
-          type="button"
-        >
-          <span aria-hidden="true" className="psl-vault-mobile-pane-step">2</span>
-          Deck
-        </button>
+        {mobileStepPanes.map((pane, index) => {
+          const label = mobilePaneLabel(pane);
+          return (
+            <button
+              aria-controls={pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane"}
+              aria-label={label === "Deck" ? "Deck Builder workspace" : `${label} workspace`}
+              aria-pressed={mobilePane === pane}
+              className="button psl-vault-mobile-pane-button"
+              key={pane}
+              onClick={() => setMobilePane(pane)}
+              type="button"
+            >
+              <span aria-hidden="true" className="psl-vault-mobile-pane-step">{index + 1}</span>
+              {label}
+            </button>
+          );
+        })}
       </div>
       <div className="psl-vault-deck-workspace">
         <section
