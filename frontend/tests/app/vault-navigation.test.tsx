@@ -483,7 +483,8 @@ describe("Vault navigation and home", () => {
     expect(screen.getByRole("button", { name: "Reset deck filters" }).closest(".psl-deck-reset-action-field")).toBeTruthy();
     expect(paneHeading(paneContent(deckOnePanel), "Decks")).toBeTruthy();
     expect(within(deckOnePanel).queryByText("Deck", { selector: ".psl-deck-builder-heading-label" })).toBeNull();
-    expect(within(deckOnePanel).getByText("Deck 1 - 0 cards").className).toContain("psl-deck-builder-subheading");
+    expect(within(deckOnePanel).getByRole("heading", { name: "Deck 1" })).toBeTruthy();
+    expect(within(within(deckOnePanel).getByRole("list", { name: "Deck status" })).getByText("0 / 60 cards")).toBeTruthy();
     expect(within(deckOnePanel).getByText("0 total cards")).toBeTruthy();
     expect(within(deckOnePanel).getByRole("button", { name: "Deck home" }).closest(".psl-vault-source-panel-header")).toBeTruthy();
     expect(within(deckOnePanel).getByRole("navigation", { name: "Deck pages" }).closest(".psl-vault-search-panel")).toBeTruthy();

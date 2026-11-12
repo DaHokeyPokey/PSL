@@ -1284,6 +1284,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSavingProfileVault,
     isSearchingSourceCards,
     isSeasonWorkspace,
+    isWorkspaceVaultLoaded,
     libraryDensity,
     setLibraryDensity,
     vaultCardView,
@@ -1406,6 +1407,7 @@ return (
           onClick={() => setMobilePane("left")}
           type="button"
         >
+          <span aria-hidden="true" className="psl-vault-mobile-pane-step">1</span>
           {sourceLabel}
         </button>
         <button
@@ -1416,7 +1418,8 @@ return (
           onClick={() => setMobilePane("right")}
           type="button"
         >
-          Deck Builder
+          <span aria-hidden="true" className="psl-vault-mobile-pane-step">2</span>
+          Deck
         </button>
       </div>
       <div className="psl-vault-deck-workspace">
