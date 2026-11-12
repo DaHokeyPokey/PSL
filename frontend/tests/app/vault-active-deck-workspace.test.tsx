@@ -1,0 +1,368 @@
+import { describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import {
+  BASE_LIGHTNING_BOLT_CARD,
+  BASE_SEARCH_CARDS,
+  COUNTERSPELL_CARD,
+  addSearchCardToDeck,
+  createDeckFromHome,
+  dragSelectedTileToTarget,
+  findNamedCardTile,
+  jsonResponse,
+  normalizedAppStyles,
+  openDeckFromHome,
+  openSourceFromHome,
+  profileVaultEnvelope,
+  renderSeasonVaultRoute,
+  renderVaultRoute,
+  requestUrl,
+  searchPaneCards,
+  vaultRouteFetch,
+  verifiedUserResponse
+} from "./vault-test-support";
+
+type VaultResponse = "owned-bolt" | "empty" | "error";
+
+function profileFetch(vault: VaultResponse) {
+  const baseFetch = vaultRouteFetch();
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+      if (init?.method === "PUT") {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (vault === "error") {
+        return jsonResponse({ error: { code: "server_error", message: "Vault unavailable." } }, { status: 500 });
+      }
+      if (vault === "owned-bolt") {
+        return jsonResponse(profileVaultEnvelope());
+      }
+    }
+    return baseFetch(input, init);
+  });
+}
+
+const SEASON_BOLT = BASE_SEARCH_CARDS[0];
+const SEASON_BOLT_SUMMARY = {
+  id: SEASON_BOLT?.id ?? "lightning-bolt-m10-146",
+  name: SEASON_BOLT?.name ?? "Lightning Bolt",
+  set: { id: "set-m10", code: "m10", name: "Magic 2010", released_at: null },
+  collector_number: SEASON_BOLT?.collector_number ?? "146",
+  rarity: "common",
+  mana_cost: "{R}",
+  cmc: 1,
+  type_line: "Instant",
+  oracle_text: null,
+  image_uris: {
+    normal: "https://cards.example.test/lightning-bolt-m10-146.jpg",
+    small: "https://cards.example.test/lightning-bolt-m10-146-small.jpg"
+  }
+};
+
+const SEASON_DECK_SUMMARY = {
+  id: "season-deck-1",
+  season_id: "season-1",
+  owner_user_id: "user-1",
+  name: "Copy Limit Deck",
+  minimum_legal_card_count: 40,
+  max_copies_per_card: 2,
+  card_count: 3,
+  position: 0,
+  created_at: "2026-06-05T12:00:00Z",
+  updated_at: "2026-06-05T12:00:00Z"
+};
+
+function seasonFetch() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return jsonResponse({
+        season: {
+          id: "season-1",
+          name: "Copy Limit Season",
+          status: "active",
+          selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
+          selected_set_id: "set-1",
+          secondary_selected_set: null,
+          secondary_selected_set_id: null,
+          season_start_date: "2026-06-06",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          season_end_date: "2026-08-29",
+          playoff_start_date: "2026-09-05",
+          playoff_end_date: "2026-09-12",
+          playoff_slots: 4,
+          participant_limit: 8,
+          deck_minimum_size: 40,
+          initial_pack_count: 6,
+          season_pack_count: 15,
+          secondary_season_pack_count: 0,
+          include_commissioner_as_member: true,
+          max_copies_per_card: 2,
+          active_participant_count: 2,
+          pending_invite_count: 0,
+          current_user_role: "member",
+          user_is_participant: true,
+          user_has_pending_invite: false,
+          lifecycle_phase: "regular_season",
+          can_publish: false,
+          publish_blockers: [],
+          can_archive: false,
+          auto_archive_due_at: null
+        }
+      });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+      return jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+          items: [
+            {
+              id: "season-entry-lightning-bolt",
+              season_id: "season-1",
+              owner_user_id: "user-1",
+              card: SEASON_BOLT_SUMMARY,
+              finish: "nonfoil",
+              quantity: 3,
+              updated_at: "2026-06-05T12:00:00Z"
+            }
+          ],
+          pagination: { limit: Number(url.searchParams.get("limit")), offset: 0, has_more: false }
+        }
+      });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/decks/user-1") && !init?.method) {
+      return jsonResponse({ decks: [SEASON_DECK_SUMMARY] });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
+      return jsonResponse({
+        deck: {
+          ...SEASON_DECK_SUMMARY,
+          has_minimum_size_warning: true,
+          minimum_size_shortfall: 37,
+          has_ownership_warnings: false,
+          has_copy_limit_warnings: true,
+          groups: [
+            {
+              name: "Lightning Bolt",
+              representative_card: SEASON_BOLT_SUMMARY,
+              total_quantity: 3,
+              owned_quantity: 3,
+              uncovered_quantity: 0,
+              has_ownership_warning: false,
+              allowed_quantity: 2,
+              excess_quantity: 1,
+              has_copy_limit_warning: true,
+              selected_cards: ["selected-bolt-1", "selected-bolt-2", "selected-bolt-3"].map((selectedCardId) => ({
+                selected_card_id: selectedCardId,
+                is_owned: true,
+                has_ownership_warning: false,
+                card: SEASON_BOLT_SUMMARY
+              }))
+            }
+          ]
+        }
+      });
+    }
+    return verifiedUserResponse();
+  });
+}
+
+function deckStatus(deckPanel: HTMLElement) {
+  return within(deckPanel).getByRole("list", { name: "Deck status" });
+}
+
+function cssMediaBlock(query: string): string {
+  const start = normalizedAppStyles.indexOf(`@media ${query} {`);
+  expect(start).toBeGreaterThan(-1);
+  return normalizedAppStyles.slice(start, normalizedAppStyles.indexOf("\n}\n", start));
+}
+
+describe("Active deck workspace", () => {
+  it("heads the deck with its name, count against the minimum, and unsaved state", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Burn");
+
+    expect(within(deckPanel).getByRole("heading", { name: "Burn" })).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    const status = deckStatus(deckPanel);
+    expect(within(status).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(status).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(status).queryByText("Ownership warning")).toBeNull();
+    expect(status.textContent).not.toMatch(/legal/i);
+
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    expect(within(actions).queryByRole("button", { name: "Export to Profile" })).toBeNull();
+    await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
+
+    expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("keeps Save and Discard as deck actions and Deck home as working secondary navigation", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await createDeckFromHome(user, "Burn");
+
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    expect(within(actions).getByRole("button", { name: "Save Deck" })).toBeTruthy();
+    expect(within(actions).getByRole("button", { name: "Discard Deck" })).toBeTruthy();
+    expect(within(actions).queryByRole("button", { name: "Deck home" })).toBeNull();
+
+    const navigation = within(deckPanel).getByRole("group", { name: "Deck navigation" });
+    await user.click(within(navigation).getByRole("button", { name: "Deck home" }));
+
+    expect(await screen.findByRole("button", { name: /^Burn.*cards/ })).toBeTruthy();
+  });
+
+  it.each([
+    { vault: "empty" as const, shown: true },
+    { vault: "error" as const, shown: false }
+  ])("shows the ownership warning only from a loaded Vault ($vault)", async ({ vault, shown }) => {
+    globalThis.fetch = profileFetch(vault) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Control");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+
+    await waitFor(() => {
+      expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    });
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning") !== null).toBe(shown);
+  });
+
+  it("surfaces the season copy-limit warning and keeps Export to Profile with the deck actions", async () => {
+    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+
+    expect(within(deckPanel).getByRole("heading", { name: "Copy Limit Deck" })).toBeTruthy();
+    const status = deckStatus(deckPanel);
+    expect(within(status).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(status).getByText("Copy-limit warning")).toBeTruthy();
+    expect(within(status).queryByText("Ownership warning")).toBeNull();
+    expect(status.textContent).not.toMatch(/legal/i);
+
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    expect(within(actions).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
+  });
+
+  it("numbers the mobile panes as source then deck and keeps their names and touch-sized actions", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+
+    renderVaultRoute();
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    const [sourceButton, deckButton] = within(switcher).getAllByRole("button");
+
+    expect(sourceButton?.getAttribute("aria-label")).toBe("Vault workspace");
+    expect(deckButton?.getAttribute("aria-label")).toBe("Deck Builder workspace");
+    expect(sourceButton?.textContent).toBe("1Vault");
+    expect(deckButton?.textContent).toBe("2Deck");
+    for (const step of switcher.querySelectorAll(".psl-vault-mobile-pane-step")) {
+      expect(step.getAttribute("aria-hidden")).toBe("true");
+    }
+    expect(cssMediaBlock("screen and (max-width: 1050px)")).toMatch(
+      /\n {2}\.psl-active-deck-actions \.button \{\n {4}min-height: var\(--control-size\);/
+    );
+  });
+
+  it("numbers the mobile steps from the open panes when the deck sits on the left", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    await createDeckFromHome(user, "Burn", "left");
+    await openSourceFromHome(user, "Card Search", "right");
+
+    const [sourceButton, deckButton] = within(switcher).getAllByRole("button");
+    expect(sourceButton?.getAttribute("aria-label")).toBe("Card Search workspace");
+    expect(sourceButton?.textContent).toBe("1Card Search");
+    expect(sourceButton?.getAttribute("aria-controls")).toBe("deck-builder-workspace-pane");
+    expect(deckButton?.getAttribute("aria-label")).toBe("Deck Builder workspace");
+    expect(deckButton?.textContent).toBe("2Deck");
+    expect(deckButton?.getAttribute("aria-controls")).toBe("vault-workspace-pane");
+
+    await user.click(sourceButton as HTMLElement);
+    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
+    await user.click(deckButton as HTMLElement);
+    expect(screen.getByRole("region", { name: "Left pane" }).className).toContain("psl-vault-mobile-pane-active");
+  });
+
+  it.each([
+    { workspace: "profile", source: "Vault" },
+    { workspace: "season", source: "Season Pool" }
+  ])("labels the empty left pane as home while the right pane shows the $workspace source", async ({ workspace, source }) => {
+    const isSeason = workspace === "season";
+    globalThis.fetch = (isSeason ? seasonFetch() : profileFetch("owned-bolt")) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    if (isSeason) {
+      renderSeasonVaultRoute();
+    } else {
+      renderVaultRoute();
+    }
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: new RegExp(`^open right ${source}$`, "i") }));
+
+    const buttons = within(switcher).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Left home workspace",
+      `${source} workspace`
+    ]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["1Left home", `2${source}`]);
+  });
+
+  it("shows the ownership warning once a Vault save succeeds after a failed load", async () => {
+    globalThis.fetch = profileFetch("error") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
+    const tile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: `Select ${BASE_LIGHTNING_BOLT_CARD.name}` }));
+    dragSelectedTileToTarget(tile, vaultPanel);
+
+    const saveVault = screen.getByRole("button", { name: "Save Vault" });
+    await waitFor(() => {
+      expect(saveVault).toHaveProperty("disabled", false);
+    });
+    await user.click(saveVault);
+    await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+
+    await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
+    const deckPanel = await createDeckFromHome(user, "Control", "right");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+
+    expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
+  });
+
+  it("keeps every header toolbar button compact, including at 768px", () => {
+    expect(normalizedAppStyles).toMatch(
+      /\n\.psl-active-deck-controls \.button\.psl-vault-toolbar-button \{\n {2}width: auto;/
+    );
+  });
+});
