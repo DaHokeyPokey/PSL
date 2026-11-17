@@ -17,10 +17,13 @@ interface ActiveDeckListProps {
   stacks: readonly DeckCardStack[];
 }
 
+// Visible text tells the two warnings apart without hover; the hidden suffix completes the spoken name.
 function DeckListWarning({ label }: { label: string }) {
   return (
-    <span aria-label={label} className="psl-active-deck-list-warning" role="img" title={label}>
-      <AlertTriangle aria-hidden="true" size={14} />
+    <span className="psl-active-deck-list-warning">
+      <AlertTriangle aria-hidden="true" size={12} />
+      <span>{label}</span>
+      <span className="is-sr-only"> warning</span>
     </span>
   );
 }
@@ -50,7 +53,8 @@ export function ActiveDeckList({
             <h3 className="psl-active-deck-list-heading" id={`${headingIdPrefix}-${group.name}`}>
               {group.name}
             </h3>
-            <ul className="psl-active-deck-list-rows">
+            {/* Safari drops list semantics from an unstyled list unless the role is explicit. */}
+            <ul className="psl-active-deck-list-rows" role="list">
               {group.items.map((stack) => {
                 const { card } = stack;
                 return (
@@ -87,10 +91,8 @@ export function ActiveDeckList({
                       {card.name}
                     </button>
                     <ManaCost manaCost={card.manaCost} />
-                    {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy-limit warning" /> : null}
-                    {showOwnershipWarnings && stack.hasOwnershipWarning ? (
-                      <DeckListWarning label="Ownership warning" />
-                    ) : null}
+                    {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy limit" /> : null}
+                    {showOwnershipWarnings && stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
                     <button
                       aria-label={`Delete ${card.name}`}
                       className="button psl-vault-toolbar-button psl-deck-home-action-button"

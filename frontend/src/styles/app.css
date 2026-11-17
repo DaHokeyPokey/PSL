@@ -8246,8 +8246,10 @@ html.psl-document-vault {
   list-style: none;
 }
 
+/* In narrow columns, mana cost, warnings and Delete wrap to a second line instead of crushing the name. */
 .psl-active-deck-list-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
   min-height: 2.1rem;
@@ -8267,7 +8269,7 @@ html.psl-document-vault {
 }
 
 .psl-active-deck-list-name {
-  flex: 1;
+  flex: 1 1 7rem;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -8286,10 +8288,20 @@ html.psl-document-vault {
 
 .psl-active-deck-list-warning {
   display: inline-flex;
-  padding: 0.1rem;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.05rem 0.4rem;
   border: 1px solid var(--accent-red);
   border-radius: 999px;
   color: var(--text-primary);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+/* The shared button classes set width: 100%, which would take the whole row. */
+.psl-active-deck-list-row .button.psl-deck-home-action-button {
+  flex: none;
+  width: auto;
 }
 
 .button.psl-deck-home-button {

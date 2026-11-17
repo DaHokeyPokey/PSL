@@ -395,4 +395,103 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await expect(table).toHaveCount(0);
     expect(vaultRequests).toBe(requestsBeforeSwitch);
   });
+
+  // Same login again; covers #91 List view rows in a real browser, which jsdom cannot lay out.
+  await test.step("lists the open deck by type with readable rows in two columns and one", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const imageUri = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
+    );
+    const listDeckName = "List View Deck";
+    // A long name and a five-symbol cost are the widest rows the list has to fit.
+    const listCards = [
+      { name: "Lightning Test", typeLine: "Instant", manaCost: "{R}" },
+      { name: "Sprawling Construct With A Long Name", typeLine: "Artifact Creature — Golem", manaCost: "{1}{W}{U}{B}{R}" },
+      { name: "Forest Test", typeLine: "Basic Land — Forest", manaCost: "" }
+    ].map((card, index) => ({
+      id: `list-card-${index + 1}`,
+      name: card.name,
+      set: { id: "list-set", code: "tst", name: "List Test", released_at: null },
+      collector_number: String(index + 1),
+      rarity: "common",
+      mana_cost: card.manaCost,
+      cmc: 1,
+      type_line: card.typeLine,
+      oracle_text: null,
+      image_uris: { normal: imageUri, small: imageUri }
+    }));
+    const deckSummary = {
+      id: "list-deck",
+      name: listDeckName,
+      minimum_legal_card_count: 60,
+      card_count: listCards.length * 2,
+      position: 0,
+      created_at: "2026-11-17T12:00:00Z",
+      updated_at: "2026-11-17T12:00:00Z",
+      color_identity: [],
+      representative_card: null
+    };
+    await page.route("**/api/v1/profile/me/decks", (route) => route.fulfill({ json: { decks: [deckSummary] } }));
+    await page.route("**/api/v1/profile/me/decks/list-deck", (route) =>
+      route.fulfill({
+        json: {
+          deck: {
+            ...deckSummary,
+            has_ownership_warnings: false,
+            groups: listCards.map((card) => ({
+              name: card.name,
+              representative_card: card,
+              total_quantity: 2,
+              owned_quantity: 2,
+              uncovered_quantity: 0,
+              has_ownership_warning: false,
+              selected_cards: [1, 2].map((copy) => ({
+                selected_card_id: `${card.id}-selected-${copy}`,
+                is_owned: true,
+                has_ownership_warning: false,
+                card
+              }))
+            }))
+          }
+        }
+      })
+    );
+
+    await page.goto("/vault");
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await page.getByRole("button", { name: new RegExp(`^${listDeckName}.*cards`) }).click();
+    const deckPanel = page.getByRole("region", { name: listDeckName, exact: true });
+    await deckPanel.getByRole("group", { name: "Deck card view" }).getByRole("button", { name: "List view" }).click();
+    const list = deckPanel.getByRole("region", { name: "Deck list" });
+    await expect(list.getByRole("heading")).toHaveText(["Creatures", "Instants", "Lands"]);
+
+    const columnCount = () => list.locator(".psl-active-deck-list-group").evaluateAll((groups) =>
+      new Set(groups.map((group) => Math.round(group.getBoundingClientRect().left))).size
+    );
+    const assertRowsReadable = async () => {
+      for (const card of listCards) {
+        const nameButton = list.getByRole("button", { name: `View details for ${card.name}` });
+        const row = list.locator("li").filter({ has: nameButton });
+        const rowBox = await row.boundingBox();
+        const nameBox = await nameButton.boundingBox();
+        const deleteBox = await row.getByRole("button", { name: `Delete ${card.name}` }).boundingBox();
+        if (!rowBox || !nameBox || !deleteBox) {
+          throw new Error(`List row for ${card.name} is not laid out.`);
+        }
+        expect(nameBox.width).toBeGreaterThan(80);
+        expect(deleteBox.width).toBeLessThan(rowBox.width / 2);
+        expect(deleteBox.x + deleteBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+      }
+    };
+
+    // The half-width pane sits between the 34rem and 54rem container breakpoints.
+    await expect.poll(columnCount).toBe(2);
+    await assertRowsReadable();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Deck Builder workspace" }).click();
+    await expect.poll(columnCount).toBe(1);
+    await assertRowsReadable();
+  });
 });

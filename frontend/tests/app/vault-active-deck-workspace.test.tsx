@@ -406,8 +406,11 @@ describe("Active deck workspace", () => {
     expect(within(deckList(deckPanel)).getByRole("region", { name: "Instants" }).contains(row)).toBe(true);
     expect(within(row).getByText("3")).toBeTruthy();
     expect(within(row).getByLabelText(/^Mana cost/)).toBeTruthy();
-    expect(within(row).getByRole("img", { name: "Copy-limit warning" })).toBeTruthy();
-    expect(within(row).queryByRole("img", { name: "Ownership warning" })).toBeNull();
+    // Warnings are told apart by visible text, not by hover; Safari needs the explicit list role.
+    expect(within(row).getByText("Copy limit").closest(".is-sr-only")).toBeNull();
+    expect(row.textContent).toContain("Copy limit warning");
+    expect(within(row).queryByText("Ownership")).toBeNull();
+    expect(row.closest("ul")?.getAttribute("role")).toBe("list");
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
 
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "Grid view" }));
@@ -432,6 +435,9 @@ describe("Active deck workspace", () => {
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Creatures", "Instants"]);
+    // The test Vault owns Lightning Bolt only.
+    expect(within(deckListRow(deckPanel, "Counterspell")).getByText("Ownership")).toBeTruthy();
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByText("Ownership")).toBeNull();
 
     await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "View details for Serra Angel" }));
     expect(await screen.findByRole("dialog", { name: "Serra Angel details" })).toBeTruthy();
@@ -467,6 +473,14 @@ describe("Active deck workspace", () => {
     expect(deckListGroupNames(deckPanel)).toEqual(["Instants"]);
     expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
   }, 15000);
+
+  it("keeps Delete from squeezing the card name and wraps row controls in narrow columns", () => {
+    expect(normalizedAppStyles).toMatch(
+      /\n\.psl-active-deck-list-row \.button\.psl-deck-home-action-button \{\n {2}flex: none;\n {2}width: auto;/
+    );
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-row \{\n(?: {2}[^\n]*\n)* {2}flex-wrap: wrap;/);
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-name \{\n {2}flex: 1 1 7rem;/);
+  });
 
   it("flows whole type groups into 1, 2 or 3 columns by deck pane width", () => {
     expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list \{\n(?: {2}[^\n]*\n)* {2}container-type: inline-size;/);
