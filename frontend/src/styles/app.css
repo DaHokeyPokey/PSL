@@ -8205,6 +8205,93 @@ html.psl-document-vault {
   width: auto;
 }
 
+/* Columns follow the deck pane's width, not the viewport, because the panes split the page. */
+.psl-active-deck-list {
+  container-type: inline-size;
+}
+
+.psl-active-deck-list-columns {
+  column-gap: 1.25rem;
+}
+
+@container (min-width: 34rem) {
+  .psl-active-deck-list-columns {
+    columns: 2;
+  }
+}
+
+@container (min-width: 54rem) {
+  .psl-active-deck-list-columns {
+    columns: 3;
+  }
+}
+
+.psl-active-deck-list-group {
+  margin-bottom: 0.9rem;
+  break-inside: avoid;
+}
+
+.psl-active-deck-list-heading {
+  margin: 0 0 0.3rem;
+  color: var(--accent-gold);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-active-deck-list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-active-deck-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-active-deck-list-drag-handle {
+  display: inline-flex;
+  color: var(--text-secondary);
+  cursor: grab;
+}
+
+.psl-active-deck-list-quantity {
+  min-width: 1.4rem;
+  font-weight: 700;
+  text-align: right;
+}
+
+.psl-active-deck-list-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.psl-active-deck-list-name:hover,
+.psl-active-deck-list-name:focus-visible {
+  text-decoration: underline;
+}
+
+.psl-active-deck-list-warning {
+  display: inline-flex;
+  padding: 0.1rem;
+  border: 1px solid var(--accent-red);
+  border-radius: 999px;
+  color: var(--text-primary);
+}
+
 .button.psl-deck-home-button {
   width: auto;
   min-width: 2.1rem;

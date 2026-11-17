@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
   BASE_LIGHTNING_BOLT_CARD,
   BASE_SEARCH_CARDS,
   COUNTERSPELL_CARD,
+  SERRA_ANGEL_CARD,
   addSearchCardToDeck,
   createDeckFromHome,
+  dragEventInit,
   dragSelectedTileToTarget,
   findNamedCardTile,
   jsonResponse,
@@ -174,10 +176,30 @@ function deckStatus(deckPanel: HTMLElement) {
   return within(deckPanel).getByRole("list", { name: "Deck status" });
 }
 
-function cssMediaBlock(query: string): string {
-  const start = normalizedAppStyles.indexOf(`@media ${query} {`);
+function cssAtRuleBlock(prelude: string): string {
+  const start = normalizedAppStyles.indexOf(`${prelude} {`);
   expect(start).toBeGreaterThan(-1);
   return normalizedAppStyles.slice(start, normalizedAppStyles.indexOf("\n}\n", start));
+}
+
+function deckCardView(deckPanel: HTMLElement) {
+  return within(deckPanel).getByRole("group", { name: "Deck card view" });
+}
+
+function deckList(deckPanel: HTMLElement) {
+  return within(deckPanel).getByRole("region", { name: "Deck list" });
+}
+
+function deckListRow(deckPanel: HTMLElement, cardName: string): HTMLElement {
+  const row = within(deckList(deckPanel)).getByRole("button", { name: `View details for ${cardName}` }).closest("li");
+  expect(row).toBeTruthy();
+  return row as HTMLElement;
+}
+
+function deckListGroupNames(deckPanel: HTMLElement) {
+  return within(deckList(deckPanel))
+    .getAllByRole("heading")
+    .map((heading) => heading.textContent);
 }
 
 describe("Active deck workspace", () => {
@@ -281,7 +303,7 @@ describe("Active deck workspace", () => {
     for (const step of switcher.querySelectorAll(".psl-vault-mobile-pane-step")) {
       expect(step.getAttribute("aria-hidden")).toBe("true");
     }
-    expect(cssMediaBlock("screen and (max-width: 1050px)")).toMatch(
+    expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).toMatch(
       /\n {2}\.psl-active-deck-actions \.button \{\n {4}min-height: var\(--control-size\);/
     );
   });
@@ -364,5 +386,92 @@ describe("Active deck workspace", () => {
     expect(normalizedAppStyles).toMatch(
       /\n\.psl-active-deck-controls \.button\.psl-vault-toolbar-button \{\n {2}width: auto;/
     );
+  });
+
+  it("lists the deck by type with quantity, mana cost and the copy-limit warning without dirtying it", async () => {
+    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await within(deckPanel).findByRole("article", { name: "Lightning Bolt" });
+
+    const gridButton = within(deckCardView(deckPanel)).getByRole("button", { name: "Grid view" });
+    expect(gridButton.getAttribute("aria-pressed")).toBe("true");
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+
+    expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    const row = deckListRow(deckPanel, "Lightning Bolt");
+    expect(within(deckList(deckPanel)).getByRole("region", { name: "Instants" }).contains(row)).toBe(true);
+    expect(within(row).getByText("3")).toBeTruthy();
+    expect(within(row).getByLabelText(/^Mana cost/)).toBeTruthy();
+    expect(within(row).getByRole("img", { name: "Copy-limit warning" })).toBeTruthy();
+    expect(within(row).queryByRole("img", { name: "Ownership warning" })).toBeNull();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "Grid view" }));
+
+    expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    const status = deckStatus(deckPanel);
+    expect(within(status).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(status).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("keeps card details, drag-out, bulk delete and row delete working in the list", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Burn");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+
+    expect(deckListGroupNames(deckPanel)).toEqual(["Creatures", "Instants"]);
+
+    await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "View details for Serra Angel" }));
+    expect(await screen.findByRole("dialog", { name: "Serra Angel details" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Serra Angel details" })).toBeNull();
+
+    // Rows drag only by their handle.
+    const boltRow = deckListRow(deckPanel, "Lightning Bolt");
+    expect(boltRow.getAttribute("draggable")).toBeNull();
+    const handle = boltRow.querySelector(".psl-active-deck-list-drag-handle") as HTMLElement;
+    expect(handle.getAttribute("draggable")).toBe("true");
+    const drag = dragEventInit();
+    fireEvent.dragStart(handle, drag);
+    fireEvent.mouseDown(handle, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
+    fireEvent.dragEnd(handle, drag);
+    await waitFor(() => {
+      expect(within(deckStatus(deckPanel)).getByText("3 / 60 cards")).toBeTruthy();
+    });
+
+    await user.click(within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", { name: "Select Counterspell" }));
+    await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Delete selected deck cards" })).getByRole("button", { name: "Delete" })
+    );
+    await waitFor(() => {
+      expect(within(deckList(deckPanel)).queryByRole("button", { name: "View details for Counterspell" })).toBeNull();
+    });
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("1")).toBeTruthy();
+
+    await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "Delete Serra Angel" }));
+
+    expect(deckListGroupNames(deckPanel)).toEqual(["Instants"]);
+    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+  }, 15000);
+
+  it("flows whole type groups into 1, 2 or 3 columns by deck pane width", () => {
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list \{\n(?: {2}[^\n]*\n)* {2}container-type: inline-size;/);
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-group \{\n(?: {2}[^\n]*\n)* {2}break-inside: avoid;/);
+    expect(cssAtRuleBlock("@container (min-width: 34rem)")).toMatch(/\.psl-active-deck-list-columns \{\n {4}columns: 2;/);
+    expect(cssAtRuleBlock("@container (min-width: 54rem)")).toMatch(/\.psl-active-deck-list-columns \{\n {4}columns: 3;/);
   });
 });

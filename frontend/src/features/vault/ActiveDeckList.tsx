@@ -1,0 +1,111 @@
+import { AlertTriangle, GripVertical, Trash2 } from "lucide-react";
+import { useId, type DragEvent, type MouseEvent } from "react";
+
+import { groupDeckCards } from "./deckCardGrouping";
+import { ManaCost } from "./VaultCardPresentation";
+import type { DeckCardStack, VaultCardSummary } from "./vaultDeckBuilderTypes";
+
+interface ActiveDeckListProps {
+  isSelected: (stack: DeckCardStack) => boolean;
+  onDelete: (stack: DeckCardStack) => void;
+  onDragEnd: (stack: DeckCardStack) => void;
+  onDragStart: (event: DragEvent<HTMLElement>, stack: DeckCardStack) => void;
+  onMouseDown: (event: MouseEvent<HTMLElement>, stack: DeckCardStack) => void;
+  onSelect: (card: VaultCardSummary) => void;
+  onSelectionChange: (stack: DeckCardStack, isSelected: boolean) => void;
+  showOwnershipWarnings: boolean;
+  stacks: readonly DeckCardStack[];
+}
+
+function DeckListWarning({ label }: { label: string }) {
+  return (
+    <span aria-label={label} className="psl-active-deck-list-warning" role="img" title={label}>
+      <AlertTriangle aria-hidden="true" size={14} />
+    </span>
+  );
+}
+
+export function ActiveDeckList({
+  isSelected,
+  onDelete,
+  onDragEnd,
+  onDragStart,
+  onMouseDown,
+  onSelect,
+  onSelectionChange,
+  showOwnershipWarnings,
+  stacks
+}: ActiveDeckListProps) {
+  const headingIdPrefix = useId();
+
+  return (
+    <section aria-label="Deck list" className="psl-active-deck-list">
+      <div className="psl-active-deck-list-columns">
+        {groupDeckCards(stacks).map((group) => (
+          <section
+            aria-labelledby={`${headingIdPrefix}-${group.name}`}
+            className="psl-active-deck-list-group"
+            key={group.name}
+          >
+            <h3 className="psl-active-deck-list-heading" id={`${headingIdPrefix}-${group.name}`}>
+              {group.name}
+            </h3>
+            <ul className="psl-active-deck-list-rows">
+              {group.items.map((stack) => {
+                const { card } = stack;
+                return (
+                  <li className="psl-active-deck-list-row" key={stack.stackKey}>
+                    {/* Only the handle drags, so clicks on the row's controls never start a drag. */}
+                    <span
+                      aria-hidden="true"
+                      className="psl-active-deck-list-drag-handle"
+                      draggable
+                      onDragEnd={() => onDragEnd(stack)}
+                      onDragStart={(event) => onDragStart(event, stack)}
+                      onMouseDown={(event) => onMouseDown(event, stack)}
+                      title={`Drag ${card.name}`}
+                    >
+                      <GripVertical size={14} />
+                    </span>
+                    <input
+                      aria-label={`Select ${card.name}`}
+                      checked={isSelected(stack)}
+                      onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
+                      type="checkbox"
+                    />
+                    <span className="psl-active-deck-list-quantity">{stack.quantity}</span>
+                    <button
+                      aria-label={`View details for ${card.name}`}
+                      className="psl-active-deck-list-name"
+                      onClick={(event) => {
+                        // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+                        event.currentTarget.focus();
+                        onSelect(card);
+                      }}
+                      type="button"
+                    >
+                      {card.name}
+                    </button>
+                    <ManaCost manaCost={card.manaCost} />
+                    {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy-limit warning" /> : null}
+                    {showOwnershipWarnings && stack.hasOwnershipWarning ? (
+                      <DeckListWarning label="Ownership warning" />
+                    ) : null}
+                    <button
+                      aria-label={`Delete ${card.name}`}
+                      className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                      onClick={() => onDelete(stack)}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden="true" size={14} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}
