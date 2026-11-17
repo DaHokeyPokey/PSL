@@ -118,6 +118,7 @@ export function VaultDeckBuilderPage({
   const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
   // Page-level (like density) so table mode survives opening and closing decks; in-memory per #86/#87.
   const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
+  const [deckCardView, setDeckCardView] = useState<LibraryView>("grid");
   const [deckLibraryDensity, setDeckLibraryDensity] = useDeckLibraryDensity();
   const searchFilters = useVaultCardFilters({
     initialOrder: "collector_number_asc" as VaultCardOrder,
@@ -1292,6 +1293,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setVaultCardView,
     deckLibraryView,
     setDeckLibraryView,
+    deckCardView,
+    setDeckCardView,
     deckLibraryDensity,
     setDeckLibraryDensity,
     leaveDeckDropTarget,

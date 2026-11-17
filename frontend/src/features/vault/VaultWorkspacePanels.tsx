@@ -18,6 +18,7 @@ import type {
 
 import { ToastNotification } from "../../components/ToastNotification";
 import { ActiveDeckHeader } from "./ActiveDeckHeader";
+import { ActiveDeckList } from "./ActiveDeckList";
 import { DeckLibraryPanel } from "./DeckLibraryPanel";
 import {
   LibraryDensityToggle,
@@ -163,6 +164,8 @@ export interface VaultWorkspaceRendererModel {
   setDeckLibraryView: (view: LibraryView) => void;
   deckLibraryDensity: LibraryDensity;
   setDeckLibraryDensity: (density: LibraryDensity) => void;
+  deckCardView: LibraryView;
+  setDeckCardView: (view: LibraryView) => void;
   leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
   leaveVaultDropTarget: (event: DragEvent<HTMLElement>, pane: VaultPane) => void;
   openCreateDeckDialog: () => void;
@@ -277,7 +280,7 @@ export interface VaultWorkspaceRendererModel {
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {
-  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, filteredOwnedCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedOwnedCards, paginatedSearchCards, paneModule, profileVaultError, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
+  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, filteredOwnedCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedOwnedCards, paginatedSearchCards, paneModule, profileVaultError, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
     searchExpandedSetGroups, searchOpenFilter, searchOrder, searchPageSize, searchPagination,
     searchSelectedCardIds, searchSelectedManaColors, searchSelectedManaValues, searchSelectedRarities,
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
@@ -653,6 +656,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
 
   function renderDeckModule(pane: VaultPane): ReactNode {
     const paneHomeLabel = vaultPaneHomeLabel(pane);
+    const stackSelectionId = (stack: DeckCardStack) => deckCardSelectionKey(activeDeckIdOrFallback, stack.stackKey);
 
     if (deckPaneView === "home") {
       return (
@@ -733,6 +737,12 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             isSaving={isSavingDeck}
             navigation={
               <>
+                <LibraryViewToggle
+                  alternateView="list"
+                  ariaLabel="Deck card view"
+                  onChange={setDeckCardView}
+                  value={deckCardView}
+                />
                 <VaultModuleSwitchButtons
                   isSeasonWorkspace={isSeasonWorkspace}
                   modules={switchableModules(pane, "Deck")}
@@ -899,8 +909,30 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               paginatedDeckCardStacks.length > 0
             }
             items={paginatedDeckCardStacks}
+            // The list groups the same filtered page the grid shows; there is no second filter pipeline.
+            renderResults={
+              deckCardView === "list"
+                ? (stacks) => (
+                    <ActiveDeckList
+                      isSelected={(stack) => deckSelectedCardIds.includes(stackSelectionId(stack))}
+                      onDelete={(stack) =>
+                        deleteDeckCardStack(activeDeckIdOrFallback, stack.stackKey, stackSelectionId(stack))
+                      }
+                      onDragEnd={(stack) => finishDeckCardDrag([stackSelectionId(stack)])}
+                      onDragStart={(event, stack) => startDeckCardDrag(event, stackSelectionId(stack), stack.card)}
+                      onMouseDown={(event, stack) => startDeckCardPointerDrag(event, stackSelectionId(stack))}
+                      onSelect={setSelectedCard}
+                      onSelectionChange={(stack, isSelected) =>
+                        toggleDeckCardSelection(stackSelectionId(stack), isSelected)
+                      }
+                      showOwnershipWarnings={isWorkspaceVaultLoaded}
+                      stacks={stacks}
+                    />
+                  )
+                : undefined
+            }
             renderItem={(deckCardStack: DeckCardStack) => {
-              const selectionId = deckCardSelectionKey(activeDeckIdOrFallback, deckCardStack.stackKey);
+              const selectionId = stackSelectionId(deckCardStack);
               return (
                 <VaultSearchCardTile
                   card={deckCardStack.card}

@@ -1,7 +1,7 @@
-import { Grid2X2, Rows3, Rows4, Table2 } from "lucide-react";
+import { Grid2X2, List, Rows3, Rows4, Table2 } from "lucide-react";
 import type { ReactNode } from "react";
 
-export type LibraryView = "grid" | "table";
+export type LibraryView = "grid" | "table" | "list";
 export type LibraryDensity = "small" | "large";
 
 interface LibraryHeadingRowProps {
@@ -38,12 +38,22 @@ export function LibraryToolbar({ ariaLabel = "Library toolbar", children }: Libr
 }
 
 interface LibraryViewToggleProps {
+  // The option beside Grid: libraries offer a table, the active deck a grouped list.
+  alternateView?: "table" | "list";
   ariaLabel?: string;
   onChange: (view: LibraryView) => void;
   value: LibraryView;
 }
 
-export function LibraryViewToggle({ ariaLabel = "Library view", onChange, value }: LibraryViewToggleProps) {
+export function LibraryViewToggle({
+  alternateView = "table",
+  ariaLabel = "Library view",
+  onChange,
+  value
+}: LibraryViewToggleProps) {
+  const alternateLabel = alternateView === "list" ? "List view" : "Table view";
+  const AlternateIcon = alternateView === "list" ? List : Table2;
+
   return (
     <div aria-label={ariaLabel} className="psl-library-toggle-group" role="group">
       <button
@@ -58,15 +68,15 @@ export function LibraryViewToggle({ ariaLabel = "Library view", onChange, value 
         <span className="is-sr-only">Grid view</span>
       </button>
       <button
-        aria-label="Table view"
-        aria-pressed={value === "table"}
+        aria-label={alternateLabel}
+        aria-pressed={value === alternateView}
         className="psl-library-toggle-button"
-        onClick={() => onChange("table")}
-        title="Table view"
+        onClick={() => onChange(alternateView)}
+        title={alternateLabel}
         type="button"
       >
-        <Table2 aria-hidden="true" size={15} />
-        <span className="is-sr-only">Table view</span>
+        <AlternateIcon aria-hidden="true" size={15} />
+        <span className="is-sr-only">{alternateLabel}</span>
       </button>
     </div>
   );
