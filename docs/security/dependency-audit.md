@@ -16,7 +16,9 @@ npm.cmd ci
 npm.cmd run security:audit
 ```
 
-`security:audit` runs `npm audit --json`, then rejects every unapproved high or critical advisory. It accepts only matching npm entries in `security/dependency-audit-exceptions.json`; the current file has no active exceptions because the audit feed now reports the React Router `7.18.2` upgrade clean. The exception mechanism remains available for a future evidence-backed, time-limited exception.
+`security:audit` runs `npm audit --json`, then rejects every unapproved high or critical advisory. It accepts only matching npm entries in `security/dependency-audit-exceptions.json`; the one active exception is `picomatch` `GHSA-fc5q-39xc-vjpf` (see the inventory below).
+
+npm marks a package vulnerable when it depends on one, so a high finding can name only another package as its source. The gate follows those chains (for example `vite > tinyglobby > fdir > picomatch`) and accepts a chain only when every path ends at an advisory it has evaluated; a cycle, or a source missing from the report, fails. A source that npm itself rates low or moderate stays informational, but a high package with no high or critical source fails.
 
 Run backend checks from `backend/`:
 
@@ -41,6 +43,8 @@ The initial frontend audit reported 7 findings: 1 low, 1 moderate, 4 high, and 1
 | `react-router` | `GHSA-wrjc-x8rr-h8h6`, `GHSA-h8fp-f39c-q6mh`, `GHSA-337j-9hxr-rhxg`, `GHSA-chx6-hx7r-mcp5`, `GHSA-qwww-vcr4-c8h2` | `react-router-dom > react-router` | Runtime | Fixed at `7.18.2`; current npm audit is clean |
 | `vite` | `GHSA-v6wh-96g9-6wx3`, `GHSA-fx2h-pf6j-xcff` | `vite` and `vitest > vite` | Dev-only | Fixed at `6.4.3` |
 | `vitest` | `GHSA-5xrq-8626-4rwp` | `vitest` | Dev-only | Fixed at `3.2.7` |
+| `vite` | `GHSA-8g5g-mxqh-grgj` | `vite` and `vitest > vite` | Dev-only | Fixed at `6.4.6` |
+| `picomatch` | `GHSA-fc5q-39xc-vjpf` | `vite`, `vitest` and `typescript-eslint` via `tinyglobby` / `fdir` | Dev-only; patterns come from repo config | No fixed release (advisory covers `<= 4.0.7`, the latest); exception expires 2026-12-17 |
 
 The backend audit found `GHSA-4xgf-cpjx-pc3j` in direct runtime `pydantic-settings` and `PYSEC-2026-248` / `PYSEC-2026-249` in transitive runtime `fastapi > starlette`. `backend/uv.lock` now pins fixed versions `pydantic-settings==2.15.0` and `starlette==1.4.1`.
 

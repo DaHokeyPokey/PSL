@@ -1,3 +1,12 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "ecosystem": "npm",
+      "advisory": "GHSA-fc5q-39xc-vjpf",
+      "package": "picomatch",
+      "owner": "DaHokeyPokey",
+      "justification": "No fixed release: the advisory covers picomatch <= 4.0.7, the latest version. The lockfile marks picomatch dev-only; it reaches us through vite, vitest and typescript-eslint (via tinyglobby and fdir), which match glob patterns from repo config, never user input, and it is not in the production bundle. Remove once a patched picomatch ships.",
+      "expires": "2026-12-17"
+    }
+  ]
 }
