@@ -153,6 +153,45 @@ describe("Admin sync routes", () => {
     expect(screen.getByText("Ready")).toBeTruthy();
   });
 
+  it("keeps checking sync status after a failed check and clears the error", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const statusResults: Array<() => Promise<Response>> = [
+      () => Promise.resolve(syncStatusResponse()),
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      () => Promise.resolve(finishedSyncStatusResponse())
+    ];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["member"], ["scryfall_sync.write"]));
+      }
+      if (init?.method === "POST") {
+        return Promise.resolve(new Response(null, { status: 202 }));
+      }
+      return (statusResults.shift() ?? (() => Promise.resolve(finishedSyncStatusResponse())))();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    renderAt("/admin/scryfall-sync");
+
+    expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Run sync" }));
+    expect(await screen.findByText("Sync running")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(screen.getByText("Sync running")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("8 cards seen")).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
+    expect(screen.queryByText("The request could not be completed. Please try again.")).toBeNull();
+  });
+
   it("loads Scryfall status but disables manual sync for users with read-only permission", async () => {
     const fetchMock = vi
       .fn()

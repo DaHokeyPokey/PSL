@@ -332,6 +332,17 @@
             "title": "Id",
             "type": "string"
           },
+          "invite_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Email"
+          },
           "last_login_at": {
             "anyOf": [
               {
@@ -371,6 +382,7 @@
           "status",
           "email_verified",
           "pending_invite",
+          "invite_email",
           "last_login_at",
           "created_at",
           "roles",

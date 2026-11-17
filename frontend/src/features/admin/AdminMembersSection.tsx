@@ -333,13 +333,14 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                         <td>
                           <div className="psl-admin-member-identity">
                             <strong>{member.username}</strong>
-                            <span>{member.displayName || "No display name"}</span>
+                            {/* A pending invite has a random username, so its email is what identifies it. */}
+                            <span>{member.inviteEmail ?? (member.displayName || "No display name")}</span>
                             <span className={`psl-admin-status-badge ${member.status === "active" ? "is-success" : "is-warning"}`}>
                               {formatStatusLabel(member.status)}
                             </span>
                             {member.pendingInvite ? (
                               <button
-                                aria-label={`Delete signup invite for ${member.username}`}
+                                aria-label={`Delete signup invite for ${member.inviteEmail ?? member.username}`}
                                 className="button is-small is-danger is-light"
                                 disabled={isMutating}
                                 onClick={() => setPendingInviteDeletion(member)}
@@ -699,7 +700,7 @@ function InviteDeletionDialog({
       onClose={onCancel}
       title="Delete signup invite"
     >
-      <p>Delete the signup invite for {member.username}?</p>
+      <p>Delete the signup invite for {member.inviteEmail ?? member.username}?</p>
       <p>The invite link stops working. You can send a new invite to the same email later.</p>
     </ConfirmationDialog>
   );

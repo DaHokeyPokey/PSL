@@ -507,7 +507,9 @@ def test_scryfall_client_downloads_default_cards_bulk_file(
         if request.url.path == "/default-cards/default-cards-20260810210522.jsonl.gz":
             # The file is gzip either way; a server labelling it Content-Encoding makes httpx gunzip it first.
             headers = {"Content-Encoding": "gzip"} if labelled_content_encoding else {}
-            return httpx.Response(200, content=_gzip_jsonl(expected_cards), headers=headers)
+            return httpx.Response(
+                200, stream=httpx.ByteStream(_gzip_jsonl(expected_cards)), headers=headers
+            )
         return httpx.Response(404, json={"details": "not found"})
 
     async def run_client() -> list[Mapping[str, Any]]:
@@ -529,9 +531,11 @@ def _gzip_jsonl(cards: Sequence[Mapping[str, Any]]) -> bytes:
     return gzip.compress("".join(json.dumps(card) + "\n" for card in cards).encode())
 
 
-def test_scryfall_client_rejects_truncated_bulk_download() -> None:
-    truncated_file = _gzip_jsonl([_card_payload(), _card_payload()])[:-12]
-
+def _read_bulk_download(
+    body: bytes,
+    *,
+    labelled_content_encoding: bool,
+) -> list[Mapping[str, Any]]:
     async def no_sleep(delay: float) -> None:
         del delay
 
@@ -546,7 +550,72 @@ def test_scryfall_client_rejects_truncated_bulk_download() -> None:
                     )
                 },
             )
-        return httpx.Response(200, content=truncated_file)
+        headers = {"Content-Encoding": "gzip"} if labelled_content_encoding else {}
+        # stream= keeps the body unread, as on the network; content= would pre-read it.
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+
+    async def run_client() -> list[Mapping[str, Any]]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            return [card async for card in client.iter_default_cards()]
+
+    return asyncio.run(run_client())
+
+
+@pytest.mark.parametrize("labelled_content_encoding", [False, True])
+@pytest.mark.parametrize(
+    "cut_bytes",
+    # 8 drops only the gzip trailer, so every card still decodes; 12 also cuts card data.
+    [8, 12],
+)
+def test_scryfall_client_rejects_truncated_bulk_download(
+    labelled_content_encoding: bool,
+    cut_bytes: int,
+) -> None:
+    truncated_file = _gzip_jsonl([_card_payload(), _card_payload()])[:-cut_bytes]
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        _read_bulk_download(truncated_file, labelled_content_encoding=labelled_content_encoding)
+
+    assert str(exc_info.value) == "Scryfall request failed."
+
+
+@pytest.mark.parametrize("labelled_content_encoding", [False, True])
+def test_scryfall_client_reads_every_gzip_member_of_bulk_download(
+    labelled_content_encoding: bool,
+) -> None:
+    first_card = _card_payload()
+    second_card = _card_payload(name="Second Card")
+    # gzip allows members back to back; a reader that stops after the first loses cards silently.
+    body = _gzip_jsonl([first_card]) + _gzip_jsonl([second_card])
+
+    cards = _read_bulk_download(body, labelled_content_encoding=labelled_content_encoding)
+
+    assert cards == [first_card, second_card]
+
+
+def test_scryfall_client_rejects_unsupported_bulk_download_encoding() -> None:
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonl_download_uri": (
+                        "https://data.scryfall.io/default-cards/"
+                        "default-cards-20260810210522.jsonl.gz"
+                    )
+                },
+            )
+        assert request.headers["Accept-Encoding"] == "gzip"
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(_gzip_jsonl([_card_payload()])),
+            headers={"Content-Encoding": "br"},
+        )
 
     async def run_client() -> None:
         transport = httpx.MockTransport(handler)

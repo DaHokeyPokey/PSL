@@ -88,6 +88,9 @@ async def create_account_action_token(
             AccountActionToken.used_at.is_(None),
             AccountActionToken.revoked_at.is_(None),
         )
+        # Lock the old tokens before the insert touches the account row; invite deletion
+        # locks tokens before the account too, so the two cannot deadlock.
+        .with_for_update()
     )
     existing_tokens = existing_result.scalars().all()
 

@@ -257,6 +257,7 @@ describe("Admin API", () => {
             status: "active",
             email_verified: true,
             pending_invite: false,
+            invite_email: null,
             last_login_at: null,
             created_at: "2026-07-04T12:00:00Z",
             roles: ["member"],
@@ -278,6 +279,7 @@ describe("Admin API", () => {
       expect.objectContaining({
         emailVerified: true,
         pendingInvite: false,
+        inviteEmail: null,
         roles: ["member"],
         username: "player"
       })
@@ -292,6 +294,7 @@ describe("Admin API", () => {
       status: "active",
       email_verified: true,
       pending_invite: false,
+      invite_email: null,
       last_login_at: null,
       created_at: "2026-07-04T12:00:00Z",
       roles: ["member"],

@@ -774,6 +774,7 @@ def test_list_admin_members_route_returns_safe_member_summaries(
     invitee = make_user(active=False, verified=False)
     invitee.username = "invite_0123456789abcdef"
     invitee.display_name = None
+    invitee.email = "invitee@example.com"
 
     async def fake_list_admin_members(*args: object, **kwargs: object) -> object:
         assert args == (fake_db,)
@@ -809,6 +810,7 @@ def test_list_admin_members_route_returns_safe_member_summaries(
                 "status": "active",
                 "email_verified": True,
                 "pending_invite": False,
+                "invite_email": None,
                 "last_login_at": None,
                 "created_at": None,
                 "roles": ["member", "scorekeeper"],
@@ -821,6 +823,7 @@ def test_list_admin_members_route_returns_safe_member_summaries(
                 "status": "pending_verification",
                 "email_verified": False,
                 "pending_invite": True,
+                "invite_email": "invitee@example.com",
                 "last_login_at": None,
                 "created_at": None,
                 "roles": [],

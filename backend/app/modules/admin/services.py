@@ -7,7 +7,7 @@ from typing import Any, Protocol, cast
 from urllib.parse import quote
 
 from fastapi import status
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import utc_now
@@ -474,6 +474,12 @@ async def delete_account_invite(
     request_context: AuthRequestContext | None = None,
 ) -> None:
     try:
+        # Tokens before the account, the order signup and re-invite use, so they cannot deadlock.
+        await db.execute(
+            select(AccountActionToken.id)
+            .where(AccountActionToken.user_id == user_id)
+            .with_for_update()
+        )
         result = await db.execute(select(User).where(User.id == user_id).with_for_update())
         user = cast(User | None, result.scalars().first())
         if user is None or not is_pending_account_invite(user):
@@ -796,6 +802,14 @@ async def list_admin_members(
             or_(
                 func.lower(User.username).like(like_query),
                 func.lower(User.display_name).like(like_query),
+                # Same rule as is_pending_account_invite: only pending invite emails are searchable.
+                and_(
+                    User.username.startswith(
+                        INVITE_PLACEHOLDER_USERNAME_PREFIX, autoescape=True
+                    ),
+                    User.email_verified_at.is_(None),
+                    func.lower(User.email).like(like_query),
+                ),
             )
         )
     result = await db.execute(statement.offset(offset).limit(limit + 1))

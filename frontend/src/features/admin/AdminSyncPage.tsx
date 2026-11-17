@@ -64,19 +64,45 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     };
   }, [canViewSync]);
 
+  const isSyncRunning = status?.isRunning ?? false;
+
   useEffect(() => {
-    if (!status?.isRunning) {
+    if (!isSyncRunning) {
       return;
     }
 
     // shortcut: fixed-interval polling while a sync runs; switch to a push channel if more pages need live jobs.
-    const timer = window.setTimeout(() => {
-      void loadScryfallSyncStatus()
-        .then(setStatus)
-        .catch((caught) => setError(safeAdminError(caught)));
-    }, SYNC_STATUS_POLL_MS);
-    return () => window.clearTimeout(timer);
-  }, [status]);
+    // A failed check schedules the next one too, so a brief outage cannot leave the page stuck on "running".
+    let isActive = true;
+    let timer = 0;
+    const scheduleCheck = () => {
+      timer = window.setTimeout(() => {
+        void loadScryfallSyncStatus()
+          .then((nextStatus) => {
+            if (!isActive) {
+              return;
+            }
+            setError(null);
+            setStatus(nextStatus);
+            if (nextStatus.isRunning) {
+              scheduleCheck();
+            }
+          })
+          .catch((caught) => {
+            if (!isActive) {
+              return;
+            }
+            setError(safeAdminError(caught));
+            scheduleCheck();
+          });
+      }, SYNC_STATUS_POLL_MS);
+    };
+    scheduleCheck();
+    return () => {
+      isActive = false;
+      window.clearTimeout(timer);
+    };
+  }, [isSyncRunning]);
 
   async function handleRunSync() {
     setIsRunningSync(true);

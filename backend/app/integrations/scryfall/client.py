@@ -132,6 +132,8 @@ class ScryfallClient:
     async def _request_gzip_jsonl_items(self, url: str) -> AsyncIterator[JsonMapping]:
         headers = {
             "Accept": SCRYFALL_ACCEPT,
+            # The file is already gzip; asking for nothing else keeps every layer decodable here.
+            "Accept-Encoding": "gzip",
             "User-Agent": SCRYFALL_USER_AGENT,
         }
         for attempt in range(1, self._max_attempts + 1):
@@ -156,31 +158,38 @@ class ScryfallClient:
                     if response.is_error:
                         raise ScryfallClientError()
 
-                    gunzip: zlib._Decompress | None = None
+                    # Raw bytes, so every gzip layer goes through a decoder that checks it ended.
+                    content_encoding = response.headers.get("Content-Encoding", "identity")
+                    content_encoding = content_encoding.strip().lower()
+                    if content_encoding not in {"identity", "gzip"}:
+                        raise ScryfallClientError()
+                    transfer = _GzipStream() if content_encoding == "gzip" else None
+                    payload: _GzipStream | None = None
                     started = False
                     pending = b""
-                    async for chunk in response.aiter_bytes():
-                        if not chunk:
+                    async for chunk in response.aiter_raw():
+                        data = transfer.feed(chunk) if transfer is not None else chunk
+                        if not data:
                             continue
                         if not started:
                             started = True
-                            # httpx already removed any Content-Encoding, so a gzip header here
-                            # means the body is the .gz file itself rather than plain JSON Lines.
-                            if chunk[0] == GZIP_FIRST_BYTE:
-                                gunzip = zlib.decompressobj(GZIP_WBITS)
-                        pending += gunzip.decompress(chunk) if gunzip is not None else chunk
+                            # A gzip header after the transfer layer means the body is the .gz
+                            # file itself rather than plain JSON Lines.
+                            if data[0] == GZIP_FIRST_BYTE:
+                                payload = _GzipStream()
+                        pending += payload.feed(data) if payload is not None else data
                         *lines, pending = pending.split(b"\n")
                         for line in lines:
                             if line.strip():
                                 yielded_any = True
                                 yield _jsonl_item(line)
 
-                    # shortcut: one gzip member only; a multi-member file fails here rather than
-                    # silently dropping cards. Read further members if Scryfall ever ships one.
-                    if not started or (
-                        gunzip is not None and (not gunzip.eof or gunzip.unused_data)
-                    ):
+                    if transfer is not None:
+                        transfer.finish()
+                    if not started:
                         raise ScryfallClientError()
+                    if payload is not None:
+                        payload.finish()
                     if pending.strip():
                         yielded_any = True
                         yield _jsonl_item(pending)
@@ -223,6 +232,27 @@ def _list_data(payload: object) -> list[JsonMapping] | None:
             return None
         items.append(item)
     return items
+
+
+class _GzipStream:
+    """Gunzips a stream chunk by chunk; finish() fails unless the last member ended cleanly."""
+
+    def __init__(self) -> None:
+        self._member = zlib.decompressobj(GZIP_WBITS)
+
+    def feed(self, data: bytes) -> bytes:
+        output = b""
+        while data:
+            if self._member.eof:
+                # gzip allows several members back to back; each one is its own stream.
+                self._member = zlib.decompressobj(GZIP_WBITS)
+            output += self._member.decompress(data)
+            data = self._member.unused_data
+        return output
+
+    def finish(self) -> None:
+        if not self._member.eof:
+            raise ScryfallClientError()
 
 
 def _jsonl_item(line: bytes) -> JsonMapping:

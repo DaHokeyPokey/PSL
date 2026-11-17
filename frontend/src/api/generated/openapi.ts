@@ -1937,6 +1937,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Invite Email */
+            invite_email: string | null;
             /** Last Login At */
             last_login_at: string | null;
             /** Pending Invite */

@@ -59,6 +59,7 @@ export interface AdminMemberSummary {
   status: string;
   emailVerified: boolean;
   pendingInvite: boolean;
+  inviteEmail: string | null;
   lastLoginAt: string | null;
   createdAt: string | null;
   roles: string[];
@@ -611,6 +612,7 @@ function normalizeAdminMemberSummary(value: unknown): AdminMemberSummary {
     status: readString(member, "status", INVALID_ADMIN_MEMBER_RESPONSE),
     emailVerified: readBoolean(member, "email_verified", INVALID_ADMIN_MEMBER_RESPONSE),
     pendingInvite: readBoolean(member, "pending_invite", INVALID_ADMIN_MEMBER_RESPONSE),
+    inviteEmail: readNullableString(member, "invite_email"),
     lastLoginAt: readNullableString(member, "last_login_at"),
     createdAt: readNullableString(member, "created_at"),
     roles: readStringArray(member, "roles", INVALID_ADMIN_MEMBER_RESPONSE),
