@@ -31,6 +31,53 @@ describe("dependency audit policy", () => {
     expect(result).toEqual([]);
   });
 
+  it("accepts transitive chains that end at an approved advisory", () => {
+    const result = findUnapprovedFindings(
+      report({
+        picomatch: {
+          severity: "high",
+          via: [{ source: 3, url: "https://github.com/advisories/GHSA-picomatch", severity: "high" }]
+        },
+        fdir: { severity: "high", via: ["picomatch"] },
+        tinyglobby: { severity: "high", via: ["fdir", "picomatch"] },
+        vite: { severity: "high", via: ["fdir", "tinyglobby"] },
+        vitest: { severity: "high", via: ["vite", "@vitest/mocker"] },
+        "@vitest/mocker": {
+          severity: "moderate",
+          via: [{ source: 5, url: "https://github.com/advisories/GHSA-mocker", severity: "moderate" }]
+        }
+      }),
+      [{ ...exception, advisory: "GHSA-picomatch", package: "picomatch" }],
+      new Date("2026-08-07T00:00:00Z")
+    );
+
+    expect(result).toEqual([]);
+  });
+
+  it("rejects transitive chains that never reach an advisory", () => {
+    const result = findUnapprovedFindings(
+      report({
+        first: { severity: "high", via: ["second"] },
+        second: { severity: "high", via: ["first"] },
+        third: { severity: "high", via: ["moderate-only"] },
+        fourth: { severity: "high", via: ["unreported"] },
+        "moderate-only": {
+          severity: "moderate",
+          via: [{ source: 4, url: "https://github.com/advisories/GHSA-moderate", severity: "moderate" }]
+        }
+      }),
+      [],
+      new Date("2026-08-07T00:00:00Z")
+    );
+
+    expect(result.map((finding) => `${finding.package} ${finding.advisory}`)).toEqual([
+      "first npm:second",
+      "second npm:first",
+      "third npm:third",
+      "fourth npm:unreported"
+    ]);
+  });
+
   it("rejects high-severity findings without an exception", () => {
     const result = findUnapprovedFindings(
       report({
