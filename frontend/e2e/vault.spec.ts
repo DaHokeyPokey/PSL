@@ -472,7 +472,10 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const assertRowsReadable = async () => {
       for (const card of listCards) {
         const nameButton = list.getByRole("button", { name: `View details for ${card.name}` });
-        const row = list.locator("li").filter({ has: nameButton });
+        // `has` resolves inside each item, so it must start from the page, not from `list`.
+        const row = list.locator("li").filter({
+          has: page.getByRole("button", { name: `View details for ${card.name}` })
+        });
         const rowBox = await row.boundingBox();
         const nameBox = await nameButton.boundingBox();
         const deleteBox = await row.getByRole("button", { name: `Delete ${card.name}` }).boundingBox();
