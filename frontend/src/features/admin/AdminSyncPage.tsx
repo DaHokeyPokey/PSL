@@ -11,6 +11,8 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
 
+const SYNC_STATUS_POLL_MS = 5000;
+
 export function AdminSyncPage() {
   return (
     <section className="section psl-page-section">
@@ -62,15 +64,29 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     };
   }, [canViewSync]);
 
+  useEffect(() => {
+    if (!status?.isRunning) {
+      return;
+    }
+
+    // shortcut: fixed-interval polling while a sync runs; switch to a push channel if more pages need live jobs.
+    const timer = window.setTimeout(() => {
+      void loadScryfallSyncStatus()
+        .then(setStatus)
+        .catch((caught) => setError(safeAdminError(caught)));
+    }, SYNC_STATUS_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
   async function handleRunSync() {
     setIsRunningSync(true);
     setError(null);
     try {
-      const result = await triggerScryfallSync();
+      await triggerScryfallSync();
       setStatus((currentStatus) => ({
-        isRunning: false,
+        isRunning: true,
         syncMode: currentStatus?.syncMode ?? "manual",
-        latestRun: result.run
+        latestRun: currentStatus?.latestRun ?? null
       }));
     } catch (caught) {
       setError(safeAdminError(caught));

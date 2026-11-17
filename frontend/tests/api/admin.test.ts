@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createAdminRbacRole,
+  deleteAdminAccountInvite,
   deleteAdminRbacRole,
   grantAdminRbacRolePermission,
   grantAdminMemberRole,
@@ -233,6 +234,18 @@ describe("Admin API", () => {
     });
   });
 
+  it("deletes a pending signup invite through the Admin endpoint", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await deleteAdminAccountInvite("user-9");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites/user-9",
+      expect.objectContaining({ credentials: "include", method: "DELETE" })
+    );
+  });
+
   it("loads safe Admin member summaries", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
@@ -243,6 +256,7 @@ describe("Admin API", () => {
             display_name: "Player",
             status: "active",
             email_verified: true,
+            pending_invite: false,
             last_login_at: null,
             created_at: "2026-07-04T12:00:00Z",
             roles: ["member"],
@@ -263,6 +277,7 @@ describe("Admin API", () => {
     expect(response.items[0]).toEqual(
       expect.objectContaining({
         emailVerified: true,
+        pendingInvite: false,
         roles: ["member"],
         username: "player"
       })
@@ -276,6 +291,7 @@ describe("Admin API", () => {
       display_name: id,
       status: "active",
       email_verified: true,
+      pending_invite: false,
       last_login_at: null,
       created_at: "2026-07-04T12:00:00Z",
       roles: ["member"],
@@ -421,27 +437,12 @@ describe("Admin API", () => {
     expect(status.latestRun?.cardsSeenCount).toBe(5);
   });
 
-  it("triggers the manual Scryfall sync through the Admin endpoint", async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({
-        run: {
-          id: "run-2",
-          status: "failed",
-          started_at: "2026-05-25T13:00:00Z",
-          finished_at: "2026-05-25T13:03:00Z",
-          sets_seen_count: 2,
-          sets_upserted_count: 1,
-          sets_failed_count: 1,
-          cards_seen_count: 5,
-          cards_upserted_count: 4,
-          cards_failed_count: 1,
-          safe_error_summary: "Some Scryfall records could not be imported."
-        }
-      })
-    );
+  it("starts the manual Scryfall sync through the Admin endpoint", async () => {
+    // The sync now runs in the background: the endpoint answers 202 with no body.
+    const fetchMock = vi.fn(async () => new Response(null, { status: 202 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    const result = await triggerScryfallSync();
+    await expect(triggerScryfallSync()).resolves.toBeUndefined();
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/admin/scryfall-sync",
@@ -450,8 +451,6 @@ describe("Admin API", () => {
         method: "POST"
       })
     );
-    expect(result.run.status).toBe("failed");
-    expect(result.run.safeErrorSummary).toBe("Some Scryfall records could not be imported.");
   });
 
   it("drives the complete typed midseason import workflow", async () => {

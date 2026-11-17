@@ -771,6 +771,9 @@ def test_list_admin_members_route_returns_safe_member_summaries(
     fake_db = FakeDb()
     actor = make_context(roles=(GlobalRole.ADMIN,))
     member = make_user()
+    invitee = make_user(active=False, verified=False)
+    invitee.username = "invite_0123456789abcdef"
+    invitee.display_name = None
 
     async def fake_list_admin_members(*args: object, **kwargs: object) -> object:
         assert args == (fake_db,)
@@ -782,6 +785,7 @@ def test_list_admin_members_route_returns_safe_member_summaries(
                     roles=("member", "scorekeeper"),
                     effective_permissions=("season_vault.read", "results.write"),
                 ),
+                SimpleNamespace(user=invitee, roles=(), effective_permissions=()),
             ),
             limit=25,
             offset=0,
@@ -804,16 +808,69 @@ def test_list_admin_members_route_returns_safe_member_summaries(
                 "display_name": "Player",
                 "status": "active",
                 "email_verified": True,
+                "pending_invite": False,
                 "last_login_at": None,
                 "created_at": None,
                 "roles": ["member", "scorekeeper"],
                 "effective_permissions": ["season_vault.read", "results.write"],
-            }
+            },
+            {
+                "id": str(invitee.id),
+                "username": "invite_0123456789abcdef",
+                "display_name": None,
+                "status": "pending_verification",
+                "email_verified": False,
+                "pending_invite": True,
+                "last_login_at": None,
+                "created_at": None,
+                "roles": [],
+                "effective_permissions": [],
+            },
         ],
         "pagination": {"limit": 25, "offset": 0, "has_more": False},
     }
     assert "player@example.com" not in response.text
     assert "password_hash" not in response.text
+
+
+def test_admin_account_invite_delete_route_removes_pending_invite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = make_context(roles=(GlobalRole.ADMIN,))
+    invitee_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_delete_account_invite(*args: object, **kwargs: object) -> None:
+        assert args == (fake_db,)
+        calls.append(kwargs)
+
+    monkeypatch.setattr(admin_services, "delete_account_invite", fake_delete_account_invite)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: actor
+    client = TestClient(app)
+
+    response = client.delete(
+        f"/api/v1/admin/account-invites/{invitee_id}",
+        headers={"X-Request-ID": "delete-invite-request"},
+    )
+
+    assert response.status_code == 204
+    assert len(calls) == 1
+    assert calls[0]["actor_user_id"] == actor.user.id
+    assert calls[0]["user_id"] == invitee_id
+    assert cast(AuthRequestContext, calls[0]["request_context"]).request_id == "delete-invite-request"
+
+
+def test_admin_account_invite_delete_route_requires_admin() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+
+    response = client.delete(f"/api/v1/admin/account-invites/{uuid.uuid4()}")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "admin_required"
 
 
 def test_admin_member_role_assignment_routes_return_updated_roles(

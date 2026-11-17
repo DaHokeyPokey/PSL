@@ -89,11 +89,14 @@ async def create_account_action_token(
             AccountActionToken.revoked_at.is_(None),
         )
     )
-    for existing_token in existing_result.scalars().all():
+    existing_tokens = existing_result.scalars().all()
+
+    # Insert first: replaced_by_token_id is a foreign key, and the flush would otherwise update before inserting.
+    db.add(created.token)
+    await db.flush()
+    for existing_token in existing_tokens:
         existing_token.revoked_at = timestamp
         existing_token.replaced_by_token_id = created.token.id
-
-    db.add(created.token)
     await db.flush()
     return created
 

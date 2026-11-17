@@ -7,7 +7,8 @@ from typing import Any, Protocol, cast
 from urllib.parse import quote
 
 from fastapi import status
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -15,6 +16,7 @@ from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
 from app.modules.auth.email import EmailPreview, build_email_verification_preview
 from app.modules.auth.models import (
+    AccountActionToken,
     AccountActionTokenType,
     ModulePermission,
     Role,
@@ -25,6 +27,7 @@ from app.modules.auth.passwords import hash_password
 from app.modules.auth.services import (
     INVITE_PLACEHOLDER_USERNAME_PREFIX,
     AuthRequestContext,
+    is_invite_placeholder_username,
     normalize_email,
 )
 from app.modules.auth.tokens import ACCOUNT_INVITE_TOKEN_TTL, create_account_action_token
@@ -188,6 +191,24 @@ class AccountInviteUnavailableError(AdminRbacServiceError):
         )
 
 
+class AccountInviteNotFoundError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="account_invite_not_found",
+            message="Pending signup invite not found.",
+        )
+
+
+class AccountInviteInUseError(AdminRbacServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="account_invite_in_use",
+            message="This invite is linked to other records and cannot be deleted.",
+        )
+
+
 class AdminRbacValidationError(AdminRbacServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(
@@ -269,13 +290,14 @@ async def _write_account_invite_audit(
     request_context: AuthRequestContext | None,
     resource_id: uuid.UUID | None = None,
     reason: str | None = None,
+    action: str = "admin.account_invite",
 ) -> None:
     metadata: dict[str, object] = {}
     if reason is not None:
         metadata["reason"] = reason
     await write_audit_event(
         db,
-        action="admin.account_invite",
+        action=action,
         outcome=outcome,
         actor_user_id=actor_user_id,
         resource_type="user" if resource_id is not None else None,
@@ -435,6 +457,58 @@ async def create_account_invite(
     except AdminRbacServiceError:
         await db.rollback()
         raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
+def is_pending_account_invite(user: User) -> bool:
+    return is_invite_placeholder_username(user.username) and user.email_verified_at is None
+
+
+async def delete_account_invite(
+    db: AdminDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    user_id: uuid.UUID,
+    request_context: AuthRequestContext | None = None,
+) -> None:
+    try:
+        result = await db.execute(select(User).where(User.id == user_id).with_for_update())
+        user = cast(User | None, result.scalars().first())
+        if user is None or not is_pending_account_invite(user):
+            raise AccountInviteNotFoundError()
+
+        try:
+            await db.execute(
+                delete(AccountActionToken).where(AccountActionToken.user_id == user_id)
+            )
+            await db.execute(delete(User).where(User.id == user_id))
+        except IntegrityError:
+            # Other rows still point at the account (a role, a season invite, an audit entry
+            # it made). Those are kept, so the account stays too.
+            await db.rollback()
+            await _write_account_invite_audit(
+                db,
+                action="admin.account_invite_delete",
+                actor_user_id=actor_user_id,
+                outcome=AuditOutcome.FAILED,
+                request_context=request_context,
+                resource_id=user_id,
+                reason="invite_in_use",
+            )
+            await db.commit()
+            raise AccountInviteInUseError() from None
+
+        await _write_account_invite_audit(
+            db,
+            action="admin.account_invite_delete",
+            actor_user_id=actor_user_id,
+            outcome=AuditOutcome.SUCCEEDED,
+            request_context=request_context,
+            resource_id=user_id,
+        )
+        await db.commit()
     except Exception:
         await db.rollback()
         raise
@@ -967,9 +1041,11 @@ __all__ = [
     "AdminRoleView",
     "AdminUserRolesView",
     "create_custom_role",
+    "delete_account_invite",
     "delete_role",
     "grant_role_permission",
     "grant_user_role",
+    "is_pending_account_invite",
     "list_admin_audit_logs",
     "list_admin_members",
     "list_permissions",

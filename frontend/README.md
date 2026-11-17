@@ -177,7 +177,7 @@ Story 002 task 004 added an Admin-only Scryfall sync page at `/admin/scryfall-sy
 The frontend calls only PSL backend Admin APIs:
 
 - `GET /api/v1/admin/scryfall-sync`
-- `POST /api/v1/admin/scryfall-sync`
+- `POST /api/v1/admin/scryfall-sync` - answers `202 Accepted` and runs the sync in the background, because a full import outlasts Cloudflare's request timeout. While the status reports a running sync, the page checks status every 5 seconds until the run finishes.
 
 The app shell shows the Scryfall sync navigation item for users whose current session permissions include `scryfall_sync.read`. The route is protected with the same permission. The page loads status for users with `scryfall_sync.read` and disables `Run sync` unless the user also has `scryfall_sync.write`. Backend authorization remains authoritative; frontend permission checks are user-experience gates only.
 

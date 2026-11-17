@@ -139,6 +139,7 @@ function membersResponse(count = 1): Response {
           display_name: "Ember Mage",
           status: "active",
           email_verified: true,
+          pending_invite: false,
           last_login_at: "2026-07-04T11:00:00Z",
           created_at: "2026-06-01T12:00:00Z",
           roles: ["member"],
@@ -160,6 +161,7 @@ function membersResponse(count = 1): Response {
           display_name: `Member ${index + 1}`,
           status: "active",
           email_verified: true,
+          pending_invite: false,
           last_login_at: "2026-07-04T11:00:00Z",
           created_at: "2026-06-01T12:00:00Z",
           roles: ["member"],
@@ -409,6 +411,64 @@ describe("Admin portal routes", () => {
     });
   });
 
+  it("deletes a pending signup invite from the member directory after confirmation", async () => {
+    const invitee = {
+      id: "user-9",
+      username: "invite_0123456789abcdef",
+      display_name: null,
+      status: "pending_verification",
+      email_verified: false,
+      pending_invite: true,
+      last_login_at: null,
+      created_at: "2026-06-01T12:00:00Z",
+      roles: [],
+      effective_permissions: []
+    };
+    let inviteDeleted = false;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/account-invites/user-9") && init?.method === "DELETE") {
+        inviteDeleted = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: inviteDeleted ? [] : [invitee],
+            pagination: { limit: 100, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    const deleteButton = await screen.findByRole("button", {
+      name: "Delete signup invite for invite_0123456789abcdef"
+    });
+    fireEvent.click(deleteButton);
+    expect(screen.getByRole("dialog", { name: "Delete signup invite" })).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites/user-9",
+      expect.objectContaining({ method: "DELETE" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete invite" }));
+
+    expect(await screen.findByText("Signup invite deleted.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites/user-9",
+      expect.objectContaining({ method: "DELETE" })
+    );
+    expect(screen.queryByText("invite_0123456789abcdef")).toBeNull();
+  });
+
   it("renders Admin sections without a Commissioner portal header link", async () => {
     window.localStorage.setItem(
       "psl-last-commissioner-portal-path",
@@ -512,6 +572,7 @@ describe("Admin portal routes", () => {
                 display_name: "Ember Mage",
                 status: "active",
                 email_verified: true,
+                pending_invite: false,
                 last_login_at: "2026-07-04T11:00:00Z",
                 created_at: "2026-06-01T12:00:00Z",
                 roles: memberRoles,
@@ -624,6 +685,7 @@ describe("Admin portal routes", () => {
       display_name: "Ember Mage",
       status: "active",
       email_verified: true,
+      pending_invite: false,
       last_login_at: "2026-07-04T11:00:00Z",
       created_at: "2026-06-01T12:00:00Z",
       roles: ["member", "commissioner"],

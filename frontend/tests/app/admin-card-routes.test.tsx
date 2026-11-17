@@ -1,6 +1,6 @@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -33,7 +33,11 @@ function verifiedUserResponse(
 }
 
 function syncStatusResponse(status = "succeeded"): Response {
-  return jsonResponse({
+  return jsonResponse(syncStatusBody(status));
+}
+
+function syncStatusBody(status = "succeeded") {
+  return {
     is_running: false,
     sync_mode: "manual",
     latest_run: {
@@ -49,12 +53,18 @@ function syncStatusResponse(status = "succeeded"): Response {
       cards_failed_count: 0,
       safe_error_summary: null
     }
-  });
+  };
 }
 
-function syncRunResponse(): Response {
+function runningSyncStatusResponse(): Response {
+  return jsonResponse({ ...syncStatusBody(), is_running: true });
+}
+
+function finishedSyncStatusResponse(): Response {
   return jsonResponse({
-    run: {
+    is_running: false,
+    sync_mode: "manual",
+    latest_run: {
       id: "run-2",
       status: "succeeded",
       started_at: "2026-05-25T13:00:00Z",
@@ -81,6 +91,7 @@ function renderAt(path: string) {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Admin sync routes", () => {
@@ -97,31 +108,49 @@ describe("Admin sync routes", () => {
     expect(screen.queryByText("No recorded sync runs")).toBeNull();
   });
 
-  it("shows Admin sync status and triggers manual sync for users with Scryfall write permission", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.write"]))
-      .mockResolvedValueOnce(syncStatusResponse())
-      .mockResolvedValueOnce(syncRunResponse());
+  it("starts a background sync and checks status until the run finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const statusResponses = [
+      syncStatusResponse(),
+      runningSyncStatusResponse(),
+      finishedSyncStatusResponse()
+    ];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["member"], ["scryfall_sync.write"]));
+      }
+      if (init?.method === "POST") {
+        return Promise.resolve(new Response(null, { status: 202 }));
+      }
+      return Promise.resolve(statusResponses.shift() ?? finishedSyncStatusResponse());
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     renderAt("/admin/scryfall-sync");
 
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
-    });
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
-
     await user.click(screen.getByRole("button", { name: "Run sync" }));
 
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/admin/scryfall-sync",
-        expect.objectContaining({ method: "POST" })
-      );
+    expect(await screen.findByText("Sync running")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/scryfall-sync",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
+      true
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
     });
-    expect(screen.getByText("8 cards seen")).toBeTruthy();
+    expect(screen.getByText("Sync running")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("8 cards seen")).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
   });
 
   it("loads Scryfall status but disables manual sync for users with read-only permission", async () => {

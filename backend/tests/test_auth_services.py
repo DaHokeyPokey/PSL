@@ -255,7 +255,8 @@ def test_create_account_action_token_revokes_previous_active_tokens() -> None:
     assert previous.revoked_at == now
     assert previous.replaced_by_token_id == created.token.id
     assert db.added == [created.token]
-    assert db.flush_count == 1
+    # Insert, then point the old token at it; the Postgres lane checks the foreign key order.
+    assert db.flush_count == 2
 
 
 def test_find_active_account_action_token_locks_token_for_single_use() -> None:

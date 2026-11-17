@@ -2,6 +2,7 @@ import { Plus, Search, Trash2, Users } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  deleteAdminAccountInvite,
   grantAdminMemberRole,
   loadAdminRbacRoles,
   loadAllAdminMembers,
@@ -72,6 +73,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
   const [isMutating, setIsMutating] = useState(false);
   const [pendingRoleAssignment, setPendingRoleAssignment] = useState<PendingMemberRoleAssignment>(null);
   const [pendingRoleRemoval, setPendingRoleRemoval] = useState<PendingMemberRoleRemoval>(null);
+  const [pendingInviteDeletion, setPendingInviteDeletion] = useState<AdminMemberSummary | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -214,6 +216,29 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     }
   }
 
+  async function confirmDeleteInvite() {
+    if (!pendingInviteDeletion) {
+      return;
+    }
+    setIsMutating(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await deleteAdminAccountInvite(pendingInviteDeletion.id);
+      const allMembers = await loadAllAdminMembers(searchQuery);
+      setMembers(allMembers);
+      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+      setNotice("Signup invite deleted.");
+      setPendingInviteDeletion(null);
+      // The row and its button are gone, so move focus somewhere stable.
+      queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
+    } catch (caught) {
+      setError(formatError(caught));
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
   return (
     <div className="psl-admin-section-stack">
       {notice ? (
@@ -312,6 +337,18 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                             <span className={`psl-admin-status-badge ${member.status === "active" ? "is-success" : "is-warning"}`}>
                               {formatStatusLabel(member.status)}
                             </span>
+                            {member.pendingInvite ? (
+                              <button
+                                aria-label={`Delete signup invite for ${member.username}`}
+                                className="button is-small is-danger is-light"
+                                disabled={isMutating}
+                                onClick={() => setPendingInviteDeletion(member)}
+                                type="button"
+                              >
+                                <Trash2 aria-hidden="true" size={14} />
+                                <span>Delete invite</span>
+                              </button>
+                            ) : null}
                           </div>
                         </td>
                         <td>
@@ -419,6 +456,12 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
         isMutating={isMutating}
         onCancel={() => setPendingRoleRemoval(null)}
         onConfirm={() => void confirmRemoveRole()}
+      />
+      <InviteDeletionDialog
+        isMutating={isMutating}
+        member={pendingInviteDeletion}
+        onCancel={() => setPendingInviteDeletion(null)}
+        onConfirm={() => void confirmDeleteInvite()}
       />
     </div>
   );
@@ -616,6 +659,48 @@ function MemberRoleRemovalDialog({
     >
       <p>Remove {action.roleSlug} from {action.member.username}?</p>
       <p>Their access may change immediately.</p>
+    </ConfirmationDialog>
+  );
+}
+
+
+function InviteDeletionDialog({
+  isMutating,
+  member,
+  onCancel,
+  onConfirm
+}: {
+  isMutating: boolean;
+  member: AdminMemberSummary | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!member) {
+    return null;
+  }
+
+  return (
+    <ConfirmationDialog
+      actions={
+        <>
+          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
+            Cancel
+          </button>
+          <button className="button is-danger" disabled={isMutating} onClick={onConfirm} type="button">
+            <Trash2 aria-hidden="true" size={16} />
+            <span>{isMutating ? "Deleting" : "Delete invite"}</span>
+          </button>
+        </>
+      }
+      closeAriaLabel="Close signup invite deletion confirmation"
+      headingId="admin-invite-deletion-heading"
+      isOpen
+      isPending={isMutating}
+      onClose={onCancel}
+      title="Delete signup invite"
+    >
+      <p>Delete the signup invite for {member.username}?</p>
+      <p>The invite link stops working. You can send a new invite to the same email later.</p>
     </ConfirmationDialog>
   );
 }

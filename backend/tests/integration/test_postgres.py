@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic.config import Config
@@ -19,8 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import Settings, quote_postgres_identifier
 from app.core.errors import ApiError
 from app.db import session as db_session
+from app.modules.admin import services as admin_services
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
+from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
 from app.modules.cards.scryfall_sync import (
     PostgresScryfallSyncLock,
@@ -257,6 +260,128 @@ def test_postgres_constraints_row_locks_and_rollback(
                 text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_reissuing_an_account_action_token_revokes_the_old_one_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    email = f"reissue-{user_id}@example.test"
+
+    async def check_database() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=email,
+                    username=f"reissue_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.PENDING_VERIFICATION,
+                )
+            )
+
+        async with sessionmaker.begin() as session:
+            first = await create_account_action_token(
+                session,
+                user_id=user_id,
+                token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+                sent_to_email=email,
+            )
+
+        # The old token points at the new one, so the new row must exist before that update.
+        async with sessionmaker.begin() as session:
+            second = await create_account_action_token(
+                session,
+                user_id=user_id,
+                token_type=AccountActionTokenType.EMAIL_VERIFICATION,
+                sent_to_email=email,
+            )
+
+        async with sessionmaker() as session:
+            old_token = await session.get(AccountActionToken, first.token.id)
+            assert old_token is not None
+            assert old_token.revoked_at is not None
+            assert old_token.replaced_by_token_id == second.token.id
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_deleting_a_pending_signup_invite_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    sessionmaker = db_session.get_sessionmaker()
+    admin_id = uuid4()
+    unused_email = f"unused-invite-{admin_id}@example.test"
+    linked_email = f"linked-invite-{admin_id}@example.test"
+
+    async def invite(email: str) -> UUID:
+        async with sessionmaker() as session:
+            await admin_services.create_account_invite(
+                session,
+                actor_user_id=admin_id,
+                email=email,
+                invitation_base_url="http://localhost:5173",
+            )
+            placeholder_id = await session.scalar(select(User.id).where(User.email == email))
+            assert placeholder_id is not None
+            return placeholder_id
+
+    async def delete_invite(user_id: UUID) -> None:
+        async with sessionmaker() as session:
+            await admin_services.delete_account_invite(
+                session,
+                actor_user_id=admin_id,
+                user_id=user_id,
+            )
+
+    async def check_database() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=admin_id,
+                    email=f"invite-admin-{admin_id}@example.test",
+                    username=f"admin_{admin_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=datetime.now(UTC),
+                )
+            )
+
+        # Sending the invite twice is the re-invite flow; the delete then removes both tokens.
+        unused_id = await invite(unused_email)
+        assert await invite(unused_email) == unused_id
+        await delete_invite(unused_id)
+
+        linked_id = await invite(linked_email)
+        async with sessionmaker.begin() as session:
+            session.add(
+                AuditLog(
+                    id=uuid4(),
+                    actor_user_id=linked_id,
+                    action="auth.register",
+                    outcome=AuditOutcome.FAILED,
+                )
+            )
+        with pytest.raises(admin_services.AccountInviteInUseError):
+            await delete_invite(linked_id)
+
+        with pytest.raises(admin_services.AccountInviteNotFoundError):
+            await delete_invite(admin_id)
+
+        async with sessionmaker() as session:
+            assert await session.get(User, unused_id) is None
+            assert await session.scalar(
+                select(AccountActionToken.id).where(AccountActionToken.user_id == unused_id)
+            ) is None
+            assert await session.get(User, linked_id) is not None
+            assert await session.get(User, admin_id) is not None
 
     integration_loop.run_until_complete(check_database())
 
