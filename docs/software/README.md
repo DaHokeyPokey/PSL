@@ -30,18 +30,7 @@ Primary backend areas:
 
 ### Backend commands
 
-Run from `backend/`:
-
-```text
-uv sync --group dev
-uv run uvicorn app.main:app --reload
-uv run pytest
-uv run pytest -m "not integration" --cov=app --cov-branch --cov-report=term-missing
-uv run ruff check .
-uv run mypy app tests
-```
-
-Use focused pytest files for scoped changes, choosing tests that match the affected backend area.
+Local backend and frontend commands are listed once, in the [root README](../../README.md#local-commands). Use focused pytest files for scoped changes, choosing tests that match the affected backend area.
 
 Coverage runs with `--cov-branch` for backend unit tests and writes reports under `backend/coverage/`. Frontend coverage uses Vitest's V8 provider and writes reports under `frontend/coverage/`. CI prints line and branch summaries for both suites, includes frontend function coverage, and uploads HTML, XML/LCOV, and JSON artifacts. PostgreSQL integration, Playwright, and k6 jobs remain separate runtime gates.
 
@@ -62,27 +51,48 @@ uv run python scripts/export_openapi.py --check
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
 - Pull request CI cancels superseded validation runs. For trusted same-repository `feature/**` pull requests, the feature-branch `push` is authoritative: backend, PostgreSQL integration, frontend, Playwright E2E, k6, and Docker migration validation run there once. The pull-request workflow runs the full suite only for fork pull requests and same-repository `dependabot/` branches, so it does not create duplicate full-suite check names. Fork pull requests invoke the full validation suite through `pull_request` without GHCR login or publishing. Main/latest and feature/beta workflows share channel concurrency groups from workflow start, so superseded validation and publication runs are cancelled before a stale publisher can become eligible. Label synchronization and release publishing remain separate.
-- Issue #23 baseline: backend unit tests measured 77.96% lines and 56.26% branches; frontend tests measured 86.57% lines, 80.44% branches, and 81.91% functions. These are review baselines, not pass/fail thresholds.
-- Coverage is a regression signal. Review changed line/branch coverage against the baseline before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
+- Coverage is a regression signal, not a pass/fail threshold. Review changed line/branch coverage against the CI coverage summaries before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 
 ### GHCR publication channels
 
-- Successful `feature/*` pushes publish only `ghcr.io/dahokeypokey/psl:beta`.
+- Successful `feature/**` pushes publish only `ghcr.io/dahokeypokey/psl:beta`.
 - Successful `main` pushes publish only `ghcr.io/dahokeypokey/psl:latest`.
 - Trusted manual dispatch is opt-in through `publish_image` and follows the same branch mapping.
 - Fork pull request validation builds/tests without persistent GHCR publication, registry login, or package-write permission.
 - `beta` and `latest` are moving deployment selectors, not immutable rollback references. CI exposes the image digest in output and `$GITHUB_STEP_SUMMARY`; operators should deploy `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` for a pinned rollout or rollback.
-- No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. [Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns GHCR retention and cleanup.
+- No persistent `edge`, branch-name, SHA, `main`, cross-channel, or semver GHCR aliases are created. GitHub release publication is separate from container image channel publication, and the channel policy itself never deletes or expires images.
 
-### GHCR retention workflow
+### GHCR history retention and cleanup
 
-`.github/workflows/cleanup-container-images.yml` runs a documented weekly Sunday 03:17 UTC schedule. Schedule runs are dry-run unless the repository variable `GHCR_SCHEDULED_DELETION_ENABLED` is exactly `true` and `.github/ghcr-protection.json` on `main` lists a deployed digest. Update that list on every deployment: cleanup accepts any valid digest, so a stale entry leaves the image actually deployed unprotected once it is untagged and outside retention. See the [GHCR retention runbook](../../README.md#ghcr-history-retention-and-cleanup). Manual dispatch exposes `retention_count` (default `20`), `dry_run` (default `true`), `confirm_deletion`, optional `protected_digests`, and optional `deployed_digest`. Manual deletion requires `dry_run=false` plus exact confirmation `DELETE_GHCR_HISTORY`.
+This is the authoritative cleanup runbook.
 
-The cleanup engine classifies every package version as `KEEP`, `DELETE`, or `SKIP`. It keeps current `beta`/`latest`, every tagged version, explicit rollback/incident digests, deployed digests, and OCI child/related manifests, indexes, referrers, attestations, provenance, SBOM artifacts, configs, and layers. Only untagged history is eligible for retention. It identifies historical OCI roots, sorts roots by `created_at`, retains newest `N` roots, and keeps each retained root's full OCI closure; child/referrer records do not consume separate retention slots.
+`.github/workflows/cleanup-container-images.yml` checks GHCR every Sunday at 03:17 UTC. Scheduled runs are non-destructive dry runs unless scheduled deletion is explicitly enabled (below). Manual dispatch from **Actions → GHCR container image cleanup** exposes `retention_count` (default `20`), `dry_run` (default `true`), `confirm_deletion`, optional `protected_digests`, and optional `deployed_digest`. Manual deletion requires `dry_run=false` and typing `DELETE_GHCR_HISTORY`.
 
-Each deletion candidate is revalidated using a fresh complete paginated API snapshot immediately before deletion: metadata must remain usable, moving tags must resolve safely, tag metadata must not change, the candidate must remain outside the retention window, and OCI relationship scanning must complete. API, pagination, metadata, deployment, tag, or OCI ambiguity produces `SKIP` and preserves the version. Cleanup logs auditable counts without credentials and uses only `contents: read` plus `packages: write` on its cleanup job.
+Durable protection lives in the committed file `.github/ghcr-protection.json` on `main`:
 
-Use the immutable digest printed by publication for rollout and rollback. Pass that digest through `deployed_digest` or `protected_digests` during an operational event; `beta` and `latest` are not immutable rollback references.
+```json
+{
+  "deployed_digests": ["sha256:<currently-deployed-digest>"],
+  "protected_digests": ["sha256:<rollback-or-incident-digest>"]
+}
+```
+
+- `deployed_digests`: digests currently deployed. At least one is required for scheduled deletion. Update it on every deploy: the cleanup checks that each value is a valid digest, not that it is still the deployed one, so a stale value leaves the real deployed image unprotected once it is untagged and outside the retention window. Each run prints the configured deployed and protected digests so drift is visible.
+- `protected_digests`: rollback or incident digests to keep.
+
+The cleanup reads the file from `main` through the GitHub contents API (using the job's `contents: read` token) at the start of every run and again immediately before each deletion group, so a protection change merged to `main` mid-run stops later deletions. Digests in the file are combined with any manual dispatch inputs. A missing, unreadable, or malformed file (unknown keys, non-list values, invalid digests) fails safe: at start the run stops with `SKIP` before scanning the registry, and during deletion the affected group is skipped. If the refreshed file no longer lists a deployed digest, scheduled deletion stops.
+
+Scheduled deletion is switched on by the GitHub Actions repository variable `GHCR_SCHEDULED_DELETION_ENABLED` (Settings → Secrets and variables → Actions → Variables). Set it to exactly `true` to let the weekly run delete; any other value, or no variable, keeps the schedule report-only. If it is enabled but the protection file lists no deployed digest, the run stays report-only and prints why. To disable automatic deletion, delete the variable or set it to anything other than `true`; no code change is needed.
+
+Enable scheduled deletion only after a verified rollout: publish enough `beta`/`latest` images to create eligible history, review a dry-run's `KEEP`/`DELETE`/`SKIP` output, protect a deliberately old digest and confirm it is kept, run one confirmed manual deletion, confirm both channels and a retained digest still pull, then record the deployed digest in the protection file, set the variable, and monitor the first scheduled destructive runs.
+
+The cleanup retains the newest 20 eligible untagged historical image roots by default. Change `retention_count` in the manual workflow dispatch input; `N` counts roots, not OCI child/referrer records. Each retained root keeps its complete OCI closure. Cleanup does not parse or depend on old `edge`, `main`, branch-name, or SHA tags.
+
+Cleanup always keeps current `beta`, `latest`, every other tagged version, rollback or incident digests from the protection file or the manual input, and deployed digests from the protection file or the manual input. Older untagged history outside the retention window is eligible for deletion. OCI index children, manifests, referrers, provenance, attestations, SBOM-related objects, configs, and layers reachable from protected or retained roots are retained. A version is deleted only when it is untagged, outside the retention window, not operationally protected, and every OCI/API safety check succeeds.
+
+Destructive cleanup deletes in groups: each old historical root together with the unretained OCI records only it uses (index children, referrers, attestations). Before each group, cleanup re-reads the protection file, refreshes the complete paginated version list, re-resolves moving tags, rechecks metadata and the retention window, and rescans OCI relationships. Every member must still be deletable and the group must be unchanged, otherwise the whole group is skipped. Members are then deleted parent first, so a remaining parent never references a deleted child and orphaned children are never re-counted as retention roots. Immediately before each member's deletion, cleanup re-reads the protection file, re-resolves `beta` and `latest`, and refreshes the full paginated package-version list so every currently tagged version, not only the moving channels, protects its OCI closure. It checks those closures against the group's freshly scanned OCI relationships instead of rescanning a partly deleted group. If the member became protected, tagged, a moving-channel digest, or required by a protected or tagged object, if any package metadata became ambiguous, if any package version (tagged or not) appeared after the group scan, which can happen during a concurrent image publication, if a protected or tagged digest was not covered by the group scan, or if anything else changed since the group scan apart from that group's own deletions (for example a newer retained root gaining a tag or protection, or disappearing, which can move the member back inside the retention window), the rest of that group is kept and cleanup moves on to the next group, which gets its own full revalidation. If a delete fails partway through a group, the run stops and exits non-zero; the leftover records are picked up by a later run. Pagination, metadata, tag resolution, protection-file, or OCI relationship failures produce `SKIP` and never deletion. A tag change during revalidation also produces `SKIP`. Output reports `KEEP`, `DELETE`, and `SKIP` decisions plus auditable counts without credentials, including execution mode, whether scheduled deletion is enabled, resolved moving-tag roots, and the number of operationally protected roots. The job uses `contents: read` and `packages: write` only; no application or repository write permission is granted.
+
+For rollback, record the immutable digest printed by image publication and set `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>`. Protect that digest by adding it to `protected_digests` in `.github/ghcr-protection.json` on `main` (durable across scheduled runs, and honored by a run already in progress) or through the cleanup dispatch input for a single manual run. `beta` and `latest` remain convenience selectors, not immutable history.
 
 ## Frontend
 
@@ -112,37 +122,23 @@ Primary frontend areas:
 - `frontend/src/api/` contains typed backend API clients.
 - `frontend/src/auth/` contains session and permission helpers. Frontend gates are UX support only; backend authorization remains authoritative.
 - `frontend/src/features/auth/` contains auth pages and account-action flows.
-- `frontend/src/features/home/`, `profile/`, `vault/`, `season/`, and `schedule/` contain member-facing app surfaces.
+- `frontend/src/features/home/`, `profile/`, `vault/`, `decks/`, `seasons/`, `schedule/`, `matches/`, `results/`, `standings/`, and `playoffs/` contain member-facing app surfaces.
 - `frontend/src/features/commissioner/` contains Commissioner portal pages and workflows.
 - `frontend/src/features/admin/` contains Admin portal pages and workflows.
 - `frontend/src/styles/app.css` contains PSL app styling.
 
 ### Frontend commands
 
-Run from `frontend/` on Windows/PowerShell:
-
-```text
-npm.cmd install
-npm.cmd run api:generate
-npm.cmd run api:check
-npm.cmd run lint
-npm.cmd run dev -- --host 127.0.0.1 --port 5173
-npm.cmd test
-npm.cmd run test:coverage
-npm.cmd run typecheck
-npm.cmd run build
-```
-
-`npm.cmd run build` writes `frontend/dist/`, which is generated output and should not be edited directly.
+Frontend commands are in the [root README](../../README.md#local-commands); `npm.cmd run api:generate` regenerates the typed API after a backend contract change. `npm.cmd run build` writes `frontend/dist/`, which is generated output and should not be edited directly.
 
 ## Container runtime
 
 The beta Docker runtime is one app container:
 
 - `Dockerfile` uses a Node 22 build stage for `frontend/`, then a Python 3.14/`uv` runtime stage for `backend/`.
-- The frontend build output is copied to `/app/frontend/dist` in the backend image.
+- The frontend build output is copied to `/frontend/dist` in the backend image.
 - `backend/app/main.py` keeps `/healthz` as lightweight liveness and exposes `/readyz` as bounded PostgreSQL readiness. It mounts `/api/v1/*` API routes first, serves built static files from `/frontend/dist` when present, and falls back non-API paths to `index.html` for the SPA. This includes root-level frontend files such as `/psl-symbol.png` and `/favicon-psl.png`.
-- `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera.
+- `backend/app/main.py` also adds baseline response security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a locked-down `Permissions-Policy` for geolocation, microphone, and camera. Outside local environments it also sets `Strict-Transport-Security`, which takes effect only when the reverse proxy serves HTTPS and keeps the header.
 - Cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests require a trusted `Origin`; when `Origin` is absent, a trusted `Referer` origin is accepted. Missing, malformed, privacy-fully-stripped, or untrusted browser signals are rejected. Trust uses `PSL_FRONTEND_BASE_URL` and the request origin, with case-insensitive hosts and default-port normalization. Requests without the session cookie remain outside this browser-CSRF check.
 - The enforced Content Security Policy defaults resources to same-origin, permits only same-origin scripts and connections, blocks objects and framing, restricts form actions, allows local fonts/styles, and permits card/set images from `cards.scryfall.io` and `svgs.scryfall.io` plus generated `data:` avatars. `style-src-attr 'unsafe-inline'` is limited to existing React inline style attributes; scripts never allow `unsafe-inline` or `unsafe-eval`.
 - `compose.yaml` defines service/container `PSL`, the configured `PSL_IMAGE`, loopback-only port `127.0.0.1:8000:8000`, and named volume `psl_avatars:/app/data/avatars` for avatar persistence.
@@ -151,11 +147,11 @@ The beta Docker runtime is one app container:
 - `beta` and `latest` are moving GHCR channel tags selected by branch; production-like deployments must set `PSL_IMAGE` to an immutable digest from the successful publication summary. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. The beta template is audited against Compose and Pydantic settings. Default-only backend settings are `PSL_APP_NAME` and Dockerfile-supplied `PSL_PROFILE_AVATAR_STORAGE_DIR=/app/data/avatars`.
 
-Required operator-supplied values are `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_AUDIT_CORRELATION_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; `PSL_EMAIL_REPLY_TO` is optional and reaches Resend when configured. Optional bootstrap admin values are supplied only when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY` and `PSL_AUDIT_CORRELATION_KEY`; these must be separate secrets. Local/development/test environments may use local ephemeral fallbacks. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
+Required operator-supplied values are `FORWARDED_ALLOW_IPS` (the reverse proxy's exact Docker-visible address or network; never `*` while the API is directly reachable), `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_AUDIT_CORRELATION_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; `PSL_EMAIL_REPLY_TO` is optional and reaches Resend when configured. Optional bootstrap admin values are supplied only when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY` and `PSL_AUDIT_CORRELATION_KEY`; these must be separate secrets. Local/development/test environments may use local ephemeral fallbacks. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
 
 The web image starts Uvicorn only. Run the profiled `migrate` service before starting `PSL`, then run `bootstrap-admin` only when an initial Admin is needed; ordinary `docker compose up` does not run these one-shot services. Bootstrap syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
 
-The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and docs from the build context. Secrets remain process/Compose inputs and are not baked into the image.
+The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and the README files from the build context. Secrets remain process/Compose inputs and are not baked into the image.
 
 ### Safe effective configuration check
 
@@ -172,7 +168,7 @@ This verifies effective runtime wiring without printing secret values.
 Implemented frontend routes include:
 
 - Public/auth: `/login`, invite-token `/signup`, `/verification-required`, `/verify-email`, and `/reset-password` request/confirm flow.
-- Authenticated app: `/home`, `/profile`, `/vault`, `/history` placeholder.
+- Authenticated app: `/home`, `/profile`, `/vault`.
 - Seasons: `/seasons/:seasonId`, `/seasons/:seasonId/details`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`, `/season-invites`.
 - Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId`, `/commissioner/seasons/:seasonId/:section`.
 - Admin: `/admin`, `/admin/:section`.
@@ -206,25 +202,9 @@ RBAC is backend-authoritative. The frontend uses effective permissions to show/h
 
 Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL, in named volume `psl_avatars`. The volume is writable by runtime UID/GID `10001:10001`.
 
-### Existing avatar bind migration
+Backup, restore, and migrating an existing avatar bind mount into the volume: [Avatar volume backup and restore](../database/README.md#avatar-volume-backup-and-restore).
 
-Before switching an existing avatar bind-mount deployment to the named volume, stop the web service and copy existing avatar files into `psl_avatars`:
-
-```bash
-export PSL_LEGACY_AVATAR_HOST_PATH=/path/to/old/avatar-directory
-
-docker compose stop PSL
-docker run --rm \
-  --mount type=bind,src="$PSL_LEGACY_AVATAR_HOST_PATH",target=/source,readonly \
-  --mount source=psl_avatars,target=/target \
-  busybox:1.36 \
-  sh -c 'cp -a /source/. /target/ && chown -R 10001:10001 /target'
-docker compose up -d PSL
-```
-
-Do not start the new web container before migration completes. Hosts without POSIX ownership must apply an equivalent ACL/ownership change before rollout.
-
-The app sets baseline browser hardening headers on all responses. TLS termination, HSTS, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
+The app sets baseline browser hardening headers, including HSTS outside local environments, on all responses. TLS termination, request-size limits at the edge, access logs, backups, and live proxy settings remain operator/deployment concerns outside this app-only Compose file.
 
 ## Commissioner portal
 
@@ -253,12 +233,9 @@ Failed login audit events remain visible in Website Logs but are excluded from D
 
 The backend owns Scryfall integration. It stores allowed Scryfall sets and card printings locally, records sync-run status/count/error summaries, and uses fixed-key PostgreSQL session-level advisory lock `16001016` to block concurrent syncs across workers sharing one database. A dedicated connection holds the lock through all batch commits. Manual overlap returns Admin HTTP 409; scheduled overlap is logged and skipped. Lock acquisition failure returns a safe Admin HTTP 503 and starts no provider download. The lock is released on success, provider/database failure, and cancellation; failed unlock invalidates the dedicated connection. Bulk downloads accept only HTTPS `data.scryfall.io` default-card URLs without credentials, query strings, fragments, or non-default ports; redirects are not followed, and rejected targets produce safe generic sync errors. The browser never receives Scryfall credentials or raw provider payloads.
 
-## Known pending product/API work
+## Known gaps
 
-- Seasons page and season closeout workflow: needs fresh intake for target routes, roles, closeout rules, status transitions, standings/playoff handling, history behavior, notifications, permissions, reversibility, and validation.
-- Completed Seasons/history: placeholder behavior still needs product definition.
-- Card-pool compliance: backend-defined explicit compliance rules/data are not yet implemented beyond count-based frontend cues.
-- Deployment initialization was decoupled from web startup in [Issue #9](https://github.com/DaHokeyPokey/PSL/issues/9). Full production deployment topology and scheduler startup wiring remain deferred; the current Docker/Compose files provide a beta web runtime plus explicit one-shot migration/Admin bootstrap services and expect external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, backups, and secret handling.
+Product and operational gaps without an open issue are listed once, in the [root README](../../README.md#known-gaps).
 
 ## Validation guidance
 
@@ -269,5 +246,3 @@ Use the smallest safe validation for the changed area. Examples:
 - Frontend route/API work: matching `frontend/tests/api/*` and `frontend/tests/app/*` files plus `npm.cmd run typecheck` when TypeScript contracts or route assembly change.
 - Docker/static-serving/security-header work: `cd backend; PYTHONPATH=. uv run pytest tests/test_app.py` for the FastAPI SPA fallback, route protection, and security headers, plus Docker build/run only when explicitly approved.
 - Auth/profile security work: `cd backend; PYTHONPATH=. uv run pytest tests/test_auth_api.py tests/test_auth_services.py tests/test_profile_api.py -q` for cookies, account-action flows, session revocation, rate limits, and avatar upload handling.
-
-Do not run dependency installs, networked validation, DB-writing commands, Docker commands, broad builds, or Git commands without explicit approval.
