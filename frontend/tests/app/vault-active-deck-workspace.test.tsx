@@ -219,6 +219,8 @@ describe("Active deck workspace", () => {
     const deckPanel = await createDeckFromHome(user, "Burn");
 
     expect(within(deckPanel).getByRole("heading", { name: "Burn" })).toBeTruthy();
+    // Safari drops list semantics from an unstyled list unless the role is explicit; jsdom does not.
+    expect(deckStatus(deckPanel).getAttribute("role")).toBe("list");
     expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
 

@@ -44,7 +44,8 @@ export function ActiveDeckHeader({
         </label>
         <h2 className="psl-active-deck-name">{deck?.name ?? "Deck"}</h2>
         {deck ? (
-          <ul aria-label="Deck status" className="psl-active-deck-status">
+          // Explicit role: Safari drops list semantics from an unstyled list.
+          <ul aria-label="Deck status" className="psl-active-deck-status" role="list">
             <li className="psl-active-deck-count">{`${deck.cardCount} / ${deck.minimumCardCount} cards`}</li>
             {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
             {hasCopyLimitWarning ? (
