@@ -744,17 +744,15 @@ export function UpcomingSeasonsPage() {
                       <h4 className="title is-6">Optional settings</h4>
                     </div>
                     <div className="psl-upcoming-edit-actions">
-                      {isEditorOpen ? (
-                        <button
-                          className="button psl-vault-action-button psl-upcoming-cancel-season-button"
-                          disabled={isCancelingSeason}
-                          onClick={requestCancelSeason}
-                          type="button"
-                        >
-                          <Trash2 aria-hidden="true" size={16} />
-                          <span>Cancel season</span>
-                        </button>
-                      ) : null}
+                      <button
+                        className="button psl-vault-action-button psl-upcoming-cancel-season-button"
+                        disabled={isCancelingSeason}
+                        onClick={requestCancelSeason}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={16} />
+                        <span>Cancel season</span>
+                      </button>
                       <button
                         aria-label={
                           isEditorOpen

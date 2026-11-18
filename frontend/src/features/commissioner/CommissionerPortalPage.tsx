@@ -191,6 +191,11 @@ function CommissionerDashboard() {
   const focusedSeason = dashboard?.season ?? null;
   const isCurrentSeason = dashboard?.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
+  const isUpcomingSeason = dashboard?.focus === "upcoming";
+  // The backend cancels both current and not-yet-started seasons.
+  const cancelableSeasonId =
+    (isCurrentSeason || isUpcomingSeason) && focusedSeason ? focusedSeason.id : "";
+  const cancelSeasonLabel = isUpcomingSeason ? "Upcoming" : "Current";
 
   useEffect(() => {
     let isMounted = true;
@@ -310,7 +315,7 @@ function CommissionerDashboard() {
   const scheduleWeeks = useMemo(() => buildDashboardScheduleWeeks(schedule), [schedule]);
 
   function requestCancelSeason() {
-    if (!currentSeasonId) {
+    if (!cancelableSeasonId) {
       return;
     }
     setCancelSeasonDialogStep("first");
@@ -337,20 +342,20 @@ function CommissionerDashboard() {
   }
 
   async function confirmCancelSeason() {
-    if (!currentSeasonId) {
+    if (!cancelableSeasonId) {
       return;
     }
     setIsCancelingSeason(true);
     setActionError(null);
     setNotice(null);
     try {
-      await cancelSeason(currentSeasonId);
+      await cancelSeason(cancelableSeasonId);
       setDashboard({ focus: "none", season: null, currentWeekLabel: null, members: [] });
       setSchedule(null);
       setCancelSeasonDialogStep(null);
-      setNotice("Current season canceled.");
+      setNotice(`${cancelSeasonLabel} season canceled.`);
     } catch (caught) {
-      setActionError(safeSeasonError(caught, "Current season could not be canceled."));
+      setActionError(safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`));
     } finally {
       setIsCancelingSeason(false);
     }
@@ -618,7 +623,7 @@ function CommissionerDashboard() {
             <ExternalLink aria-hidden="true" size={15} />
             <span>Open season</span>
           </button>
-          {isCurrentSeason ? (
+          {cancelableSeasonId ? (
             <button
               className="button psl-commissioner-dashboard-cancel-button psl-commissioner-action-danger"
               onClick={requestCancelSeason}
@@ -693,6 +698,7 @@ function CommissionerDashboard() {
         onCancel={() => setCancelSeasonDialogStep(null)}
         onConfirm={() => void confirmCancelSeason()}
         onContinue={() => setCancelSeasonDialogStep("final")}
+        seasonLabel={cancelSeasonLabel}
         seasonName={activeSeason.name}
         step={cancelSeasonDialogStep}
       />
@@ -1236,6 +1242,7 @@ function DashboardCancelSeasonDialog({
   onCancel,
   onConfirm,
   onContinue,
+  seasonLabel,
   seasonName,
   step
 }: {
@@ -1244,6 +1251,7 @@ function DashboardCancelSeasonDialog({
   onCancel: () => void;
   onConfirm: () => void;
   onContinue: () => void;
+  seasonLabel: "Current" | "Upcoming";
   seasonName: string;
   step: CancelSeasonDialogStep | null;
 }) {
@@ -1284,7 +1292,7 @@ function DashboardCancelSeasonDialog({
       headingId={headingId}
       isOpen={step !== null}
       isPending={isCanceling}
-      title={isFinalStep ? "Cancel Current Season Permanently" : "Cancel Current Season"}
+      title={isFinalStep ? `Cancel ${seasonLabel} Season Permanently` : `Cancel ${seasonLabel} Season`}
     >
       {isFinalStep ? (
         <>
@@ -1294,7 +1302,7 @@ function DashboardCancelSeasonDialog({
       ) : (
         <>
           <p>This will cancel and delete {displayName}. All members, matches, and season records will be removed.</p>
-          <p>Continue only if this current season should be permanently removed.</p>
+          <p>Continue only if this {seasonLabel.toLowerCase()} season should be permanently removed.</p>
         </>
       )}
     </ConfirmationDialog>
