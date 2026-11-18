@@ -8304,6 +8304,69 @@ html.psl-document-vault {
   width: auto;
 }
 
+.psl-deck-analytics {
+  margin-bottom: 0.75rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.psl-deck-analytics-summary {
+  color: var(--accent-gold);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+/* Charts sit side by side when the deck pane has room and stack when it doesn't. */
+.psl-deck-analytics-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem 1.25rem;
+  margin-top: 0.4rem;
+}
+
+.psl-deck-analytics-title {
+  margin: 0 0 0.2rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.psl-deck-analytics-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-deck-analytics-row {
+  display: grid;
+  grid-template-columns: 6rem 1fr 2rem;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.psl-deck-analytics-bar {
+  height: 0.45rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-color);
+}
+
+.psl-deck-analytics-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-gold);
+}
+
+.psl-deck-analytics-count {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .button.psl-deck-home-button {
   width: auto;
   min-width: 2.1rem;
