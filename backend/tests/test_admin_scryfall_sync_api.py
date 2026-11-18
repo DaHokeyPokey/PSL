@@ -18,10 +18,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
-from app.modules.cards.scryfall_sync import (
-    ScryfallSyncAlreadyRunningError,
-    ScryfallSyncLockUnavailableError,
-)
+from app.modules.cards.scryfall_sync import ScryfallSyncLockUnavailableError
 from app.modules.users.models import User, UserStatus
 
 
@@ -235,44 +232,56 @@ def test_admin_scryfall_sync_status_includes_mode(
     assert response.json()["sync_mode"] == "manual"
 
 
-def test_admin_scryfall_sync_manual_trigger_returns_safe_run(
+def test_admin_scryfall_sync_manual_trigger_starts_run_in_background(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     admin_context = _verified_context(roles=(GlobalRole.ADMIN,))
-    sync_run = _sync_run(started_by_user_id=admin_context.user.id)
     calls: list[uuid.UUID | None] = []
 
-    async def fake_run_scryfall_sync_job(
+    async def fake_run_scheduled_scryfall_sync(
         *,
         started_by_user_id: uuid.UUID | None = None,
-    ) -> ScryfallSyncRun:
+    ) -> None:
         calls.append(started_by_user_id)
-        return sync_run
 
-    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", _sync_lock_is_not_running)
+    monkeypatch.setattr(
+        admin_routes,
+        "run_scheduled_scryfall_sync",
+        fake_run_scheduled_scryfall_sync,
+    )
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: admin_context
     client = TestClient(app)
 
     response = client.post("/api/v1/admin/scryfall-sync")
 
-    assert response.status_code == 200
+    # A full import takes minutes, longer than Cloudflare keeps a request open, so it runs after the reply.
+    assert response.status_code == 202
+    assert response.content == b""
     assert calls == [admin_context.user.id]
-    assert response.json()["run"]["id"] == str(sync_run.id)
-    assert response.json()["run"]["status"] == "succeeded"
-    assert "unsafe_provider_payload" not in response.text
 
 
 def test_admin_scryfall_sync_manual_trigger_reports_conflict_when_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_run_scryfall_sync_job(
+    calls: list[uuid.UUID | None] = []
+
+    async def sync_lock_is_running() -> bool:
+        return True
+
+    async def fake_run_scheduled_scryfall_sync(
         *,
         started_by_user_id: uuid.UUID | None = None,
-    ) -> ScryfallSyncRun:
-        raise ScryfallSyncAlreadyRunningError()
+    ) -> None:
+        calls.append(started_by_user_id)
 
-    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", sync_lock_is_running)
+    monkeypatch.setattr(
+        admin_routes,
+        "run_scheduled_scryfall_sync",
+        fake_run_scheduled_scryfall_sync,
+    )
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,)
@@ -288,18 +297,16 @@ def test_admin_scryfall_sync_manual_trigger_reports_conflict_when_running(
             "message": "A Scryfall sync is already running.",
         }
     }
+    assert calls == []
 
 
 def test_admin_scryfall_sync_manual_trigger_reports_lock_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_run_scryfall_sync_job(
-        *,
-        started_by_user_id: uuid.UUID | None = None,
-    ) -> ScryfallSyncRun:
+    async def sync_lock_is_unavailable() -> bool:
         raise ScryfallSyncLockUnavailableError()
 
-    monkeypatch.setattr(admin_routes, "run_scryfall_sync_job", fake_run_scryfall_sync_job)
+    monkeypatch.setattr(admin_services, "scryfall_sync_is_running", sync_lock_is_unavailable)
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,)

@@ -11,6 +11,8 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
 
+const SYNC_STATUS_POLL_MS = 5000;
+
 export function AdminSyncPage() {
   return (
     <section className="section psl-page-section">
@@ -62,15 +64,55 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     };
   }, [canViewSync]);
 
+  const isSyncRunning = status?.isRunning ?? false;
+
+  useEffect(() => {
+    if (!isSyncRunning) {
+      return;
+    }
+
+    // shortcut: fixed-interval polling while a sync runs; switch to a push channel if more pages need live jobs.
+    // A failed check schedules the next one too, so a brief outage cannot leave the page stuck on "running".
+    let isActive = true;
+    let timer = 0;
+    const scheduleCheck = () => {
+      timer = window.setTimeout(() => {
+        void loadScryfallSyncStatus()
+          .then((nextStatus) => {
+            if (!isActive) {
+              return;
+            }
+            setError(null);
+            setStatus(nextStatus);
+            if (nextStatus.isRunning) {
+              scheduleCheck();
+            }
+          })
+          .catch((caught) => {
+            if (!isActive) {
+              return;
+            }
+            setError(safeAdminError(caught));
+            scheduleCheck();
+          });
+      }, SYNC_STATUS_POLL_MS);
+    };
+    scheduleCheck();
+    return () => {
+      isActive = false;
+      window.clearTimeout(timer);
+    };
+  }, [isSyncRunning]);
+
   async function handleRunSync() {
     setIsRunningSync(true);
     setError(null);
     try {
-      const result = await triggerScryfallSync();
+      await triggerScryfallSync();
       setStatus((currentStatus) => ({
-        isRunning: false,
+        isRunning: true,
         syncMode: currentStatus?.syncMode ?? "manual",
-        latestRun: result.run
+        latestRun: currentStatus?.latestRun ?? null
       }));
     } catch (caught) {
       setError(safeAdminError(caught));

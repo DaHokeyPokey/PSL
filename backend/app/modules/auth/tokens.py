@@ -88,12 +88,18 @@ async def create_account_action_token(
             AccountActionToken.used_at.is_(None),
             AccountActionToken.revoked_at.is_(None),
         )
+        # Lock the old tokens before the insert touches the account row; invite deletion
+        # locks tokens before the account too, so the two cannot deadlock.
+        .with_for_update()
     )
-    for existing_token in existing_result.scalars().all():
+    existing_tokens = existing_result.scalars().all()
+
+    # Insert first: replaced_by_token_id is a foreign key, and the flush would otherwise update before inserting.
+    db.add(created.token)
+    await db.flush()
+    for existing_token in existing_tokens:
         existing_token.revoked_at = timestamp
         existing_token.replaced_by_token_id = created.token.id
-
-    db.add(created.token)
     await db.flush()
     return created
 

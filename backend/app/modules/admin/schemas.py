@@ -7,6 +7,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.modules.admin.services import is_pending_account_invite
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import ModulePermission, Role
 from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
@@ -171,6 +172,9 @@ class AdminMemberResponse(BaseModel):
     display_name: str | None
     status: str
     email_verified: bool
+    pending_invite: bool
+    # Only pending invites carry their email; the random invite_ username names nobody.
+    invite_email: str | None
     last_login_at: datetime | None
     created_at: datetime | None
     roles: list[str]
@@ -184,12 +188,15 @@ class AdminMemberResponse(BaseModel):
         roles: tuple[str, ...],
         effective_permissions: tuple[str, ...],
     ) -> Self:
+        pending_invite = is_pending_account_invite(user)
         return cls(
             id=user.id,
             username=user.username,
             display_name=user.display_name,
             status=user.status.value,
             email_verified=user.email_verified_at is not None,
+            pending_invite=pending_invite,
+            invite_email=user.email if pending_invite else None,
             last_login_at=user.last_login_at,
             created_at=getattr(user, "created_at", None),
             roles=list(roles),
@@ -290,10 +297,6 @@ class AdminScryfallSyncStatusResponse(BaseModel):
     latest_run: AdminScryfallSyncRunResponse | None
 
 
-class AdminScryfallSyncRunEnvelope(BaseModel):
-    run: AdminScryfallSyncRunResponse
-
-
 __all__ = [
     "AdminAuditLogListResponse",
     "AdminAuditLogResponse",
@@ -310,7 +313,6 @@ __all__ = [
     "AdminRoleEnvelope",
     "AdminRolePermissionRequest",
     "AdminRoleResponse",
-    "AdminScryfallSyncRunEnvelope",
     "AdminScryfallSyncRunResponse",
     "AdminScryfallSyncStatusResponse",
     "AdminUserRoleRequest",

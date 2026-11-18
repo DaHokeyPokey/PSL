@@ -3,12 +3,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db_session
-from app.jobs.scryfall_sync import run_scryfall_sync_job
+from app.jobs.scryfall_sync import run_scheduled_scryfall_sync
 from app.modules.admin import services as admin_services
 from app.modules.admin.midseason_import import (
     MAX_FILE_BYTES,
@@ -44,7 +44,6 @@ from app.modules.admin.schemas import (
     AdminRoleEnvelope,
     AdminRolePermissionRequest,
     AdminRoleResponse,
-    AdminScryfallSyncRunEnvelope,
     AdminScryfallSyncRunResponse,
     AdminScryfallSyncStatusResponse,
     AdminUserRoleRequest,
@@ -57,10 +56,7 @@ from app.modules.auth.dependencies import (
 )
 from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.services import AuthenticatedSessionContext
-from app.modules.cards.scryfall_sync import (
-    ScryfallSyncAlreadyRunningError,
-    ScryfallSyncLockUnavailableError,
-)
+from app.modules.cards.scryfall_sync import ScryfallSyncLockUnavailableError
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -294,6 +290,26 @@ async def create_admin_account_invite(
     return AdminAccountInviteResponse(email=preview.recipient_email, expires_at=preview.expires_at)
 
 
+@router.delete("/account-invites/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_admin_account_invite(
+    user_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_admin_user),
+    db: admin_services.AdminDbSession = Depends(get_db_session),
+) -> Response:
+    request_context = request_context_from_request(request)
+    try:
+        await admin_services.delete_account_invite(
+            db,
+            actor_user_id=context.user.id,
+            user_id=user_id,
+            request_context=request_context,
+        )
+    except admin_services.AdminRbacServiceError as exc:
+        _raise_rbac_api_error(exc)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/members")
 async def list_admin_members(
     query: Annotated[str | None, Query(max_length=120)] = None,
@@ -443,28 +459,30 @@ async def get_scryfall_sync_status(
     )
 
 
-@router.post("/scryfall-sync")
+@router.post("/scryfall-sync", status_code=status.HTTP_202_ACCEPTED)
 async def trigger_scryfall_sync(
+    background_tasks: BackgroundTasks,
     context: AuthenticatedSessionContext = Depends(require_admin_user),
-) -> AdminScryfallSyncRunEnvelope:
+) -> Response:
     try:
-        sync_run = await run_scryfall_sync_job(started_by_user_id=context.user.id)
-    except ScryfallSyncAlreadyRunningError as exc:
-        raise ApiError(
-            status_code=status.HTTP_409_CONFLICT,
-            code="scryfall_sync_already_running",
-            message="A Scryfall sync is already running.",
-        ) from exc
+        is_running = await admin_services.scryfall_sync_is_running()
     except ScryfallSyncLockUnavailableError as exc:
         raise ApiError(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             code="scryfall_sync_lock_unavailable",
             message="Scryfall sync lock is unavailable.",
         ) from exc
+    if is_running:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="scryfall_sync_already_running",
+            message="A Scryfall sync is already running.",
+        )
 
-    return AdminScryfallSyncRunEnvelope(
-        run=AdminScryfallSyncRunResponse.from_run(sync_run),
-    )
+    # The import takes minutes, past Cloudflare's 100 s request limit, so it runs after the reply.
+    # The sync lock still guards it: a second click that wins the race is skipped and logged.
+    background_tasks.add_task(run_scheduled_scryfall_sync, started_by_user_id=context.user.id)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 async def _read_bounded_body(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -18,6 +19,8 @@ TRANSIENT_STATUS_CODES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 SCRYFALL_BULK_DATA_HOST = "data.scryfall.io"
 SCRYFALL_BULK_DATA_PATH_PREFIX = "/default-cards/"
 INVALID_BULK_DOWNLOAD_TARGET_MESSAGE = "Scryfall bulk download target is invalid."
+GZIP_FIRST_BYTE = 0x1F
+GZIP_WBITS = zlib.MAX_WBITS | 16
 
 
 class ScryfallClientError(RuntimeError):
@@ -83,12 +86,13 @@ class ScryfallClient:
         if not isinstance(bulk_payload, Mapping):
             raise ScryfallClientError()
 
-        download_uri = bulk_payload.get("download_uri")
+        # Scryfall's bulk metadata only offers the gzipped JSON Lines file; download_uri is gone.
+        download_uri = bulk_payload.get("jsonl_download_uri")
         if not isinstance(download_uri, str) or not download_uri:
             raise ScryfallClientError(INVALID_BULK_DOWNLOAD_TARGET_MESSAGE)
         _validate_bulk_download_url(download_uri)
 
-        async for card in self._request_json_array_items(download_uri, absolute=True):
+        async for card in self._request_gzip_jsonl_items(download_uri):
             yield card
 
     async def _request_json(self, path_or_url: str, *, absolute: bool = False) -> object:
@@ -125,15 +129,11 @@ class ScryfallClient:
 
         raise ScryfallClientError()
 
-    async def _request_json_array_items(
-        self,
-        path_or_url: str,
-        *,
-        absolute: bool = False,
-    ) -> AsyncIterator[JsonMapping]:
-        url = path_or_url if absolute else f"{self._base_url}{path_or_url}"
+    async def _request_gzip_jsonl_items(self, url: str) -> AsyncIterator[JsonMapping]:
         headers = {
             "Accept": SCRYFALL_ACCEPT,
+            # The file is already gzip; asking for nothing else keeps every layer decodable here.
+            "Accept-Encoding": "gzip",
             "User-Agent": SCRYFALL_USER_AGENT,
         }
         for attempt in range(1, self._max_attempts + 1):
@@ -158,56 +158,46 @@ class ScryfallClient:
                     if response.is_error:
                         raise ScryfallClientError()
 
-                    decoder = json.JSONDecoder()
-                    buffer = ""
-                    started = False
-                    finished = False
-
-                    async for chunk in response.aiter_text():
-                        buffer += chunk
-                        while True:
-                            buffer = buffer.lstrip()
-                            if not started:
-                                if not buffer:
-                                    break
-                                if buffer[0] != "[":
-                                    raise ScryfallClientError()
-                                buffer = buffer[1:]
-                                started = True
-                                continue
-
-                            if not buffer:
-                                break
-                            if buffer[0] == "]":
-                                buffer = buffer[1:]
-                                if buffer.strip():
-                                    raise ScryfallClientError()
-                                finished = True
-                                break
-                            if buffer[0] == ",":
-                                buffer = buffer[1:]
-                                continue
-
-                            try:
-                                item, index = decoder.raw_decode(buffer)
-                            except json.JSONDecodeError:
-                                break
-
-                            if not isinstance(item, Mapping):
-                                raise ScryfallClientError()
-
-                            yielded_any = True
-                            yield item
-                            buffer = buffer[index:]
-
-                        if finished:
-                            break
-
-                    if not started or not finished:
+                    # Raw bytes, so every gzip layer goes through a decoder that checks it ended.
+                    content_encoding = response.headers.get("Content-Encoding", "identity")
+                    content_encoding = content_encoding.strip().lower()
+                    if content_encoding not in {"identity", "gzip"}:
                         raise ScryfallClientError()
+                    transfer = _GzipStream() if content_encoding == "gzip" else None
+                    payload: _GzipStream | None = None
+                    started = False
+                    pending = b""
+                    async for chunk in response.aiter_raw():
+                        data = transfer.feed(chunk) if transfer is not None else chunk
+                        if not data:
+                            continue
+                        if not started:
+                            started = True
+                            # A gzip header after the transfer layer means the body is the .gz
+                            # file itself rather than plain JSON Lines.
+                            if data[0] == GZIP_FIRST_BYTE:
+                                payload = _GzipStream()
+                        pending += payload.feed(data) if payload is not None else data
+                        *lines, pending = pending.split(b"\n")
+                        for line in lines:
+                            if line.strip():
+                                yielded_any = True
+                                yield _jsonl_item(line)
+
+                    if transfer is not None:
+                        transfer.finish()
+                    if not started:
+                        raise ScryfallClientError()
+                    if payload is not None:
+                        payload.finish()
+                    if pending.strip():
+                        yielded_any = True
+                        yield _jsonl_item(pending)
                     return
             except ScryfallClientError:
                 raise
+            except zlib.error as exc:
+                raise ScryfallClientError() from exc
             except httpx.HTTPError as exc:
                 if attempt < self._max_attempts and not yielded_any:
                     await self._sleep(_retry_delay(attempt=attempt))
@@ -242,6 +232,37 @@ def _list_data(payload: object) -> list[JsonMapping] | None:
             return None
         items.append(item)
     return items
+
+
+class _GzipStream:
+    """Gunzips a stream chunk by chunk; finish() fails unless the last member ended cleanly."""
+
+    def __init__(self) -> None:
+        self._member = zlib.decompressobj(GZIP_WBITS)
+
+    def feed(self, data: bytes) -> bytes:
+        output = b""
+        while data:
+            if self._member.eof:
+                # gzip allows several members back to back; each one is its own stream.
+                self._member = zlib.decompressobj(GZIP_WBITS)
+            output += self._member.decompress(data)
+            data = self._member.unused_data
+        return output
+
+    def finish(self) -> None:
+        if not self._member.eof:
+            raise ScryfallClientError()
+
+
+def _jsonl_item(line: bytes) -> JsonMapping:
+    try:
+        item = json.loads(line)
+    except ValueError:
+        raise ScryfallClientError() from None
+    if not isinstance(item, Mapping):
+        raise ScryfallClientError()
+    return item
 
 
 __all__ = ["ScryfallClient", "ScryfallClientError"]

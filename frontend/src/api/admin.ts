@@ -58,6 +58,8 @@ export interface AdminMemberSummary {
   displayName: string | null;
   status: string;
   emailVerified: boolean;
+  pendingInvite: boolean;
+  inviteEmail: string | null;
   lastLoginAt: string | null;
   createdAt: string | null;
   roles: string[];
@@ -144,10 +146,6 @@ export interface ScryfallSyncStatus {
   isRunning: boolean;
   syncMode: string;
   latestRun: ScryfallSyncRunSummary | null;
-}
-
-export interface ScryfallSyncRunResult {
-  run: ScryfallSyncRunSummary;
 }
 
 export interface AdminMidseasonImportFiles {
@@ -335,6 +333,13 @@ export async function sendAdminAccountInvite(email: string): Promise<AdminAccoun
   };
 }
 
+
+export async function deleteAdminAccountInvite(userId: string): Promise<void> {
+  await apiFetch<unknown>(`/admin/account-invites/${encodeURIComponent(userId)}`, {
+    method: "DELETE"
+  });
+}
+
 export async function grantAdminMemberRole(
   userId: string,
   roleSlug: string
@@ -400,10 +405,9 @@ export async function loadScryfallSyncStatus(): Promise<ScryfallSyncStatus> {
   return normalizeScryfallSyncStatus(response);
 }
 
-export async function triggerScryfallSync(): Promise<ScryfallSyncRunResult> {
-  const response = await apiFetch<unknown>("/admin/scryfall-sync", { method: "POST" });
-  const body = requireRecord(response, INVALID_SCRYFALL_RESPONSE);
-  return { run: normalizeRun(body.run) };
+export async function triggerScryfallSync(): Promise<void> {
+  // 202 with no body: the sync runs in the background; poll loadScryfallSyncStatus for the result.
+  await apiFetch<unknown>("/admin/scryfall-sync", { method: "POST" });
 }
 
 export async function previewMidseasonImport(
@@ -607,6 +611,8 @@ function normalizeAdminMemberSummary(value: unknown): AdminMemberSummary {
     displayName: readNullableString(member, "display_name"),
     status: readString(member, "status", INVALID_ADMIN_MEMBER_RESPONSE),
     emailVerified: readBoolean(member, "email_verified", INVALID_ADMIN_MEMBER_RESPONSE),
+    pendingInvite: readBoolean(member, "pending_invite", INVALID_ADMIN_MEMBER_RESPONSE),
+    inviteEmail: readNullableString(member, "invite_email"),
     lastLoginAt: readNullableString(member, "last_login_at"),
     createdAt: readNullableString(member, "created_at"),
     roles: readStringArray(member, "roles", INVALID_ADMIN_MEMBER_RESPONSE),

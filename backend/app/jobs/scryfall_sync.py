@@ -47,9 +47,12 @@ async def run_scryfall_sync_job(
         await lock_connection.close()
 
 
-async def run_scheduled_scryfall_sync() -> ScryfallSyncRun | None:
+async def run_scheduled_scryfall_sync(
+    *,
+    started_by_user_id: uuid.UUID | None = None,
+) -> ScryfallSyncRun | None:
     try:
-        return await run_scryfall_sync_job()
+        return await run_scryfall_sync_job(started_by_user_id=started_by_user_id)
     except ScryfallSyncAlreadyRunningError:
         logger.info("Scryfall sync skipped: already running.")
         return None

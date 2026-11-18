@@ -139,6 +139,8 @@ function membersResponse(count = 1): Response {
           display_name: "Ember Mage",
           status: "active",
           email_verified: true,
+          pending_invite: false,
+          invite_email: null,
           last_login_at: "2026-07-04T11:00:00Z",
           created_at: "2026-06-01T12:00:00Z",
           roles: ["member"],
@@ -160,6 +162,8 @@ function membersResponse(count = 1): Response {
           display_name: `Member ${index + 1}`,
           status: "active",
           email_verified: true,
+          pending_invite: false,
+          invite_email: null,
           last_login_at: "2026-07-04T11:00:00Z",
           created_at: "2026-06-01T12:00:00Z",
           roles: ["member"],
@@ -409,6 +413,75 @@ describe("Admin portal routes", () => {
     });
   });
 
+  it("deletes the pending signup invite of the chosen recipient after confirmation", async () => {
+    function invitee(id: string, username: string, inviteEmail: string) {
+      return {
+        id,
+        username,
+        display_name: null,
+        status: "pending_verification",
+        email_verified: false,
+        pending_invite: true,
+        invite_email: inviteEmail,
+        last_login_at: null,
+        created_at: "2026-06-01T12:00:00Z",
+        roles: [],
+        effective_permissions: []
+      };
+    }
+    const firstInvitee = invitee("user-9", "invite_0123456789abcdef", "first@example.test");
+    const secondInvitee = invitee("user-10", "invite_fedcba9876543210", "second@example.test");
+    let secondInviteDeleted = false;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/account-invites/user-10") && init?.method === "DELETE") {
+        secondInviteDeleted = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: secondInviteDeleted ? [firstInvitee] : [firstInvitee, secondInvitee],
+            pagination: { limit: 100, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin");
+
+    expect(await screen.findByText("first@example.test")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete signup invite for second@example.test" })
+    );
+    const dialog = screen.getByRole("dialog", { name: "Delete signup invite" });
+    expect(within(dialog).getByText(/second@example\.test/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/admin/account-invites/"),
+      expect.objectContaining({ method: "DELETE" })
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete invite" }));
+
+    expect(await screen.findByText("Signup invite deleted.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites/user-10",
+      expect.objectContaining({ method: "DELETE" })
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/v1/admin/account-invites/user-9",
+      expect.objectContaining({ method: "DELETE" })
+    );
+    expect(screen.queryByText("second@example.test")).toBeNull();
+    expect(screen.getByText("first@example.test")).toBeTruthy();
+  });
+
   it("renders Admin sections without a Commissioner portal header link", async () => {
     window.localStorage.setItem(
       "psl-last-commissioner-portal-path",
@@ -512,6 +585,8 @@ describe("Admin portal routes", () => {
                 display_name: "Ember Mage",
                 status: "active",
                 email_verified: true,
+                pending_invite: false,
+                invite_email: null,
                 last_login_at: "2026-07-04T11:00:00Z",
                 created_at: "2026-06-01T12:00:00Z",
                 roles: memberRoles,
@@ -624,6 +699,8 @@ describe("Admin portal routes", () => {
       display_name: "Ember Mage",
       status: "active",
       email_verified: true,
+      pending_invite: false,
+      invite_email: null,
       last_login_at: "2026-07-04T11:00:00Z",
       created_at: "2026-06-01T12:00:00Z",
       roles: ["member", "commissioner"],

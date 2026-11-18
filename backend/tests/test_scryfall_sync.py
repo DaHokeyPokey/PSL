@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
+import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import date
@@ -479,8 +481,13 @@ def test_scryfall_client_retries_transient_failures_with_safe_headers() -> None:
         "https://data.scryfall.io:443/default-cards/default-cards-20260810210522.jsonl.gz",
     ],
 )
-def test_scryfall_client_downloads_default_cards_bulk_file(download_uri: str) -> None:
+@pytest.mark.parametrize("labelled_content_encoding", [False, True])
+def test_scryfall_client_downloads_default_cards_bulk_file(
+    download_uri: str,
+    labelled_content_encoding: bool,
+) -> None:
     seen_paths: list[str] = []
+    expected_cards = [_card_payload(), _card_payload(name="Second Card")]
 
     async def no_sleep(delay: float) -> None:
         del delay
@@ -488,16 +495,21 @@ def test_scryfall_client_downloads_default_cards_bulk_file(download_uri: str) ->
     def handler(request: httpx.Request) -> httpx.Response:
         seen_paths.append(request.url.path)
         if request.url.path == "/bulk-data/default-cards":
+            # Scryfall's bulk metadata no longer has download_uri, only the gzipped JSON Lines link.
             return httpx.Response(
                 200,
                 json={
                     "object": "bulk_data",
                     "type": "default_cards",
-                    "download_uri": download_uri,
+                    "jsonl_download_uri": download_uri,
                 },
             )
         if request.url.path == "/default-cards/default-cards-20260810210522.jsonl.gz":
-            return httpx.Response(200, json=[_card_payload()])
+            # The file is gzip either way; a server labelling it Content-Encoding makes httpx gunzip it first.
+            headers = {"Content-Encoding": "gzip"} if labelled_content_encoding else {}
+            return httpx.Response(
+                200, stream=httpx.ByteStream(_gzip_jsonl(expected_cards)), headers=headers
+            )
         return httpx.Response(404, json={"details": "not found"})
 
     async def run_client() -> list[Mapping[str, Any]]:
@@ -512,7 +524,110 @@ def test_scryfall_client_downloads_default_cards_bulk_file(download_uri: str) ->
         "/bulk-data/default-cards",
         "/default-cards/default-cards-20260810210522.jsonl.gz",
     ]
-    assert cards == [_card_payload(id=cards[0]["id"], oracle_id=cards[0]["oracle_id"])]
+    assert cards == expected_cards
+
+
+def _gzip_jsonl(cards: Sequence[Mapping[str, Any]]) -> bytes:
+    return gzip.compress("".join(json.dumps(card) + "\n" for card in cards).encode())
+
+
+def _read_bulk_download(
+    body: bytes,
+    *,
+    labelled_content_encoding: bool,
+) -> list[Mapping[str, Any]]:
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonl_download_uri": (
+                        "https://data.scryfall.io/default-cards/"
+                        "default-cards-20260810210522.jsonl.gz"
+                    )
+                },
+            )
+        headers = {"Content-Encoding": "gzip"} if labelled_content_encoding else {}
+        # stream= keeps the body unread, as on the network; content= would pre-read it.
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+
+    async def run_client() -> list[Mapping[str, Any]]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            return [card async for card in client.iter_default_cards()]
+
+    return asyncio.run(run_client())
+
+
+@pytest.mark.parametrize("labelled_content_encoding", [False, True])
+@pytest.mark.parametrize(
+    "cut_bytes",
+    # 8 drops only the gzip trailer, so every card still decodes; 12 also cuts card data.
+    [8, 12],
+)
+def test_scryfall_client_rejects_truncated_bulk_download(
+    labelled_content_encoding: bool,
+    cut_bytes: int,
+) -> None:
+    truncated_file = _gzip_jsonl([_card_payload(), _card_payload()])[:-cut_bytes]
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        _read_bulk_download(truncated_file, labelled_content_encoding=labelled_content_encoding)
+
+    assert str(exc_info.value) == "Scryfall request failed."
+
+
+@pytest.mark.parametrize("labelled_content_encoding", [False, True])
+def test_scryfall_client_reads_every_gzip_member_of_bulk_download(
+    labelled_content_encoding: bool,
+) -> None:
+    first_card = _card_payload()
+    second_card = _card_payload(name="Second Card")
+    # gzip allows members back to back; a reader that stops after the first loses cards silently.
+    body = _gzip_jsonl([first_card]) + _gzip_jsonl([second_card])
+
+    cards = _read_bulk_download(body, labelled_content_encoding=labelled_content_encoding)
+
+    assert cards == [first_card, second_card]
+
+
+def test_scryfall_client_rejects_unsupported_bulk_download_encoding() -> None:
+    async def no_sleep(delay: float) -> None:
+        del delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/bulk-data/default-cards":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonl_download_uri": (
+                        "https://data.scryfall.io/default-cards/"
+                        "default-cards-20260810210522.jsonl.gz"
+                    )
+                },
+            )
+        assert request.headers["Accept-Encoding"] == "gzip"
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(_gzip_jsonl([_card_payload()])),
+            headers={"Content-Encoding": "br"},
+        )
+
+    async def run_client() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            async for _card in client.iter_default_cards():
+                pass
+
+    with pytest.raises(ScryfallClientError) as exc_info:
+        asyncio.run(run_client())
+
+    assert str(exc_info.value) == "Scryfall request failed."
 
 
 @pytest.mark.parametrize(
@@ -543,7 +658,7 @@ def test_scryfall_client_rejects_invalid_bulk_download_urls(download_uri: str) -
     def handler(request: httpx.Request) -> httpx.Response:
         seen_urls.append(str(request.url))
         if request.url.path == "/bulk-data/default-cards":
-            return httpx.Response(200, json={"download_uri": download_uri})
+            return httpx.Response(200, json={"jsonl_download_uri": download_uri})
         pytest.fail("invalid bulk download target was requested")
 
     async def run_client() -> None:
@@ -573,7 +688,7 @@ def test_scryfall_client_does_not_follow_bulk_download_redirects() -> None:
             return httpx.Response(
                 200,
                 json={
-                    "download_uri": (
+                    "jsonl_download_uri": (
                         "https://data.scryfall.io/default-cards/"
                         "default-cards-20260810210522.jsonl.gz"
                     )
@@ -817,7 +932,10 @@ def test_scheduled_scryfall_sync_skips_when_already_running(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def fake_run_scryfall_sync_job() -> ScryfallSyncRun:
+    async def fake_run_scryfall_sync_job(
+        *,
+        started_by_user_id: uuid.UUID | None = None,
+    ) -> ScryfallSyncRun:
         raise ScryfallSyncAlreadyRunningError()
 
     monkeypatch.setattr(scryfall_sync_job, "run_scryfall_sync_job", fake_run_scryfall_sync_job)

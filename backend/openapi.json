@@ -332,6 +332,17 @@
             "title": "Id",
             "type": "string"
           },
+          "invite_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Email"
+          },
           "last_login_at": {
             "anyOf": [
               {
@@ -343,6 +354,10 @@
               }
             ],
             "title": "Last Login At"
+          },
+          "pending_invite": {
+            "title": "Pending Invite",
+            "type": "boolean"
           },
           "roles": {
             "items": {
@@ -366,6 +381,8 @@
           "display_name",
           "status",
           "email_verified",
+          "pending_invite",
+          "invite_email",
           "last_login_at",
           "created_at",
           "roles",
@@ -612,18 +629,6 @@
           "permissions"
         ],
         "title": "AdminRoleResponse",
-        "type": "object"
-      },
-      "AdminScryfallSyncRunEnvelope": {
-        "properties": {
-          "run": {
-            "$ref": "#/components/schemas/AdminScryfallSyncRunResponse"
-          }
-        },
-        "required": [
-          "run"
-        ],
-        "title": "AdminScryfallSyncRunEnvelope",
         "type": "object"
       },
       "AdminScryfallSyncRunResponse": {
@@ -6524,6 +6529,142 @@
         ]
       }
     },
+    "/api/v1/admin/account-invites/{user_id}": {
+      "delete": {
+        "operationId": "delete_admin_account_invite_api_v1_admin_account_invites__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Delete Admin Account Invite",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/audit-logs": {
       "get": {
         "operationId": "list_admin_audit_logs_api_v1_admin_audit_logs_get",
@@ -9907,12 +10048,10 @@
       "post": {
         "operationId": "trigger_scryfall_sync_api_v1_admin_scryfall_sync_post",
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminScryfallSyncRunEnvelope"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
