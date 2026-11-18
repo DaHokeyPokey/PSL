@@ -98,7 +98,7 @@ Current auth error codes include `registration_failed`, `password_policy_failed`
 
 Auth throttling uses PostgreSQL-backed atomic fixed-window counters for validated `register`, `verify-email`, `login`, password-reset, and password-change requests. Every production-like web worker must share the PostgreSQL database and `PSL_AUTH_RATE_LIMIT_KEY`; local/development/test environments may use their local fallback. The fixed-window boundary tradeoff is intentional for these low-volume endpoints: requests immediately before and after expiry can receive separate budgets. Overlong or malformed `X-Request-ID` headers are replaced with a bounded generated request ID before error reflection or audit storage.
 
-Profile usernames preserve the player's chosen casing for display, remain case-insensitive for login/uniqueness, allow only letters/numbers/underscores/hyphens, and block reserved `admin`/`commissioner` substrings for public registration/profile edits. Usernames are checked for declared length after trim/casefold normalization. The local seed command keeps its lower-case local role accounts.
+Public usernames, set at registration and in profile edits, go through `validate_public_username`: after trimming they must be 6-15 ASCII letters or digits, with no underscores, hyphens, or other symbols, and must not contain the reserved substrings `admin` or `commissioner` in any casing. The chosen casing is kept for display; login and uniqueness use the case-folded name. The privileged Admin bootstrap (`PSL_BOOTSTRAP_ADMIN_USERNAME`) and the local seed commands only trim usernames and skip these public rules, which is why seeded accounts such as `psl_admin` and `psl_member_01` keep lower-case names with underscores.
 
 ## Profile API
 
