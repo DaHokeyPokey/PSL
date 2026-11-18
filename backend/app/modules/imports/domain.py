@@ -1,0 +1,152 @@
+"""Provider-neutral import data contracts (#99).
+
+Every import source (pasted text, TXT, CSV/TSV, XLSX, provider exports) is
+normalized into `ImportRow` values before resolution or persistence. Nothing
+here parses files, queries the database, makes HTTP requests, or writes data.
+
+Fatal source errors raise `ApiError` (see `limits`). Recoverable row problems
+become `RowIssue` values so one bad row does not fail the whole import.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from uuid import UUID
+
+from app.modules.imports import limits
+
+
+class ImportKind(StrEnum):
+    DECK = "deck"
+    COLLECTION = "collection"
+
+
+class SourceSection(StrEnum):
+    MAINBOARD = "mainboard"
+    COMMANDER = "commander"
+    SIDEBOARD = "sideboard"
+    MAYBEBOARD = "maybeboard"
+    COLLECTION = "collection"
+    # Rows from sections PSL does not support are kept, never dropped.
+    UNKNOWN = "unknown"
+
+
+class ResolutionStatus(StrEnum):
+    """Reserved for the resolver (#108-#110); nothing here resolves cards."""
+
+    EXACT = "exact"
+    INFERRED = "inferred"
+    AMBIGUOUS = "ambiguous"
+    UNRESOLVED = "unresolved"
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True, slots=True)
+class ImportRow:
+    line_number: int
+    source_text: str
+    quantity: int
+    card_name: str
+    section: SourceSection
+    set_code: str | None = None
+    collector_number: str | None = None
+    scryfall_id: UUID | None = None
+    finish_hint: str | None = None
+    # Informational only: must never control resolution or persistence.
+    source_metadata: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+
+@dataclass(frozen=True, slots=True)
+class RowIssue:
+    line_number: int
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ParseResult:
+    kind: ImportKind
+    rows: tuple[ImportRow, ...]
+    issues: tuple[RowIssue, ...] = ()
+
+
+class _RowProblem(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def normalize_row(
+    *,
+    line_number: int,
+    source_text: str,
+    quantity: int,
+    card_name: str,
+    section: SourceSection,
+    set_code: str | None = None,
+    collector_number: str | None = None,
+    scryfall_id: str | None = None,
+    finish_hint: str | None = None,
+    source_metadata: Mapping[str, str] | None = None,
+) -> ImportRow | RowIssue:
+    """Validate and normalize one parsed row; return a `RowIssue` instead of raising."""
+    try:
+        if quantity < 1:
+            raise _RowProblem("import_invalid_quantity", "Quantity must be at least 1.")
+        if quantity > limits.MAX_ROW_QUANTITY:
+            raise _RowProblem(
+                "import_quantity_too_large",
+                f"Quantity must be {limits.MAX_ROW_QUANTITY:,} or fewer.",
+            )
+        name = _optional_field(card_name)
+        if name is None:
+            raise _RowProblem("import_missing_card_name", "Card name is required.")
+        return ImportRow(
+            line_number=line_number,
+            source_text=source_text[: limits.MAX_DIAGNOSTIC_CHARS],
+            quantity=quantity,
+            card_name=name,
+            section=section,
+            set_code=_casefold(_optional_field(set_code)),
+            collector_number=_optional_field(collector_number),
+            scryfall_id=_scryfall_id(scryfall_id),
+            finish_hint=_casefold(_optional_field(finish_hint)),
+            source_metadata=MappingProxyType(
+                {
+                    key[: limits.MAX_DIAGNOSTIC_CHARS]: value[: limits.MAX_DIAGNOSTIC_CHARS]
+                    for key, value in (source_metadata or {}).items()
+                }
+            ),
+        )
+    except _RowProblem as problem:
+        return RowIssue(line_number=line_number, code=problem.code, message=problem.message)
+
+
+def _optional_field(value: str | None) -> str | None:
+    stripped = (value or "").strip()
+    if len(stripped) > limits.MAX_FIELD_CHARS:
+        raise _RowProblem(
+            "import_field_too_long",
+            f"Fields must be {limits.MAX_FIELD_CHARS} characters or fewer.",
+        )
+    return stripped or None
+
+
+def _casefold(value: str | None) -> str | None:
+    return value.casefold() if value is not None else None
+
+
+def _scryfall_id(value: str | None) -> UUID | None:
+    stripped = (value or "").strip()
+    if not stripped:
+        return None
+    try:
+        return UUID(stripped)
+    except ValueError:
+        raise _RowProblem(
+            "import_invalid_scryfall_id", "Scryfall ID is not a valid UUID."
+        ) from None
