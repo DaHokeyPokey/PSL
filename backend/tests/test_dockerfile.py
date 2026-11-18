@@ -288,7 +288,7 @@ def test_ci_limits_package_write_to_image_publication() -> None:
     assert "docker/login-action@" not in validation
 
 
-def test_deploy_docs_define_channels_digest_rollback_and_retention_owner() -> None:
+def test_deploy_docs_define_channels_and_digest_rollback() -> None:
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
     database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
@@ -300,7 +300,6 @@ def test_deploy_docs_define_channels_digest_rollback_and_retention_owner() -> No
         "feature/*",
         "pull request",
         "immutable digest",
-        "Issue #41",
     ):
         assert expected in docs
 
@@ -445,8 +444,8 @@ def test_ci_caches_playwright_browsers_and_avoids_duplicate_os_install() -> None
     assert "npx playwright install --with-deps chromium" not in docker
 
 
-def test_software_docs_document_existing_avatar_ownership_migration() -> None:
-    docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+def test_database_docs_document_existing_avatar_ownership_migration() -> None:
+    docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
 
     assert "docker compose stop PSL" in docs
     assert "chown -R 10001:10001" in docs
@@ -504,16 +503,40 @@ def test_avatar_backup_and_safe_configuration_docs_cover_named_volume() -> None:
     assert "PSL_RESEND_API_KEY" in software_docs
 
 
-def test_runtime_docs_link_canonical_followup_issues() -> None:
-    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+PRIMARY_DOCS = (
+    "README.md",
+    "backend/README.md",
+    "frontend/README.md",
+    "docs/software/README.md",
+    "docs/database/README.md",
+    "docs/security/dependency-audit.md",
+    "docs/history/README.md",
+)
+MARKDOWN_LINK = re.compile(r"\]\(([^)\s]+)\)")
 
-    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in root_readme
 
-    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
-    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
-    assert "https://github.com/DaHokeyPokey/PSL/issues/9" in software_docs
-    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in software_docs
-    assert "https://github.com/DaHokeyPokey/PSL/issues/41" in database_docs
+def _heading_anchors(markdown: str) -> set[str]:
+    # GitHub's heading anchor: lowercase, punctuation dropped, spaces turned into hyphens.
+    return {
+        re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+        for heading in re.findall(r"^#+ (.+)$", markdown, flags=re.MULTILINE)
+    }
+
+
+def test_primary_docs_link_history_and_resolve_every_relative_link() -> None:
+    assert "docs/history/README.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+    for doc in PRIMARY_DOCS:
+        doc_path = ROOT / doc
+        for target in MARKDOWN_LINK.findall(doc_path.read_text(encoding="utf-8")):
+            if target.startswith(("http://", "https://", "mailto:")):
+                continue
+            path, _, anchor = target.partition("#")
+            target_path = doc_path.parent / path if path else doc_path
+            assert target_path.exists(), f"{doc} links to missing {target}"
+            if anchor and target_path.suffix == ".md":
+                anchors = _heading_anchors(target_path.read_text(encoding="utf-8"))
+                assert anchor in anchors, f"{doc} links to missing anchor {target}"
 
 
 def test_beta_deployment_docs_cover_pull_migrate_bootstrap_and_web_start() -> None:

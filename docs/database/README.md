@@ -93,52 +93,17 @@ docker compose --profile ops run --name psl-migrate migrate \
 
 `docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
-### GHCR image channels
-
-- A successful `feature/*` push publishes only `ghcr.io/dahokeypokey/psl:beta`.
-- A successful `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
-- Pull request validation builds/tests without GHCR login or persistent publication.
-- `beta` and `latest` are moving deployment selectors. CI reports the digest for each successful publication; use that immutable digest for deployment and rollback.
-
-### GHCR history cleanup
-
-`cleanup-container-images.yml` runs weekly on Sunday at 03:17 UTC, as a dry-run unless the repository variable `GHCR_SCHEDULED_DELETION_ENABLED` is exactly `true` and `.github/ghcr-protection.json` on `main` lists a deployed digest. Update that list on every deployment: cleanup accepts any valid digest, so a stale entry leaves the image actually deployed unprotected once it is untagged and outside retention. See the [GHCR retention runbook](../../README.md#ghcr-history-retention-and-cleanup). Start it manually from **Actions → GHCR container image cleanup** to verify decisions; manual runs default to dry-run. A destructive manual run requires `dry_run=false` and the exact confirmation `DELETE_GHCR_HISTORY`.
-
-Default retention is 20 newest eligible untagged historical image roots. Set `retention_count` to change `N`; child manifests, indexes, attestations, and referrers do not consume separate slots. Each retained root keeps its complete OCI closure. All tagged versions remain protected, including `beta`, `latest`, future release/semantic-version tags, and any explicit rollback or incident tag. Supply `deployed_digest` when deployment metadata identifies an image no longer selected by a moving tag. Supply `protected_digests` for temporary operational protection.
-
-Cleanup protects OCI indexes and child manifests, attestations, provenance, SBOM-related referrers, and other related objects required by protected images. It refreshes package metadata and protection state before each deletion. Incomplete pagination, metadata, tag resolution, deployment metadata, or OCI relationship scans cause `SKIP`, never deletion. Scheduled runs delete versions only when both conditions above are met.
-
-The cleanup job uses repository `contents: read` and package `packages: write` only. It does not change Git tags or releases. For rollback, use the immutable publication digest:
-
-```text
-export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
-```
-
-Do not rely on `beta` or `latest` as rollback identifiers; they move after later successful publications.
-
-[Issue #41](https://github.com/DaHokeyPokey/PSL/issues/41) owns this retention policy.
-
 ### Production
 
-Resolve the selected `beta` or `latest` channel from CI, then pin `PSL_IMAGE` to its immutable digest. Run same image's migration service against target database, verify success, then start web service:
+Resolve the selected `beta` or `latest` channel from CI, then pin `PSL_IMAGE` to the immutable digest that publication printed. `beta` and `latest` move after later successful publications, so they are not rollback identifiers:
 
 ```text
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
-docker compose --profile ops pull
-
-# Existing Admin:
-docker compose --profile ops run --name psl-migrate migrate \
-  && docker rm psl-migrate \
-  && docker compose up -d PSL
-
-# Initial Admin: run this chain instead:
-docker compose --profile ops run --name psl-migrate migrate \
-  && docker compose --profile ops run --rm bootstrap-admin \
-  && docker rm psl-migrate \
-  && docker compose up -d PSL
 ```
 
-Keep bootstrap credentials in the deployment secret store. Do not pass them to web service when bootstrap is not needed.
+Then run the same pull, migrate, optional bootstrap, and web start chain as [Beta Compose](#beta-compose), so the migration comes from the same image as the web service. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
+
+Image channels, digest publication, and protecting a rollback digest from GHCR cleanup: [GHCR publication channels](../software/README.md#ghcr-publication-channels) and [GHCR history retention and cleanup](../software/README.md#ghcr-history-retention-and-cleanup).
 
 ### Migration failure recovery
 
@@ -182,7 +147,23 @@ docker run --rm \
 docker compose up -d PSL
 ```
 
-If upgrading from the old host bind mount, copy that existing avatar directory into `psl_avatars` before starting the new Compose service. Stop `PSL`, use the old host path as a read-only bind mount at `/source`, copy into `/target`, then run `chown -R 10001:10001 /target`.
+#### Migrating an existing avatar bind mount
+
+Before switching a deployment that kept avatars in an old host bind mount to the named volume, stop the web service and copy the existing avatar files into `psl_avatars`:
+
+```bash
+export PSL_LEGACY_AVATAR_HOST_PATH=/path/to/old/avatar-directory
+
+docker compose stop PSL
+docker run --rm \
+  --mount type=bind,src="$PSL_LEGACY_AVATAR_HOST_PATH",target=/source,readonly \
+  --mount source=psl_avatars,target=/target \
+  busybox:1.36 \
+  sh -c 'cp -a /source/. /target/ && chown -R 10001:10001 /target'
+docker compose up -d PSL
+```
+
+Do not start the new web container before the copy completes. Hosts without POSIX ownership must apply an equivalent ACL/ownership change before rollout.
 
 ## Migrations
 
@@ -192,20 +173,7 @@ Alembic configuration:
 - Migration environment: `backend/app/db/migrations/env.py`
 - Migration revisions: `backend/app/db/migrations/versions/`
 
-Local deployments and validation target Alembic `head`; use `uv run alembic current` to inspect the database revision.
-
-Recent active migration topics include:
-
-- season pack settings
-- invite-only seasons
-- secondary deck set/pack settings
-- commissioner-member counting flag
-- season result deck snapshots
-- season card-pool weekly intake
-- formula registry schema
-- match-of-week selection
-
-Do not edit migration revisions or run migration commands without explicit approval.
+Local deployments and validation target Alembic `head`; use `uv run alembic current` to inspect the database revision and `uv run alembic history` for the full revision list.
 
 ## Model/entity groups
 
@@ -226,7 +194,7 @@ Current SQLAlchemy model groups include:
 
 ## Seed and local data commands
 
-Local seed commands are operator-only, DB-writing commands and require explicit approval before Codex runs them.
+Local seed commands are operator-only and write to the database. Run them only against a local database.
 
 Known local seed commands:
 
@@ -278,28 +246,13 @@ Sensitive boundaries include:
 
 Do not weaken backend authorization, tenant/owner checks, validation, audit logging, or safe error shaping.
 
-## Season and closeout data notes
+## Season data notes
 
-Season persistence currently covers invite-only seasons, schedules, results, standings, playoffs, history events, weekly snapshots, final snapshots, season result deck snapshots, weekly card-pool intake, formula registry data, and match-of-week selection. The next product area is Seasons page / season closeout workflow, but exact closeout rules are not yet defined.
+Season persistence covers invite-only seasons, schedules, results, standings, playoffs, history events, weekly snapshots, final snapshots, season result deck snapshots, weekly card-pool intake, formula registry data, and match-of-week selection.
 
-Before documenting or implementing closeout as current behavior, define:
+`season_additional_sets` stores each season's Additional sets in order, unique per season and set and per season and position. The API takes them as `additional_selected_set_ids`, and `secondary_selected_set_id` must match the first one.
 
-- required completed matches/results
-- standings lock behavior
-- playoff handling
-- status transitions
-- completed-season/history behavior
-- notifications
-- permissions
-- reversibility
-- validation expectations
-
-## Known pending schema/product decisions
-
-- Additional sets persistence (resolved): `season_additional_sets` stores each season's Additional sets in order, unique per season and set and per season and position. The API takes them as `additional_selected_set_ids`, and `secondary_selected_set_id` must match the first one.
-- Backend-defined card-pool compliance data: current UI cues are based on existing counts; explicit compliance rules/data still need design.
-- Completed Seasons and season closeout behavior: pending product definition.
-- Full production deployment and scheduler topology: deferred. The current Compose file is an app-only beta runtime with external PostgreSQL, email authorization, proxy/TLS, Scryfall sync, migrations/admin bootstrap, backups, and secret handling.
+Product gaps without an open issue, including completed seasons and card-pool compliance rules, are listed in the [root README](../../README.md#known-gaps).
 
 ## Validation guidance
 
@@ -312,4 +265,4 @@ uv run pytest tests/test_db_session.py
 uv run pytest tests/test_local_seed_users.py
 ```
 
-Run DB-writing seed commands, migrations, network syncs, or destructive lifecycle commands only after explicit approval.
+Seed commands, migrations, network syncs, and destructive lifecycle commands write data. Run them only against the database you intend to change.
