@@ -19,6 +19,7 @@ import type {
 import { ToastNotification } from "../../components/ToastNotification";
 import { ActiveDeckHeader } from "./ActiveDeckHeader";
 import { ActiveDeckList } from "./ActiveDeckList";
+import { DeckAnalyticsPanel } from "./DeckAnalyticsPanel";
 import { DeckLibraryPanel } from "./DeckLibraryPanel";
 import {
   LibraryDensityToggle,
@@ -887,6 +888,8 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     This deck exceeds the configured copy limit for at least one card.
                   </div>
                 ) : null}
+                {/* The whole draft, not the filtered page the cards below show. */}
+                <DeckAnalyticsPanel stacks={activeDeckStacks} />
               </>
             }
             className="psl-vault-card-scroll-area psl-deck-card-scroll-area"

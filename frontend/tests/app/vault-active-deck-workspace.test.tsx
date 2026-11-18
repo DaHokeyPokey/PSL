@@ -202,6 +202,12 @@ function deckListGroupNames(deckPanel: HTMLElement) {
     .map((heading) => heading.textContent);
 }
 
+function chartRows(deckPanel: HTMLElement, chart: string) {
+  return within(within(deckPanel).getByRole("list", { name: chart }))
+    .getAllByRole("listitem")
+    .map((row) => row.textContent);
+}
+
 describe("Active deck workspace", () => {
   it("heads the deck with its name, count against the minimum, and unsaved state", async () => {
     globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
@@ -480,6 +486,74 @@ describe("Active deck workspace", () => {
     );
     expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-row \{\n(?: {2}[^\n]*\n)* {2}flex-wrap: wrap;/);
     expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-name \{\n {2}flex: 1 1 7rem;/);
+  });
+
+  it("charts the whole draft by color, mana value and type, live and regardless of the deck filter", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Burn");
+    expect(within(deckPanel).queryByText("Deck composition")).toBeNull();
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+
+    expect(within(deckPanel).getByText("Deck composition")).toBeTruthy();
+    expect(chartRows(deckPanel, "Colors")).toEqual([
+      "White: 1",
+      "Blue: 0",
+      "Black: 0",
+      "Red: 2",
+      "Green: 0",
+      "Colorless: 0"
+    ]);
+    expect(chartRows(deckPanel, "Mana value curve")).toEqual([
+      "0: 0",
+      "1: 2",
+      "2: 0",
+      "3: 0",
+      "4: 0",
+      "5: 1",
+      "6: 0",
+      "7+: 0"
+    ]);
+    expect(chartRows(deckPanel, "Card types")).toEqual(["Creatures: 1", "Instants: 2"]);
+    // The counts carry the values; the bars are decoration.
+    for (const bar of deckPanel.querySelectorAll(".psl-deck-analytics-bar")) {
+      expect(bar.getAttribute("aria-hidden")).toBe("true");
+    }
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    expect(chartRows(deckPanel, "Colors")).toContain("Blue: 1");
+    expect(chartRows(deckPanel, "Card types")).toEqual(["Creatures: 1", "Instants: 3"]);
+
+    await user.type(within(deckPanel).getByLabelText("Deck search"), "Serra");
+    await waitFor(() => {
+      expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    });
+    expect(chartRows(deckPanel, "Card types")).toEqual(["Creatures: 1", "Instants: 3"]);
+
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
+    expect(within(deckPanel).queryByText("Deck composition")).toBeNull();
+  }, 15000);
+
+  it("charts a saved deck without marking it unsaved", async () => {
+    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await within(deckPanel).findByRole("article", { name: "Lightning Bolt" });
+
+    expect(chartRows(deckPanel, "Colors")).toContain("Red: 3");
+    expect(chartRows(deckPanel, "Mana value curve")).toContain("1: 3");
+    expect(chartRows(deckPanel, "Card types")).toEqual(["Instants: 3"]);
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
   it("flows whole type groups into 1, 2 or 3 columns by deck pane width", () => {
