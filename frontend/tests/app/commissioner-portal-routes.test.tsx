@@ -831,6 +831,53 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByRole("heading", { name: "No active season" })).toBeTruthy();
   });
 
+  it("cancels an upcoming Dashboard season after two confirmations", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["season_lifecycle.write"]));
+      }
+      if (url.includes("/seasons/commissioner/dashboard")) {
+        return Promise.resolve(
+          commissionerDashboardResponse({
+            focus: "upcoming",
+            season: seasonDetail({
+              lifecycle_phase: "preseason",
+              name: "Test Season",
+              status: "scheduled"
+            }),
+            current_week_label: null,
+            members: []
+          })
+        );
+      }
+      if (url === "/api/v1/seasons/season-1/cancel" && init?.method === "POST") {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(
+        jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 })
+      );
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Test Season" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel season" }));
+
+    const firstDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season" });
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
+    const finalDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season Permanently" });
+    fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/cancel",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Upcoming season canceled.")).toBeTruthy();
+  });
+
   it("renders a current-season schedule as a weekly table and edits an upcoming match", async () => {
     const fetchMock = vi
       .fn()
@@ -1551,7 +1598,7 @@ describe("Commissioner portal routes", () => {
     expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("cancels an upcoming season from the open edit section after two confirmations", async () => {
+  it("cancels an upcoming season from the preseason controls after two confirmations", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -1569,8 +1616,7 @@ describe("Commissioner portal routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
-
+    // Cancel stays visible without opening the settings editor first.
     const cancelSeason = screen.getByRole("button", { name: "Cancel season" });
     expect(cancelSeason.className).toContain("psl-vault-action-button");
     fireEvent.click(cancelSeason);
