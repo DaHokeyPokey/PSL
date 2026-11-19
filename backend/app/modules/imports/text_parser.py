@@ -92,10 +92,11 @@ def _card_row(
 ) -> ImportRow | RowIssue:
     name, set_code, collector_number = rest, None, None
     head, paren, tail = rest.rpartition("(")
-    hint = _PRINTING_HINT.fullmatch(tail) if paren and head[-1:].isspace() else None
+    # An empty head is a hint with no name; normalize_row reports the missing identity.
+    hint = _PRINTING_HINT.fullmatch(tail) if paren and (not head or head[-1].isspace()) else None
     if hint is not None:
         name, set_code, collector_number = head, hint["set_code"], hint["collector_number"]
-    if name.count("(") != name.count(")"):
+    if not _parentheses_close_name(name):
         return RowIssue(
             line_number=line_number,
             code="import_invalid_printing_hint",
@@ -111,3 +112,16 @@ def _card_row(
         collector_number=collector_number,
         source_metadata={"section": section_label} if section_label is not None else None,
     )
+
+
+def _parentheses_close_name(name: str) -> bool:
+    """Parentheses nest and nothing follows the last one, as in `Erase (Not the Urza's Legacy One)`."""
+    depth = 0
+    for char in name:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and (")" not in name or name.rstrip().endswith(")"))

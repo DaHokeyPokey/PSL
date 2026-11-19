@@ -118,6 +118,12 @@ def test_duplicate_rows_stay_separate() -> None:
         ("1 Erase (Not the Urza's Legacy One)", "Erase (Not the Urza's Legacy One)", None, None),
         ("1 Lightning Bolt (2XM)", "Lightning Bolt", "2xm", None),
         ("1 Lightning Bolt (2XM) 129a", "Lightning Bolt", "2xm", "129a"),
+        (
+            "1 Erase (Not the Urza's Legacy One) (UGL) 12",
+            "Erase (Not the Urza's Legacy One)",
+            "ugl",
+            "12",
+        ),
     ],
 )
 def test_printing_hint_only_splits_a_trailing_set_code(
@@ -130,6 +136,22 @@ def test_printing_hint_only_splits_a_trailing_set_code(
         set_code,
         collector_number,
     )
+
+
+@pytest.mark.parametrize(
+    ("line", "code"),
+    [
+        ("1 (MH2) 267", "import_missing_card_identity"),
+        ("1 (MH2)", "import_missing_card_identity"),
+        ("1 Lightning Bolt (M21) 140 extra", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt )M21(", "import_invalid_printing_hint"),
+    ],
+)
+def test_malformed_printing_hints_are_row_issues(line: str, code: str) -> None:
+    result = parse_text(f"{line}\n1 Opt", kind=ImportKind.DECK)
+
+    assert _issues(result) == [(1, code)]
+    assert [(row.line_number, row.card_name) for row in result.rows] == [(2, "Opt")]
 
 
 def test_line_length_cap_applies_before_parsing() -> None:
