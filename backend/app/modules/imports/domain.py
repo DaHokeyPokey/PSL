@@ -44,6 +44,23 @@ class ResolutionStatus(StrEnum):
     UNSUPPORTED = "unsupported"
 
 
+_SECTION_LABELS = {
+    "deck": SourceSection.MAINBOARD,
+    "mainboard": SourceSection.MAINBOARD,
+    "commander": SourceSection.COMMANDER,
+    "sideboard": SourceSection.SIDEBOARD,
+    "maybeboard": SourceSection.MAYBEBOARD,
+    "collection": SourceSection.COLLECTION,
+    # A known heading with no PSL section: its rows are kept as unknown.
+    "companion": SourceSection.UNKNOWN,
+}
+
+
+def section_from_label(label: str) -> SourceSection | None:
+    """Map a source section label (text heading, CSV column value); None if unrecognized."""
+    return _SECTION_LABELS.get(label.strip().casefold())
+
+
 @dataclass(frozen=True, slots=True)
 class ImportRow:
     line_number: int

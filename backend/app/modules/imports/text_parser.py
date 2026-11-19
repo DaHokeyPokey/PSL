@@ -1,0 +1,113 @@
+"""Pasted text and .txt import parser (#100).
+
+Reads lines such as `4 Lightning Bolt`, `4x Lightning Bolt` and
+`4 Lightning Bolt (2XM) 129` into `ImportRow`s. Takes already-decoded text:
+turning .txt bytes into text belongs to format dispatch (#103). No card lookup,
+database or network access.
+
+A line without a quantity is a section heading when `section_from_label` knows
+it or it ends in `:`; anything else is a row issue, never a silent heading.
+"""
+
+from __future__ import annotations
+
+import re
+
+from app.modules.imports import limits
+from app.modules.imports.domain import (
+    ImportKind,
+    ImportRow,
+    ParseResult,
+    RowIssue,
+    SourceSection,
+    normalize_row,
+    section_from_label,
+)
+
+# Lines are untrusted: keep matching linear (fullmatch with no nested repeats, rpartition).
+_CARD_LINE = re.compile(r"(?P<quantity>[+-]?[0-9]+)[xX]?(?:\s+(?P<rest>.*))?")
+_PRINTING_HINT = re.compile(r"(?P<set_code>[A-Za-z0-9]+)\)(?:\s+(?P<collector_number>\S+))?")
+
+
+def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
+    section = SourceSection.MAINBOARD if kind is ImportKind.DECK else SourceSection.COLLECTION
+    section_label: str | None = None
+    rows: list[ImportRow] = []
+    issues: list[RowIssue] = []
+    lines = (
+        text.removeprefix("\N{ZERO WIDTH NO-BREAK SPACE}")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .split("\n")
+    )
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        result: ImportRow | RowIssue
+        # The length check also bounds int() below, which rejects very long digit strings.
+        if len(stripped) > limits.MAX_DIAGNOSTIC_CHARS:
+            result = RowIssue(
+                line_number=line_number,
+                code="import_line_too_long",
+                message=f"Lines must be {limits.MAX_DIAGNOSTIC_CHARS} characters or fewer.",
+            )
+        elif card := _CARD_LINE.fullmatch(stripped):
+            result = _card_row(
+                line_number=line_number,
+                line=line,
+                quantity=int(card["quantity"]),
+                rest=card["rest"] or "",
+                section=section,
+                section_label=section_label,
+            )
+        else:
+            heading = stripped.removesuffix(":").strip()
+            known = section_from_label(heading)
+            if known is not None or stripped.endswith(":"):
+                section = known or SourceSection.UNKNOWN
+                section_label = heading if section is SourceSection.UNKNOWN else None
+                continue
+            result = RowIssue(
+                line_number=line_number,
+                code="import_invalid_row",
+                message="Line must start with a quantity or be a section heading.",
+            )
+        if isinstance(result, ImportRow):
+            rows.append(result)
+        else:
+            issues.append(result)
+        limits.check_row_count(len(rows) + len(issues))
+    return ParseResult(kind=kind, rows=tuple(rows), issues=tuple(issues))
+
+
+def _card_row(
+    *,
+    line_number: int,
+    line: str,
+    quantity: int,
+    rest: str,
+    section: SourceSection,
+    section_label: str | None,
+) -> ImportRow | RowIssue:
+    name, set_code, collector_number = rest, None, None
+    head, paren, tail = rest.rpartition("(")
+    hint = _PRINTING_HINT.fullmatch(tail) if paren and head[-1:].isspace() else None
+    if hint is not None:
+        name, set_code, collector_number = head, hint["set_code"], hint["collector_number"]
+    if name.count("(") != name.count(")"):
+        return RowIssue(
+            line_number=line_number,
+            code="import_invalid_printing_hint",
+            message="Printing hint must look like (SET) 123.",
+        )
+    return normalize_row(
+        line_number=line_number,
+        source_text=line,
+        quantity=quantity,
+        card_name=name,
+        section=section,
+        set_code=set_code,
+        collector_number=collector_number,
+        source_metadata={"section": section_label} if section_label is not None else None,
+    )
