@@ -1,0 +1,37 @@
+# Import fixture corpus
+
+Shared, sanitized source files for deck/card import tests (#132). Backend parser,
+resolver, API and PostgreSQL integration tests read them from here. Playwright
+upload tests reference the same files by path (`../backend/tests/fixtures/imports/`
+from `frontend/`) instead of keeping copies.
+
+## Layout
+
+Fixtures are added with the parser or provider work that needs them (S6.2-S6.3):
+
+```text
+text/       pasted text and .txt decks
+csv/        generic CSV collections and decks
+tsv/        tab-separated exports
+xlsx/       workbooks (single sheet, multi-sheet, formula cells)
+providers/  minimal provider export shapes (ManaBox, Moxfield, Archidekt, Scryfall-ID)
+```
+
+Across the corpus, keep at least one each of: exact Scryfall-ID row, ambiguous
+name-only row, duplicate printing, unsupported section, Unicode card name, and
+malformed row.
+
+## Rules
+
+- Synthetic data only: no real user's collection or deck, no account IDs, emails,
+  tokens, credentials, or private provider URLs.
+- Card names, set codes, collector numbers and Scryfall IDs may be used as factual
+  identifiers. No card art or other provider assets.
+- Provider exports keep only the columns and structure the compatibility test needs.
+  Note the export date and the provider in the fixture's commit message.
+- Keep files small (tens of rows). Load-size data is generated in tests, not stored.
+- Tests must never need live Scryfall or provider access.
+- XLSX: the choice between committed binaries and a deterministic generator helper is
+  made with the XLSX parser (#102) and recorded here.
+- Changing a fixture changes every suite that reads it: run the parser, integration
+  and Playwright import tests that use it.
