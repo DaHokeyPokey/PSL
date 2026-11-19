@@ -13,6 +13,7 @@ from app.modules.imports.domain import (
     RowIssue,
     SourceSection,
     normalize_row,
+    section_from_label,
 )
 
 SCRYFALL_ID = "0000579F-7B35-4ED3-B44C-DB2A538066FE"
@@ -52,6 +53,24 @@ def test_enum_values_are_the_reserved_contract() -> None:
         "unresolved",
         "unsupported",
     ]
+
+
+@pytest.mark.parametrize(
+    ("label", "section"),
+    [
+        ("Deck", SourceSection.MAINBOARD),
+        (" mainboard ", SourceSection.MAINBOARD),
+        ("COMMANDER", SourceSection.COMMANDER),
+        ("Sideboard", SourceSection.SIDEBOARD),
+        ("maybeboard", SourceSection.MAYBEBOARD),
+        ("Collection", SourceSection.COLLECTION),
+        ("Companion", SourceSection.UNKNOWN),
+        ("Tokens", None),
+        ("", None),
+    ],
+)
+def test_section_from_label(label: str, section: SourceSection | None) -> None:
+    assert section_from_label(label) is section
 
 
 def test_deck_and_collection_rows_share_one_model_and_keep_provenance() -> None:
