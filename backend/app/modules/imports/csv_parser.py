@@ -18,6 +18,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Iterable, Iterator
 
 from fastapi import status
 
@@ -48,49 +49,60 @@ _QUANTITY = re.compile(r"[+-]?[0-9]{1,20}")
 
 
 def parse_csv(text: str, *, kind: ImportKind, delimiter: str = ",") -> ParseResult:
-    default_section = (
-        SourceSection.MAINBOARD if kind is ImportKind.DECK else SourceSection.COLLECTION
-    )
     reader = csv.reader(
         io.StringIO(text.removeprefix("\N{ZERO WIDTH NO-BREAK SPACE}"), newline=""),
         delimiter=delimiter,
         strict=True,
     )
-    columns: dict[str, int] | None = None
-    rows: list[ImportRow] = []
-    issues: list[RowIssue] = []
-    previous_end = 0
-    try:
+
+    def numbered() -> Iterator[tuple[int, list[str]]]:
+        previous_end = 0
         for record in reader:
             # A quoted field can span lines: report the line the row starts on.
-            line_number, previous_end = previous_end + 1, reader.line_num
-            if not any(value.strip() for value in record):
-                continue
-            if columns is None:
-                columns = _header_columns(record)
-                continue
-            values = {
-                field: record[index] if index < len(record) else ""
-                for field, index in columns.items()
-            }
-            result = _card_row(
-                line_number=line_number,
-                # Fields re-joined for troubleshooting; the original quoting is not kept.
-                source_text=delimiter.join(record),
-                values=values,
-                default_section=default_section,
-            )
-            if isinstance(result, ImportRow):
-                rows.append(result)
-            else:
-                issues.append(result)
-            limits.check_row_count(len(rows) + len(issues))
+            start, previous_end = previous_end + 1, reader.line_num
+            yield start, record
+
+    try:
+        return parse_records(numbered(), kind=kind, separator=delimiter)
     except csv.Error:
         raise ApiError(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             code="import_invalid_file",
             message=f"File is not valid CSV or TSV near line {reader.line_num}.",
         ) from None
+
+
+def parse_records(
+    records: Iterable[tuple[int, list[str]]], *, kind: ImportKind, separator: str
+) -> ParseResult:
+    """Map `(line_number, fields)` records, header first, onto rows. Shared with XLSX (#102)."""
+    default_section = (
+        SourceSection.MAINBOARD if kind is ImportKind.DECK else SourceSection.COLLECTION
+    )
+    columns: dict[str, int] | None = None
+    rows: list[ImportRow] = []
+    issues: list[RowIssue] = []
+    for line_number, record in records:
+        if not any(value.strip() for value in record):
+            continue
+        if columns is None:
+            columns = _header_columns(record)
+            continue
+        values = {
+            field: record[index] if index < len(record) else "" for field, index in columns.items()
+        }
+        result = _card_row(
+            line_number=line_number,
+            # Fields re-joined for troubleshooting; the original quoting is not kept.
+            source_text=separator.join(record),
+            values=values,
+            default_section=default_section,
+        )
+        if isinstance(result, ImportRow):
+            rows.append(result)
+        else:
+            issues.append(result)
+        limits.check_row_count(len(rows) + len(issues))
     return ParseResult(kind=kind, rows=tuple(rows), issues=tuple(issues))
 
 

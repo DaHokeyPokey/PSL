@@ -13,6 +13,10 @@ def test_limit_defaults_match_the_documented_policy() -> None:
     assert limits.MAX_ROW_QUANTITY == 10_000
     assert limits.MAX_FIELD_CHARS == 200
     assert limits.MAX_DIAGNOSTIC_CHARS == 500
+    assert limits.MAX_XLSX_ENTRIES == 1_000
+    assert limits.MAX_XLSX_EXPANDED_BYTES == 50 * 1024 * 1024
+    assert limits.MAX_XLSX_SHEETS == 25
+    assert limits.MAX_XLSX_COLUMNS == 100
 
 
 @pytest.mark.parametrize("limit", [limits.MAX_FILE_BYTES, limits.MAX_TEXT_BYTES])

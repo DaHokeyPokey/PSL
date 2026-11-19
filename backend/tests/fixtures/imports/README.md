@@ -31,7 +31,10 @@ malformed row.
   Note the export date and the provider in the fixture's commit message.
 - Keep files small (tens of rows). Load-size data is generated in tests, not stored.
 - Tests must never need live Scryfall or provider access.
-- XLSX: the choice between committed binaries and a deterministic generator helper is
-  made with the XLSX parser (#102) and recorded here.
+- XLSX (decided in #102): `tests/test_imports_xlsx_parser.py` builds workbooks in
+  memory with openpyxl and rewrites ZIP entries for malformed, formula and
+  oversized cases, so `xlsx/` holds no committed binaries yet. A Playwright upload
+  test that needs a file on disk (#125) adds one small workbook here, generated
+  with openpyxl and noted in its commit message.
 - Changing a fixture changes every suite that reads it: run the parser, integration
   and Playwright import tests that use it.
