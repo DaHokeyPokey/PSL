@@ -120,16 +120,35 @@ def test_blank_optional_identifiers_become_none() -> None:
     assert row.finish_hint is None
 
 
-def test_malformed_scryfall_id_is_a_row_issue() -> None:
-    assert _issue_code(_row(scryfall_id="not-a-uuid")) == "import_invalid_scryfall_id"
+@pytest.mark.parametrize("card_name", ["Lightning Bolt", None, "   "])
+def test_malformed_scryfall_id_is_a_row_issue(card_name: str | None) -> None:
+    result = _row(card_name=card_name, scryfall_id="not-a-uuid")
+
+    assert _issue_code(result) == "import_invalid_scryfall_id"
 
 
-def test_card_name_is_trimmed_and_required() -> None:
+def test_card_name_is_trimmed() -> None:
     row = _row(card_name="  Lightning Bolt  ")
 
     assert isinstance(row, ImportRow)
     assert row.card_name == "Lightning Bolt"
-    assert _issue_code(_row(card_name="   ")) == "import_missing_card_name"
+    assert row.scryfall_id is None
+
+
+@pytest.mark.parametrize("card_name", [None, "", "   "])
+def test_scryfall_id_alone_identifies_the_card(card_name: str | None) -> None:
+    row = _row(card_name=card_name, scryfall_id=SCRYFALL_ID)
+
+    assert isinstance(row, ImportRow)
+    assert row.card_name is None
+    assert row.scryfall_id == UUID(SCRYFALL_ID)
+
+
+@pytest.mark.parametrize("card_name", [None, "   "])
+def test_row_without_name_or_scryfall_id_is_a_row_issue(card_name: str | None) -> None:
+    result = _row(card_name=card_name, scryfall_id=" ")
+
+    assert _issue_code(result) == "import_missing_card_identity"
 
 
 @pytest.mark.parametrize("field", ["card_name", "set_code", "collector_number", "finish_hint"])
@@ -138,6 +157,17 @@ def test_field_length_allows_the_limit_and_rejects_one_over(field: str) -> None:
     assert (
         _issue_code(_row(**{field: "x" * (limits.MAX_FIELD_CHARS + 1)})) == "import_field_too_long"
     )
+
+
+@pytest.mark.parametrize("field", ["set_code", "finish_hint"])
+def test_field_length_cap_applies_after_casefold_expansion(field: str) -> None:
+    # "ß".casefold() == "ss": half the cap in "ß" folds to exactly the cap.
+    at_limit = _row(**{field: "ß" * (limits.MAX_FIELD_CHARS // 2)})
+
+    assert isinstance(at_limit, ImportRow)
+    assert getattr(at_limit, field) == "ss" * (limits.MAX_FIELD_CHARS // 2)
+    over_limit = _row(**{field: "ß" * (limits.MAX_FIELD_CHARS // 2 + 1)})
+    assert _issue_code(over_limit) == "import_field_too_long"
 
 
 def test_diagnostic_strings_are_truncated_and_metadata_is_read_only() -> None:

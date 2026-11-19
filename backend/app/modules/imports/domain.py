@@ -49,7 +49,8 @@ class ImportRow:
     line_number: int
     source_text: str
     quantity: int
-    card_name: str
+    # None only when scryfall_id identifies the card; at least one is always set.
+    card_name: str | None
     section: SourceSection
     set_code: str | None = None
     collector_number: str | None = None
@@ -85,7 +86,7 @@ def normalize_row(
     line_number: int,
     source_text: str,
     quantity: int,
-    card_name: str,
+    card_name: str | None,
     section: SourceSection,
     set_code: str | None = None,
     collector_number: str | None = None,
@@ -102,19 +103,22 @@ def normalize_row(
                 "import_quantity_too_large",
                 f"Quantity must be {limits.MAX_ROW_QUANTITY:,} or fewer.",
             )
+        card_id = _scryfall_id(scryfall_id)
         name = _optional_field(card_name)
-        if name is None:
-            raise _RowProblem("import_missing_card_name", "Card name is required.")
+        if name is None and card_id is None:
+            raise _RowProblem(
+                "import_missing_card_identity", "Card name or Scryfall ID is required."
+            )
         return ImportRow(
             line_number=line_number,
             source_text=source_text[: limits.MAX_DIAGNOSTIC_CHARS],
             quantity=quantity,
             card_name=name,
             section=section,
-            set_code=_casefold(_optional_field(set_code)),
+            set_code=_optional_field(set_code, casefold=True),
             collector_number=_optional_field(collector_number),
-            scryfall_id=_scryfall_id(scryfall_id),
-            finish_hint=_casefold(_optional_field(finish_hint)),
+            scryfall_id=card_id,
+            finish_hint=_optional_field(finish_hint, casefold=True),
             source_metadata=MappingProxyType(
                 {
                     key[: limits.MAX_DIAGNOSTIC_CHARS]: value[: limits.MAX_DIAGNOSTIC_CHARS]
@@ -126,18 +130,17 @@ def normalize_row(
         return RowIssue(line_number=line_number, code=problem.code, message=problem.message)
 
 
-def _optional_field(value: str | None) -> str | None:
-    stripped = (value or "").strip()
-    if len(stripped) > limits.MAX_FIELD_CHARS:
+def _optional_field(value: str | None, *, casefold: bool = False) -> str | None:
+    normalized = (value or "").strip()
+    if casefold:
+        # Check the cap after folding: casefold can lengthen a string ("ß" -> "ss").
+        normalized = normalized.casefold()
+    if len(normalized) > limits.MAX_FIELD_CHARS:
         raise _RowProblem(
             "import_field_too_long",
             f"Fields must be {limits.MAX_FIELD_CHARS} characters or fewer.",
         )
-    return stripped or None
-
-
-def _casefold(value: str | None) -> str | None:
-    return value.casefold() if value is not None else None
+    return normalized or None
 
 
 def _scryfall_id(value: str | None) -> UUID | None:
