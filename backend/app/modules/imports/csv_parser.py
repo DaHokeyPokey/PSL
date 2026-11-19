@@ -93,8 +93,11 @@ def parse_records(
         }
         result = _card_row(
             line_number=line_number,
-            # Fields re-joined for troubleshooting; the original quoting is not kept.
-            source_text=separator.join(record),
+            # Fields re-joined for troubleshooting; the original quoting is not kept. Only
+            # the stored prefix is built: an XLSX row can repeat one long shared string.
+            source_text=separator.join(value[: limits.MAX_DIAGNOSTIC_CHARS] for value in record)[
+                : limits.MAX_DIAGNOSTIC_CHARS
+            ],
             values=values,
             default_section=default_section,
         )

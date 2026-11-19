@@ -6,9 +6,10 @@ define import limits anywhere else. Request bodies must be bounded with
 Commit re-checks limits instead of trusting preview. Like the avatar and admin
 import limits, these are code constants: change them here.
 
-Error codes: `import_too_large` (413, also for XLSX entry count and expanded
-size), `import_row_limit_exceeded` (422) and `import_workbook_limit_exceeded`
-(422, XLSX worksheets and columns) are fatal for the whole import. Row-level quantity and field limits are recoverable
+Error codes: `import_too_large` (413, also for the XLSX central directory, entry
+count and expanded size), `import_row_limit_exceeded` (422) and
+`import_workbook_limit_exceeded` (422, XLSX worksheets, columns and cell length)
+are fatal for the whole import. Row-level quantity and field limits are recoverable
 row issues (see `domain.normalize_row`). Error details never include source
 content.
 """
@@ -26,12 +27,15 @@ MAX_ROW_QUANTITY = 10_000
 MAX_FIELD_CHARS = 200
 # Longer diagnostic strings (source text, provider metadata) are truncated, not rejected.
 MAX_DIAGNOSTIC_CHARS = 500
-# XLSX workbooks (#102): ZIP entries and declared expanded bytes are checked before
-# openpyxl opens the file; worksheet and column counts while reading it.
+# XLSX workbooks (#102): the central directory, entry count, unpacked bytes and
+# declared worksheets are checked before openpyxl opens the file; columns and cell
+# length while reading rows.
+MAX_XLSX_DIRECTORY_BYTES = 256 * 1024
 MAX_XLSX_ENTRIES = 1_000
 MAX_XLSX_EXPANDED_BYTES = 50 * 1024 * 1024
 MAX_XLSX_SHEETS = 25
 MAX_XLSX_COLUMNS = 100
+MAX_XLSX_CELL_CHARS = 32_767  # Excel's own maximum cell length
 
 
 def check_source_size(size: int, *, limit: int) -> None:
