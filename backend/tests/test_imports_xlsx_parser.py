@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import io
+import re
 import struct
 import tracemalloc
 import zipfile
+import zlib
 from collections.abc import Sequence
 
 import pytest
 from openpyxl import Workbook
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from app.core.errors import ApiError
 from app.modules.imports import limits, xlsx_parser
 from app.modules.imports.domain import ImportKind, ParseResult, SourceSection
 from app.modules.imports.xlsx_parser import SheetChoice, parse_xlsx
 
+WORKBOOK_XML = "xl/workbook.xml"
 SHEET_XML = "xl/worksheets/sheet1.xml"
 SHARED_STRINGS = "xl/sharedStrings.xml"
 CONTENT_TYPES = "[Content_Types].xml"
@@ -51,12 +55,14 @@ def _rewrite(
     return buffer.getvalue()
 
 
-def _declare_size(data: bytes, name: str, size: int) -> bytes:
-    """Change the uncompressed size the central directory records for one part."""
+def _declare_size(data: bytes, name: str, size: int, crc: int | None = None) -> bytes:
+    """Change the uncompressed size (and CRC) the central directory records for one part."""
     patched = bytearray(data)
     entry = data.rindex(name.encode()) - 46  # the central directory holds the last copy of a name
     assert patched[entry : entry + 4] == b"PK\x01\x02"
     struct.pack_into("<I", patched, entry + 24, size)
+    if crc is not None:
+        struct.pack_into("<I", patched, entry + 16, crc)
     return bytes(patched)
 
 
@@ -90,6 +96,13 @@ def _text_cell(ref: str, text: str) -> str:
 
 def _shared_cell(ref: str, index: int) -> str:
     return f'<c r="{ref}" t="s"><v>{index}</v></c>'
+
+
+# A header and one `Opt` row over the shared strings ["Card", "Qty", "Opt", ...].
+OPT_ROWS = (
+    f'<row r="1">{_shared_cell("A1", 0)}{_shared_cell("B1", 1)}</row>'
+    f'<row r="2">{_shared_cell("A2", 2)}<c r="B2"><v>1</v></c></row>'
+)
 
 
 def _parsed(
@@ -178,6 +191,22 @@ def test_workbook_without_data_is_fatal_with_or_without_a_selection(sheet: int |
     assert _fatal(data, sheet) == (422, "import_empty_workbook")
 
 
+def test_explicit_selection_skips_unrelated_sheets() -> None:
+    deck: tuple[str, list[list[object]]] = ("Deck", [["Card", "Qty"], ["Opt", 1]])
+    # A value past the column cap: fatal only when this sheet is read.
+    wide_notes: tuple[str, list[list[object]]] = (
+        "Notes",
+        [[*[None] * limits.MAX_XLSX_COLUMNS, "x"]],
+    )
+    data = _workbook(deck, wide_notes)
+
+    assert [row.card_name for row in _parsed(data, sheet=0).rows] == ["Opt"]
+    assert _fatal(data, 2) == (422, "import_invalid_sheet")
+    assert _fatal(data) == LIMIT_EXCEEDED
+    # A blank selection looks only as far as the first sheet with data.
+    assert _parsed(_workbook(("Blank", []), deck, wide_notes), sheet=0).rows == ()
+
+
 def test_header_rules_match_csv() -> None:
     assert _fatal(_workbook(("Deck", [["Name"], ["Opt"]]))) == (422, "import_invalid_header")
 
@@ -237,6 +266,36 @@ def test_workbook_format_is_read_from_the_manifest_xml() -> None:
     assert _fatal(_rewrite(data, {CONTENT_TYPES: masked})) == (422, "import_unsupported_format")
 
 
+@pytest.mark.parametrize("part", [WORKBOOK_XML, SHARED_STRINGS])
+def test_part_names_must_be_absolute(part: str) -> None:
+    data = _with_shared_strings(OPT_ROWS, ["Card", "Qty", "Opt"])
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    manifest = archive.read(CONTENT_TYPES).replace(f'"/{part}"'.encode(), f'"{part}"'.encode())
+    # openpyxl reads `PartName[1:]`, so a relative name would load this copy, not the checked part.
+    copies = {part[1:]: archive.read(part)}
+    if part == WORKBOOK_XML:
+        copies["l/_rels/workbook.xml.rels"] = archive.read("xl/_rels/workbook.xml.rels")
+
+    assert _fatal(_rewrite(data, {CONTENT_TYPES: manifest, **copies})) == (
+        422,
+        "import_invalid_file",
+    )
+
+
+@pytest.mark.parametrize("part", [CONTENT_TYPES, WORKBOOK_XML])
+def test_manifest_and_workbook_parts_have_a_small_budget(
+    monkeypatch: pytest.MonkeyPatch, part: str
+) -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    budget = max(archive.getinfo(name).file_size for name in (CONTENT_TYPES, WORKBOOK_XML))
+    monkeypatch.setattr(limits, "MAX_XLSX_METADATA_BYTES", budget)
+
+    assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
+    padded = archive.read(part) + b" " * budget  # trailing whitespace is still valid XML
+    assert _fatal(_rewrite(data, {part: padded})) == (413, "import_too_large")
+
+
 def _zip(entries: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -290,18 +349,54 @@ def test_parts_must_unpack_to_exactly_their_declared_size() -> None:
     assert _fatal(_declare_size(data, SHEET_XML, size + 10)) == (422, "import_invalid_file")
 
 
+def test_part_streams_must_end_exactly_at_their_declared_size() -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    sheet = zipfile.ZipFile(io.BytesIO(data)).read(SHEET_XML)
+    crc = zlib.crc32(sheet)
+    encrypted = bytearray(data)
+    encrypted[data.rindex(SHEET_XML.encode()) - 46 + 8] |= 0x1  # central directory flag bits
+
+    for case in (
+        # The stream runs on past a declared prefix that is itself a valid sheet.
+        _declare_size(
+            _rewrite(data, {SHEET_XML: sheet + b" " * 5_000}), SHEET_XML, len(sheet), crc
+        ),
+        _declare_size(
+            _rewrite(data, {SHEET_XML: sheet + b" " * 10}, zipfile.ZIP_STORED),
+            SHEET_XML,
+            len(sheet),
+            crc,
+        ),
+        # A zero-length part whose stream still holds data.
+        _declare_size(
+            _rewrite(data, {"docProps/extra.xml": b"<x>" + b"a" * 4_000 + b"</x>"}),
+            "docProps/extra.xml",
+            0,
+            0,
+        ),
+        bytes(encrypted),
+    ):
+        assert _fatal(case) == (422, "import_invalid_file")
+
+
 def test_understated_parts_are_never_fully_inflated() -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(CONTENT_TYPES, bytes(32 * 1024 * 1024))
     data = _declare_size(buffer.getvalue(), CONTENT_TYPES, 1_024)
 
-    tracemalloc.start()
+    # Keep a caller's tracing running, and measure from a fresh peak.
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    baseline = tracemalloc.get_traced_memory()[0]
     try:
         assert _fatal(data) == (422, "import_invalid_file")
-        peak = tracemalloc.get_traced_memory()[1]
+        peak = tracemalloc.get_traced_memory()[1] - baseline
     finally:
-        tracemalloc.stop()
+        if not tracing:
+            tracemalloc.stop()
     assert peak < 8 * 1024 * 1024
 
 
@@ -351,6 +446,23 @@ def test_worksheet_count_is_capped_before_loading(monkeypatch: pytest.MonkeyPatc
     assert loads == []
 
 
+@pytest.mark.parametrize("extra", ["entry", "sheet-list"])
+def test_sheet_list_must_hold_only_sheet_entries(extra: str) -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    workbook = zipfile.ZipFile(io.BytesIO(data)).read(WORKBOOK_XML).decode()
+    sheet = re.search(r"<sheet [^>]*/>", workbook)
+    assert sheet is not None
+    # openpyxl turns every child of <sheets> into a worksheet, whatever its tag.
+    other = sheet[0].replace("<sheet ", "<x ").replace('name="Deck"', 'name="Hidden"')
+    changed = (
+        workbook.replace(sheet[0], sheet[0] + other)
+        if extra == "entry"
+        else workbook.replace("</sheets>", "</sheets><sheets/>")
+    )
+
+    assert _fatal(_rewrite(data, {WORKBOOK_XML: changed.encode()})) == (422, "import_invalid_file")
+
+
 @pytest.mark.parametrize("value", [0, False, "extra"])
 def test_any_value_beyond_the_column_cap_is_fatal(
     monkeypatch: pytest.MonkeyPatch, value: object
@@ -365,7 +477,12 @@ def test_any_value_beyond_the_column_cap_is_fatal(
 
 def test_rows_are_cut_to_the_column_cap_before_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(limits, "MAX_XLSX_COLUMNS", 3)
-    # A formatting-only cell in the last column pads the row openpyxl yields to 16,384 cells.
+
+    def dense_row(*_: object, **__: object) -> tuple[object, ...]:
+        raise AssertionError("openpyxl padded the row")
+
+    # openpyxl's own row builder would pad this row to the formatting-only cell in column 16,384.
+    monkeypatch.setattr(ReadOnlyWorksheet, "_get_row", dense_row)
     result = _parsed(
         _with_sheet_xml(
             f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
@@ -391,6 +508,27 @@ def test_cells_longer_than_the_cell_cap_are_fatal(monkeypatch: pytest.MonkeyPatc
     assert (within.rows, _issues(within)) == ((), [(2, "import_field_too_long")])
     assert _fatal(sheet("Notes", "Opt", "y" * 301)) == LIMIT_EXCEEDED
     assert _fatal(sheet("N" * 301, "Opt", "")) == LIMIT_EXCEEDED
+
+
+def test_shared_string_table_is_bounded_before_loading(monkeypatch: pytest.MonkeyPatch) -> None:
+    strings = ["Card", "Qty", "Opt", "y" * 300]
+    monkeypatch.setattr(limits, "MAX_XLSX_CELL_CHARS", 300)
+    monkeypatch.setattr(limits, "MAX_XLSX_SHARED_STRINGS", len(strings))
+    monkeypatch.setattr(limits, "MAX_XLSX_SHARED_STRING_CHARS", sum(map(len, strings)))
+    # At every limit; the long entry is never referenced by a cell.
+    assert [row.card_name for row in _parsed(_with_shared_strings(OPT_ROWS, strings)).rows] == [
+        "Opt"
+    ]
+
+    loads: list[object] = []
+    monkeypatch.setattr(xlsx_parser, "load_workbook", lambda *args, **kwargs: loads.append(args))
+    for over in (
+        ["Card", "Qty", "Opt", "y" * 301],  # one string past the cell cap
+        [*strings, ""],  # one entry too many
+        ["Card", "Qty", "Opts", "y" * 300],  # one character too many in total
+    ):
+        assert _fatal(_with_shared_strings(OPT_ROWS, over)) == LIMIT_EXCEEDED
+    assert loads == []
 
 
 def test_forged_dimension_does_not_pad_rows() -> None:

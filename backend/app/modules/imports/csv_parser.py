@@ -93,11 +93,7 @@ def parse_records(
         }
         result = _card_row(
             line_number=line_number,
-            # Fields re-joined for troubleshooting; the original quoting is not kept. Only
-            # the stored prefix is built: an XLSX row can repeat one long shared string.
-            source_text=separator.join(value[: limits.MAX_DIAGNOSTIC_CHARS] for value in record)[
-                : limits.MAX_DIAGNOSTIC_CHARS
-            ],
+            source_text=_source_text(record, separator),
             values=values,
             default_section=default_section,
         )
@@ -107,6 +103,23 @@ def parse_records(
             issues.append(result)
         limits.check_row_count(len(rows) + len(issues))
     return ParseResult(kind=kind, rows=tuple(rows), issues=tuple(issues))
+
+
+def _source_text(record: Iterable[str], separator: str) -> str:
+    """Fields re-joined for troubleshooting, without the original quoting.
+
+    Builds only the stored prefix: a row can have many fields, or repeat one long
+    XLSX shared string.
+    """
+    remaining = limits.MAX_DIAGNOSTIC_CHARS
+    pieces: list[str] = []
+    for index, value in enumerate(record):
+        piece = ((separator if index else "") + value[:remaining])[:remaining]
+        pieces.append(piece)
+        remaining -= len(piece)
+        if remaining <= 0:
+            break
+    return "".join(pieces)
 
 
 def _header_columns(record: list[str]) -> dict[str, int]:
