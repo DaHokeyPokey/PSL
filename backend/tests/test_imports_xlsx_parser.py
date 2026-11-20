@@ -191,20 +191,23 @@ def test_workbook_without_data_is_fatal_with_or_without_a_selection(sheet: int |
     assert _fatal(data, sheet) == (422, "import_empty_workbook")
 
 
-def test_explicit_selection_skips_unrelated_sheets() -> None:
+def test_import_limits_apply_only_to_the_selected_sheet() -> None:
     deck: tuple[str, list[list[object]]] = ("Deck", [["Card", "Qty"], ["Opt", 1]])
-    # A value past the column cap: fatal only when this sheet is read.
+    # A value past the column cap: fatal only when this sheet is imported.
     wide_notes: tuple[str, list[list[object]]] = (
         "Notes",
         [[*[None] * limits.MAX_XLSX_COLUMNS, "x"]],
     )
     data = _workbook(deck, wide_notes)
 
+    # Discovery only asks whether a sheet has data, so a sheet over a limit is still offered.
+    assert parse_xlsx(data, kind=ImportKind.DECK) == SheetChoice(sheets=((0, "Deck"), (1, "Notes")))
     assert [row.card_name for row in _parsed(data, sheet=0).rows] == ["Opt"]
+    assert _fatal(data, 1) == LIMIT_EXCEEDED
     assert _fatal(data, 2) == (422, "import_invalid_sheet")
-    assert _fatal(data) == LIMIT_EXCEEDED
-    # A blank selection looks only as far as the first sheet with data.
-    assert _parsed(_workbook(("Blank", []), deck, wide_notes), sheet=0).rows == ()
+    # A blank selection gives the same answer whatever order the other sheets are in.
+    for others in ((deck, wide_notes), (wide_notes, deck)):
+        assert _parsed(_workbook(("Blank", []), *others), sheet=0).rows == ()
 
 
 def test_header_rules_match_csv() -> None:
@@ -277,6 +280,27 @@ def test_part_names_must_be_absolute(part: str) -> None:
         copies["l/_rels/workbook.xml.rels"] = archive.read("xl/_rels/workbook.xml.rels")
 
     assert _fatal(_rewrite(data, {CONTENT_TYPES: manifest, **copies})) == (
+        422,
+        "import_invalid_file",
+    )
+
+
+@pytest.mark.parametrize("part", [WORKBOOK_XML, SHARED_STRINGS])
+def test_manifest_entries_hold_no_child_elements(part: str) -> None:
+    data = _with_shared_strings(OPT_ROWS, ["Card", "Qty", "Opt"])
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    manifest = archive.read(CONTENT_TYPES).decode()
+    entry = re.search(rf'<Override PartName="/{re.escape(part)}"[^>]*?/>', manifest)
+    assert entry is not None
+    # openpyxl lets a child element replace the attribute, so it would load this copy instead.
+    changed = manifest.replace(
+        entry[0], entry[0][:-2] + "><PartName>/xl/copy.xml</PartName></Override>"
+    )
+    copies = {"xl/copy.xml": archive.read(part)}
+    if part == WORKBOOK_XML:
+        copies["xl/_rels/copy.xml.rels"] = archive.read("xl/_rels/workbook.xml.rels")
+
+    assert _fatal(_rewrite(data, {CONTENT_TYPES: changed.encode(), **copies})) == (
         422,
         "import_invalid_file",
     )
@@ -379,24 +403,96 @@ def test_part_streams_must_end_exactly_at_their_declared_size() -> None:
         assert _fatal(case) == (422, "import_invalid_file")
 
 
+def test_zip_entries_must_match_their_local_headers() -> None:
+    first, second = "docProps/x1.xml", "docProps/x2.xml"
+    data = _rewrite(
+        _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]])),
+        {first: b"<a/>", second: b"<b/>"},
+        zipfile.ZIP_STORED,
+    )
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    one, two = archive.getinfo(first), archive.getinfo(second)
+    central = data.rindex(first.encode()) - 46  # the central directory holds the last copy
+    assert struct.unpack("<HH", data[central + 30 : central + 34]) == (0, 0)  # no extra, comment
+    end_record = data.rindex(b"PK\x05\x06")
+
+    def payload_start(info: zipfile.ZipInfo) -> int:
+        name, extra = struct.unpack("<HH", data[info.header_offset + 26 : info.header_offset + 30])
+        return int(info.header_offset + 30 + name + extra)
+
+    # The directory names a different part from the local header it points at.
+    at = data.rindex(second.encode())
+    renamed = data[:at] + b"docProps/x3.xml" + data[at + len(second) :]
+    # The first entry's range runs on over the second's header and data, with a matching CRC.
+    span = data[payload_start(one) : payload_start(two) + two.compress_size]
+    overlapping = bytearray(data)
+    struct.pack_into("<III", overlapping, central + 16, zlib.crc32(span), len(span), len(span))
+    # Two directory entries for one local header.
+    entry = data[central : central + 46 + len(first)]
+    duplicated = bytearray(data[:end_record] + entry + data[end_record:])
+    count = len(archive.infolist()) + 1
+    (size,) = struct.unpack("<I", data[end_record + 12 : end_record + 16])
+    struct.pack_into(
+        "<HHI", duplicated, end_record + len(entry) + 8, count, count, size + len(entry)
+    )
+    # The local header disagrees with the directory on the method or on encryption.
+    method = bytearray(data)
+    struct.pack_into("<H", method, one.header_offset + 8, zipfile.ZIP_DEFLATED)
+    encrypted = bytearray(data)
+    encrypted[one.header_offset + 6] |= 0x1
+
+    assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
+    for case in (renamed, overlapping, duplicated, method, encrypted):
+        assert _fatal(bytes(case)) == (422, "import_invalid_file")
+
+
+class _Unseekable:
+    """A write-only target, so `zipfile` writes each size in a trailing data descriptor."""
+
+    def __init__(self, buffer: io.BytesIO) -> None:
+        self.buffer = buffer
+
+    def write(self, data: bytes) -> int:
+        return self.buffer.write(data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("form", ["data-descriptor", "zip64"])
+def test_data_descriptor_and_zip64_entries_still_unpack(form: str) -> None:
+    source = zipfile.ZipFile(io.BytesIO(_workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))))
+    buffer = io.BytesIO()
+    target = _Unseekable(buffer) if form == "data-descriptor" else buffer
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in source.namelist():
+            with archive.open(name, "w", force_zip64=form == "zip64") as part:
+                part.write(source.read(name))
+    data = buffer.getvalue()
+    info = zipfile.ZipFile(io.BytesIO(data)).getinfo(SHEET_XML)
+    assert info.flag_bits & 0x8 if form == "data-descriptor" else info.extract_version >= 45
+
+    assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
+
+
 def test_understated_parts_are_never_fully_inflated() -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(CONTENT_TYPES, bytes(32 * 1024 * 1024))
     data = _declare_size(buffer.getvalue(), CONTENT_TYPES, 1_024)
+    if tracemalloc.is_tracing():
+        # Measuring would reset the running tracer's peak.
+        pytest.skip("another tracemalloc trace is already running")
 
-    # Keep a caller's tracing running, and measure from a fresh peak.
-    tracing = tracemalloc.is_tracing()
-    if not tracing:
-        tracemalloc.start()
-    tracemalloc.reset_peak()
-    baseline = tracemalloc.get_traced_memory()[0]
+    tracemalloc.start()
     try:
         assert _fatal(data) == (422, "import_invalid_file")
-        peak = tracemalloc.get_traced_memory()[1] - baseline
+        peak = tracemalloc.get_traced_memory()[1]
     finally:
-        if not tracing:
-            tracemalloc.stop()
+        tracemalloc.stop()
     assert peak < 8 * 1024 * 1024
 
 
@@ -531,6 +627,16 @@ def test_shared_string_table_is_bounded_before_loading(monkeypatch: pytest.Monke
     assert loads == []
 
 
+@pytest.mark.parametrize("entry", ['<si t="Opt"/>', '<si><r t="Opt"/></si>'])
+def test_shared_string_text_comes_only_from_t_elements(entry: str) -> None:
+    data = _with_shared_strings(OPT_ROWS, ["Card", "Qty", "Opt"])
+    table = zipfile.ZipFile(io.BytesIO(data)).read(SHARED_STRINGS)
+    # openpyxl also reads a `t` attribute as text, which the character budgets would not count.
+    changed = table.replace(b"</sst>", entry.encode() + b"</sst>")
+
+    assert _fatal(_rewrite(data, {SHARED_STRINGS: changed})) == (422, "import_invalid_file")
+
+
 def test_forged_dimension_does_not_pad_rows() -> None:
     data = _with_sheet_xml(
         f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
@@ -554,3 +660,29 @@ def test_every_sheet_row_counts_toward_the_row_cap(monkeypatch: pytest.MonkeyPat
     assert _fatal(_workbook(("A", [header, card, card, card, card]))) == limit_exceeded
     # Blank rows count too: openpyxl pads every gap between stored rows.
     assert _fatal(_workbook(("A", [header, [], card, card, card]))) == limit_exceeded
+    # So do rows openpyxl parses but never yields, such as a repeated row number.
+    header_row = f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+    card_row = f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c></row>'
+    assert len(_parsed(_with_sheet_xml(header_row + card_row * 3)).rows) == 1
+    assert _fatal(_with_sheet_xml(header_row + card_row * 4)) == limit_exceeded
+    # Discovery stops at the cap: a longer sheet is offered, and its import reports the limit.
+    tall = _workbook(("A", [header, card]), ("B", [[], [], [], [], ["Notes"]]))
+    assert parse_xlsx(tall, kind=ImportKind.DECK) == SheetChoice(sheets=((0, "A"), (1, "B")))
+    assert _fatal(tall, 1) == limit_exceeded
+
+
+def test_rows_hold_at_most_one_cell_per_excel_column(monkeypatch: pytest.MonkeyPatch) -> None:
+    def sheet(cells: int) -> bytes:
+        return _with_sheet_xml(
+            f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+            f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c>'
+            + '<c r="C2" s="0"/>' * (cells - 2)
+            + "</row>"
+        )
+
+    assert [row.card_name for row in _parsed(sheet(16_384)).rows] == ["Opt"]
+    # openpyxl turns every stored cell of a row into a dict, even when it loads the workbook.
+    loads: list[object] = []
+    monkeypatch.setattr(xlsx_parser, "load_workbook", lambda *args, **kwargs: loads.append(args))
+    assert _fatal(sheet(16_385)) == LIMIT_EXCEEDED
+    assert loads == []
