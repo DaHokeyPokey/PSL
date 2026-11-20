@@ -7,6 +7,8 @@ import tracemalloc
 import zipfile
 import zlib
 from collections.abc import Sequence
+from datetime import timedelta
+from uuid import UUID
 from xml.etree import ElementTree
 
 import pytest
@@ -30,6 +32,11 @@ XLSX_MAIN = b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.
 XLSM_MAIN = b"application/vnd.ms-excel.sheet.macroEnabled.main+xml"
 SHARED_STRINGS_TYPE = (
     b"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+)
+WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
+STRINGS_RELATIONSHIP = (
+    b'<Relationship Id="rIdStrings" Target="sharedStrings.xml" Type="http://schemas.'
+    b'openxmlformats.org/officeDocument/2006/relationships/sharedStrings"/>'
 )
 LIMIT_EXCEEDED = (422, "import_workbook_limit_exceeded")
 
@@ -59,6 +66,19 @@ def _rewrite(
     return buffer.getvalue()
 
 
+def _parts(data: bytes) -> dict[str, bytes]:
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    return {name: archive.read(name) for name in archive.namelist()}
+
+
+def _package(parts: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in parts.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
 def _declare_size(data: bytes, name: str, size: int, crc: int | None = None) -> bytes:
     """Change the uncompressed size (and CRC) the central directory records for one part."""
     patched = bytearray(data)
@@ -78,7 +98,7 @@ def _with_sheet_xml(rows: str, doctype: str = "") -> bytes:
 def _with_shared_strings(rows: str, strings: Sequence[str]) -> bytes:
     """A one-sheet workbook whose `t="s"` cells index into a shared-string table."""
     data = _with_sheet_xml(rows)
-    content_types = zipfile.ZipFile(io.BytesIO(data)).read(CONTENT_TYPES)
+    parts = _parts(data)
     override = (
         b'<Override PartName="/xl/sharedStrings.xml" ContentType="' + SHARED_STRINGS_TYPE + b'"/>'
     )
@@ -88,7 +108,10 @@ def _with_shared_strings(rows: str, strings: Sequence[str]) -> bytes:
     return _rewrite(
         data,
         {
-            CONTENT_TYPES: content_types.replace(b"</Types>", override + b"</Types>"),
+            CONTENT_TYPES: parts[CONTENT_TYPES].replace(b"</Types>", override + b"</Types>"),
+            WORKBOOK_RELS: parts[WORKBOOK_RELS].replace(
+                b"</Relationships>", STRINGS_RELATIONSHIP + b"</Relationships>"
+            ),
             SHARED_STRINGS: f"{table}</sst>".encode(),
         },
     )
@@ -808,24 +831,166 @@ def test_shared_string_references_must_be_in_the_table(index: str) -> None:
 
 def test_excel_escapes_are_decoded_once() -> None:
     header = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+    runs = "<r><t>Opt_x00</t></r><r><t>0D_</t></r>"
     rows = (
         '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row>'
         '<row r="3"><c r="A3" t="s"><v>4</v></c><c r="B3"><v>1</v></c></row>'
         f'<row r="4">{_text_cell("A4", "Shock_x000D_")}<c r="B4"><v>1</v></c></row>'
         '<row r="5"><c r="A5" t="s"><v>5</v></c><c r="B5"><v>1</v></c></row>'
+        '<row r="6"><c r="A6" t="s"><v>6</v></c><c r="B6"><v>1</v></c></row>'
+        f'<row r="7"><c r="A7" t="inlineStr"><is>{runs}</is></c><c r="B7"><v>1</v></c></row>'
     )
-    strings = ["Card", "Qty_x000D_", "Opt_x000D_", "2_x000D_", "Opt_x005F_x000D_", "_xD83D__xDE00_"]
-    result = _parsed(_with_shared_strings(header + rows, strings))
+    strings = [
+        *("Card", "Qty_x000D_", "Opt_x000D_", "2_x000D_", "Opt_x005F_x000D_"),
+        *("_xD83D__xDE00_", "RUNS"),
+    ]
+    data = _with_shared_strings(header + rows, strings)
+    table = _parts(data)[SHARED_STRINGS].replace(
+        b"<si><t>RUNS</t></si>", f"<si>{runs}</si>".encode()
+    )
+    result = _parsed(_rewrite(data, {SHARED_STRINGS: table}))
 
     assert [(row.card_name, row.quantity) for row in result.rows] == [
         ("Opt", 2),  # encoded carriage returns, stripped like any whitespace
         ("Opt_x000D_", 1),  # `_x005F_` encodes `_`, so this is literal text
         ("Shock", 1),  # inline strings too
         ("\N{GRINNING FACE}", 1),  # a UTF-16 surrogate pair is one character
+        # Each text element is decoded on its own, so runs never form an escape.
+        ("Opt_x000D_", 1),
+        ("Opt_x000D_", 1),
     ]
     # Discovery sees the decoded value: an encoded carriage return alone is blank.
     blank = _with_shared_strings('<row r="1"><c r="A1" t="s"><v>0</v></c></row>', ["_x000D_"])
     assert _fatal(blank) == (422, "import_empty_workbook")
+
+
+def test_formula_errors_are_empty() -> None:
+    header = "".join(
+        _text_cell(f"{column}1", text)
+        for column, text in zip("ABCD", ("Card", "Qty", "Scryfall ID", "Notes"), strict=True)
+    )
+    error = '<c r="{}" t="e"><f>NA()</f><v>#N/A</v></c>'
+    card_id = "0000579f-7b35-4ed3-b44c-db2a538066fe"
+    rows = (
+        f'<row r="2">{error.format("A2")}<c r="B2"><v>2</v></c></row>'
+        f'<row r="3">{_text_cell("A3", "#N/A")}<c r="B3"><v>2</v></c></row>'
+        f'<row r="4">{error.format("A4")}<c r="B4"><v>1</v></c>{_text_cell("C4", card_id)}</row>'
+        f'<row r="5">{_text_cell("A5", "Opt")}<c r="B5"><v>1</v></c>{error.format("D5")}</row>'
+    )
+    result = _parsed(_with_sheet_xml(f'<row r="1">{header}</row>{rows}'))
+
+    # A cached error is no value: alone it leaves the row without an identity.
+    assert _issues(result) == [(2, "import_missing_card_identity")]
+    assert [(row.line_number, row.card_name, row.scryfall_id) for row in result.rows] == [
+        (3, "#N/A", None),  # literal text stays text
+        (4, None, UUID(card_id)),
+        (5, "Opt", None),  # an error in an ignored column changes nothing
+    ]
+    only_errors = _with_sheet_xml('<row r="1"><c r="A1" t="e"><v>#REF!</v></c></row>')
+    assert _fatal(only_errors) == (422, "import_empty_workbook")
+
+
+def test_the_cell_cap_counts_decoded_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(limits, "MAX_XLSX_CELL_CHARS", 300)
+    header = "".join(
+        f'<c r="{column}1" t="s"><v>{index}</v></c>' for index, column in enumerate("ABC")
+    )
+    card = '<c r="A2" t="s"><v>3</v></c><c r="B2"><v>1</v></c>'
+    strings = ["Card", "Qty", "Notes", "Opt"]
+
+    def workbooks(notes: str) -> list[bytes]:
+        """The same Notes cell as a shared and as an inline string."""
+        shared = f'<row r="2">{card}<c r="C2" t="s"><v>4</v></c></row>'
+        inline = f'<row r="2">{card}{_text_cell("C2", notes)}</row>'
+        return [
+            _with_shared_strings(f'<row r="1">{header}</row>{shared}', [*strings, notes]),
+            _with_shared_strings(f'<row r="1">{header}</row>{inline}', strings),
+        ]
+
+    # An escaped carriage return is one character of the cell, whichever way it is stored.
+    for data in workbooks("y" * 299 + "_x000D_"):
+        assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
+    for data in workbooks("y" * 300 + "_x000D_"):
+        assert _fatal(data) == LIMIT_EXCEEDED
+
+
+def test_only_the_declared_stylesheet_is_read() -> None:
+    workbook = Workbook()
+    cards = workbook.active
+    assert cards is not None
+    cards.append(["Card", "Qty"])
+    cards.append(["Opt", timedelta(hours=48)])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    parts = _parts(buffer.getvalue())
+    styles, rels, types = "xl/styles.xml", parts[WORKBOOK_RELS], parts[CONTENT_TYPES]
+    # The stylesheet makes this cell a duration, not a quantity of 2.
+    assert _issues(_parsed(buffer.getvalue())) == [(2, "import_invalid_quantity")]
+
+    # openpyxl reads only xl/styles.xml, so it would skip a stylesheet declared anywhere else.
+    for name in ("xl/cell-formats.xml", "xl/Styles.xml"):
+        moved = {key: value for key, value in parts.items() if key != styles} | {
+            name: parts[styles],
+            WORKBOOK_RELS: rels.replace(b'Target="styles.xml"', f'Target="{name[3:]}"'.encode()),
+            CONTENT_TYPES: types.replace(b"/xl/styles.xml", f"/{name}".encode()),
+        }
+        assert _fatal(_package(moved)) == (422, "import_invalid_file")
+    # It would also apply one the workbook never declared.
+    relationship = re.search(rb"<Relationship [^>]*relationships/styles\"[^>]*/>", rels)
+    assert relationship is not None
+    undeclared = parts | {WORKBOOK_RELS: rels.replace(relationship[0], b"")}
+    assert _fatal(_package(undeclared)) == (422, "import_invalid_file")
+    # A workbook without a stylesheet reads plain numbers.
+    unstyled = {key: value for key, value in undeclared.items() if key != styles}
+    assert [(row.card_name, row.quantity) for row in _parsed(_package(unstyled)).rows] == [
+        ("Opt", 2)
+    ]
+
+
+def test_parts_are_found_through_their_relationships() -> None:
+    rows = (
+        '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+        '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>2</v></c></row>'
+    )
+    parts = _parts(_with_shared_strings(rows, ["Card", "Qty", "Opt"]))
+    types = parts[CONTENT_TYPES]
+
+    def moved(old: str, new: str, content_type: bytes, related: dict[str, bytes]) -> list[bytes]:
+        """`old` moved to `new`, declared by its own Override and then by its extension."""
+        package = {name: content for name, content in parts.items() if name != old}
+        entry = re.search(rf'<Override PartName="/{re.escape(old)}"[^>]*/>'.encode(), types)
+        assert entry is not None
+        by_override = entry[0].replace(f"/{old}".encode(), f"/{new}".encode())
+        extension = new.rpartition(".")[2].encode()
+        by_default = (
+            b'<Default Extension="' + extension + b'" ContentType="' + content_type + b'"/>'
+        )
+        return [
+            _package(
+                package
+                | related
+                | {new: parts[old], CONTENT_TYPES: types.replace(entry[0], declared)}
+            )
+            for declared in (by_override, by_default)
+        ]
+
+    strings = moved(
+        SHARED_STRINGS,
+        "xl/text.sst",
+        SHARED_STRINGS_TYPE,
+        {WORKBOOK_RELS: parts[WORKBOOK_RELS].replace(b'"sharedStrings.xml"', b'"text.sst"')},
+    )
+    workbook = moved(
+        WORKBOOK_XML,
+        "xl/cards.main",
+        XLSX_MAIN,
+        {
+            "xl/_rels/cards.main.rels": parts[WORKBOOK_RELS],
+            "_rels/.rels": parts["_rels/.rels"].replace(b"xl/workbook.xml", b"xl/cards.main"),
+        },
+    )
+    for data in (*strings, *workbook):
+        assert [(row.card_name, row.quantity) for row in _parsed(data).rows] == [("Opt", 2)]
 
 
 def test_forged_dimension_does_not_pad_rows() -> None:
