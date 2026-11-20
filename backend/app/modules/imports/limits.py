@@ -42,7 +42,8 @@ MAX_XLSX_METADATA_BYTES = 1024 * 1024
 MAX_XLSX_SHARED_STRINGS = 200_000
 MAX_XLSX_SHARED_STRING_CHARS = 10 * 1024 * 1024
 # XML elements in all parts together, counted before openpyxl opens the file: it
-# holds the elements it scans in memory (~0.5 KB each at worst).
+# holds the elements it scans in memory. Measured: 500,000 elements with an attribute
+# that openpyxl never frees peaked at ~229 MiB.
 MAX_XLSX_ELEMENTS = 500_000
 
 

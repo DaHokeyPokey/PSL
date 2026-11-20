@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet._reader import WorkSheetParser
@@ -214,6 +215,49 @@ def test_formatting_alone_is_not_data(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _fatal(blank, 1) == (422, "import_row_limit_exceeded")
 
 
+def test_every_declared_sheet_is_loaded() -> None:
+    data = _workbook(
+        ("Deck", [["Card", "Qty"], ["Opt", 1]]), ("Sideboard", [["Card", "Qty"], ["Bolt", 2]])
+    )
+    # openpyxl matches a relationship target to a ZIP name exactly and skips a miss silently.
+    source = zipfile.ZipFile(io.BytesIO(data))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as target:
+        for name in source.namelist():
+            target.writestr(
+                "xl/worksheets/Sheet1.xml" if name == SHEET_XML else name, source.read(name)
+            )
+    for sheet in (None, 0, 1):
+        assert _fatal(buffer.getvalue(), sheet) == (422, "import_invalid_file")
+
+    # A chartsheet is loaded too, and is never offered as a worksheet.
+    workbook = Workbook()
+    cards = workbook.active
+    assert cards is not None
+    cards.append(["Card", "Qty"])
+    cards.append(["Opt", 1])
+    chart = BarChart()
+    chart.add_data(Reference(cards, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+    workbook.create_chartsheet("Chart").add_chart(chart)
+    with_chart = io.BytesIO()
+    workbook.save(with_chart)
+    assert [row.card_name for row in _parsed(with_chart.getvalue()).rows] == ["Opt"]
+
+
+def test_strict_workbooks_are_unsupported() -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    workbook = zipfile.ZipFile(io.BytesIO(data)).read(WORKBOOK_XML)
+    strict_ids = workbook.replace(
+        b"http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        b"http://purl.oclc.org/ooxml/officeDocument/relationships",
+    )
+    strict = strict_ids.replace(MAIN_NS.encode(), b"http://purl.oclc.org/ooxml/spreadsheetml/main")
+
+    assert _fatal(_rewrite(data, {WORKBOOK_XML: strict})) == (422, "import_unsupported_format")
+    # openpyxl drops a sheet whose relationship id it can't read.
+    assert _fatal(_rewrite(data, {WORKBOOK_XML: strict_ids})) == (422, "import_invalid_file")
+
+
 def test_import_limits_apply_only_to_the_selected_sheet() -> None:
     deck: tuple[str, list[list[object]]] = ("Deck", [["Card", "Qty"], ["Opt", 1]])
     # A value past the column cap: fatal only when this sheet is imported.
@@ -277,9 +321,17 @@ def test_row_numbers_must_increase() -> None:
         attribute = "" if number is None else f' r="{number}"'
         return f'<row{attribute}><c t="inlineStr"><is><t>{name}</t></is></c><c><v>1</v></c></row>'
 
-    # Gaps and implicit numbers keep their sheet rows.
-    result = _parsed(_with_sheet_xml(header + card("Opt", "3") + card("Bolt", None)))
-    assert [(row.line_number, row.card_name) for row in result.rows] == [(3, "Opt"), (4, "Bolt")]
+    # Gaps, implicit numbers and the schema's spellings (a plus sign, XML whitespace) all work.
+    rows = (
+        card("Opt", "3") + card("Bolt", None) + card("Shock", "+6") + card("Ponder", "&#9;7 &#10;")
+    )
+    result = _parsed(_with_sheet_xml(header + rows))
+    assert [(row.line_number, row.card_name) for row in result.rows] == [
+        (3, "Opt"),
+        (4, "Bolt"),
+        (6, "Shock"),
+        (7, "Ponder"),
+    ]
     # openpyxl would keep the first row of each and drop the others without a row issue.
     for rows in (
         header + card("Opt", "2") + card("Bolt", "2") + card("Shock", "2"),  # repeated
@@ -288,6 +340,29 @@ def test_row_numbers_must_increase() -> None:
         header + card("Opt", "2.0"),  # not a plain row number
     ):
         assert _fatal(_with_sheet_xml(rows)) == (422, "import_invalid_file")
+
+
+def test_cell_addresses_must_not_conflict() -> None:
+    header = f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+
+    def sheet(cells: str) -> bytes:
+        return _with_sheet_xml(f'{header}<row r="2">{_text_cell("A2", "Opt")}{cells}</row>')
+
+    # An implicit address follows the previous cell; gaps and formatting-only padding are fine.
+    for cells in (
+        "<c><v>2</v></c>",
+        '<c r="B2"><v>2</v></c><c r="XFD2" s="0"/>',
+        '<c r="b2"><v>2</v></c><c s="0"/>',
+    ):
+        assert [(row.card_name, row.quantity) for row in _parsed(sheet(cells)).rows] == [("Opt", 2)]
+    # openpyxl would let the later cell win, or put another row's cell in this one.
+    for cells in (
+        '<c r="B2"><v>1</v></c><c r="B2"><v>4</v></c>',  # two values at one address
+        '<c r="B2"><v>4</v></c><c r="B2" s="0"/>',  # formatting that would erase the value
+        '<c r="B3"><v>3</v></c>',  # a cell from another row
+        '<c r="C2"><v>1</v></c><c r="B2"/><c><v>4</v></c>',  # an implicit C2 again
+    ):
+        assert _fatal(sheet(cells)) == (422, "import_invalid_file")
 
 
 def test_xls_and_xlsm_are_rejected() -> None:
@@ -487,10 +562,13 @@ def test_zip_entries_must_match_their_local_headers() -> None:
     flagged = [bytearray(data) for _ in range(2)]
     flagged[0][one.header_offset + 6] |= 0x20
     flagged[1][one.header_offset + 6] |= 0x40
-    # A second part whose name differs only in case.
+    # A second part whose name differs only in ASCII case.
     twin = _rewrite(data, {first.upper(): b"<a/>"}, zipfile.ZIP_STORED)
+    # Part names fold ASCII letters only, so these two are distinct parts.
+    distinct = _rewrite(data, {"docProps/Straße.xml": b"<a/>", "docProps/Strasse.xml": b"<b/>"})
 
     assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
+    assert [row.card_name for row in _parsed(distinct).rows] == ["Opt"]
     for case in (renamed, overlapping, duplicated, method, encrypted, *flagged, twin):
         assert _fatal(bytes(case)) == (422, "import_invalid_file")
 
@@ -717,6 +795,39 @@ def test_shared_string_items_are_measured_whole(
     assert loads == []
 
 
+@pytest.mark.parametrize("index", ["-1", "4"])
+def test_shared_string_references_must_be_in_the_table(index: str) -> None:
+    header = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+    card = f'<row r="2"><c r="A2" t="s"><v>{index}</v></c><c r="B2"><v>1</v></c></row>'
+    data = _with_shared_strings(header + card, ["Card", "Qty", "Opt", "Bolt"])
+
+    # Python list indexing would read -1 as the last string.
+    for sheet in (None, 0):
+        assert _fatal(data, sheet) == (422, "import_invalid_file")
+
+
+def test_excel_escapes_are_decoded_once() -> None:
+    header = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+    rows = (
+        '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row>'
+        '<row r="3"><c r="A3" t="s"><v>4</v></c><c r="B3"><v>1</v></c></row>'
+        f'<row r="4">{_text_cell("A4", "Shock_x000D_")}<c r="B4"><v>1</v></c></row>'
+        '<row r="5"><c r="A5" t="s"><v>5</v></c><c r="B5"><v>1</v></c></row>'
+    )
+    strings = ["Card", "Qty_x000D_", "Opt_x000D_", "2_x000D_", "Opt_x005F_x000D_", "_xD83D__xDE00_"]
+    result = _parsed(_with_shared_strings(header + rows, strings))
+
+    assert [(row.card_name, row.quantity) for row in result.rows] == [
+        ("Opt", 2),  # encoded carriage returns, stripped like any whitespace
+        ("Opt_x000D_", 1),  # `_x005F_` encodes `_`, so this is literal text
+        ("Shock", 1),  # inline strings too
+        ("\N{GRINNING FACE}", 1),  # a UTF-16 surrogate pair is one character
+    ]
+    # Discovery sees the decoded value: an encoded carriage return alone is blank.
+    blank = _with_shared_strings('<row r="1"><c r="A1" t="s"><v>0</v></c></row>', ["_x000D_"])
+    assert _fatal(blank) == (422, "import_empty_workbook")
+
+
 def test_forged_dimension_does_not_pad_rows() -> None:
     data = _with_sheet_xml(
         f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
@@ -791,7 +902,7 @@ def test_rows_hold_at_most_one_cell_per_excel_column(monkeypatch: pytest.MonkeyP
             f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c>{children}</row>'
         )
 
-    blank = '<c r="C2" s="0"/>'
+    blank = '<c s="0"/>'  # implicit addresses: C2, D2, … up to XFD2
     for within in (blank * 16_382, blank * 16_382 + "<extLst/>"):
         assert [row.card_name for row in _parsed(sheet(within)).rows] == ["Opt"]
     # openpyxl turns every child of a row into a cell dict, even when it loads the workbook.

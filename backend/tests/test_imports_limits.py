@@ -22,6 +22,7 @@ def test_limit_defaults_match_the_documented_policy() -> None:
     assert limits.MAX_XLSX_METADATA_BYTES == 1024 * 1024
     assert limits.MAX_XLSX_SHARED_STRINGS == 200_000
     assert limits.MAX_XLSX_SHARED_STRING_CHARS == 10 * 1024 * 1024
+    assert limits.MAX_XLSX_ELEMENTS == 500_000
 
 
 @pytest.mark.parametrize("limit", [limits.MAX_FILE_BYTES, limits.MAX_TEXT_BYTES])
