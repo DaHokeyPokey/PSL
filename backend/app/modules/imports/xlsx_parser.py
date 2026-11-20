@@ -7,29 +7,37 @@ bytes; no card lookup, database or network access.
 Safety (openpyxl never reads the uploaded archive itself):
 - The central directory's size is checked before `zipfile` indexes it, then the
   entry count. Every part is unpacked here from its raw bytes: its local header
-  must match its directory entry (name, method, no overlapping range), it must be
-  unencrypted and stored or deflated, its stream must end exactly at its declared
-  size with a matching CRC, and it must fit the expanded-byte budget. openpyxl
-  gets an uncompressed copy of these validated parts.
-- Every part is streamed once: none may declare a DTD, so XML entities can never
-  expand, and no row may hold more cells than Excel has columns, because openpyxl
-  materializes a whole row, even while loading the workbook.
+  must match its directory entry (name, method, no overlapping range), no two part
+  names may be equal ignoring case, it must be unencrypted, unpatched and stored or
+  deflated, its stream must end exactly at its declared size with a matching CRC,
+  and it must fit the expanded-byte budget. openpyxl gets an uncompressed copy of
+  these validated parts.
+- Every part is streamed once, before openpyxl reads it: none may declare a DTD, so
+  XML entities can never expand; the workbook may hold MAX_XLSX_ELEMENTS elements,
+  because openpyxl keeps the elements it scans, even while loading the workbook; a
+  row may hold one child per Excel column (openpyxl makes each one a cell) plus its
+  extension list, and rows may not nest. Row numbers are worked out the way openpyxl
+  numbers them: a worksheet whose numbers fail to increase, so openpyxl would drop
+  rows, is `import_invalid_file` when read, and the imported sheet's last row number
+  is checked against MAX_ROWS before openpyxl reads any of its rows.
 - Before openpyxl opens the copy, the parts it reads whole are checked the way it
   resolves them (an absolute part name, read as `PartName[1:]`; manifest entries
   without child elements, which openpyxl would read as attributes). The manifest
   and workbook part have a small byte budget. Only plain .xlsx is accepted: legacy
   .xls and macro-enabled or template workbooks are `import_unsupported_format`.
   The workbook's one sheet list may hold only `<sheet>` entries, at most
-  MAX_XLSX_SHEETS. The shared-string table is streamed with per-string, count and
-  total-character caps, and its text may only come from `<t>` elements.
+  MAX_XLSX_SHEETS. The shared-string table is streamed with per-item, count and
+  total-character caps: its items must be the table's own children, each measured
+  whole, and their text may only come from `<t>` elements.
 - openpyxl runs read-only with `data_only=True`, `keep_links=False` and
   `keep_vba=False`: formulas are never evaluated (a formula cell gives its cached
   value or nothing), and external links and macros are never loaded.
 - Declared sheet dimensions are ignored, so a forged `<dimension>` cannot pad rows.
   Rows are built from the stored cells, never padded past MAX_XLSX_COLUMNS. Every
-  physical, stored or gap row of the imported sheet counts toward MAX_ROWS. Any
-  value past MAX_XLSX_COLUMNS, and any cell longer than MAX_XLSX_CELL_CHARS, is fatal.
+  row up to the imported sheet's last stored row counts toward MAX_ROWS. Any value
+  past MAX_XLSX_COLUMNS, and any cell longer than MAX_XLSX_CELL_CHARS, is fatal.
 
+A sheet has data when it stores a non-blank value; formatting alone never counts.
 Several worksheets with data return a `SheetChoice`; the caller picks one by index.
 Finding the sheets with data applies no import limits, so one sheet never affects
 another; the limits apply to the sheet being imported. An explicit selection reads
@@ -51,6 +59,7 @@ from xml.parsers import expat
 from fastapi import status
 from openpyxl import load_workbook
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+from openpyxl.worksheet._reader import WorkSheetParser
 from openpyxl.xml.constants import (
     ARC_CONTENT_TYPES,
     ARC_WORKBOOK,
@@ -72,8 +81,13 @@ _XLS_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # OLE2 compound file (lega
 _OTHER_WORKBOOK_TYPES = {XLTM, XLTX, XLSM}
 # Worksheet rows and cells as expat names them (`namespace_separator="}"`).
 _ROW = f"{SHEET_MAIN_NS}}}row"
-_CELL = f"{SHEET_MAIN_NS}}}c"
+_ROW_EXTENSIONS = f"{SHEET_MAIN_NS}}}extLst"
+_STRING_ITEM = f"{SHEET_MAIN_NS}}}si"
 _EXCEL_COLUMNS = 16_384
+# ZIP flag bits this check cannot honor: encrypted, patched data, strong encryption.
+_UNSUPPORTED_FLAGS = 0x1 | 0x20 | 0x40
+# A worksheet part's last row number, or None when its row numbers are out of order.
+type _LastRows = dict[str, int | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,13 +104,15 @@ def parse_xlsx(
     if data.startswith(_XLS_SIGNATURE):
         raise _unsupported_format()
     try:
-        package = _unpacked(data)
+        package, last_rows = _unpacked(data)
         _check_workbook(package)
         workbook = load_workbook(
             package, read_only=True, data_only=True, keep_links=False, keep_vba=False
         )
         try:
-            return _parse_workbook(workbook.worksheets, kind=kind, sheet_index=sheet_index)
+            return _parse_workbook(
+                workbook.worksheets, last_rows, kind=kind, sheet_index=sheet_index
+            )
         finally:
             workbook.close()
     except ApiError:
@@ -106,8 +122,11 @@ def parse_xlsx(
         raise _invalid_file() from None
 
 
-def _unpacked(data: bytes) -> io.BytesIO:
-    """Unpack every part within the limits and repack them uncompressed for openpyxl."""
+def _unpacked(data: bytes) -> tuple[io.BytesIO, _LastRows]:
+    """Unpack every part within the limits and repack them uncompressed for openpyxl.
+
+    Also returns each part's last row number, taken before openpyxl reads a row.
+    """
     source = io.BytesIO(data)
     # ZipFile's own end-record lookup (ZIP64 included), so this bounds what it will index.
     end_record = zipfile._EndRecData(source)  # type: ignore[attr-defined]
@@ -120,7 +139,11 @@ def _unpacked(data: bytes) -> io.BytesIO:
             raise _too_large()
         if len({entry.header_offset for entry in entries}) != len(entries):
             raise _invalid_file()  # two directory entries for one local header
+        if len({entry.filename.casefold() for entry in entries}) != len(entries):
+            raise _invalid_file()  # package part names are equal ignoring case
         budget = limits.MAX_XLSX_EXPANDED_BYTES
+        elements = limits.MAX_XLSX_ELEMENTS
+        last_rows: _LastRows = {}
         for entry in entries:
             if entry.file_size > budget:
                 raise _too_large()
@@ -128,10 +151,10 @@ def _unpacked(data: bytes) -> io.BytesIO:
             # Opening runs CPython's header checks: the local name, and no overlapping range.
             archive.open(entry).close()
             content = _member(data, entry)
-            _check_part(content)
+            elements, last_rows[entry.filename] = _check_part(content, elements)
             repacked.writestr(entry.filename, content)
     package.seek(0)
-    return package
+    return package, last_rows
 
 
 def _member(data: bytes, entry: zipfile.ZipInfo) -> bytes:
@@ -139,17 +162,17 @@ def _member(data: bytes, entry: zipfile.ZipInfo) -> bytes:
 
     `zipfile` trims output to the declared size, so it cannot tell where a stream ends.
     """
-    if entry.flag_bits & 0x1 or entry.compress_type not in (
+    if entry.flag_bits & _UNSUPPORTED_FLAGS or entry.compress_type not in (
         zipfile.ZIP_STORED,
         zipfile.ZIP_DEFLATED,
     ):
-        raise _invalid_file()  # encrypted, or a method this check cannot bound
+        raise _invalid_file()  # encrypted or patched, or a method this check cannot bound
     # Local file header: 30 fixed bytes, then the name and extra field (lengths at 26 and 28).
     header = data[entry.header_offset : entry.header_offset + 30]
     if (
         len(header) != 30
         or not header.startswith(b"PK\x03\x04")
-        or int.from_bytes(header[6:8], "little") & 0x1  # encrypted
+        or int.from_bytes(header[6:8], "little") & _UNSUPPORTED_FLAGS
         or int.from_bytes(header[8:10], "little") != entry.compress_type
     ):
         raise _invalid_file()
@@ -173,35 +196,68 @@ def _member(data: bytes, entry: zipfile.ZipInfo) -> bytes:
     return content
 
 
-def _check_part(part: bytes) -> None:
-    """Stream a part before openpyxl sees it.
+def _check_part(part: bytes, elements: int) -> tuple[int, int | None]:
+    """Stream a part before openpyxl sees it; returns the elements left and its last row.
 
-    Workbook parts never declare a DTD; refusing one rules out entity expansion. A row
-    may hold at most one cell per Excel column: openpyxl builds a whole row in memory,
-    even when it scans a sheet for its dimensions while loading the workbook.
+    Workbook parts never declare a DTD; refusing one rules out entity expansion. Every
+    element is charged to the workbook's budget, since openpyxl holds the elements it
+    scans, even while loading the workbook. openpyxl turns every child of a row into a
+    cell, so a row may hold one per Excel column plus its extension list, and rows may
+    not nest. Rows are numbered as openpyxl numbers them (`r`, or one past the previous
+    row); the last row is None once a number fails to increase, because openpyxl would
+    drop that row without a trace.
     """
-    cells = 0
+    depth = row_depth = cells = 0
+    extended = False
+    last_row: int | None = 0
 
     def doctype(*_: object) -> None:
         raise _invalid_file()
 
-    def start(name: str, _: object) -> None:
-        nonlocal cells
-        if name == _ROW:
-            cells = 0
-        elif name == _CELL:
-            cells += 1
-            if cells > _EXCEL_COLUMNS:
-                raise _workbook_limit(f"Rows must have {_EXCEL_COLUMNS:,} cells or fewer.")
+    def start(name: str, attributes: dict[str, str]) -> None:
+        nonlocal elements, depth, row_depth, cells, extended, last_row
+        elements -= 1
+        if elements < 0:
+            raise _too_large()
+        depth += 1
+        if row_depth and depth == row_depth + 1:  # a child of the open row
+            if name == _ROW_EXTENSIONS and not extended:
+                extended = True
+            else:
+                cells += 1
+                if cells > _EXCEL_COLUMNS:
+                    raise _workbook_limit(f"Rows must have {_EXCEL_COLUMNS:,} cells or fewer.")
+        if name != _ROW:
+            return
+        if row_depth:
+            raise _invalid_file()  # a row inside a row
+        row_depth, cells, extended = depth, 0, False
+        number = attributes.get("r")
+        if last_row is None:
+            return
+        if number is None:
+            last_row += 1
+        elif number.isascii() and number.isdigit() and int(number) > last_row:
+            last_row = int(number)
+        else:
+            last_row = None
+
+    def end(_: str) -> None:
+        nonlocal depth, row_depth
+        if depth == row_depth:
+            row_depth = 0
+        depth -= 1
 
     parser = expat.ParserCreate(namespace_separator="}")
     parser.StartDoctypeDeclHandler = doctype
     parser.StartElementHandler = start
+    parser.EndElementHandler = end
     try:
         parser.Parse(part, True)
     except expat.ExpatError:
         # A non-XML part (media) fails at once; openpyxl fails the same way on bad XML.
         pass
+    return elements, last_row
 
 
 def _check_workbook(package: io.BytesIO) -> None:
@@ -266,26 +322,33 @@ def _part_path(part_name: str) -> str:
 
 
 def _check_shared_strings(table: IO[bytes]) -> None:
-    """Stream the table openpyxl loads in full before reading any row."""
-    count = total = length = in_text = 0
+    """Stream the table openpyxl loads in full before reading any row.
+
+    openpyxl reads an `si` element at any depth as an item, so items must be the table's
+    own children; each one is measured whole, nested runs included.
+    """
+    count = total = length = in_text = depth = 0
 
     def start(name: str, attributes: dict[str, str]) -> None:
-        nonlocal count, length, in_text
+        nonlocal count, length, in_text, depth
+        depth += 1
         if "t" in attributes:
             raise _invalid_file()  # openpyxl reads a `t` attribute as text; Excel never writes one
-        tag = name.rpartition("}")[2]
-        if tag == "si":
+        if name == _STRING_ITEM:
+            if depth != 2:
+                raise _invalid_file()  # an item inside another element
             count += 1
             length = 0
             if count > limits.MAX_XLSX_SHARED_STRINGS:
                 raise _workbook_limit(
                     f"Workbooks must have {limits.MAX_XLSX_SHARED_STRINGS:,} shared strings or fewer."
                 )
-        elif tag == "t":
+        elif name.rpartition("}")[2] == "t":
             in_text += 1
 
     def end(name: str) -> None:
-        nonlocal in_text
+        nonlocal in_text, depth
+        depth -= 1
         if name.rpartition("}")[2] == "t":
             in_text -= 1
 
@@ -315,10 +378,14 @@ def _local_name(element: ElementTree.Element) -> str:
 
 
 def _parse_workbook(
-    sheets: Sequence[ReadOnlyWorksheet], *, kind: ImportKind, sheet_index: int | None
+    sheets: Sequence[ReadOnlyWorksheet],
+    last_rows: _LastRows,
+    *,
+    kind: ImportKind,
+    sheet_index: int | None,
 ) -> ParseResult | SheetChoice:
     if sheet_index is None:
-        with_data = [index for index, sheet in enumerate(sheets) if _has_data(sheet)]
+        with_data = [index for index, sheet in enumerate(sheets) if _has_data(sheet, last_rows)]
         if not with_data:
             raise _empty_workbook()
         if len(with_data) > 1:
@@ -327,75 +394,65 @@ def _parse_workbook(
                     (index, sheets[index].title[: limits.MAX_FIELD_CHARS]) for index in with_data
                 )
             )
-        sheet_index = with_data[0]
+        selected = sheets[with_data[0]]
+        _check_row_cap(selected, last_rows)
     elif not 0 <= sheet_index < len(sheets):
         raise ApiError(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             code="import_invalid_sheet",
             message="Selected worksheet does not exist.",
         )
-    elif not _has_data(sheets[sheet_index]) and not any(
-        _has_data(sheet) for index, sheet in enumerate(sheets) if index != sheet_index
-    ):
-        raise _empty_workbook()
+    else:
+        selected = sheets[sheet_index]
+        _check_row_cap(selected, last_rows)  # before openpyxl reads any of its rows
+        if not _has_data(selected, last_rows) and not any(
+            _has_data(sheet, last_rows) for sheet in sheets if sheet is not selected
+        ):
+            raise _empty_workbook()
     return parse_records(
-        (
-            (row_number, [_cell_text(value) for value in row])
-            for row_number, row in _rows(sheets[sheet_index])
-        ),
+        ((row_number, [_cell_text(value) for value in row]) for row_number, row in _rows(selected)),
         kind=kind,
         separator="\t",
     )
 
 
-def _has_data(sheet: ReadOnlyWorksheet) -> bool:
-    """Whether a sheet has a value. No import limits apply, so other sheets never matter."""
-    sheet.reset_dimensions()
-    sheet._get_row = _stored_values  # type: ignore[attr-defined]
-    for row_number, row in enumerate(sheet.values, start=1):
-        # A sheet longer than the row cap counts as data, so importing it reports the limit.
-        if row_number > limits.MAX_ROWS + 1 or any(_cell_text(value).strip() for value in row):
-            return True
-    return False
+def _last_row(sheet: ReadOnlyWorksheet, last_rows: _LastRows) -> int:
+    """The sheet's last row number, taken before loading; its rows must be in order."""
+    # shortcut: openpyxl's private worksheet path (openpyxl is pinned <4); recheck on upgrade.
+    last_row = last_rows[sheet._worksheet_path]  # type: ignore[attr-defined]
+    if last_row is None:
+        raise _invalid_file()  # openpyxl would drop rows whose numbers fail to increase
+    return last_row
 
 
-def _stored_values(cells: list[dict[str, Any]], *_: object) -> tuple[object, ...]:
-    """Stands in for openpyxl's `_get_row` while finding data: the stored values, unpadded."""
-    return tuple(cell["value"] for cell in cells)
+def _check_row_cap(sheet: ReadOnlyWorksheet, last_rows: _LastRows) -> None:
+    """Every row up to the last stored one counts toward MAX_ROWS; row 1 is usually the header."""
+    limits.check_row_count(_last_row(sheet, last_rows) - 1)
+
+
+def _has_data(sheet: ReadOnlyWorksheet, last_rows: _LastRows) -> bool:
+    """Whether a sheet stores a non-blank value; formatting and row gaps never count.
+
+    No import limits apply, so other sheets never matter. Only stored rows are read.
+    """
+    _last_row(sheet, last_rows)
+    # shortcut: openpyxl's private row parser (openpyxl is pinned <4); recheck on upgrade.
+    with sheet._get_source() as source:  # type: ignore[attr-defined]
+        strings = sheet._shared_strings  # type: ignore[attr-defined]
+        rows = WorkSheetParser(source, strings, data_only=True).parse()
+        return any(_cell_text(cell["value"]).strip() for _, cells in rows for cell in cells)
 
 
 def _rows(sheet: ReadOnlyWorksheet) -> Iterator[tuple[int, Sequence[object]]]:
-    _check_physical_rows(sheet)
     sheet.reset_dimensions()
     # shortcut: replaces openpyxl's private row builder (openpyxl is pinned <4); recheck on upgrade.
     sheet._get_row = _bounded_row  # type: ignore[attr-defined]
     for row_number, row in enumerate(sheet.values, start=1):
-        # Row 1 is usually the header; gap rows that openpyxl yields as empty count too.
+        # Gap rows that openpyxl yields as empty count too; `_check_row_cap` has bounded them.
         limits.check_row_count(row_number - 1)
         if any(isinstance(value, str) and len(value) > limits.MAX_XLSX_CELL_CHARS for value in row):
             raise _cell_too_long()
         yield row_number, row
-
-
-def _check_physical_rows(sheet: ReadOnlyWorksheet) -> None:
-    """Count every stored row toward MAX_ROWS before openpyxl parses the sheet.
-
-    openpyxl parses a row with a repeated or decreasing number, then drops it, so
-    counting the rows it yields would miss it.
-    """
-    rows = 0
-
-    def start(name: str, _: object) -> None:
-        nonlocal rows
-        if name == _ROW:
-            rows += 1
-            limits.check_row_count(rows - 1)  # row 1 is usually the header
-
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.StartElementHandler = start
-    # shortcut: openpyxl's private sheet source (openpyxl is pinned <4); recheck on upgrade.
-    with sheet._get_source() as source:  # type: ignore[attr-defined]
-        parser.ParseFile(source)
 
 
 def _bounded_row(cells: list[dict[str, Any]], *_: object) -> tuple[object, ...]:

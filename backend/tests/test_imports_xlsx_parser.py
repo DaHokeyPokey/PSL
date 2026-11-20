@@ -7,10 +7,13 @@ import tracemalloc
 import zipfile
 import zlib
 from collections.abc import Sequence
+from xml.etree import ElementTree
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+from openpyxl.worksheet._reader import WorkSheetParser
 
 from app.core.errors import ApiError
 from app.modules.imports import limits, xlsx_parser
@@ -191,6 +194,26 @@ def test_workbook_without_data_is_fatal_with_or_without_a_selection(sheet: int |
     assert _fatal(data, sheet) == (422, "import_empty_workbook")
 
 
+def test_formatting_alone_is_not_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(limits, "MAX_ROWS", 3)
+
+    def with_template(*sheets: tuple[str, Sequence[Sequence[object]]]) -> bytes:
+        """The sheets plus a blank template tab with one formatted cell below the row cap."""
+        workbook = load_workbook(io.BytesIO(_workbook(*sheets, ("Template", []))))
+        workbook["Template"].cell(row=limits.MAX_ROWS + 3, column=1).font = Font(bold=True)
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    deck = with_template(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    assert [row.card_name for row in _parsed(deck).rows] == ["Opt"]
+    blank = with_template(("Blank", []))
+    for sheet in (None, 0):
+        assert _fatal(blank, sheet) == (422, "import_empty_workbook")
+    # Importing the template itself counts its formatted rows against the row cap.
+    assert _fatal(blank, 1) == (422, "import_row_limit_exceeded")
+
+
 def test_import_limits_apply_only_to_the_selected_sheet() -> None:
     deck: tuple[str, list[list[object]]] = ("Deck", [["Card", "Qty"], ["Opt", 1]])
     # A value past the column cap: fatal only when this sheet is imported.
@@ -245,6 +268,26 @@ def test_blank_rows_between_xml_rows_keep_sheet_row_numbers() -> None:
     assert [(row.line_number, row.card_name, row.quantity) for row in result.rows] == [
         (4, "Opt", 2)
     ]
+
+
+def test_row_numbers_must_increase() -> None:
+    header = f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+
+    def card(name: str, number: str | None) -> str:
+        attribute = "" if number is None else f' r="{number}"'
+        return f'<row{attribute}><c t="inlineStr"><is><t>{name}</t></is></c><c><v>1</v></c></row>'
+
+    # Gaps and implicit numbers keep their sheet rows.
+    result = _parsed(_with_sheet_xml(header + card("Opt", "3") + card("Bolt", None)))
+    assert [(row.line_number, row.card_name) for row in result.rows] == [(3, "Opt"), (4, "Bolt")]
+    # openpyxl would keep the first row of each and drop the others without a row issue.
+    for rows in (
+        header + card("Opt", "2") + card("Bolt", "2") + card("Shock", "2"),  # repeated
+        header + card("Opt", "3") + card("Bolt", "2"),  # decreasing
+        card("Bolt", "0") + header + card("Opt", "2"),  # before row 1
+        header + card("Opt", "2.0"),  # not a plain row number
+    ):
+        assert _fatal(_with_sheet_xml(rows)) == (422, "import_invalid_file")
 
 
 def test_xls_and_xlsm_are_rejected() -> None:
@@ -440,9 +483,15 @@ def test_zip_entries_must_match_their_local_headers() -> None:
     struct.pack_into("<H", method, one.header_offset + 8, zipfile.ZIP_DEFLATED)
     encrypted = bytearray(data)
     encrypted[one.header_offset + 6] |= 0x1
+    # Only the local header asks for patched data (0x20) or strong encryption (0x40).
+    flagged = [bytearray(data) for _ in range(2)]
+    flagged[0][one.header_offset + 6] |= 0x20
+    flagged[1][one.header_offset + 6] |= 0x40
+    # A second part whose name differs only in case.
+    twin = _rewrite(data, {first.upper(): b"<a/>"}, zipfile.ZIP_STORED)
 
     assert [row.card_name for row in _parsed(data).rows] == ["Opt"]
-    for case in (renamed, overlapping, duplicated, method, encrypted):
+    for case in (renamed, overlapping, duplicated, method, encrypted, *flagged, twin):
         assert _fatal(bytes(case)) == (422, "import_invalid_file")
 
 
@@ -637,6 +686,37 @@ def test_shared_string_text_comes_only_from_t_elements(entry: str) -> None:
     assert _fatal(_rewrite(data, {SHARED_STRINGS: changed})) == (422, "import_invalid_file")
 
 
+@pytest.mark.parametrize(
+    ("entry", "error"),
+    [
+        # openpyxl reads a nested item, and joins the runs around it into one string.
+        (
+            "<si><r><t>{half}</t></r><si><t>x</t></si><r><t>{half}</t></r></si>",
+            (422, "import_invalid_file"),
+        ),
+        # An `si` from another namespace is not an item boundary.
+        (
+            '<si><r><t>{half}</t></r><o:si xmlns:o="urn:x"/><r><t>{half}</t></r></si>',
+            LIMIT_EXCEEDED,
+        ),
+        # openpyxl reads an item at any depth, outside the table's list too.
+        ("<x><si><t>Opt</t></si></x>", (422, "import_invalid_file")),
+    ],
+)
+def test_shared_string_items_are_measured_whole(
+    monkeypatch: pytest.MonkeyPatch, entry: str, error: tuple[int, str]
+) -> None:
+    monkeypatch.setattr(limits, "MAX_XLSX_CELL_CHARS", 300)
+    data = _with_shared_strings(OPT_ROWS, ["Card", "Qty", "Opt"])
+    table = zipfile.ZipFile(io.BytesIO(data)).read(SHARED_STRINGS)
+    changed = table.replace(b"</sst>", entry.format(half="y" * 200).encode() + b"</sst>")
+    loads: list[object] = []
+    monkeypatch.setattr(xlsx_parser, "load_workbook", lambda *args, **kwargs: loads.append(args))
+
+    assert _fatal(_rewrite(data, {SHARED_STRINGS: changed})) == error
+    assert loads == []
+
+
 def test_forged_dimension_does_not_pad_rows() -> None:
     data = _with_sheet_xml(
         f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
@@ -660,29 +740,65 @@ def test_every_sheet_row_counts_toward_the_row_cap(monkeypatch: pytest.MonkeyPat
     assert _fatal(_workbook(("A", [header, card, card, card, card]))) == limit_exceeded
     # Blank rows count too: openpyxl pads every gap between stored rows.
     assert _fatal(_workbook(("A", [header, [], card, card, card]))) == limit_exceeded
-    # So do rows openpyxl parses but never yields, such as a repeated row number.
-    header_row = f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
-    card_row = f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c></row>'
-    assert len(_parsed(_with_sheet_xml(header_row + card_row * 3)).rows) == 1
-    assert _fatal(_with_sheet_xml(header_row + card_row * 4)) == limit_exceeded
-    # Discovery stops at the cap: a longer sheet is offered, and its import reports the limit.
+    # A tall sheet with data is offered, and its import reports the limit.
     tall = _workbook(("A", [header, card]), ("B", [[], [], [], [], ["Notes"]]))
     assert parse_xlsx(tall, kind=ImportKind.DECK) == SheetChoice(sheets=((0, "A"), (1, "B")))
     assert _fatal(tall, 1) == limit_exceeded
 
 
-def test_rows_hold_at_most_one_cell_per_excel_column(monkeypatch: pytest.MonkeyPatch) -> None:
-    def sheet(cells: int) -> bytes:
-        return _with_sheet_xml(
-            f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
-            f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c>'
-            + '<c r="C2" s="0"/>' * (cells - 2)
-            + "</row>"
-        )
+def test_row_cap_is_checked_before_openpyxl_reads_the_sheet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(limits, "MAX_ROWS", 3)
+    card: list[object] = ["Opt", 1]
+    data = _workbook(
+        ("Deck", [["Card", "Qty"], card]), ("Inventory", [["Card", "Qty"], *[card] * 4])
+    )
+    assert parse_xlsx(data, kind=ImportKind.DECK) == SheetChoice(
+        sheets=((0, "Deck"), (1, "Inventory"))
+    )
+    assert [row.card_name for row in _parsed(data, sheet=0).rows] == ["Opt"]
 
-    assert [row.card_name for row in _parsed(sheet(16_384)).rows] == ["Opt"]
-    # openpyxl turns every stored cell of a row into a dict, even when it loads the workbook.
+    def unread(*_: object) -> None:
+        raise AssertionError("openpyxl read the selected sheet's rows")
+
+    monkeypatch.setattr(WorkSheetParser, "parse", unread)
+    assert _fatal(data, 1) == (422, "import_row_limit_exceeded")
+
+
+def test_xml_elements_are_counted_before_loading(monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]), ("Notes", [["x"]]))
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    elements = sum(
+        sum(1 for _ in ElementTree.iterparse(archive.open(name))) for name in archive.namelist()
+    )
+    monkeypatch.setattr(limits, "MAX_XLSX_ELEMENTS", elements)
+    assert [row.card_name for row in _parsed(data, sheet=0).rows] == ["Opt"]
+
+    # openpyxl holds the elements of every sheet it scans while loading, even one never imported.
+    notes = "xl/worksheets/sheet2.xml"
+    extra = _rewrite(data, {notes: archive.read(notes).replace(b"<sheetData>", b"<x/><sheetData>")})
     loads: list[object] = []
     monkeypatch.setattr(xlsx_parser, "load_workbook", lambda *args, **kwargs: loads.append(args))
-    assert _fatal(sheet(16_385)) == LIMIT_EXCEEDED
+    assert _fatal(extra, 0) == (413, "import_too_large")
+    assert loads == []
+
+
+def test_rows_hold_at_most_one_cell_per_excel_column(monkeypatch: pytest.MonkeyPatch) -> None:
+    def sheet(children: str) -> bytes:
+        return _with_sheet_xml(
+            f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+            f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c>{children}</row>'
+        )
+
+    blank = '<c r="C2" s="0"/>'
+    for within in (blank * 16_382, blank * 16_382 + "<extLst/>"):
+        assert [row.card_name for row in _parsed(sheet(within)).rows] == ["Opt"]
+    # openpyxl turns every child of a row into a cell dict, even when it loads the workbook.
+    loads: list[object] = []
+    monkeypatch.setattr(xlsx_parser, "load_workbook", lambda *args, **kwargs: loads.append(args))
+    assert _fatal(sheet(blank * 16_383)) == LIMIT_EXCEEDED
+    assert _fatal(sheet(blank * 16_382 + "<x/>")) == LIMIT_EXCEEDED
+    # A row inside a row would restart the count, and its number would be out of order.
+    assert _fatal(sheet('<row r="3"/>')) == (422, "import_invalid_file")
     assert loads == []

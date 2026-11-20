@@ -7,7 +7,7 @@ Commit re-checks limits instead of trusting preview. Like the avatar and admin
 import limits, these are code constants: change them here.
 
 Error codes: `import_too_large` (413, also for the XLSX central directory, entry
-count, expanded size and metadata parts), `import_row_limit_exceeded` (422) and
+count, expanded size, XML element count and metadata parts), `import_row_limit_exceeded` (422) and
 `import_workbook_limit_exceeded` (422, XLSX worksheets, columns, cell length and
 the shared-string table) are fatal for the whole import. Row-level quantity and field limits are recoverable
 row issues (see `domain.normalize_row`). Error details never include source
@@ -41,6 +41,9 @@ MAX_XLSX_CELL_CHARS = 32_767  # Excel's own maximum cell length
 MAX_XLSX_METADATA_BYTES = 1024 * 1024
 MAX_XLSX_SHARED_STRINGS = 200_000
 MAX_XLSX_SHARED_STRING_CHARS = 10 * 1024 * 1024
+# XML elements in all parts together, counted before openpyxl opens the file: it
+# holds the elements it scans in memory (~0.5 KB each at worst).
+MAX_XLSX_ELEMENTS = 500_000
 
 
 def check_source_size(size: int, *, limit: int) -> None:
