@@ -24,13 +24,14 @@ Safety (openpyxl never reads the uploaded archive itself):
   reads any of its rows.
 - Before openpyxl opens the copy, the parts it reads whole are checked. The workbook
   is found through the package relationship and the shared-string table through the
-  workbook's; a part's type is its own manifest Override, else its extension's
-  Default. openpyxl finds parts by Override only, so it reads a rewritten manifest
-  that names the workbook and no shared-string table. A plain-workbook Override must
+  workbook's, never through an external target; a part's type is its own manifest
+  Override, else its extension's Default. openpyxl finds parts by Override only, so it
+  reads a rewritten manifest with one workbook Override and no shared-string table. A plain-workbook Override must
   name that workbook, and manifest entries may hold no child elements (openpyxl would
   read them as attributes). The manifest and workbook part have a small byte budget.
   Only plain .xlsx is accepted: legacy .xls, macro-enabled or template workbooks and
-  Strict Open XML workbooks are `import_unsupported_format`. The stylesheet must be
+  Strict Open XML workbooks (by package relationship or workbook namespace) are
+  `import_unsupported_format`. The stylesheet must be
   the only one openpyxl reads, `xl/styles.xml`, or there must be none.
   The workbook's one sheet list may hold only `<sheet>` entries, at most
   MAX_XLSX_SHEETS. The shared-string table is streamed with count and
@@ -48,7 +49,8 @@ Safety (openpyxl never reads the uploaded archive itself):
   past MAX_XLSX_COLUMNS, and any cell longer than MAX_XLSX_CELL_CHARS, is fatal.
   Each text element decodes Excel's `_xHHHH_` escapes on its own, before formatting
   runs are joined, the same way for discovery, headers and rows. A cached formula
-  error is an empty cell.
+  error, or a date serial openpyxl can't convert, is a `CellError`: a value that
+  keeps its row and counts toward the column cap, but never names a card.
 
 A sheet has data when it stores a non-blank value; formatting alone never counts.
 Several worksheets with data return a `SheetChoice`; the caller picks one by index.
@@ -94,12 +96,14 @@ from openpyxl.xml.constants import (
 
 from app.core.errors import ApiError
 from app.modules.imports import limits
-from app.modules.imports.csv_parser import parse_records
+from app.modules.imports.csv_parser import CellError, parse_records
 from app.modules.imports.domain import ImportKind, ParseResult
 
 _XLS_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # OLE2 compound file (legacy .xls)
 # openpyxl prefers these workbook types over plain .xlsx (`reader.excel._find_workbook_part`).
 _OTHER_WORKBOOK_TYPES = {XLTM, XLTX, XLSM}
+# A Strict Open XML package names its workbook with this relationship type.
+_STRICT_DOCUMENT = "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"
 # Worksheet rows and cells as expat names them (`namespace_separator="}"`).
 _ROW = f"{SHEET_MAIN_NS}}}row"
 _ROW_EXTENSIONS = f"{SHEET_MAIN_NS}}}extLst"
@@ -358,7 +362,12 @@ def _check_workbook(package: io.BytesIO, manifest: bytes | None) -> tuple[int, _
         return by_part.get(f"/{part}".translate(_ASCII_FOLD), by_extension.get(extension))
 
     with zipfile.ZipFile(package) as archive:
-        workbook_part = _related(get_dependents(archive, ARC_ROOT_RELS), "officeDocument")
+        package_relationships = get_dependents(archive, ARC_ROOT_RELS)
+        workbook_part = _related(package_relationships, "officeDocument")
+        if workbook_part is None and any(
+            relationship.Type == _STRICT_DOCUMENT for relationship in package_relationships
+        ):
+            raise _unsupported_format()
         # openpyxl opens the first plain-workbook Override as the workbook.
         if workbook_part is None or any(
             child.get("ContentType") == XLSX and child.get("PartName") != f"/{workbook_part}"
@@ -394,7 +403,8 @@ def _check_workbook(package: io.BytesIO, manifest: bytes | None) -> tuple[int, _
             with archive.open(strings_part) as table:
                 strings = _string_table(table)
     for child in overrides:
-        if child.get("ContentType") == SHARED_STRINGS:
+        # openpyxl gets one workbook Override, added below, and no shared-string table.
+        if child.get("ContentType") in (XLSX, SHARED_STRINGS):
             types.remove(child)
     ElementTree.SubElement(
         types, f"{{{CONTYPES_NS}}}Override", PartName=f"/{workbook_part}", ContentType=XLSX
@@ -405,11 +415,12 @@ def _check_workbook(package: io.BytesIO, manifest: bytes | None) -> tuple[int, _
 
 
 def _related(relationships: RelationshipList, kind: str) -> str | None:
-    """The one part a relationship of this kind points at, if any."""
-    targets = [relationship.target for relationship in relationships.find(f"{REL_NS}/{kind}")]
-    if len(targets) > 1:
+    """The one package part a relationship of this kind points at, if any."""
+    found = list(relationships.find(f"{REL_NS}/{kind}"))
+    # An external target is a URI, not a part, even when it looks like a part name.
+    if len(found) > 1 or any(relationship.TargetMode == "External" for relationship in found):
         raise _invalid_file()
-    return targets[0] if targets else None
+    return found[0].target if found else None
 
 
 def _metadata(archive: zipfile.ZipFile, name: str) -> ElementTree.Element:
@@ -506,21 +517,23 @@ def _text(element: ElementTree.Element) -> str:
 
 
 class _SheetParser(WorkSheetParser):
-    """openpyxl's row parser, with cell text decoded by `_text` and errors read as empty.
+    """openpyxl's row parser, with cell text decoded by `_text` and errors kept as `CellError`.
 
-    A cached formula error such as `#N/A` (`t="e"`) is no value: a row whose card cell
-    shows an error has no card in it.
+    openpyxl types a cached formula error such as `#N/A` (`t="e"`), and a date serial
+    it can't convert (`#VALUE!`), as an error: a value, but never a card name.
     """
 
     def parse_cell(self, element: ElementTree.Element) -> dict[str, Any]:
+        inline = element.find(_INLINE_STRING) if element.get("t") == "inlineStr" else None
+        if inline is not None:
+            element.remove(inline)  # `_text` parses it; openpyxl would parse it too
         cell: dict[str, Any] = super().parse_cell(element)
-        kind = element.get("t")
-        if kind == "e":
-            cell["value"] = None
-        elif kind == "str" and isinstance(cell["value"], str):
-            cell["value"] = _ESCAPES.sub(_unescaped, cell["value"])
-        elif kind == "inlineStr" and (inline := element.find(_INLINE_STRING)) is not None:
+        if inline is not None:
             cell["value"] = _text(inline)
+        elif cell["data_type"] == "e" and cell["value"] is not None:
+            cell["value"] = CellError(cell["value"])
+        elif element.get("t") == "str" and isinstance(cell["value"], str):
+            cell["value"] = _ESCAPES.sub(_unescaped, cell["value"])
         return cell
 
 
@@ -652,6 +665,8 @@ def _bounded_row(cells: list[dict[str, Any]]) -> tuple[object, ...]:
 def _cell_text(value: object) -> str:
     if value is None:
         return ""
+    if isinstance(value, str):
+        return value  # a CellError stays one
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)

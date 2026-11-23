@@ -48,6 +48,10 @@ _FIELD_BY_HEADER = {alias: field for field, aliases in _FIELD_ALIASES.items() fo
 _QUANTITY = re.compile(r"[+-]?[0-9]{1,20}")
 
 
+class CellError(str):
+    """A spreadsheet cell's cached error, such as `#N/A`: a value, but never a card name."""
+
+
 def parse_csv(text: str, *, kind: ImportKind, delimiter: str = ",") -> ParseResult:
     reader = csv.reader(
         io.StringIO(text.removeprefix("\N{ZERO WIDTH NO-BREAK SPACE}"), newline=""),
@@ -160,11 +164,12 @@ def _card_row(
         )
     label = values.get("section", "").strip()
     section = (section_from_label(label) or SourceSection.UNKNOWN) if label else default_section
+    card_name = values.get("card_name")
     return normalize_row(
         line_number=line_number,
         source_text=source_text,
         quantity=int(quantity),
-        card_name=values.get("card_name"),
+        card_name=None if isinstance(card_name, CellError) else card_name,
         section=section,
         set_code=values.get("set_code"),
         collector_number=values.get("collector_number"),

@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.text import Text
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
@@ -269,14 +270,20 @@ def test_every_declared_sheet_is_loaded() -> None:
 
 def test_strict_workbooks_are_unsupported() -> None:
     data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
-    workbook = zipfile.ZipFile(io.BytesIO(data)).read(WORKBOOK_XML)
-    strict_ids = workbook.replace(
-        b"http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-        b"http://purl.oclc.org/ooxml/officeDocument/relationships",
-    )
+    parts = _parts(data)
+    transitional = b"http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    strict_relationships = b"http://purl.oclc.org/ooxml/officeDocument/relationships"
+    strict_ids = parts[WORKBOOK_XML].replace(transitional, strict_relationships)
     strict = strict_ids.replace(MAIN_NS.encode(), b"http://purl.oclc.org/ooxml/spreadsheetml/main")
+    # A Strict package names its workbook with a Strict relationship type too.
+    strict_package = parts["_rels/.rels"].replace(transitional, strict_relationships)
+    assert strict_package != parts["_rels/.rels"]
 
     assert _fatal(_rewrite(data, {WORKBOOK_XML: strict})) == (422, "import_unsupported_format")
+    assert _fatal(_rewrite(data, {WORKBOOK_XML: strict, "_rels/.rels": strict_package})) == (
+        422,
+        "import_unsupported_format",
+    )
     # openpyxl drops a sheet whose relationship id it can't read.
     assert _fatal(_rewrite(data, {WORKBOOK_XML: strict_ids})) == (422, "import_invalid_file")
 
@@ -709,7 +716,7 @@ def test_sheet_list_must_hold_only_sheet_entries(extra: str) -> None:
     assert _fatal(_rewrite(data, {WORKBOOK_XML: changed.encode()})) == (422, "import_invalid_file")
 
 
-@pytest.mark.parametrize("value", [0, False, "extra"])
+@pytest.mark.parametrize("value", [0, False, "extra", "#N/A"])  # openpyxl writes "#N/A" as an error
 def test_any_value_beyond_the_column_cap_is_fatal(
     monkeypatch: pytest.MonkeyPatch, value: object
 ) -> None:
@@ -864,30 +871,51 @@ def test_excel_escapes_are_decoded_once() -> None:
     assert _fatal(blank) == (422, "import_empty_workbook")
 
 
-def test_formula_errors_are_empty() -> None:
+def test_formula_errors_are_values_but_never_card_names() -> None:
     header = "".join(
         _text_cell(f"{column}1", text)
         for column, text in zip("ABCD", ("Card", "Qty", "Scryfall ID", "Notes"), strict=True)
     )
-    error = '<c r="{}" t="e"><f>NA()</f><v>#N/A</v></c>'
+    error = '<c r="{}" t="e"><v>{}</v></c>'
+    na = "#N/A"
     card_id = "0000579f-7b35-4ed3-b44c-db2a538066fe"
     rows = (
-        f'<row r="2">{error.format("A2")}<c r="B2"><v>2</v></c></row>'
-        f'<row r="3">{_text_cell("A3", "#N/A")}<c r="B3"><v>2</v></c></row>'
-        f'<row r="4">{error.format("A4")}<c r="B4"><v>1</v></c>{_text_cell("C4", card_id)}</row>'
-        f'<row r="5">{_text_cell("A5", "Opt")}<c r="B5"><v>1</v></c>{error.format("D5")}</row>'
+        f'<row r="2">{error.format("A2", na)}<c r="B2"><v>2</v></c></row>'
+        f'<row r="3">{_text_cell("A3", na)}<c r="B3"><v>2</v></c></row>'
+        f'<row r="4">{error.format("A4", na)}<c r="B4"><v>1</v></c>{_text_cell("C4", card_id)}</row>'
+        f'<row r="5">{_text_cell("A5", "Opt")}<c r="B5"><v>1</v></c>{error.format("D5", na)}</row>'
+        f'<row r="6">{error.format("A6", na)}{error.format("B6", "#DIV/0!")}</row>'
+        '<row r="7"/>'
+        f'<row r="8">{_text_cell("A8", "Ponder")}<c r="B8"><v>1</v></c></row>'
     )
     result = _parsed(_with_sheet_xml(f'<row r="1">{header}</row>{rows}'))
 
-    # A cached error is no value: alone it leaves the row without an identity.
-    assert _issues(result) == [(2, "import_missing_card_identity")]
+    # A cached error is a value: it keeps its row, but never names a card.
+    assert _issues(result) == [(2, "import_missing_card_identity"), (6, "import_invalid_quantity")]
     assert [(row.line_number, row.card_name, row.scryfall_id) for row in result.rows] == [
-        (3, "#N/A", None),  # literal text stays text
+        (3, na, None),  # literal text stays text
         (4, None, UUID(card_id)),
         (5, "Opt", None),  # an error in an ignored column changes nothing
+        (8, "Ponder", None),  # a blank row is still skipped
     ]
     only_errors = _with_sheet_xml('<row r="1"><c r="A1" t="e"><v>#REF!</v></c></row>')
-    assert _fatal(only_errors) == (422, "import_empty_workbook")
+    assert _fatal(only_errors) == (422, "import_invalid_header")
+
+
+def test_dates_openpyxl_cannot_convert_are_errors() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["Card", "Qty"])
+    sheet.append([99_999_999, 2])  # far past year 9999
+    sheet["A2"].number_format = "yyyy-mm-dd"
+    data = io.BytesIO()
+    workbook.save(data)
+
+    # openpyxl reads the cell as the error `#VALUE!`.
+    with pytest.warns(UserWarning, match="outside the limits for dates"):
+        result = _parsed(data.getvalue())
+    assert (result.rows, _issues(result)) == ((), [(2, "import_missing_card_identity")])
 
 
 def test_the_cell_cap_counts_decoded_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -991,6 +1019,50 @@ def test_parts_are_found_through_their_relationships() -> None:
     )
     for data in (*strings, *workbook):
         assert [(row.card_name, row.quantity) for row in _parsed(data).rows] == [("Opt", 2)]
+
+
+def test_external_relationship_targets_are_invalid() -> None:
+    data = _workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))
+    root = _parts(data)["_rels/.rels"]
+    target = b'Target="xl/workbook.xml"'
+    external = root.replace(target, target + b' TargetMode="External"')
+    assert external != root
+
+    # An external target names no part in the package, even when it looks like one.
+    assert _fatal(_rewrite(data, {"_rels/.rels": external})) == (422, "import_invalid_file")
+
+
+def test_openpyxl_reads_one_workbook_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    manifests: list[bytes] = []
+
+    def recording(package: io.BytesIO, **options: bool) -> object:
+        manifests.append(zipfile.ZipFile(package).read(CONTENT_TYPES))
+        return load_workbook(package, **options)
+
+    monkeypatch.setattr(xlsx_parser, "load_workbook", recording)
+    assert _parsed(_workbook(("Deck", [["Card", "Qty"], ["Opt", 1]]))).rows
+
+    assert [manifest.count(XLSX_MAIN) for manifest in manifests] == [1]
+
+
+def test_inline_text_is_parsed_once_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:
+    parsed: list[object] = []
+    from_tree = Text.from_tree
+
+    def recording(cls: type[Text], node: object) -> Text | None:
+        parsed.append(node)
+        return from_tree(node)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Text, "from_tree", classmethod(recording))
+    rows = (
+        f'<row r="1">{_text_cell("A1", "Card")}{_text_cell("B1", "Qty")}</row>'
+        f'<row r="2">{_text_cell("A2", "Opt")}<c r="B2"><v>1</v></c></row>'
+    )
+    assert [row.card_name for row in _parsed(_with_sheet_xml(rows)).rows] == ["Opt"]
+
+    # `parsed` keeps every node alive, so a repeated id is the same element parsed twice.
+    assert parsed
+    assert len({id(node) for node in parsed}) == len(parsed)
 
 
 def test_forged_dimension_does_not_pad_rows() -> None:
