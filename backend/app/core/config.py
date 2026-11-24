@@ -54,6 +54,7 @@ class Settings(BaseSettings):
         pattern=_POSTGRES_IDENTIFIER_PATTERN.pattern,
     )
     sql_echo: bool = False
+    sandbox_enabled: bool = False
     scryfall_sync_mode: Literal["manual", "worker"] = Field(
         default="manual",
         description="Scryfall sync execution mode. MVP beta uses manual; worker is reserved for later cron/worker deployment.",
@@ -96,6 +97,8 @@ class Settings(BaseSettings):
         environment = self.environment.strip().casefold()
         if environment not in _LOCAL_ENVIRONMENTS and (self.debug or self.sql_echo):
             raise ValueError("Debug and SQL echo are allowed only in local environments.")
+        if environment not in _LOCAL_ENVIRONMENTS and self.sandbox_enabled:
+            raise ValueError("PSL_SANDBOX_ENABLED is allowed only in local environments.")
 
         configured_key = (
             self.audit_correlation_key.get_secret_value()

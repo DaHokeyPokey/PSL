@@ -64,7 +64,24 @@ def test_os_environment_overrides_local_env_file(
     assert settings.database_url == process_database_url
 
 
-@pytest.mark.parametrize("unsafe_flag", ["debug", "sql_echo"])
+def test_sandbox_is_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PSL_SANDBOX_ENABLED", raising=False)
+
+    assert Settings().sandbox_enabled is False
+
+
+@pytest.mark.parametrize("environment", ["local", "development", "test"])
+def test_sandbox_switch_is_accepted_in_local_environments(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+) -> None:
+    monkeypatch.setenv("PSL_ENVIRONMENT", environment)
+    monkeypatch.setenv("PSL_SANDBOX_ENABLED", "true")
+
+    assert Settings().sandbox_enabled is True
+
+
+@pytest.mark.parametrize("unsafe_flag", ["debug", "sql_echo", "sandbox_enabled"])
 def test_production_environment_rejects_diagnostic_flags(unsafe_flag: str) -> None:
     with pytest.raises(ValidationError):
         Settings(

@@ -324,6 +324,7 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_DATABASE_SCHEMA` - PostgreSQL schema for application tables and Alembic migrations; defaults to `psl`, must be a valid identifier, and is applied through runtime and migration `search_path` setup.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy; settings validation rejects it outside `local`, `development`, and `test`.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy; rejected outside `local`, `development`, and `test` like `PSL_DEBUG`.
+- `PSL_SANDBOX_ENABLED` - test-only season sandbox switch; defaults to `false`. When truthy, the app mounts the `/api/v1/sandbox` endpoints (signed-in verified users only); with it off those paths return 404 and stay out of `openapi.json`. Settings validation rejects it outside `local`, `development`, and `test`, so a production container started with it on fails to start. Compose passes it through with a `false` default.
 - `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
 - `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
