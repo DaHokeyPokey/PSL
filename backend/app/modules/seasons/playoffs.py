@@ -786,6 +786,9 @@ async def generate_playoff_bracket(
             metadata_json={"source": "playoff_generation", "size": season.playoff_slots},
         )
         db.add(schedule)
+        # The models declare no relationship(), so the flush cannot order INSERTs by foreign
+        # key: each step flushes the rows that later steps reference.
+        await db.flush()
         max_round = max(match.round_number for match in _planned_matches(season.playoff_slots))
         rounds = tuple(
             SeasonScheduleRound(
@@ -812,6 +815,7 @@ async def generate_playoff_bracket(
             metadata_json={},
         )
         db.add(bracket)
+        await db.flush()
 
         seeds: list[SeasonPlayoffSeed] = []
         for index, (participant, user) in enumerate(selected_rows, start=1):
@@ -870,7 +874,20 @@ async def generate_playoff_bracket(
                 loser_place=planned.loser_place,
             )
             playoff_matches.append(playoff_match)
+
+        # Bracket rows reference their season match and each other, so the season matches go
+        # first, then the bracket rows, then the links between bracket rows.
+        for playoff_match in playoff_matches:
+            season_match = _build_season_match(
+                season_id=season.id,
+                playoff_match=playoff_match,
+            )
+            if season_match is not None:
+                db.add(season_match)
+        await db.flush()
+        for playoff_match in playoff_matches:
             db.add(playoff_match)
+        await db.flush()
 
         matches_by_number = {match.match_number: match for match in playoff_matches}
         for planned in _planned_matches(season.playoff_slots):
@@ -881,14 +898,6 @@ async def generate_playoff_bracket(
             if planned.loser_to_match is not None:
                 playoff_match.loser_to_match_id = matches_by_number[planned.loser_to_match].id
                 playoff_match.loser_to_slot = planned.loser_to_slot
-
-        for playoff_match in playoff_matches:
-            season_match = _build_season_match(
-                season_id=season.id,
-                playoff_match=playoff_match,
-            )
-            if season_match is not None:
-                db.add(season_match)
 
         await _notify_actor(
             db,
