@@ -31,6 +31,7 @@ from app.modules.cards.scryfall_sync import (
     ScryfallSyncAlreadyRunningError,
     sync_scryfall_cards,
 )
+from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
@@ -49,6 +50,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffBracket,
     SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -1079,6 +1081,214 @@ def test_undoing_a_playoff_result_rewinds_the_bracket_in_postgres(
             assert await session.get(SeasonMatch, final_match_id) is None
 
     integration_loop.run_until_complete(check_rewind())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("playoff_slots", [2, 4, 6, 8])
+def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    playoff_slots: int,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id = uuid4()
+    # List order is the regular-season rank: each player beat everyone listed after them.
+    player_ids = [uuid4() for _ in range(playoff_slots)]
+    rank_by_user = {user_id: rank for rank, user_id in enumerate(player_ids, start=1)}
+    participant_ids = {user_id: uuid4() for user_id in player_ids}
+    season_id, regular_schedule_id, regular_round_id = uuid4(), uuid4(), uuid4()
+
+    async def play_playoffs() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, *player_ids):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today - timedelta(days=70),
+                    season_end_date=today - timedelta(days=14),
+                    playoff_start_date=today - timedelta(days=7),
+                    playoff_end_date=today + timedelta(days=21),
+                    playoff_slots=playoff_slots,
+                    participant_limit=playoff_slots,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            for user_id, participant_id in participant_ids.items():
+                session.add(
+                    SeasonParticipant(
+                        id=participant_id,
+                        season_id=season_id,
+                        user_id=user_id,
+                        role=SeasonParticipantRole.MEMBER,
+                        status=SeasonParticipantStatus.ACTIVE,
+                        joined_at=now,
+                    )
+                )
+            session.add(
+                SeasonSchedule(
+                    id=regular_schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.REGULAR_SEASON,
+                    status=SeasonScheduleStatus.PUBLISHED,
+                    version=1,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonScheduleRound(
+                    id=regular_round_id,
+                    schedule_id=regular_schedule_id,
+                    round_number=1,
+                    label="Round 1",
+                    round_start_date=today - timedelta(days=70),
+                )
+            )
+            await session.flush()
+            regular_results: list[SeasonMatchResult] = []
+            for index, winner_id in enumerate(player_ids):
+                for loser_id in player_ids[index + 1 :]:
+                    match_id = uuid4()
+                    session.add(
+                        SeasonMatch(
+                            id=match_id,
+                            season_id=season_id,
+                            schedule_id=regular_schedule_id,
+                            round_id=regular_round_id,
+                            status=SeasonMatchStatus.COMPLETED,
+                            is_bye=False,
+                            player_one_participant_id=participant_ids[winner_id],
+                            player_two_participant_id=participant_ids[loser_id],
+                            player_one_user_id=winner_id,
+                            player_two_user_id=loser_id,
+                        )
+                    )
+                    regular_results.append(
+                        SeasonMatchResult(
+                            season_id=season_id,
+                            schedule_id=regular_schedule_id,
+                            match_id=match_id,
+                            status=SeasonMatchResultStatus.CONFIRMED,
+                            attempt_number=1,
+                            winner_user_id=winner_id,
+                            player_one_game_wins=2,
+                            player_two_game_wins=0,
+                            resolved_at=now,
+                            resolution_source="corrected",
+                        )
+                    )
+            await session.flush()
+            session.add_all(regular_results)
+
+        async with sessionmaker() as session:
+            generated = await playoff_services.generate_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+        async with sessionmaker() as session:
+            await playoff_services.publish_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        # Every bracket match gets played, and the better regular-season seed always wins.
+        for _ in generated.matches:
+            async with sessionmaker() as session:
+                open_match = (
+                    (
+                        await session.execute(
+                            select(SeasonMatch)
+                            .outerjoin(
+                                SeasonMatchResult, SeasonMatchResult.match_id == SeasonMatch.id
+                            )
+                            .where(
+                                SeasonMatch.schedule_id == generated.schedule.id,
+                                SeasonMatchResult.id.is_(None),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+            assert open_match is not None
+            assert open_match.player_one_user_id is not None
+            assert open_match.player_two_user_id is not None
+            player_one_wins = (
+                rank_by_user[open_match.player_one_user_id]
+                < rank_by_user[open_match.player_two_user_id]
+            )
+            async with sessionmaker() as session:
+                await result_services.resolve_match_result(
+                    session,
+                    season_id=season_id,
+                    match_id=open_match.id,
+                    actor_user_id=commissioner_id,
+                    actor_global_roles=(),
+                    score=result_services.MatchResultScore(
+                        winner_user_id=(
+                            open_match.player_one_user_id
+                            if player_one_wins
+                            else open_match.player_two_user_id
+                        ),
+                        player_one_game_wins=2 if player_one_wins else 0,
+                        player_two_game_wins=0 if player_one_wins else 2,
+                    ),
+                )
+
+        async with sessionmaker() as session:
+            await playoff_services.finalize_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        async with sessionmaker() as session:
+            bracket = await session.get(SeasonPlayoffBracket, generated.bracket.id)
+            assert bracket is not None
+            assert bracket.status is SeasonPlayoffBracketStatus.FINALIZED
+            assert bracket.champion_user_id == player_ids[0]
+            seeds = (
+                (
+                    await session.execute(
+                        select(SeasonPlayoffSeed).where(SeasonPlayoffSeed.bracket_id == bracket.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {seed.user_id: (seed.seed_number, seed.final_place) for seed in seeds} == {
+                user_id: (rank, rank) for user_id, rank in rank_by_user.items()
+            }
+
+    integration_loop.run_until_complete(play_playoffs())
 
 
 async def _wait_for_a_blocked_connection(sessionmaker: Any) -> None:
