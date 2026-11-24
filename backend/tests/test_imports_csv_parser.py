@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID
 
@@ -7,7 +8,7 @@ import pytest
 
 from app.core.errors import ApiError
 from app.modules.imports import limits
-from app.modules.imports.csv_parser import parse_csv
+from app.modules.imports.csv_parser import parse_csv, parse_records
 from app.modules.imports.domain import ImportKind, ParseResult, SourceSection
 
 FIXTURES = Path(__file__).parent / "fixtures" / "imports"
@@ -169,6 +170,26 @@ def test_blank_short_and_long_rows() -> None:
     assert [(row.line_number, row.card_name, row.set_code) for row in result.rows] == [
         (5, "Opt", None),
         (8, "Ponder", "m21"),
+    ]
+
+
+def test_source_text_stops_at_the_diagnostic_budget() -> None:
+    class Fields(list[str]):
+        """Fails when read past the fields the stored prefix needs."""
+
+        def __iter__(self) -> Iterator[str]:
+            for index, value in enumerate(super().__iter__()):
+                assert index < 3, "fields read past the diagnostic budget"
+                yield value
+
+    record = Fields(["Opt", "1", "y" * 600, *[""] * 1_000])
+
+    result = parse_records(
+        [(1, ["Name", "Quantity"]), (2, record)], kind=ImportKind.DECK, separator=","
+    )
+
+    assert [row.source_text for row in result.rows] == [
+        ("Opt,1," + "y" * 600)[: limits.MAX_DIAGNOSTIC_CHARS]
     ]
 
 

@@ -6,8 +6,10 @@ define import limits anywhere else. Request bodies must be bounded with
 Commit re-checks limits instead of trusting preview. Like the avatar and admin
 import limits, these are code constants: change them here.
 
-Error codes: `import_too_large` (413) and `import_row_limit_exceeded` (422) are
-fatal for the whole import. Row-level quantity and field limits are recoverable
+Error codes: `import_too_large` (413, also for the XLSX central directory, entry
+count, expanded size, XML element count and metadata parts), `import_row_limit_exceeded` (422) and
+`import_workbook_limit_exceeded` (422, XLSX worksheets, columns, cell length and
+the shared-string table) are fatal for the whole import. Row-level quantity and field limits are recoverable
 row issues (see `domain.normalize_row`). Error details never include source
 content.
 """
@@ -25,6 +27,24 @@ MAX_ROW_QUANTITY = 10_000
 MAX_FIELD_CHARS = 200
 # Longer diagnostic strings (source text, provider metadata) are truncated, not rejected.
 MAX_DIAGNOSTIC_CHARS = 500
+# XLSX workbooks (#102): the central directory, entry count, unpacked bytes and
+# declared worksheets are checked before openpyxl opens the file; columns and cell
+# length while reading rows.
+MAX_XLSX_DIRECTORY_BYTES = 256 * 1024
+MAX_XLSX_ENTRIES = 1_000
+MAX_XLSX_EXPANDED_BYTES = 50 * 1024 * 1024
+MAX_XLSX_SHEETS = 25
+MAX_XLSX_COLUMNS = 100
+MAX_XLSX_CELL_CHARS = 32_767  # Excel's own maximum cell length
+# Parts openpyxl parses whole, checked before it opens the file: the manifest and
+# workbook part (each), and the shared-string table it loads before reading any row.
+MAX_XLSX_METADATA_BYTES = 1024 * 1024
+MAX_XLSX_SHARED_STRINGS = 200_000
+MAX_XLSX_SHARED_STRING_CHARS = 10 * 1024 * 1024
+# XML elements in all parts together, counted before openpyxl opens the file: it
+# holds the elements it scans in memory. Measured: 500,000 elements with an attribute
+# that openpyxl never frees peaked at ~229 MiB.
+MAX_XLSX_ELEMENTS = 500_000
 
 
 def check_source_size(size: int, *, limit: int) -> None:
