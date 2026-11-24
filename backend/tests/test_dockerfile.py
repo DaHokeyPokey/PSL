@@ -133,6 +133,13 @@ def test_compose_passes_shared_auth_rate_limit_key_to_web_service() -> None:
     assert "PSL_AUTH_RATE_LIMIT_KEY=${PSL_AUTH_RATE_LIMIT_KEY:?" in web_service
 
 
+def test_compose_passes_sandbox_switch_to_web_service_off_by_default() -> None:
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    web_service = compose.split("  migrate:", 1)[0]
+
+    assert "PSL_SANDBOX_ENABLED=${PSL_SANDBOX_ENABLED:-false}" in web_service
+
+
 def test_beta_runtime_forces_one_worker_and_explicit_proxy_headers() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")

@@ -10,8 +10,9 @@ from sqlalchemy import select
 
 from app.api.router import api_router
 from app.core.config import get_settings
-from app.core.errors import register_exception_handlers
+from app.core.errors import API_ERROR_RESPONSES, register_exception_handlers
 from app.db.session import get_sessionmaker
+from app.modules.sandbox.routes import router as sandbox_router
 
 _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
@@ -120,6 +121,13 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         return response
 
     app.include_router(api_router, prefix=settings.api_v1_prefix)
+    # Settings validation already rejects this outside local environments; check again here.
+    if settings.sandbox_enabled and settings.environment.strip().casefold() in _LOCAL_ENVIRONMENTS:
+        app.include_router(
+            sandbox_router,
+            prefix=settings.api_v1_prefix,
+            responses=API_ERROR_RESPONSES,
+        )
 
     @app.get("/healthz", tags=["system"])
     async def healthz() -> dict[str, str]:

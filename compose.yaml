@@ -10,6 +10,7 @@ services:
       # Runtime
       - PSL_ENVIRONMENT=${PSL_ENVIRONMENT:-production}
       - PSL_DEBUG=${PSL_DEBUG:-false}
+      - PSL_SANDBOX_ENABLED=${PSL_SANDBOX_ENABLED:-false}
       - PSL_API_V1_PREFIX=${PSL_API_V1_PREFIX:-/api/v1}
       - PSL_FRONTEND_BASE_URL=${PSL_FRONTEND_BASE_URL}
       - PSL_SESSION_COOKIE_NAME=${PSL_SESSION_COOKIE_NAME:-psl_session}
