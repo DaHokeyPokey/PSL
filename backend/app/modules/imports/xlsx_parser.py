@@ -51,8 +51,8 @@ Safety (openpyxl never reads the uploaded archive itself):
   runs are joined, the same way for discovery, headers and rows. A cached formula
   error, or a date serial openpyxl can't convert, is a `CellError`: a value that
   keeps its row and counts toward the column cap, but never names a card.
-  openpyxl's warning about such a date, which names the cell and its serial, is
-  suppressed.
+  Such a date cell is typed `#VALUE!` before openpyxl reads it, so openpyxl never
+  reaches its warning naming the cell and its serial.
 
 A sheet has data when it stores a non-blank value; formatting alone never counts.
 A shared string's blankness is found once, however many cells use it.
@@ -69,7 +69,6 @@ import io
 import posixpath
 import re
 import string
-import warnings
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
@@ -82,6 +81,7 @@ from fastapi import status
 from openpyxl import load_workbook
 from openpyxl.cell.text import Text
 from openpyxl.packaging.relationship import RelationshipList, get_dependents, get_rels_path
+from openpyxl.utils.datetime import from_excel
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet._reader import WorkSheetParser
 from openpyxl.xml.constants import (
@@ -114,9 +114,8 @@ _ROW_EXTENSIONS = f"{SHEET_MAIN_NS}}}extLst"
 _STRING_ITEM = f"{SHEET_MAIN_NS}}}si"
 _WORKBOOK = f"{{{SHEET_MAIN_NS}}}workbook"
 _INLINE_STRING = f"{{{SHEET_MAIN_NS}}}is"
+_VALUE = f"{{{SHEET_MAIN_NS}}}v"
 _EXCEL_COLUMNS = 16_384
-# openpyxl's warning for a date serial it can't convert (`WorkSheetParser.parse_cell`).
-_DATE_WARNING = r"Cell .+ is marked as a date but the serial value"
 _CELL_ADDRESS = re.compile(r"([A-Za-z]{1,3})([0-9]+)")
 _XML_SPACE = " \t\n\r"
 # Excel writes a character XML can't hold as `_xHHHH_`, one per UTF-16 unit.
@@ -399,7 +398,7 @@ def _check_workbook(package: io.BytesIO, manifest: bytes | None) -> tuple[int, _
         stylesheet = ARC_STYLE if ARC_STYLE in archive.namelist() else None
         if _related(relationships, "styles") != stylesheet:
             raise _invalid_file()
-        strings = _StringTable((), frozenset())
+        strings = _StringTable((), {})
         strings_part = _related(relationships, "sharedStrings")
         if strings_part is not None:
             if content_type(strings_part) != SHARED_STRINGS:
@@ -489,8 +488,8 @@ class _StringTable:
     """Shared strings for openpyxl's `strings[int(<v>)]`; a negative index never wraps."""
 
     strings: tuple[str, ...]
-    # The blank entries, found once: one long blank string can fill many cells.
-    blank: frozenset[str]
+    # Whether each entry has text, found once: one long entry can fill many cells.
+    filled: dict[str, bool]
 
     def __getitem__(self, index: int) -> str:
         if index < 0:
@@ -498,24 +497,27 @@ class _StringTable:
         return self.strings[index]
 
     def has_text(self, value: str) -> bool:
-        """Whether a cell value is not blank; a blank shared string is never rescanned.
+        """Whether a cell value is not blank; a shared string is never scanned again.
 
-        An entry keeps its cached hash, so finding it in `blank` is not a scan.
+        Equal entries are one object, so finding one in `filled` is its cached hash and
+        an identity check.
         """
-        return value not in self.blank and bool(value.strip())
+        filled = self.filled.get(value)
+        return bool(value.strip()) if filled is None else filled
 
 
 def _string_table(table: IO[bytes]) -> _StringTable:
     """The shared strings, each decoded once (`_text`); `_check_shared_strings` ran first."""
     strings = []
+    distinct: dict[str, str] = {}
     for _, element in ElementTree.iterparse(table):
         if element.tag == f"{{{_STRING_ITEM}":  # ElementTree spells expat's `ns}si` as `{ns}si`
             text = _text(element)
             if len(text) > limits.MAX_XLSX_CELL_CHARS:
                 raise _cell_too_long()
-            strings.append(text)
+            strings.append(distinct.setdefault(text, text))  # equal entries share one object
             element.clear()
-    return _StringTable(tuple(strings), frozenset(text for text in strings if not text.strip()))
+    return _StringTable(tuple(strings), {text: bool(text.strip()) for text in distinct})
 
 
 def _text(element: ElementTree.Element) -> str:
@@ -538,17 +540,14 @@ class _SheetParser(WorkSheetParser):
     it can't convert (`#VALUE!`), as an error: a value, but never a card name.
     """
 
-    def parse_row(self, row: Any) -> tuple[int, list[dict[str, Any]]]:  # stubs: private protocol
-        with warnings.catch_warnings():
-            # openpyxl's warning for a date it can't convert names the cell and the
-            # uploaded serial; the cell is still `#VALUE!`, so the row keeps its issue.
-            warnings.filterwarnings("ignore", _DATE_WARNING, UserWarning)
-            return super().parse_row(row)
-
     def parse_cell(self, element: ElementTree.Element) -> dict[str, Any]:
         inline = element.find(_INLINE_STRING) if element.get("t") == "inlineStr" else None
         if inline is not None:
             element.remove(inline)  # `_text` parses it; openpyxl would parse it too
+        elif (serial := self._unconvertible_date(element)) is not None:
+            # openpyxl's own result, without its warning naming the cell and serial.
+            element.set("t", "e")
+            serial.text = "#VALUE!"
         cell: dict[str, Any] = super().parse_cell(element)
         if inline is not None:
             cell["value"] = _text(inline)
@@ -557,6 +556,29 @@ class _SheetParser(WorkSheetParser):
         elif element.get("t") == "str" and isinstance(cell["value"], str):
             cell["value"] = _ESCAPES.sub(_unescaped, cell["value"])
         return cell
+
+    def _unconvertible_date(self, element: ElementTree.Element) -> ElementTree.Element | None:
+        """The `<v>` of a date cell whose serial openpyxl can't convert, else None.
+
+        The checks openpyxl's `parse_cell` makes before it warns (openpyxl is pinned <4;
+        `data_only` is always on): a numeric cell with a value and a date style, whose
+        serial `from_excel` rejects. A missing style is 0; an empty one is never a date.
+        """
+        value = element.find(_VALUE)
+        style = element.get("s", "0")
+        if element.get("t", "n") != "n" or value is None or not value.text or not style:
+            return None
+        style_id = int(style)
+        if style_id not in self.date_formats:
+            return None
+        text = value.text
+        # openpyxl's private `_cast_number`, outside the `try` as there.
+        number = float(text) if "." in text or "E" in text or "e" in text else int(text)
+        try:
+            from_excel(number, self.epoch, timedelta=style_id in self.timedelta_formats)
+        except OverflowError, ValueError:
+            return value
+        return None
 
 
 def _local_name(element: ElementTree.Element) -> str:

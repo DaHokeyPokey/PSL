@@ -8,7 +8,7 @@ import warnings
 import zipfile
 import zlib
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 from xml.etree import ElementTree
 
@@ -17,6 +17,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.cell.text import Text
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
+from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet._reader import WorkSheetParser
 
@@ -903,24 +904,53 @@ def test_formula_errors_are_values_but_never_card_names() -> None:
     assert _fatal(only_errors) == (422, "import_invalid_header")
 
 
-def test_dates_openpyxl_cannot_convert_are_errors() -> None:
+def _dated(epoch: datetime, serials: Sequence[tuple[int, str]]) -> bytes:
+    """A Card/Qty sheet whose Card cells are serials shown with the given number formats."""
     workbook = Workbook()
+    workbook.epoch = epoch
     sheet = workbook.active
     assert sheet is not None
     sheet.append(["Card", "Qty"])
-    sheet.append([99_999_999, 2])  # far past year 9999
-    sheet["A2"].number_format = "yyyy-mm-dd"
+    for serial, number_format in serials:
+        sheet.append([serial, 1])
+        sheet.cell(row=sheet.max_row, column=1).number_format = number_format
     data = io.BytesIO()
     workbook.save(data)
+    return data.getvalue()
 
-    # openpyxl reads the cell as the error `#VALUE!`; its warning would echo the cell's
-    # address and uploaded serial.
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = _parsed(data.getvalue())
-    assert (result.rows, _issues(result)) == ((), [(2, "import_missing_card_identity")])
-    leaked = [str(warning.message) for warning in caught]
-    assert [message for message in leaked if "99999999" in message or "A2" in message] == []
+
+def test_dates_openpyxl_cannot_convert_are_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    # openpyxl's warning for such a date names the cell and its uploaded serial.
+    warned: list[str] = []
+    monkeypatch.setattr("openpyxl.worksheet._reader.warn", warned.append)
+    date, duration = "yyyy-mm-dd", "[h]:mm:ss"
+    serials = [
+        (45_292, date),
+        (2_958_000, date),  # 9998-09-22 from 1900, past year 9999 from 1904
+        (99_999_999, date),
+        (99_999_999, duration),  # a duration may be far longer than a date range
+        (10**10, duration),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # any other warning fails the parse too
+        windows, mac = (
+            _parsed(_dated(epoch, serials)) for epoch in (CALENDAR_WINDOWS_1900, CALENDAR_MAC_1904)
+        )
+    assert warned == []
+
+    # A serial openpyxl can't convert is the error `#VALUE!`: a value, but never a card name.
+    missing = "import_missing_card_identity"
+    assert [(row.line_number, row.card_name) for row in windows.rows] == [
+        (2, "2024-01-01 00:00:00"),
+        (3, "9998-09-22 00:00:00"),
+        (5, "99999999 days, 0:00:00"),
+    ]
+    assert _issues(windows) == [(4, missing), (6, missing)]
+    assert [(row.line_number, row.card_name) for row in mac.rows] == [
+        (2, "2028-01-02 00:00:00"),
+        (5, "99999999 days, 0:00:00"),
+    ]
+    assert _issues(mac) == [(3, missing), (4, missing), (6, missing)]
 
 
 def test_the_cell_cap_counts_decoded_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1072,6 +1102,7 @@ def test_inline_text_is_parsed_once_per_cell(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_a_shared_string_is_checked_for_blankness_once(monkeypatch: pytest.MonkeyPatch) -> None:
     padding = " " * 1_000
+    padded = f"{padding}Note{padding}"
     stripped: list[str] = []
 
     class Recorded(str):
@@ -1088,18 +1119,28 @@ def test_a_shared_string_is_checked_for_blankness_once(monkeypatch: pytest.Monke
         + "</row>"
         for row in (1, 2, 3)
     )
-    rows = (
-        f'<row r="4">{_shared_cell("A4", 0)}{_shared_cell("B4", 1)}</row>'
-        f'<row r="5">{_shared_cell("A5", 2)}<c r="B5"><v>1</v></c></row>'
+    header = (
+        f'<row r="4">{_shared_cell("A4", 4)}{_shared_cell("B4", 0)}{_shared_cell("C4", 1)}</row>'
     )
-    data = _with_shared_strings(blank_rows + rows, ["Card", "Qty", "Opt", padding])
+    card_rows = "".join(
+        f'<row r="{row}">{_shared_cell(f"A{row}", 4)}{_shared_cell(f"B{row}", 2)}'
+        f'<c r="C{row}"><v>1</v></c></row>'
+        for row in range(5, 10)
+    )
+    data = _with_shared_strings(
+        blank_rows + header + card_rows, ["Card", "Qty", "Opt", padding, padded]
+    )
 
-    # Thirty cells reference the blank entry; discovery and import both read them.
+    # Thirty cells reference the blank entry and six the padded one, which starts each
+    # row after the blank ones; discovery and import both read them.
     for sheet in (None, 0):
         stripped.clear()
         result = _parsed(data, sheet=sheet)
-        assert [(row.line_number, row.card_name) for row in result.rows] == [(5, "Opt")]
+        assert [(row.line_number, row.card_name) for row in result.rows] == [
+            (row, "Opt") for row in range(5, 10)
+        ]
         assert stripped.count(padding) == 1
+        assert stripped.count(padded) == 2  # its blankness once, and once as a header name
 
 
 def test_forged_dimension_does_not_pad_rows() -> None:
