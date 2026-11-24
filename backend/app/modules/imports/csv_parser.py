@@ -18,7 +18,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from fastapi import status
 
@@ -77,9 +77,17 @@ def parse_csv(text: str, *, kind: ImportKind, delimiter: str = ",") -> ParseResu
 
 
 def parse_records(
-    records: Iterable[tuple[int, list[str]]], *, kind: ImportKind, separator: str
+    records: Iterable[tuple[int, list[str]]],
+    *,
+    kind: ImportKind,
+    separator: str,
+    has_text: Callable[[str], bool] = lambda value: bool(value.strip()),
 ) -> ParseResult:
-    """Map `(line_number, fields)` records, header first, onto rows. Shared with XLSX (#102)."""
+    """Map `(line_number, fields)` records, header first, onto rows. Shared with XLSX (#102).
+
+    `has_text` tells whether a value is not blank; XLSX passes one that never rescans a
+    shared string.
+    """
     default_section = (
         SourceSection.MAINBOARD if kind is ImportKind.DECK else SourceSection.COLLECTION
     )
@@ -87,7 +95,7 @@ def parse_records(
     rows: list[ImportRow] = []
     issues: list[RowIssue] = []
     for line_number, record in records:
-        if not any(value.strip() for value in record):
+        if not any(has_text(value) for value in record):
             continue
         if columns is None:
             columns = _header_columns(record)

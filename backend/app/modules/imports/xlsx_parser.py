@@ -51,8 +51,11 @@ Safety (openpyxl never reads the uploaded archive itself):
   runs are joined, the same way for discovery, headers and rows. A cached formula
   error, or a date serial openpyxl can't convert, is a `CellError`: a value that
   keeps its row and counts toward the column cap, but never names a card.
+  openpyxl's warning about such a date, which names the cell and its serial, is
+  suppressed.
 
 A sheet has data when it stores a non-blank value; formatting alone never counts.
+A shared string's blankness is found once, however many cells use it.
 Several worksheets with data return a `SheetChoice`; the caller picks one by index.
 Finding the sheets with data applies no import limits, so one sheet never affects
 another; the limits apply to the sheet being imported. An explicit selection reads
@@ -66,6 +69,7 @@ import io
 import posixpath
 import re
 import string
+import warnings
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
@@ -111,6 +115,8 @@ _STRING_ITEM = f"{SHEET_MAIN_NS}}}si"
 _WORKBOOK = f"{{{SHEET_MAIN_NS}}}workbook"
 _INLINE_STRING = f"{{{SHEET_MAIN_NS}}}is"
 _EXCEL_COLUMNS = 16_384
+# openpyxl's warning for a date serial it can't convert (`WorkSheetParser.parse_cell`).
+_DATE_WARNING = r"Cell .+ is marked as a date but the serial value"
 _CELL_ADDRESS = re.compile(r"([A-Za-z]{1,3})([0-9]+)")
 _XML_SPACE = " \t\n\r"
 # Excel writes a character XML can't hold as `_xHHHH_`, one per UTF-16 unit.
@@ -393,7 +399,7 @@ def _check_workbook(package: io.BytesIO, manifest: bytes | None) -> tuple[int, _
         stylesheet = ARC_STYLE if ARC_STYLE in archive.namelist() else None
         if _related(relationships, "styles") != stylesheet:
             raise _invalid_file()
-        strings = _StringTable(())
+        strings = _StringTable((), frozenset())
         strings_part = _related(relationships, "sharedStrings")
         if strings_part is not None:
             if content_type(strings_part) != SHARED_STRINGS:
@@ -483,11 +489,20 @@ class _StringTable:
     """Shared strings for openpyxl's `strings[int(<v>)]`; a negative index never wraps."""
 
     strings: tuple[str, ...]
+    # The blank entries, found once: one long blank string can fill many cells.
+    blank: frozenset[str]
 
     def __getitem__(self, index: int) -> str:
         if index < 0:
             raise IndexError(index)
         return self.strings[index]
+
+    def has_text(self, value: str) -> bool:
+        """Whether a cell value is not blank; a blank shared string is never rescanned.
+
+        An entry keeps its cached hash, so finding it in `blank` is not a scan.
+        """
+        return value not in self.blank and bool(value.strip())
 
 
 def _string_table(table: IO[bytes]) -> _StringTable:
@@ -500,7 +515,7 @@ def _string_table(table: IO[bytes]) -> _StringTable:
                 raise _cell_too_long()
             strings.append(text)
             element.clear()
-    return _StringTable(tuple(strings))
+    return _StringTable(tuple(strings), frozenset(text for text in strings if not text.strip()))
 
 
 def _text(element: ElementTree.Element) -> str:
@@ -522,6 +537,13 @@ class _SheetParser(WorkSheetParser):
     openpyxl types a cached formula error such as `#N/A` (`t="e"`), and a date serial
     it can't convert (`#VALUE!`), as an error: a value, but never a card name.
     """
+
+    def parse_row(self, row: Any) -> tuple[int, list[dict[str, Any]]]:  # stubs: private protocol
+        with warnings.catch_warnings():
+            # openpyxl's warning for a date it can't convert names the cell and the
+            # uploaded serial; the cell is still `#VALUE!`, so the row keeps its issue.
+            warnings.filterwarnings("ignore", _DATE_WARNING, UserWarning)
+            return super().parse_row(row)
 
     def parse_cell(self, element: ElementTree.Element) -> dict[str, Any]:
         inline = element.find(_INLINE_STRING) if element.get("t") == "inlineStr" else None
@@ -583,6 +605,7 @@ def _parse_workbook(
         ),
         kind=kind,
         separator="\t",
+        has_text=strings.has_text,
     )
 
 
@@ -607,7 +630,7 @@ def _has_data(sheet: ReadOnlyWorksheet, last_rows: _LastRows, strings: _StringTa
     """
     _last_row(sheet, last_rows)
     cells = (cell for _, row in _stored_rows(sheet, strings) for cell in row)
-    return any(_cell_text(cell["value"]).strip() for cell in cells)
+    return any(strings.has_text(_cell_text(cell["value"])) for cell in cells)
 
 
 def _stored_rows(

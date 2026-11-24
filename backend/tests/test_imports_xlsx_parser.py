@@ -4,6 +4,7 @@ import io
 import re
 import struct
 import tracemalloc
+import warnings
 import zipfile
 import zlib
 from collections.abc import Sequence
@@ -912,10 +913,14 @@ def test_dates_openpyxl_cannot_convert_are_errors() -> None:
     data = io.BytesIO()
     workbook.save(data)
 
-    # openpyxl reads the cell as the error `#VALUE!`.
-    with pytest.warns(UserWarning, match="outside the limits for dates"):
+    # openpyxl reads the cell as the error `#VALUE!`; its warning would echo the cell's
+    # address and uploaded serial.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         result = _parsed(data.getvalue())
     assert (result.rows, _issues(result)) == ((), [(2, "import_missing_card_identity")])
+    leaked = [str(warning.message) for warning in caught]
+    assert [message for message in leaked if "99999999" in message or "A2" in message] == []
 
 
 def test_the_cell_cap_counts_decoded_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1063,6 +1068,38 @@ def test_inline_text_is_parsed_once_per_cell(monkeypatch: pytest.MonkeyPatch) ->
     # `parsed` keeps every node alive, so a repeated id is the same element parsed twice.
     assert parsed
     assert len({id(node) for node in parsed}) == len(parsed)
+
+
+def test_a_shared_string_is_checked_for_blankness_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    padding = " " * 1_000
+    stripped: list[str] = []
+
+    class Recorded(str):
+        def strip(self, chars: str | None = None, /) -> str:
+            stripped.append(str(self))
+            return super().strip(chars)
+
+    # Every shared-string entry is the object `_text` returns, so each scan of it is recorded.
+    text = xlsx_parser._text
+    monkeypatch.setattr(xlsx_parser, "_text", lambda element: Recorded(text(element)))
+    blank_rows = "".join(
+        f'<row r="{row}">'
+        + "".join(_shared_cell(f"{column}{row}", 3) for column in "ABCDEFGHIJ")
+        + "</row>"
+        for row in (1, 2, 3)
+    )
+    rows = (
+        f'<row r="4">{_shared_cell("A4", 0)}{_shared_cell("B4", 1)}</row>'
+        f'<row r="5">{_shared_cell("A5", 2)}<c r="B5"><v>1</v></c></row>'
+    )
+    data = _with_shared_strings(blank_rows + rows, ["Card", "Qty", "Opt", padding])
+
+    # Thirty cells reference the blank entry; discovery and import both read them.
+    for sheet in (None, 0):
+        stripped.clear()
+        result = _parsed(data, sheet=sheet)
+        assert [(row.line_number, row.card_name) for row in result.rows] == [(5, "Opt")]
+        assert stripped.count(padding) == 1
 
 
 def test_forged_dimension_does_not_pad_rows() -> None:
