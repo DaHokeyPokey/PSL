@@ -14,7 +14,10 @@ from app.db.session import get_db_session
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.sandbox import seasons as sandbox_seasons
+from app.modules.seasons.models import SeasonStatus
 from app.modules.users.models import User, UserStatus
+from tests.support.season_api_fixtures import FakeSeasonSession, _season
 
 SANDBOX_STATUS_PATH = "/api/v1/sandbox/status"
 
@@ -99,8 +102,66 @@ def test_sandbox_status_returns_current_user_for_verified_user(
         monkeypatch, tmp_path, Settings(environment="test", sandbox_enabled=True)
     )
     sandbox_app.dependency_overrides[require_verified_user] = lambda: context
+    sandbox_app.dependency_overrides[get_db_session] = lambda: FakeSeasonSession([])
 
     response = TestClient(sandbox_app).get(SANDBOX_STATUS_PATH)
 
     assert response.status_code == 200
-    assert response.json() == {"enabled": True, "current_user_id": str(context.user.id)}
+    assert response.json() == {
+        "enabled": True,
+        "current_user_id": str(context.user.id),
+        "seasons": [],
+    }
+
+
+def test_sandbox_status_includes_season_summaries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    context = _verified_context()
+    season = _season(uuid.uuid4(), context.user.id, status=SeasonStatus.ACTIVE)
+    monkeypatch.setattr(
+        sandbox_seasons, "utc_now", lambda: datetime(2026, 7, 15, 16, 0, tzinfo=UTC)
+    )
+    sandbox_app = _build_app(
+        monkeypatch, tmp_path, Settings(environment="test", sandbox_enabled=True)
+    )
+    sandbox_app.dependency_overrides[require_verified_user] = lambda: context
+    # Only the season query returns rows: no participants, schedules or results yet.
+    sandbox_app.dependency_overrides[get_db_session] = lambda: FakeSeasonSession([[season]])
+
+    response = TestClient(sandbox_app).get(SANDBOX_STATUS_PATH)
+
+    assert response.status_code == 200
+    assert response.json()["seasons"] == [
+        {
+            "id": str(season.id),
+            "name": "Season One",
+            "status": "active",
+            "phase": "regular_season",
+            "current_week": 7,
+            "active_participant_count": 0,
+            "open_regular_match_count": 0,
+            "ready_playoff_match_count": 0,
+            "season_start_date": "2026-06-01",
+            "season_end_date": "2026-08-31",
+            "playoff_start_date": "2026-09-07",
+            "playoff_end_date": "2026-09-14",
+            "playoff_slots": 4,
+            "jump_targets": [
+                {"key": "next_week", "label": "Next week", "target_date": "2026-07-20"},
+                {
+                    "key": "last_regular_day",
+                    "label": "Last regular-season day",
+                    "target_date": "2026-08-31",
+                },
+                {
+                    "key": "regular_season_over",
+                    "label": "Regular season over",
+                    "target_date": "2026-09-01",
+                },
+                {"key": "playoffs_start", "label": "Playoffs start", "target_date": "2026-09-07"},
+                {"key": "playoffs_over", "label": "Playoffs over", "target_date": "2026-09-15"},
+            ],
+        }
+    ]
