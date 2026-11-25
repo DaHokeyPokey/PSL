@@ -33,10 +33,9 @@ import { hasPermission } from "../../auth/permissions";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { AdminMembersSection } from "./AdminMembersSection";
-import { MidseasonImportSection } from "./MidseasonImportSection";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
-type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit" | "midseason-import";
+type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
 type PendingRoleAction =
   | { kind: "delete-role"; role: AdminRole }
   | { kind: "revoke-permission"; permissionKey: string; role: AdminRole }
@@ -92,14 +91,6 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
     permission: "audit.read",
     path: "/admin/audit",
     icon: ClipboardList
-  },
-  {
-    adminOnly: true,
-    id: "midseason-import",
-    title: "Midseason import",
-    permission: "",
-    path: "/admin/midseason-import",
-    icon: Database
   }
 ];
 
@@ -202,8 +193,6 @@ function AdminSectionContent({ sectionId }: { sectionId: AdminSectionId }) {
       return <HealthSection />;
     case "audit":
       return <AuditSection />;
-    case "midseason-import":
-      return <MidseasonImportSection />;
   }
 }
 

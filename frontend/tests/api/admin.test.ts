@@ -12,19 +12,11 @@ import {
   loadAdminRbacPermissions,
   loadAdminRbacRoles,
   loadAdminHealth,
-  loadMidseasonImportStatus,
   loadScryfallSyncStatus,
-  mapMidseasonImportPlaceholder,
-  previewMidseasonImport,
-  previewMidseasonImportPool,
   revokeAdminRbacRolePermission,
   revokeAdminMemberRole,
   sendAdminAccountInvite,
-  triggerScryfallSync,
-  applyMidseasonImport,
-  applyMidseasonImportPool,
-  discardMidseasonImport,
-  finalizeMidseasonImport
+  triggerScryfallSync
 } from "../../src/api/admin";
 
 const originalFetch = globalThis.fetch;
@@ -453,122 +445,6 @@ describe("Admin API", () => {
         credentials: "include",
         method: "POST"
       })
-    );
-  });
-
-  it("drives the complete typed midseason import workflow", async () => {
-    const importId = "import-1";
-    const importPlayerId = "player-1";
-    const targetUserId = "user-2";
-    const mainFiles = {
-      matches: new File(["matches"], "matches.csv", { type: "text/csv" }),
-      players: new File(["players"], "players.csv", { type: "text/csv" }),
-      season: new File(["season"], "season.csv", { type: "text/csv" }),
-      seasonSets: new File(["sets"], "season_sets.csv", { type: "text/csv" })
-    };
-    const poolFile = new File(["set_code,collector_number,quantity\nfdn,1,4\n"], "card_pool.csv", {
-      type: "text/csv"
-    });
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse({ digest: "a".repeat(64), is_valid: true, aggregates: { player_count: 1 }, errors: [] })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({ import_id: importId, season_id: "season-1", status: "awaiting_pools" })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({
-          import_id: importId,
-          season_id: "season-1",
-          season_name: "Synthetic League",
-          status: "awaiting_pools",
-          player_count: 1,
-          pool_uploaded_count: 0,
-          pool_pending_count: 1,
-          can_finalize: false,
-          players: [
-            {
-              import_player_id: importPlayerId,
-              participant_id: "participant-1",
-              player_key: "player-1",
-              display_name: "Player One",
-              is_placeholder: true,
-              is_mapped: false,
-              pool_uploaded: false,
-              pool_uploaded_at: null
-            }
-          ],
-          created_at: "2026-07-11T12:00:00Z",
-          finalized_at: null
-        })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({
-          digest: "b".repeat(64),
-          is_valid: true,
-          diff: { added: 1, changed: 0, removed: 0 },
-          total_quantity: 4,
-          errors: []
-        })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({ digest: "b".repeat(64), diff: { added: 1, changed: 0, removed: 0 }, idempotent: false })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({ import_player_id: importPlayerId, target_user_id: targetUserId, idempotent: false })
-      )
-      .mockResolvedValueOnce(jsonResponse({ import_id: importId, season_id: "season-1" }))
-      .mockResolvedValueOnce(jsonResponse({ import_id: importId, season_id: "season-1", idempotent: false }));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const preview = await previewMidseasonImport(mainFiles);
-    await applyMidseasonImport(mainFiles, preview.digest);
-    const status = await loadMidseasonImportStatus(importId);
-    const poolPreview = await previewMidseasonImportPool(importPlayerId, poolFile);
-    await applyMidseasonImportPool(importPlayerId, poolFile, poolPreview.digest);
-    await mapMidseasonImportPlaceholder(importPlayerId, targetUserId);
-    await discardMidseasonImport(importId);
-    await finalizeMidseasonImport(importId);
-
-    expect(status.players[0]?.displayName).toBe("Player One");
-    const mainPreviewRequest = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    if (!(mainPreviewRequest.body instanceof FormData)) {
-      throw new Error("Main import did not submit multipart files.");
-    }
-    expect(mainPreviewRequest.body.get("season")).toBe(mainFiles.season);
-    expect(mainPreviewRequest.body.get("season_sets")).toBe(mainFiles.seasonSets);
-    expect(mainPreviewRequest.body.get("players")).toBe(mainFiles.players);
-    expect(mainPreviewRequest.body.get("matches")).toBe(mainFiles.matches);
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      "/api/v1/admin/midseason-import/preview",
-      expect.objectContaining({ body: expect.any(FormData), method: "POST" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      "/api/v1/admin/midseason-import/apply",
-      expect.objectContaining({ headers: expect.objectContaining({ "X-Import-Digest": "a".repeat(64) }), method: "POST" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      4,
-      `/api/v1/admin/midseason-import/players/${importPlayerId}/pool/preview`,
-      expect.objectContaining({ body: poolFile, method: "POST" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
-      `/api/v1/admin/midseason-import/players/${importPlayerId}/map`,
-      expect.objectContaining({ body: JSON.stringify({ confirmed: true, target_user_id: targetUserId }), method: "POST" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      7,
-      `/api/v1/admin/midseason-import/${importId}/discard`,
-      expect.objectContaining({ body: JSON.stringify({ confirmed: true }), method: "POST" })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      8,
-      `/api/v1/admin/midseason-import/${importId}/finalize`,
-      expect.objectContaining({ body: JSON.stringify({ confirmed: true }), method: "POST" })
     );
   });
 });
