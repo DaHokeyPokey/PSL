@@ -205,6 +205,12 @@ Known limits:
 - Session extensions are permanent: a reset, a backward move or turning the sandbox off does not undo `expires_at` changes that were already committed.
 - The forward adjustment only keeps the server-side session lifetime. It does not extend the browser cookie, whose 14-day max-age runs in real time, so it cannot guarantee that nobody is signed out.
 
+## Season sandbox: switch user
+
+Test-only, behind the same switch as the sandbox clock. `GET /api/v1/sandbox/status` includes a `users` section: up to 200 active, email-verified accounts sorted by username, each with `id`, `username`, `display_name`, and `role_slugs`. `POST /api/v1/sandbox/switch-user` with `{"user_id": "<uuid>"}` signs the caller in as one of them with no password. It revokes the caller's session, sets a new session cookie, writes an `auth.sandbox_switch_user` audit event, and returns `204`. An unknown, disabled, or unverified target returns `404 sandbox_user_not_found`. It shares the sign-in rate limit settings under its own scope, `auth.sandbox_switch_user`.
+
+Warning: any verified tester can switch into any active, verified account, including privileged fixture accounts such as `psl_admin`. Run the sandbox only against an isolated store of test accounts, never one that holds real users.
+
 ## RBAC Roles and Permissions
 
 RBAC is database-backed:

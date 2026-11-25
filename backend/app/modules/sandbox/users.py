@@ -3,14 +3,15 @@ from __future__ import annotations
 import uuid
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
-from app.modules.auth.models import Role, UserRole
+from app.modules.auth.models import Role, UserRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext, AuthRequestContext
-from app.modules.auth.sessions import CreatedUserSession, create_user_session, revoke_user_session
+from app.modules.auth.sessions import CreatedUserSession, create_user_session
 from app.modules.sandbox.schemas import SandboxUserSummary
 from app.modules.seasons.shared import SeasonDbSession
 from app.modules.users.models import User, UserStatus
@@ -20,6 +21,10 @@ SANDBOX_USER_LIMIT = 200
 
 class SandboxUserNotFoundError(Exception):
     pass
+
+
+class SandboxSessionClaimLostError(Exception):
+    """The caller's session was revoked or expired after auth loaded it."""
 
 
 # The users the status lists are exactly the users switch-user accepts.
@@ -73,10 +78,24 @@ async def switch_user(
     result = await db.execute(select(User).where(User.id == target_user_id, *SWITCHABLE_USER))
     target = cast(User | None, result.scalars().first())
     if target is None:
-        # Nothing has been written yet, so the caller's session stays as it was.
+        # No identity, session or audit writes yet, so the caller's session stays as it was.
         raise SandboxUserNotFoundError()
 
     try:
+        # Claim the source session in the database, not on the object auth loaded: of two
+        # overlapping switches from one session, only one can revoke it and go on.
+        now = utc_now()
+        claim = await db.execute(
+            update(UserSession)
+            .where(
+                UserSession.id == previous_session.id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
+            .values(revoked_at=now)
+        )
+        if claim.rowcount != 1:
+            raise SandboxSessionClaimLostError()
         await rbac.ensure_member_role_for_verified_user(
             db, user=target, reason="login_repair", audit=True
         )
@@ -86,7 +105,6 @@ async def switch_user(
             ip_address=request_context.ip_address,
             user_agent=request_context.user_agent,
         )
-        await revoke_user_session(db, previous_session)
         await write_audit_event(
             db,
             action="auth.sandbox_switch_user",

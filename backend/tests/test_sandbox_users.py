@@ -5,12 +5,13 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, event, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -18,11 +19,17 @@ from app import main as app_main
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.modules.audit.models import AuditLog, AuditOutcome
-from app.modules.auth.dependencies import get_auth_rate_limiter
+from app.modules.audit.service import AuditWriteError
+from app.modules.auth.dependencies import get_auth_rate_limiter, require_verified_user
 from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole, UserSession
 from app.modules.auth.rbac import ADMIN_ROLE_SLUG, COMMISSIONER_ROLE_SLUG, MEMBER_ROLE_SLUG
+from app.modules.auth.services import (
+    AuthenticatedSessionContext,
+    get_authenticated_user_for_session,
+)
 from app.modules.auth.sessions import build_user_session
 from app.modules.sandbox import services as sandbox_services
+from app.modules.sandbox import users as sandbox_users
 from app.modules.sandbox.users import list_sandbox_users
 from app.modules.users.models import User, UserStatus
 from tests.support.sandbox_fakes import FakeClockDb
@@ -168,6 +175,17 @@ def _client(app: FastAPI, session_token: str | None) -> TestClient:
     return client
 
 
+def _authenticate(db: Session, token: str) -> AuthenticatedSessionContext:
+    # What get_current_auth_context loads for the request, before the switch runs.
+    context = asyncio.run(
+        get_authenticated_user_for_session(
+            cast(AsyncSession, SyncBackedSession(db)), raw_session_token=token
+        )
+    )
+    assert context is not None
+    return context
+
+
 def _switch_audit_events(db: Session) -> list[AuditLog]:
     return list(
         db.execute(select(AuditLog).where(AuditLog.action == "auth.sandbox_switch_user"))
@@ -270,6 +288,8 @@ def test_switch_user_writes_audit_event(
     )
 
     assert response.status_code == 204
+    # Exactly one replacement session and one success audit for the source session.
+    assert _session_count(db) == 2
     [event] = _switch_audit_events(db)
     assert event.outcome == AuditOutcome.SUCCEEDED
     assert event.actor_user_id == alice.id
@@ -415,3 +435,89 @@ def test_switch_user_keeps_the_sandbox_clock(
     status = _client(app, new_token).get(STATUS_PATH).json()
     assert status["current_user_id"] == str(bob.id)
     assert status["clock"]["offset_seconds"] == three_days
+
+
+def test_switch_user_refuses_a_source_session_revoked_after_auth_loaded_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    db: Session,
+) -> None:
+    alice = _add_user(db, "alice")
+    bob = _add_user(db, "bob")
+    context = _authenticate(db, _sign_in(db, alice))
+    assert context.session is not None
+    # Another request revokes the session and commits after this one authenticated, so the
+    # loaded session object still looks active.
+    db.execute(
+        update(UserSession)
+        .where(UserSession.id == context.session.id)
+        .values(revoked_at=VERIFIED_AT)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    app = _build_app(monkeypatch, tmp_path, db)
+    app.dependency_overrides[require_verified_user] = lambda: context
+
+    response = _client(app, None).post(
+        SWITCH_USER_PATH, json={"user_id": str(bob.id)}, headers=TRUSTED_ORIGIN
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+    assert "set-cookie" not in response.headers
+    assert _session_count(db) == 1
+    assert _switch_audit_events(db) == []
+
+
+def test_overlapping_switches_from_one_session_commit_one_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    db: Session,
+) -> None:
+    alice = _add_user(db, "alice")
+    bob = _add_user(db, "bob")
+    context = _authenticate(db, _sign_in(db, alice))
+    db.commit()
+    app = _build_app(monkeypatch, tmp_path, db)
+    # Both requests passed auth with the same session before either one switched.
+    app.dependency_overrides[require_verified_user] = lambda: context
+
+    responses = [
+        _client(app, None).post(
+            SWITCH_USER_PATH, json={"user_id": str(bob.id)}, headers=TRUSTED_ORIGIN
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [204, 401]
+    assert "set-cookie" not in responses[1].headers
+    assert _session_count(db) == 2
+    [event] = _switch_audit_events(db)
+    assert event.actor_user_id == alice.id
+
+
+def test_switch_user_rolls_everything_back_when_the_audit_write_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    db: Session,
+) -> None:
+    alice = _add_user(db, "alice")
+    bob = _add_user(db, "bob")
+    token = _sign_in(db, alice)
+    db.commit()
+
+    async def failing_audit(*args: object, **kwargs: object) -> None:
+        raise AuditWriteError("Audit event could not be written.")
+
+    monkeypatch.setattr(sandbox_users, "write_audit_event", failing_audit)
+    app = _build_app(monkeypatch, tmp_path, db)
+
+    with pytest.raises(AuditWriteError):
+        _client(app, token).post(
+            SWITCH_USER_PATH, json={"user_id": str(bob.id)}, headers=TRUSTED_ORIGIN
+        )
+
+    # Column reads only: the rollback expired the loaded rows, and SQLite reads them back naive.
+    assert _session_count(db) == 1
+    assert db.execute(select(UserSession.revoked_at)).scalar_one() is None
+    assert db.execute(select(func.count()).select_from(UserRole)).scalar_one() == 0

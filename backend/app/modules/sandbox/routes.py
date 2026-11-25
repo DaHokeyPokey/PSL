@@ -99,4 +99,12 @@ async def switch_user(
             code="sandbox_user_not_found",
             message="User not found.",
         ) from exc
+    except sandbox_users.SandboxSessionClaimLostError as exc:
+        # Same answer as any revoked or expired session.
+        raise ApiError(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="unauthenticated",
+            message="Authentication required.",
+        ) from exc
+    # Only reached after the switch committed.
     set_session_cookie(response, raw_session_token=created.raw_session_token, settings=settings)
