@@ -13,6 +13,8 @@ from app.modules.sandbox.schemas import (
     SandboxClockUpdateRequest,
     SandboxStatusResponse,
 )
+from app.modules.sandbox.seasons import list_season_summaries
+from app.modules.seasons.shared import SeasonDbSession
 
 # Mounted by create_app only when PSL_SANDBOX_ENABLED is on in a local environment.
 router = APIRouter(prefix="/sandbox", tags=["sandbox"])
@@ -25,11 +27,13 @@ def _current_clock() -> SandboxClockResponse:
 @router.get("/status", response_model=SandboxStatusResponse)
 async def get_sandbox_status(
     context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: SeasonDbSession = Depends(get_db_session),
 ) -> SandboxStatusResponse:
     return SandboxStatusResponse(
         enabled=True,
         current_user_id=context.user.id,
         clock=_current_clock(),
+        seasons=await list_season_summaries(db),
     )
 
 

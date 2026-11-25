@@ -7,6 +7,7 @@ from typing import Literal, Self
 from pydantic import AwareDatetime, BaseModel, model_validator
 
 from app.modules.sandbox.services import SandboxClockState
+from app.modules.seasons.models import SeasonStatus
 
 
 class SandboxClockResponse(BaseModel):
@@ -25,11 +26,35 @@ class SandboxClockResponse(BaseModel):
         )
 
 
+class SandboxJumpTarget(BaseModel):
+    key: str
+    label: str
+    target_date: date
+
+
+class SandboxSeasonSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: SeasonStatus
+    phase: str
+    current_week: int | None
+    active_participant_count: int
+    open_regular_match_count: int
+    ready_playoff_match_count: int
+    season_start_date: date | None
+    season_end_date: date | None
+    playoff_start_date: date | None
+    playoff_end_date: date | None
+    playoff_slots: int
+    jump_targets: list[SandboxJumpTarget]
+
+
 class SandboxStatusResponse(BaseModel):
-    # Later sandbox issues add optional sections here (seasons, users).
+    # Later sandbox issues add optional sections here (users).
     enabled: bool
     current_user_id: uuid.UUID
     clock: SandboxClockResponse | None = None
+    seasons: list[SandboxSeasonSummary] = []
 
 
 class SandboxClockUpdateRequest(BaseModel):
