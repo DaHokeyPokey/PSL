@@ -20,6 +20,7 @@ from app import main as app_main
 from app.core.config import Settings
 from app.db.session import get_db_session
 from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.audit.service import write_audit_event
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.auth.models import UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
@@ -575,6 +576,34 @@ def test_a_late_failure_still_records_the_call_once_and_raises(
     assert audit.metadata_json["week_completed"] == 1
     assert audit.metadata_json["clock_advanced"] is False
     assert {row.request_id for row in db.scalars(select(AuditLog))} == {"req-complete-week"}
+
+
+def test_a_failed_recovery_audit_keeps_the_original_error(
+    db: Session,
+    jumps: list[date],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    world = _regular_world(db)
+
+    async def failing_report(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("late failure")
+
+    async def failing_audit(audit_db: Any, **kwargs: Any) -> None:
+        # The row is half written when the audit fails.
+        await write_audit_event(audit_db, **kwargs)
+        raise RuntimeError("audit failure")
+
+    monkeypatch.setattr("app.modules.sandbox.complete_week.report_week_results", failing_report)
+    monkeypatch.setattr("app.modules.sandbox.complete_week.write_audit_event", failing_audit)
+
+    with pytest.raises(RuntimeError, match="late failure"):
+        _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    # The half-written recovery row is rolled back and the failure is logged.
+    assert jumps == []
+    assert _week_audits(db) == []
+    assert "RuntimeError" in caplog.text
 
 
 def test_each_playoff_call_plays_the_ready_round_then_jumps_to_the_next_round(

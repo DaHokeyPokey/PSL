@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ from app.modules.seasons.shared import (
     _participant_counts_as_member,
 )
 from app.modules.users.models import User
+
+logger = logging.getLogger(__name__)
 
 # What to do first in a phase that has no week to complete.
 NEXT_STEP_BY_PHASE = {
@@ -166,8 +169,8 @@ async def complete_week(
 
     Failed work (an adds error, a deck error other than not_enough_cards, a failed side)
     holds the clock, so a retry runs the same week and reuses what was committed. Each call
-    writes one sandbox.week_completed audit row: with the clock move when it moves, FAILED
-    when failed work held the clock or a step raised.
+    past the 404 and 409 checks writes one sandbox.week_completed audit row: with the clock
+    move when it moves, FAILED when failed work held the clock or a step raised.
     """
     now = now or utc_now()
     result = await db.execute(select(Season).where(Season.id == season_id))
@@ -345,8 +348,17 @@ async def complete_week(
     except Exception:
         # Earlier steps may have committed: record the call once anyway, then re-raise.
         await db.rollback()
-        await audit_call(AuditOutcome.FAILED, {"clock_advanced": False, "error": "unexpected"})
-        await db.commit()
+        try:
+            await audit_call(AuditOutcome.FAILED, {"clock_advanced": False, "error": "unexpected"})
+            await db.commit()
+        except Exception as audit_error:
+            # The original error matters more than this audit row.
+            logger.warning(
+                "Sandbox week audit could not be recorded for season %s: %s",
+                season_id,
+                audit_error.__class__.__name__,
+            )
+            await db.rollback()
         raise
     return CompleteWeekOutcome(
         phase=phase,
