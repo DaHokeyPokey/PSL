@@ -13,7 +13,13 @@ from sqlalchemy.orm import Session
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import SeasonDeck
-from app.modules.decks.services import SeasonDeckResult, get_season_deck
+from app.modules.decks.services import (
+    SeasonDeckResult,
+    SeasonDeckValidationError,
+    get_season_deck,
+    save_season_deck_cards,
+)
+from app.modules.sandbox import week_adds
 from app.modules.sandbox.week_adds import (
     SANDBOX_DECK_NAME,
     SandboxDeckOutcome,
@@ -256,7 +262,7 @@ def test_a_closed_window_is_returned_in_the_outcome_not_raised() -> None:
 
     outcome = _fill(world, 1, WEEK_ONE_CLOSED)
 
-    assert outcome == WeekAddsOutcome(error_code="weekly_intake_window_closed")
+    assert outcome == WeekAddsOutcome(error_code="weekly_intake_window_closed", remaining_cards=84)
     assert _pool(world).total() == 0
 
 
@@ -289,8 +295,43 @@ def test_no_allowed_printings_is_returned_in_the_outcome() -> None:
     world.session.execute(update(CardPrinting).values(is_allowed_for_beta=False))
     world.session.commit()
 
-    assert _fill(world, 1, WEEK_ONE) == WeekAddsOutcome(error_code="no_allowed_card_printings")
+    assert _fill(world, 1, WEEK_ONE) == WeekAddsOutcome(
+        error_code="no_allowed_card_printings", remaining_cards=84
+    )
     assert _pool(world).total() == 0
+
+
+def test_an_edit_committed_after_the_allowance_read_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _world()
+    _report_round_one(world, winner_user_id=PLAYER_ID)  # week 2 allows 14 cards
+    hand_picked = world.printings["foil"]
+    read_printings = week_adds._allowed_printings
+
+    async def printings_then_players_own_edit(db: object, *, season: Season) -> list[CardPrinting]:
+        printings = await read_printings(world.db, season=season)
+        # The player's own edit to the same week commits after the helper read the week.
+        await upsert_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=PLAYER_ID,
+            week_number=2,
+            items=[
+                {"card_printing_id": hand_picked.id, "finish": CardFinish.ETCHED, "quantity": 3}
+            ],
+            now=WEEK_TWO,
+        )
+        return printings
+
+    monkeypatch.setattr(week_adds, "_allowed_printings", printings_then_players_own_edit)
+
+    outcome = _fill(world, 2, WEEK_TWO)
+
+    pool = _pool(world)
+    assert pool[(hand_picked.id, CardFinish.ETCHED)] == 3
+    assert pool.total() <= 14
+    assert outcome.added_cards == pool.total() - 3
 
 
 def _deck_cards(world: World) -> dict[str, CardPrinting]:
@@ -407,6 +448,32 @@ def test_updating_the_deck_keeps_the_same_deck() -> None:
         "Bravo": 1,
         "Charlie": 1,
     }
+
+
+def test_a_failed_save_after_the_create_is_reported_and_the_next_run_fills_that_deck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _world(deck_minimum_size=3)
+    cards = _deck_cards(world)
+    _give_pool(world, (cards["bravo"], CardFinish.NONFOIL, 3))
+
+    async def failing_save(*_args: object, **_kwargs: object) -> object:
+        raise SeasonDeckValidationError(code="card_printing_not_available", message="Gone.")
+
+    monkeypatch.setattr(week_adds, "save_season_deck_cards", failing_save)
+    failed = _update_deck(world)
+    [created_id] = world.session.execute(select(SeasonDeck.id)).scalars().all()
+
+    assert failed == SandboxDeckOutcome(
+        deck_id=created_id, error_code="card_printing_not_available"
+    )
+
+    monkeypatch.setattr(week_adds, "save_season_deck_cards", save_season_deck_cards)
+    retried = _update_deck(world)
+
+    assert retried.deck_id == created_id
+    assert retried.error_code is None
+    _assert_legal(_saved_deck(world, retried))
 
 
 @pytest.mark.parametrize(

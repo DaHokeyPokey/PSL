@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +40,9 @@ from app.modules.cards.scryfall_sync import (
 from app.modules.cards.services import SearchDbSession
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
+from app.modules.sandbox import complete_week as sandbox_complete_week
+from app.modules.sandbox import services as sandbox_services
+from app.modules.sandbox import week_results as sandbox_week_results
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -59,6 +63,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
     SeasonPlayoffSeed,
+    SeasonResultSubmission,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -1627,3 +1632,386 @@ def test_exact_import_resolution_keeps_unusable_set_numbers_row_local_in_postgre
         (rows[4], ResolutionStatus.EXACT, None, seven.id),
     ]
     assert len(statements) == 2
+
+
+async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:
+    """A season in its first regular-season week with one open match between two players."""
+    now = datetime.now(UTC)
+    today = season_shared._business_today(now)
+    commissioner_id, one_id, two_id = uuid4(), uuid4(), uuid4()
+    participant_ids = {one_id: uuid4(), two_id: uuid4()}
+    season_id, schedule_id, round_id, match_id = uuid4(), uuid4(), uuid4(), uuid4()
+    async with sessionmaker.begin() as session:
+        for user_id in (commissioner_id, one_id, two_id):
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+        await session.flush()
+        session.add(
+            Season(
+                id=season_id,
+                name=f"Integration Season {season_id.hex[:12]}",
+                status=SeasonStatus.ACTIVE,
+                created_by_user_id=commissioner_id,
+                season_start_date=today,
+                season_end_date=today + timedelta(days=48),
+                playoff_start_date=today + timedelta(days=56),
+                playoff_end_date=today + timedelta(days=70),
+                participant_limit=8,
+                include_commissioner_as_member=False,
+            )
+        )
+        await session.flush()
+        session.add(
+            SeasonParticipant(
+                season_id=season_id,
+                user_id=commissioner_id,
+                role=SeasonParticipantRole.COMMISSIONER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_at=now,
+            )
+        )
+        for user_id, participant_id in participant_ids.items():
+            session.add(
+                SeasonParticipant(
+                    id=participant_id,
+                    season_id=season_id,
+                    user_id=user_id,
+                    role=SeasonParticipantRole.MEMBER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+        session.add(
+            SeasonSchedule(
+                id=schedule_id,
+                season_id=season_id,
+                kind=SeasonScheduleKind.REGULAR_SEASON,
+                status=SeasonScheduleStatus.PUBLISHED,
+                version=1,
+            )
+        )
+        await session.flush()
+        session.add(
+            SeasonScheduleRound(
+                id=round_id,
+                schedule_id=schedule_id,
+                round_number=1,
+                label="Week 1",
+                round_start_date=today,
+            )
+        )
+        await session.flush()
+        session.add(
+            SeasonMatch(
+                id=match_id,
+                season_id=season_id,
+                schedule_id=schedule_id,
+                round_id=round_id,
+                status=SeasonMatchStatus.SCHEDULED,
+                is_bye=False,
+                player_one_participant_id=participant_ids[one_id],
+                player_two_participant_id=participant_ids[two_id],
+                player_one_user_id=one_id,
+                player_two_user_id=two_id,
+            )
+        )
+    return SimpleNamespace(
+        now=now,
+        commissioner_id=commissioner_id,
+        season_id=season_id,
+        match_id=match_id,
+        one_id=one_id,
+        two_id=two_id,
+    )
+
+
+async def _stored_match(sessionmaker: Any, match_id: UUID) -> SimpleNamespace:
+    async with sessionmaker() as session:
+        result = (
+            await session.execute(
+                select(SeasonMatchResult).where(SeasonMatchResult.match_id == match_id)
+            )
+        ).scalar_one()
+        submissions = (
+            (
+                await session.execute(
+                    select(SeasonResultSubmission).where(
+                        SeasonResultSubmission.match_id == match_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        disputes = (
+            (
+                await session.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == "dispute.create", AuditLog.resource_id == match_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return SimpleNamespace(
+        result=result,
+        submissions={submission.user_id: submission for submission in submissions},
+        disputes=disputes,
+    )
+
+
+def _score_of(row: Any) -> tuple[Any, ...]:
+    return (row.winner_user_id, row.player_one_game_wins, row.player_two_game_wins)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_sandbox_week_report_matches_a_manual_report_that_lands_after_its_read_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    seed = 196
+
+    async def overlap() -> tuple[SimpleNamespace, Any, result_services.MatchResultScore]:
+        world = await _seed_sandbox_week(sessionmaker)
+        planned = sandbox_week_results._random_score(
+            world.one_id, world.two_id, random.Random(seed)
+        )
+        # Player two reports the opposite of the score the helper's seed picks.
+        manual = result_services.MatchResultScore(
+            winner_user_id=world.two_id if planned.winner_user_id == world.one_id else world.one_id,
+            player_one_game_wins=planned.player_two_game_wins,
+            player_two_game_wins=planned.player_one_game_wins,
+        )
+        async with sessionmaker() as manual_session:
+            # Holds the season row lock every result write takes, so the helper reads the
+            # week first and then waits; the manual report commits while it waits.
+            await manual_session.execute(
+                select(Season).where(Season.id == world.season_id).with_for_update()
+            )
+            async with sessionmaker() as sandbox_session:
+                report = asyncio.create_task(
+                    sandbox_week_results.report_week_results(
+                        sandbox_session, season_id=world.season_id, random_seed=seed, now=world.now
+                    )
+                )
+                await _wait_for_a_blocked_connection(sessionmaker)
+                await result_services.submit_match_result(
+                    manual_session,
+                    season_id=world.season_id,
+                    match_id=world.match_id,
+                    actor_user_id=world.two_id,
+                    actor_global_roles=(),
+                    score=manual,
+                    now=world.now,
+                )
+                outcome = await report
+        return world, outcome, manual
+
+    world, outcome, manual = integration_loop.run_until_complete(overlap())
+    stored = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
+
+    assert stored.disputes == []
+    assert stored.result.status is SeasonMatchResultStatus.CONFIRMED
+    assert _score_of(stored.result) == _score_of(manual)
+    assert _score_of(stored.submissions[world.one_id]) == _score_of(manual)
+    assert outcome.confirmed_match_ids == (world.match_id,)
+    assert outcome.submissions == ((world.match_id, world.one_id),)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_sandbox_week_report_keeps_a_committed_side_and_a_retry_completes_the_match_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def report(world: SimpleNamespace, **kwargs: Any) -> Any:
+        async with sessionmaker() as session:
+            return await sandbox_week_results.report_week_results(
+                session, season_id=world.season_id, now=world.now, **kwargs
+            )
+
+    world = integration_loop.run_until_complete(_seed_sandbox_week(sessionmaker))
+    # Player two's deck does not exist, so their side fails after player one's side committed.
+    failed = integration_loop.run_until_complete(
+        report(world, season_deck_ids={world.two_id: uuid4()}, random_seed=196)
+    )
+    after_failure = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
+
+    assert failed.confirmed_match_ids == ()
+    assert failed.failed_matches == ((world.match_id, world.two_id, "season_deck_not_found"),)
+    assert failed.submissions == ((world.match_id, world.one_id),)
+    assert after_failure.result.status is SeasonMatchResultStatus.PENDING
+    assert list(after_failure.submissions) == [world.one_id]
+
+    retried = integration_loop.run_until_complete(report(world, random_seed=7))
+    stored = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
+
+    first_side = after_failure.submissions[world.one_id]
+    assert retried.confirmed_match_ids == (world.match_id,)
+    assert retried.submissions == ((world.match_id, world.two_id),)
+    assert stored.result.status is SeasonMatchResultStatus.CONFIRMED
+    assert stored.submissions[world.one_id].id == first_side.id
+    assert _score_of(stored.submissions[world.two_id]) == _score_of(first_side)
+    assert _score_of(stored.result) == _score_of(first_side)
+    assert stored.disputes == []
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_completing_a_sandbox_week_moves_the_clock_after_a_failed_side_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    world = integration_loop.run_until_complete(_seed_sandbox_week(sessionmaker))
+    three_id, removed_id, extra_match_id = uuid4(), uuid4(), uuid4()
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"w{uuid4().hex[:8]}",
+        name="Sandbox Week Set",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+
+    async def add_cards_and_a_removed_players_match() -> None:
+        async with sessionmaker.begin() as session:
+            season = await session.get(Season, world.season_id)
+            assert season is not None
+            schedule_id = (
+                await session.execute(
+                    select(SeasonMatch.schedule_id).where(SeasonMatch.id == world.match_id)
+                )
+            ).scalar_one()
+            round_id = (
+                await session.execute(
+                    select(SeasonMatch.round_id).where(SeasonMatch.id == world.match_id)
+                )
+            ).scalar_one()
+            session.add(card_set)
+            for user_id in (three_id, removed_id):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            season.selected_set_id = card_set.id
+            session.add_all(
+                CardPrinting(
+                    id=uuid4(),
+                    scryfall_id=uuid4(),
+                    set_id=card_set.id,
+                    name=f"Week Card {number}",
+                    search_name=f"week card {number}",
+                    collector_number=str(number),
+                    type_line="Creature",
+                    finishes=["nonfoil"],
+                    color_identity=[],
+                    is_allowed_for_beta=True,
+                )
+                for number in range(12)
+            )
+            participants = {
+                user_id: SeasonParticipant(
+                    id=uuid4(),
+                    season_id=world.season_id,
+                    user_id=user_id,
+                    role=SeasonParticipantRole.MEMBER,
+                    status=participant_status,
+                    joined_at=world.now,
+                )
+                for user_id, participant_status in (
+                    (three_id, SeasonParticipantStatus.ACTIVE),
+                    (removed_id, SeasonParticipantStatus.REMOVED),
+                )
+            }
+            session.add_all(participants.values())
+            await session.flush()
+            # The removed player's side cannot be submitted, so this match fails part-way.
+            session.add(
+                SeasonMatch(
+                    id=extra_match_id,
+                    season_id=world.season_id,
+                    schedule_id=schedule_id,
+                    round_id=round_id,
+                    status=SeasonMatchStatus.SCHEDULED,
+                    is_bye=False,
+                    player_one_participant_id=participants[three_id].id,
+                    player_two_participant_id=participants[removed_id].id,
+                    player_one_user_id=three_id,
+                    player_two_user_id=removed_id,
+                )
+            )
+
+    integration_loop.run_until_complete(add_cards_and_a_removed_players_match())
+
+    async def complete() -> Any:
+        async with sessionmaker() as session:
+            return await sandbox_complete_week.complete_week(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.commissioner_id,
+                include_current_user=False,
+                request_id="req-complete-week-postgres",
+                now=world.now,
+            )
+
+    try:
+        outcome = integration_loop.run_until_complete(complete())
+
+        async def stored() -> tuple[Any, list[str]]:
+            async with sessionmaker() as session:
+                offset = await sandbox_services.read_clock_offset(session)
+                actions = (
+                    (
+                        await session.execute(
+                            select(AuditLog.action).where(
+                                AuditLog.request_id == "req-complete-week-postgres"
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            return offset, list(actions)
+
+        offset, actions = integration_loop.run_until_complete(stored())
+        match = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
+        extra = integration_loop.run_until_complete(_stored_match(sessionmaker, extra_match_id))
+    finally:
+        integration_loop.run_until_complete(_reset_sandbox_clock(sessionmaker))
+
+    today = season_shared._business_today(world.now)
+    assert outcome.week_completed == 1
+    assert outcome.sandbox_date == today + timedelta(days=7)
+    assert sandbox_services.describe_clock(offset).business_today == today + timedelta(days=7)
+    assert sorted(actions) == ["admin.sandbox_clock_set", "sandbox.week_completed"]
+    assert {
+        player.user_id: (player.cards_added, player.deck_card_count, player.matches_reported)
+        for player in outcome.players
+    } == {world.one_id: (84, 40, 1), world.two_id: (84, 40, 1), three_id: (84, 40, 1)}
+    assert outcome.open_matches == (
+        sandbox_complete_week.OpenMatch(
+            match_id=extra_match_id, reason="error", error_code="result_not_found"
+        ),
+    )
+    assert match.result.status is SeasonMatchResultStatus.CONFIRMED
+    assert extra.result.status is SeasonMatchResultStatus.PENDING
+    assert list(extra.submissions) == [three_id]
+
+
+async def _reset_sandbox_clock(sessionmaker: Any) -> None:
+    async with sessionmaker() as session:
+        await sandbox_services.set_clock_offset(session, actor_user_id=None, request_id=None)

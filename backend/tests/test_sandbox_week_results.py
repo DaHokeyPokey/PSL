@@ -616,6 +616,32 @@ def test_the_bracket_is_finalized_as_the_earliest_joined_commissioner(db: Sessio
     assert finalize_audit.actor_user_id == earliest_commissioner
 
 
+def test_equal_join_times_finalize_as_the_lowest_participant_id(db: Session) -> None:
+    world = _four_player_bracket(db)
+    _commissioner_row(db).joined_at = datetime(2026, 5, 20, 12, 0, tzinfo=UTC)
+    joined_at = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+    # Inserted first and with the lower user id, so only participant-id order picks the other.
+    for participant_number, user_number in ((2, 96), (1, 97)):
+        _add(db, _user(uuid.UUID(int=user_number)))
+        _add(
+            db,
+            SeasonParticipant(
+                id=uuid.UUID(int=participant_number),
+                season_id=world.season.id,
+                user_id=uuid.UUID(int=user_number),
+                role=SeasonParticipantRole.COMMISSIONER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="invite",
+                joined_at=joined_at,
+            ),
+        )
+
+    outcome = _play_out_bracket(db, world)
+
+    assert outcome.playoffs_finalized is True
+    assert world.bracket.finalized_by_user_id == uuid.UUID(int=97)
+
+
 def test_the_bracket_is_not_finalized_without_an_active_commissioner(db: Session) -> None:
     world = _four_player_bracket(db)
     _commissioner_row(db).status = SeasonParticipantStatus.REMOVED

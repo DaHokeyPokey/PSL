@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import uuid
+from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,11 +15,14 @@ from app.modules.sandbox.seasons import current_week
 from app.modules.seasons.dashboard import _load_schedule_rounds
 from app.modules.seasons.models import (
     Season,
+    SeasonMatch,
+    SeasonMatchResult,
     SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonPlayoffBracketStatus,
+    SeasonResultSubmission,
     SeasonScheduleKind,
 )
 from app.modules.seasons.playoffs import (
@@ -32,6 +36,8 @@ from app.modules.seasons.results import (
     MatchResultScore,
     ResultDbSession,
     ResultNotFoundError,
+    ResultServiceError,
+    ResultValidationError,
     _load_attempt_submissions,
     _load_published_schedule,
     _load_season,
@@ -56,10 +62,15 @@ SCHEDULE_KIND_BY_PHASE = {
 
 @dataclass(frozen=True, kw_only=True)
 class WeekResultsOutcome:
+    # Each attempted match by its stored status once this call is done with it.
     confirmed_match_ids: tuple[uuid.UUID, ...] = ()
     # Left open because an excluded player has not reported their side yet.
     excluded_match_ids: tuple[uuid.UUID, ...] = ()
     disputed_match_ids: tuple[uuid.UUID, ...] = ()
+    # Left open because a submission failed: (match id, user id, error code).
+    failed_matches: tuple[tuple[uuid.UUID, uuid.UUID, str], ...] = ()
+    # Each side this call submitted: (match id, user id).
+    submissions: tuple[tuple[uuid.UUID, uuid.UUID], ...] = ()
     playoffs_finalized: bool = False
 
 
@@ -104,6 +115,43 @@ async def _current_round_id(
         None,
     ) or next((round_record for round_record in rounds if round_record.round_number == week), None)
     return current.id if current is not None else None
+
+
+async def _locked_match_state(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+) -> tuple[SeasonMatchResultStatus, tuple[SeasonResultSubmission, ...]]:
+    """Re-reads the match under the row locks submit_match_result takes, in its order.
+
+    A manual report is then either already committed here or waits for this transaction.
+    populate_existing refreshes rows this session loaded earlier, which the submission reuses.
+    """
+    for statement in (
+        select(Season).where(Season.id == season_id),
+        select(SeasonMatch).where(SeasonMatch.id == match_id),
+    ):
+        await db.execute(statement.with_for_update().execution_options(populate_existing=True))
+    rows = await db.execute(
+        select(SeasonMatchResult)
+        .where(SeasonMatchResult.match_id == match_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    result = cast(SeasonMatchResult | None, rows.scalars().first())
+    if result is None:
+        return SeasonMatchResultStatus.PENDING, ()
+    submissions = await _load_attempt_submissions(
+        db, match_id=match_id, attempt_number=result.attempt_number
+    )
+    return result.status, submissions
+
+
+def _error_code(exc: ResultServiceError) -> str:
+    if isinstance(exc, ResultValidationError) and exc.blockers:
+        return exc.blockers[0]
+    return exc.code
 
 
 async def _finalize_decided_bracket(
@@ -155,11 +203,20 @@ async def report_week_results(
 ) -> WeekResultsOutcome:
     """Report the current week's open matches with random best-of-three scores.
 
-    Each player's side goes through the normal submission path, acting as that player, so
-    matching sides confirm, deck snapshots are saved and playoff winners advance. In the
-    playoffs, only matches whose two players are already known are reported, one round per
-    call, and the call that decides the last placement match finalizes the bracket.
-    `season_deck_ids` maps a user id to the season deck that player submits with.
+    It attempts the matches that are ready when the call starts: in the regular season the
+    current week's round, in the playoffs every match whose two players are known, which is
+    not necessarily one round label. Matches the bracket creates during the call wait for the
+    next call. Each side goes through the normal submission path, acting as that player, so
+    matching sides confirm, deck snapshots are saved and playoff winners advance.
+
+    Before each side, the match is re-read under the row locks the submission takes. A side
+    that is already in (a manual report, or an earlier call's) sets the score, so this never
+    submits a conflicting score, and a retry keeps every side already committed. A failed
+    side is listed in `failed_matches` and the other matches still run. The playoff bracket
+    is finalized only once every placement match has a winner and an active commissioner
+    exists to act as. The same seed gives the same scores only for the same ordered inputs
+    (matches and existing submissions); it is not a replay guarantee. `season_deck_ids` maps
+    a user id to the season deck that player submits with.
     """
     now = now or utc_now()
     season = await _load_season(db, season_id=season_id)
@@ -168,69 +225,81 @@ async def report_week_results(
     kind = SCHEDULE_KIND_BY_PHASE.get(_lifecycle_state(season, now=now).phase)
     if kind is None:
         return WeekResultsOutcome()
-    schedule = await _load_published_schedule(db, season_id=season.id, kind=kind)
+    schedule = await _load_published_schedule(db, season_id=season_id, kind=kind)
     if schedule is None:
         return WeekResultsOutcome()
     matches = await _load_schedule_matches(db, schedule_id=schedule.id)
     if kind is SeasonScheduleKind.REGULAR_SEASON:
         round_id = await _current_round_id(db, season=season, schedule_id=schedule.id, now=now)
         matches = tuple(match for match in matches if match.round_id == round_id)
-    results = {
-        result.match_id: result for result in await _load_results(db, schedule_id=schedule.id)
+    resolved_match_ids = {
+        result.match_id
+        for result in await _load_results(db, schedule_id=schedule.id)
+        if result.status in RESOLVED_STATUSES
     }
-    deck_ids = season_deck_ids or {}
-    rng = random.Random(random_seed)
-    confirmed: list[uuid.UUID] = []
-    excluded: list[uuid.UUID] = []
-    disputed: list[uuid.UUID] = []
-    # Sorted so the same seed gives the same scores. Matches the bracket creates during this
-    # call are not in this list, so they wait for the next call.
+    # Plain ids, read before any write: a failed submission rolls back and expires the rows.
+    candidates: list[tuple[uuid.UUID, tuple[uuid.UUID, uuid.UUID]]] = []
+    # Sorted so the same seed gives the same scores.
     for match in sorted(matches, key=lambda item: item.id):
         player_one, player_two = match.player_one_user_id, match.player_two_user_id
         if match.is_bye or player_one is None or player_two is None:
             continue
-        result = results.get(match.id)
-        if result is not None and result.status in RESOLVED_STATUSES:
-            continue
-        if result is not None and result.status is SeasonMatchResultStatus.DISPUTED:
-            disputed.append(match.id)
-            continue
-        submissions = (
-            await _load_attempt_submissions(
-                db, match_id=match.id, attempt_number=result.attempt_number
+        if match.id not in resolved_match_ids:
+            candidates.append((match.id, (player_one, player_two)))
+
+    deck_ids = season_deck_ids or {}
+    rng = random.Random(random_seed)
+    by_status: dict[SeasonMatchResultStatus, list[uuid.UUID]] = defaultdict(list)
+    excluded: list[uuid.UUID] = []
+    failed: list[tuple[uuid.UUID, uuid.UUID, str]] = []
+    submitted: list[tuple[uuid.UUID, uuid.UUID]] = []
+    for match_id, players in candidates:
+        while True:
+            status, submissions = await _locked_match_state(
+                db, season_id=season_id, match_id=match_id
             )
-            if result is not None
-            else ()
-        )
-        submitted_user_ids = {submission.user_id for submission in submissions}
-        unsubmitted = [user for user in (player_one, player_two) if user not in submitted_user_ids]
-        if any(user_id in excluded_user_ids for user_id in unsubmitted):
-            excluded.append(match.id)
-            continue
-        # A side that is already in (the tester's own report) sets the score to match.
-        score = (
-            _submission_score(submissions[0])
-            if submissions
-            else _random_score(player_one, player_two, rng)
-        )
-        for user_id in unsubmitted:
-            await submit_match_result(
-                db,
-                season_id=season.id,
-                match_id=match.id,
-                actor_user_id=user_id,
-                actor_global_roles=(),
-                score=score,
-                season_deck_id=deck_ids.get(user_id),
-                now=now,
+            submitted_user_ids = {submission.user_id for submission in submissions}
+            unsubmitted = [user for user in players if user not in submitted_user_ids]
+            if (
+                status is not SeasonMatchResultStatus.PENDING
+                or not unsubmitted
+                or any(user_id in excluded_user_ids for user_id in unsubmitted)
+            ):
+                # Nothing is pending; this only ends the transaction and its row locks.
+                await db.commit()
+                if status is SeasonMatchResultStatus.PENDING:
+                    excluded.append(match_id)
+                else:
+                    by_status[status].append(match_id)
+                break
+            user_id = unsubmitted[0]
+            score = (
+                _submission_score(submissions[0]) if submissions else _random_score(*players, rng)
             )
-        confirmed.append(match.id)
+            try:
+                await submit_match_result(
+                    db,
+                    season_id=season_id,
+                    match_id=match_id,
+                    actor_user_id=user_id,
+                    actor_global_roles=(),
+                    score=score,
+                    season_deck_id=deck_ids.get(user_id),
+                    now=now,
+                )
+            except ResultServiceError as exc:
+                # submit_match_result has rolled back; sides committed before stay.
+                failed.append((match_id, user_id, _error_code(exc)))
+                break
+            submitted.append((match_id, user_id))
     finalized = kind is SeasonScheduleKind.PLAYOFF and await _finalize_decided_bracket(
-        db, season_id=season.id, now=now
+        db, season_id=season_id, now=now
     )
     return WeekResultsOutcome(
-        confirmed_match_ids=tuple(confirmed),
+        confirmed_match_ids=tuple(by_status[SeasonMatchResultStatus.CONFIRMED]),
         excluded_match_ids=tuple(excluded),
-        disputed_match_ids=tuple(disputed),
+        disputed_match_ids=tuple(by_status[SeasonMatchResultStatus.DISPUTED]),
+        failed_matches=tuple(failed),
+        submissions=tuple(submitted),
         playoffs_finalized=finalized,
     )
