@@ -18,6 +18,7 @@ from app.modules.imports.text_parser import parse_text
 from app.modules.imports.xlsx_parser import SheetChoice, parse_xlsx
 
 _ZIP = b"PK\x03\x04"
+_UTF8_BOM = b"\xef\xbb\xbf"
 _TEXT_SUFFIXES = (".txt", ".csv", ".tsv")
 # Content that is never a text import, whatever the file is called.
 _BINARY_SIGNATURES = (
@@ -48,6 +49,8 @@ def parse_import_source(
     `content_type` is accepted and ignored: it is a client hint, not a security boundary.
     """
     if text is not None and data is None:
+        # Every character is at least one UTF-8 byte: reject huge text before encoding it.
+        limits.check_source_size(len(text), limit=limits.MAX_TEXT_BYTES)
         try:
             size = len(text.encode("utf-8"))
         except UnicodeEncodeError:  # lone surrogates
@@ -66,7 +69,9 @@ def parse_import_source(
         if not data.startswith(_ZIP):
             raise _unsupported_format()
         return parse_xlsx(data, kind=kind, sheet_index=sheet_index)
-    if suffix not in _TEXT_SUFFIXES or data.startswith(_BINARY_SIGNATURES) or b"\x00" in data:
+    # The parsers accept one leading BOM, so it must not hide a binary signature.
+    body = data.removeprefix(_UTF8_BOM)
+    if suffix not in _TEXT_SUFFIXES or body.startswith(_BINARY_SIGNATURES) or b"\x00" in body:
         raise _unsupported_format()
     try:
         decoded = data.decode("utf-8")  # keeps a BOM; the parsers strip it

@@ -27,6 +27,7 @@ COLLECTION = ImportKind.COLLECTION
 UNSUPPORTED = (422, "import_unsupported_format")
 INVALID_ENCODING = (422, "import_invalid_encoding")
 TOO_LARGE = (413, "import_too_large")
+BOM = b"\xef\xbb\xbf"
 
 type Call = tuple[str, object, dict[str, object]]
 
@@ -180,6 +181,8 @@ def test_content_type_never_accepts_rejects_or_routes(content_type: str | None) 
         (CSV, "deck.xlsx"),
         (b"4 Opt", "deck.xlsx"),
         (b"%PDF-1.7\n4 Opt\n", "deck.txt"),
+        (BOM + b"%PDF-1.7\n4 Opt\n", "deck.txt"),
+        (BOM + b"PK\x03\x04" + CSV, "deck.csv"),
         (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + CSV, "deck.csv"),
         (gzip.compress(CSV), "deck.csv"),
         (b"\x89PNG\r\n\x1a\n4 Opt", "deck.txt"),
@@ -194,6 +197,8 @@ def test_content_type_never_accepts_rejects_or_routes(content_type: str | None) 
         "csv-as-xlsx",
         "text-as-xlsx",
         "pdf-as-txt",
+        "bom-pdf-as-txt",
+        "bom-zip-as-csv",
         "xls-as-csv",
         "gzip-as-csv",
         "png-as-txt",
@@ -218,7 +223,8 @@ def test_zip_that_is_not_a_workbook_keeps_the_xlsx_parser_error(data: bytes) -> 
 
 @pytest.mark.parametrize("filename", ["deck.txt", "deck.csv", "deck.tsv"])
 def test_text_files_with_nul_bytes_are_unsupported(filename: str) -> None:
-    assert _fatal(data=b"4 Opt\n\x00\x001 Island\n", filename=filename) == UNSUPPORTED
+    for data in (b"4 Opt\n\x00\x001 Island\n", BOM + b"4 Opt\n\x00\x001 Island\n"):
+        assert _fatal(data=data, filename=filename) == UNSUPPORTED
 
 
 @pytest.mark.parametrize("filename", ["deck.txt", "deck.csv", "deck.tsv"])
@@ -312,6 +318,14 @@ def test_pasted_text_is_limited_in_utf8_bytes() -> None:
     # Under the limit in characters, over it in UTF-8 bytes.
     assert _fatal(text="é" * (limits.MAX_TEXT_BYTES // 2 + 1)) == TOO_LARGE
     assert _fatal(text="a" * (limits.MAX_TEXT_BYTES + 1)) == TOO_LARGE
+
+
+def test_pasted_text_over_the_limit_in_characters_is_rejected_before_encoding() -> None:
+    class NeverEncoded(str):
+        def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
+            raise AssertionError("oversized pasted text was encoded")
+
+    assert _fatal(text=NeverEncoded("a" * (limits.MAX_TEXT_BYTES + 1))) == TOO_LARGE
 
 
 def test_uploaded_text_files_get_the_file_limit(monkeypatch: pytest.MonkeyPatch) -> None:
