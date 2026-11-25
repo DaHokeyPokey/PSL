@@ -3,12 +3,14 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
 import { loadProfile, type ProfileCurrentSeason } from "../api/profile";
+import type { SandboxStatus } from "../api/sandbox";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
+import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 
 type NavbarPageConfig = {
@@ -31,6 +33,7 @@ export function AppShell() {
     pathname: string;
     title: string;
   } | null>(null);
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -64,7 +67,11 @@ export function AppShell() {
       return;
     }
     let isCurrent = true;
-    void syncSandboxClock(() => isCurrent);
+    void syncSandboxClock(() => isCurrent).then((status) => {
+      if (isCurrent) {
+        setSandboxStatus(status);
+      }
+    });
     return () => {
       isCurrent = false;
     };
@@ -86,6 +93,7 @@ export function AppShell() {
     if (session.status !== "authenticated") {
       setMenuProfile(null);
       setIsUserMenuOpen(false);
+      setSandboxStatus(null);
     }
   }, [session.status]);
 
@@ -317,6 +325,7 @@ export function AppShell() {
             </div>
           </nav>
         ) : null}
+        {session.status === "authenticated" && sandboxStatus ? <SandboxToolbar status={sandboxStatus} /> : null}
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
