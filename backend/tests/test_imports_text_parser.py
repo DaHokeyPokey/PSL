@@ -139,11 +139,47 @@ def test_printing_hint_only_splits_a_trailing_set_code(
 
 
 @pytest.mark.parametrize(
+    ("line", "collector_number"),
+    [
+        ("1 Winota, Joiner of Forces (IKO) 349 *F*", "349"),
+        ("1 Winota, Joiner of Forces (IKO) *F*", None),
+    ],
+)
+def test_trailing_foil_marker_after_a_printing_hint_sets_the_finish_hint(
+    line: str, collector_number: str | None
+) -> None:
+    result = parse_text(line, kind=ImportKind.DECK)
+
+    assert result.issues == ()
+    row = result.rows[0]
+    assert (row.card_name, row.set_code, row.collector_number, row.finish_hint) == (
+        "Winota, Joiner of Forces",
+        "iko",
+        collector_number,
+        "foil",
+    )
+    assert row.source_text == line
+
+
+def test_foil_marker_without_a_printing_hint_stays_part_of_the_name() -> None:
+    row = parse_text("1 Winota, Joiner of Forces *F*", kind=ImportKind.DECK).rows[0]
+
+    assert (row.card_name, row.set_code, row.finish_hint) == (
+        "Winota, Joiner of Forces *F*",
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
     ("line", "code"),
     [
         ("1 (MH2) 267", "import_missing_card_identity"),
         ("1 (MH2)", "import_missing_card_identity"),
         ("1 Lightning Bolt (M21) 140 extra", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) 140 *F* extra", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) 140 *E*", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) *F* *F*", "import_invalid_printing_hint"),
         ("1 Lightning Bolt )M21(", "import_invalid_printing_hint"),
     ],
 )
