@@ -421,10 +421,7 @@ async def list_commissioner_draft_seasons(
     offset: int,
 ) -> SeasonDraftPage:
     fetch_limit = limit + 1
-    statement = select(Season).where(
-        Season.status == SeasonStatus.DRAFT,
-        Season.is_hidden_import.is_(False),
-    )
+    statement = select(Season).where(Season.status == SeasonStatus.DRAFT)
     if not actor_is_admin:
         statement = statement.join(
             SeasonParticipant,

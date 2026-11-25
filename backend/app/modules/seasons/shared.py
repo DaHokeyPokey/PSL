@@ -600,20 +600,11 @@ async def _load_season_additional_sets(
     return tuple(cast(list[ScryfallSet], result.scalars().all()))
 
 async def _load_season(db: SeasonDbSession, *, season_id: uuid.UUID) -> Season | None:
-    result = await db.execute(
-        select(Season).where(
-            Season.id == season_id,
-            Season.is_hidden_import.is_(False),
-        )
-    )
+    result = await db.execute(select(Season).where(Season.id == season_id))
     return cast(Season | None, result.scalars().first())
 
 async def _load_season_for_update(db: SeasonDbSession, *, season_id: uuid.UUID) -> Season | None:
-    result = await db.execute(
-        select(Season)
-        .where(Season.id == season_id, Season.is_hidden_import.is_(False))
-        .with_for_update()
-    )
+    result = await db.execute(select(Season).where(Season.id == season_id).with_for_update())
     return cast(Season | None, result.scalars().first())
 
 async def _load_user(db: SeasonDbSession, *, user_id: uuid.UUID) -> User | None:

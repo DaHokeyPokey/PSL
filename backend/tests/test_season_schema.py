@@ -1,5 +1,4 @@
 from datetime import date
-from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -186,11 +185,10 @@ def test_seasons_include_settings_and_integrity_checks() -> None:
     }.issubset(index_names)
 
 
-def test_season_hidden_import_flag_defaults_false() -> None:
-    column = Base.metadata.tables["seasons"].c.is_hidden_import
-
-    assert column.nullable is False
-    assert str(cast(Any, column.server_default).arg) == "false"
+def test_midseason_import_schema_is_dropped() -> None:
+    assert "season_imports" not in Base.metadata.tables
+    assert "season_import_players" not in Base.metadata.tables
+    assert "is_hidden_import" not in Base.metadata.tables["seasons"].c
 
 
 def test_season_additional_sets_preserve_order_and_uniqueness() -> None:

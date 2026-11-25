@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -165,6 +167,146 @@ def test_migration_head_and_runtime_search_path(
             assert version_schema == schema
 
     integration_loop.run_until_complete(check_database())
+
+
+_PRE_MIDSEASON_DROP_REVISION = "20260808_0028"
+_MIDSEASON_IMPORT_OBJECTS = {"season_imports", "season_import_players", "seasons.is_hidden_import"}
+
+
+def _run_alembic(*args: str) -> subprocess.CompletedProcess[str]:
+    # A subprocess keeps Alembic's logging setup and asyncio.run() out of the test process.
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=BACKEND_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+async def _midseason_import_objects(engine: AsyncEngine) -> set[str]:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = current_schema()
+                  AND table_name IN ('season_imports', 'season_import_players')
+                UNION ALL
+                SELECT 'seasons.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'seasons'
+                  AND column_name = 'is_hidden_import'
+                """
+            )
+        )
+        return set(result.scalars())
+
+
+def test_midseason_import_schema_is_dropped_at_head(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    objects = integration_loop.run_until_complete(_midseason_import_objects(postgres_engine))
+
+    assert objects == set()
+
+
+@pytest.mark.parametrize("leftover", ["unfinished_import", "hidden_season"])
+def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    leftover: str,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    season_id = uuid4()
+
+    async def insert_leftover() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    created_by_user_id=user_id,
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            if leftover == "hidden_season":
+                await session.execute(
+                    text("UPDATE seasons SET is_hidden_import = true WHERE id = :season_id"),
+                    {"season_id": season_id},
+                )
+            else:
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO season_imports (
+                            id, season_id, source_digest, status,
+                            additional_pack_count, card_pool_as_of_week, created_by_user_id
+                        )
+                        VALUES (:id, :season_id, :digest, 'ready', 0, 1, :user_id)
+                        """
+                    ),
+                    {
+                        "id": uuid4(),
+                        "season_id": season_id,
+                        "digest": season_id.hex * 2,
+                        "user_id": user_id,
+                    },
+                )
+
+    async def current_revision() -> str | None:
+        async with postgres_engine.connect() as connection:
+            version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+            return cast(str | None, version)
+
+    async def delete_rows() -> None:
+        async with postgres_engine.begin() as connection:
+            # Deleting the season cascades to its season_imports row.
+            await connection.execute(
+                text("DELETE FROM seasons WHERE id = :season_id"),
+                {"season_id": season_id},
+            )
+            await connection.execute(
+                text("DELETE FROM users WHERE id = :user_id"),
+                {"user_id": user_id},
+            )
+
+    downgraded = _run_alembic("downgrade", _PRE_MIDSEASON_DROP_REVISION)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        integration_loop.run_until_complete(insert_leftover())
+
+        upgraded = _run_alembic("upgrade", "head")
+
+        assert upgraded.returncode != 0
+        assert "Refusing to drop the midseason import schema" in upgraded.stderr
+        assert (
+            integration_loop.run_until_complete(_midseason_import_objects(postgres_engine))
+            == _MIDSEASON_IMPORT_OBJECTS
+        )
+        assert integration_loop.run_until_complete(current_revision()) == (
+            _PRE_MIDSEASON_DROP_REVISION
+        )
+    finally:
+        integration_loop.run_until_complete(delete_rows())
+        restored = _run_alembic("upgrade", "head")
+        assert restored.returncode == 0, restored.stderr
 
 
 def test_postgres_constraints_row_locks_and_rollback(

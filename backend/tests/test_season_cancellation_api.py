@@ -115,7 +115,6 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
                 id=_uuid_sql(season_id),
                 name=name,
                 slug=name.lower().replace(" ", "-"),
-                is_hidden_import=False,
                 status=SeasonStatus.SCHEDULED.value,
                 created_by_user_id=_uuid_sql(actor_id),
                 season_start_date="2099-06-01",
