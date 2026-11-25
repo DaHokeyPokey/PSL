@@ -3,6 +3,10 @@
 Revision ID: 20261125_0029
 Revises: 20260808_0028
 Create Date: 2026-11-25 00:00:00.000000
+
+downgrade() recreates the season_imports and season_import_players tables empty
+and the seasons.is_hidden_import column with its false default. It does not
+restore any dropped rows or flag values; restore a backup for that.
 """
 
 from collections.abc import Sequence
@@ -19,6 +23,8 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    # Held until commit, so no write can slip in between the counts and the drops.
+    op.execute("LOCK TABLE seasons, season_imports, season_import_players IN ACCESS EXCLUSIVE MODE")
     unfinished_imports = bind.scalar(
         sa.text("SELECT count(*) FROM season_imports WHERE status <> 'finalized'")
     )

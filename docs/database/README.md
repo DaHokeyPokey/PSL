@@ -113,6 +113,18 @@ Image channels, digest publication, and protecting a rollback digest from GHCR c
 4. Do not blindly run `alembic downgrade` or restore production data. Use a migration-specific recovery plan and explicit operator approval; restore a verified backup when forward repair is unsafe.
 5. After migration succeeds, start the pinned web image. Roll back by setting `PSL_IMAGE` to a known-good `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` and rerunning this sequence only after confirming older code supports the current migrated schema.
 
+### Migration 0029 cutover
+
+Migration `20261125_0029` drops the midseason import schema: tables `season_imports` and `season_import_players`, and column `seasons.is_hidden_import`. Run it as a planned cutover in each environment (the remote dev database and the deployed app):
+
+1. Take a restorable database backup.
+2. Stop the running app so no traffic or writers reach the database. The upgrade locks `seasons`, `season_imports`, and `season_import_players`, so it waits for any open transaction on them.
+3. Run `alembic upgrade head` from the new image as a one-off (the `migrate` service in [Beta Compose](#beta-compose)), before any web process starts.
+4. If it refuses or fails, start the old image again. The upgrade refuses before dropping anything while an unfinished import or a hidden season remains, and any other failure rolls back the whole migration transaction.
+5. On success, start the new image.
+
+After `0029`, rolling back only the image is unsafe: older code expects `seasons.is_hidden_import`. Recover by restoring the backup and starting the old image. `alembic downgrade` to `20260808_0028` recreates both tables empty and the `is_hidden_import` column with its `false` default; it does not restore dropped rows or flag values.
+
 
 ### Avatar volume backup and restore
 

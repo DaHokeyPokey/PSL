@@ -216,7 +216,7 @@ def test_midseason_import_schema_is_dropped_at_head(
 
 
 @pytest.mark.parametrize("leftover", ["unfinished_import", "hidden_season"])
-def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
+def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
     leftover: str,
@@ -225,7 +225,7 @@ def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
     user_id = uuid4()
     season_id = uuid4()
 
-    async def insert_leftover() -> None:
+    async def insert_season() -> None:
         async with sessionmaker.begin() as session:
             session.add(
                 User(
@@ -245,14 +245,16 @@ def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
                     participant_limit=8,
                 )
             )
-            await session.flush()
+
+    async def upgrade_while_the_leftover_is_uncommitted() -> tuple[int, str]:
+        async with sessionmaker() as writer:
             if leftover == "hidden_season":
-                await session.execute(
+                await writer.execute(
                     text("UPDATE seasons SET is_hidden_import = true WHERE id = :season_id"),
                     {"season_id": season_id},
                 )
             else:
-                await session.execute(
+                await writer.execute(
                     text(
                         """
                         INSERT INTO season_imports (
@@ -269,6 +271,23 @@ def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
                         "user_id": user_id,
                     },
                 )
+            migration = subprocess.Popen(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=BACKEND_ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                # The migration must wait on the writer's locks, then see its committed row.
+                await _wait_for_a_blocked_connection(sessionmaker)
+                await writer.commit()
+                _, stderr = migration.communicate(timeout=120)
+            finally:
+                if migration.poll() is None:
+                    migration.kill()
+                    migration.communicate()
+        return migration.returncode, stderr
 
     async def current_revision() -> str | None:
         async with postgres_engine.connect() as connection:
@@ -290,12 +309,14 @@ def test_midseason_import_drop_refuses_to_surface_hidden_seasons(
     downgraded = _run_alembic("downgrade", _PRE_MIDSEASON_DROP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
-        integration_loop.run_until_complete(insert_leftover())
+        integration_loop.run_until_complete(insert_season())
 
-        upgraded = _run_alembic("upgrade", "head")
+        returncode, stderr = integration_loop.run_until_complete(
+            upgrade_while_the_leftover_is_uncommitted()
+        )
 
-        assert upgraded.returncode != 0
-        assert "Refusing to drop the midseason import schema" in upgraded.stderr
+        assert returncode != 0
+        assert "Refusing to drop the midseason import schema" in stderr
         assert (
             integration_loop.run_until_complete(_midseason_import_objects(postgres_engine))
             == _MIDSEASON_IMPORT_OBJECTS
