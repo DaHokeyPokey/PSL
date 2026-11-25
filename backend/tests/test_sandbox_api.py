@@ -111,6 +111,7 @@ def test_sandbox_status_returns_current_user_for_verified_user(
         "enabled": True,
         "current_user_id": str(context.user.id),
         "seasons": [],
+        "users": [],
     }
 
 

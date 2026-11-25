@@ -176,9 +176,12 @@ def _sqlite_column_type(column_type: object) -> str:
 def _quoted_identifier(identifier: str) -> str:
     return f'"{identifier}"'
 
-def _create_cancel_cleanup_sqlite_tables(session: Session) -> None:
-    table_names = {model.__table__.name for model in SQLITE_CANCEL_MODELS}
-    for model in SQLITE_CANCEL_MODELS:
+def _create_cancel_cleanup_sqlite_tables(
+    session: Session,
+    models: tuple[Any, ...] = SQLITE_CANCEL_MODELS,
+) -> None:
+    table_names = {model.__table__.name for model in models}
+    for model in models:
         table = model.__table__
         column_definitions = []
         for column in table.columns:

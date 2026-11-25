@@ -91,6 +91,7 @@ class FakeAuthRateLimiter:
         ("/api/v1/auth/password-reset/request", "auth.password_reset_request"),
         ("/api/v1/auth/password-reset/confirm", "auth.password_reset_confirm"),
         ("/api/v1/auth/password-change", "auth.password_change"),
+        ("/api/v1/sandbox/switch-user", "auth.sandbox_switch_user"),
         ("/api/v1/auth/logout", None),
     ],
 )
