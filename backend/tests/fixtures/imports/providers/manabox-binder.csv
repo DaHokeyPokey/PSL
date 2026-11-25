@@ -1,0 +1,5 @@
+Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Signed,Condition,Language,Proxy,Purchase price currency,Added
+Lightning Bolt,M11,Magic 2011,149,normal,common,4,10001,00000000-0000-4000-8000-000000000101,1.00,false,false,false,near_mint,en,false,USD,2026-11-24T12:00:00.000Z
+"Borrowing 100,000 Arrows",PTK,Portal Three Kingdoms,26,normal,uncommon,2,10002,00000000-0000-4000-8000-000000000102,,false,false,false,lightly_played,en,false,USD,2026-11-24T12:01:00.000Z
+"Delver of Secrets // Insectile Aberration",ISD,Innistrad,51,foil,common,1,10003,00000000-0000-4000-8000-000000000103,0.08,false,false,false,near_mint,fr,false,EUR,2026-11-24T12:02:00.000Z
+Sol Ring,CMR,Commander Legends,472,etched,uncommon,1,10004,00000000-0000-4000-8000-000000000104,3.50,false,false,false,near_mint,en,false,EUR,2026-11-24T12:03:00.000Z

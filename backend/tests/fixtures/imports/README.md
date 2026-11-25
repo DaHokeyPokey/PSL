@@ -21,6 +21,19 @@ Across the corpus, keep at least one each of: exact Scryfall-ID row, ambiguous
 name-only row, duplicate printing, unsupported section, Unicode card name, and
 malformed row.
 
+## Provider exports
+
+ManaBox (#104), column layouts verified 2026-11-24 from public sources (ManaBox does
+not publish its export columns). Values, IDs, prices, binders and timestamps are made up.
+
+- `providers/manabox-collection.csv`: collection export, current 20-column layout.
+- `providers/manabox-collection-legacy.csv`: older 18-column collection layout (no
+  Signed, no Proxy).
+- `providers/manabox-binder.csv`: binder/list export, 18 columns (no Binder Name, no
+  Binder Type).
+- ManaBox decks export as Arena-style text; `tests/test_imports_manabox.py` keeps
+  those lines inline.
+
 ## Rules
 
 - Synthetic data only: no real user's collection or deck, no account IDs, emails,
