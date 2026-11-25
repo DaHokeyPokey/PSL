@@ -313,6 +313,32 @@ def test_header_rules_match_csv() -> None:
     assert _fatal(_workbook(("Deck", [["Name"], ["Opt"]]))) == (422, "import_invalid_header")
 
 
+def test_scryfall_id_column_matches_csv() -> None:
+    card_id = "00000000-0000-4000-8000-000000000006"
+    data = _workbook(
+        (
+            "Deck",
+            [
+                ["Quantity", "SCRYFALL ID", "Name", "Set", "Collector Number"],
+                [1, card_id, "Opt", "XLN", 65],
+                [1, card_id.replace("-", ""), "Ponder", None, None],
+                [2, card_id.upper(), None, None, None],
+            ],
+        )
+    )
+
+    result = _parsed(data)
+
+    assert _issues(result) == [(3, "import_invalid_scryfall_id")]
+    assert [
+        (row.line_number, row.card_name, row.set_code, row.collector_number, row.scryfall_id)
+        for row in result.rows
+    ] == [
+        (2, "Opt", "xln", "65", UUID(card_id)),
+        (4, None, None, None, UUID(card_id)),
+    ]
+
+
 def test_formulas_are_never_evaluated() -> None:
     cached = _parsed(
         _with_sheet_xml(

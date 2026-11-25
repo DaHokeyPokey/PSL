@@ -146,6 +146,33 @@ def test_malformed_scryfall_id_is_a_row_issue(card_name: str | None) -> None:
     assert _issue_code(result) == "import_invalid_scryfall_id"
 
 
+@pytest.mark.parametrize(
+    "value",
+    [SCRYFALL_ID, SCRYFALL_ID.lower(), f"\t {SCRYFALL_ID.lower()} \n"],
+    ids=["uppercase", "lowercase", "surrounding-whitespace"],
+)
+def test_canonical_scryfall_id_is_accepted(value: str) -> None:
+    row = _row(scryfall_id=value)
+
+    assert isinstance(row, ImportRow)
+    assert row.scryfall_id == UUID(SCRYFALL_ID)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{{{SCRYFALL_ID}}}",
+        f"urn:uuid:{SCRYFALL_ID}",
+        SCRYFALL_ID.replace("-", ""),
+        "0000579F7B35-4ED3-B44C-DB2A-538066FE",
+        "\N{FULLWIDTH DIGIT ZERO}" + SCRYFALL_ID[1:],
+    ],
+    ids=["braces", "urn", "unhyphenated", "misplaced-hyphens", "non-ascii-digit"],
+)
+def test_non_canonical_scryfall_id_is_a_row_issue(value: str) -> None:
+    assert _issue_code(_row(scryfall_id=value)) == "import_invalid_scryfall_id"
+
+
 def test_card_name_is_trimmed() -> None:
     row = _row(card_name="  Lightning Bolt  ")
 
