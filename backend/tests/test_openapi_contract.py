@@ -52,6 +52,12 @@ def test_checked_in_openapi_artifact_matches_export() -> None:
     assert OPENAPI_OUTPUT_PATH.read_text(encoding="utf-8") == render_openapi()
 
 
+def test_checked_in_openapi_artifact_has_no_midseason_import_paths() -> None:
+    from scripts.export_openapi import OPENAPI_OUTPUT_PATH
+
+    assert "/midseason-import" not in OPENAPI_OUTPUT_PATH.read_text(encoding="utf-8")
+
+
 def test_export_script_runs_without_pythonpath() -> None:
     backend_root = Path(__file__).resolve().parents[1]
     environment = os.environ.copy()

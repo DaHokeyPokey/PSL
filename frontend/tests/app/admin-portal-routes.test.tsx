@@ -238,20 +238,13 @@ describe("Admin portal routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("previews four-file midseason imports from an Admin-only workflow", async () => {
+  it("no longer offers midseason import and falls back to Members for its old path", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) {
         return Promise.resolve(verifiedUserResponse([], ["admin"]));
       }
-      if (url.includes("/admin/midseason-import/preview")) {
-        return Promise.resolve(
-          jsonResponse({
-            digest: "a".repeat(64),
-            is_valid: true,
-            aggregates: { player_count: 1 },
-            errors: []
-          })
-        );
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(membersResponse());
       }
       return Promise.resolve(jsonResponse({}));
     });
@@ -259,73 +252,10 @@ describe("Admin portal routes", () => {
 
     renderAt("/admin/midseason-import");
 
-    expect(await screen.findByRole("heading", { name: "Midseason import" })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Season CSV"), {
-      target: { files: [new File(["season"], "season.csv", { type: "text/csv" })] }
-    });
-    fireEvent.change(screen.getByLabelText("Season sets CSV"), {
-      target: { files: [new File(["sets"], "season_sets.csv", { type: "text/csv" })] }
-    });
-    fireEvent.change(screen.getByLabelText("Players CSV"), {
-      target: { files: [new File(["players"], "players.csv", { type: "text/csv" })] }
-    });
-    fireEvent.change(screen.getByLabelText("Matches CSV"), {
-      target: { files: [new File(["matches"], "matches.csv", { type: "text/csv" })] }
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
-
-    expect(await screen.findByText("1 imported player")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Confirm hidden import" })).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/admin/midseason-import/preview",
-      expect.objectContaining({ body: expect.any(FormData), method: "POST" })
-    );
-  });
-
-  it("does not expose midseason import to non-Admin users", async () => {
-    const fetchMock = vi.fn(async () => verifiedUserResponse(["user_management.read"], ["member"]));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/admin/midseason-import");
-
-    expect(await screen.findByText("You do not have permission to view Midseason import.")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not retry a created hidden import when status loading fails", async () => {
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if (url.includes("/auth/me")) {
-        return Promise.resolve(verifiedUserResponse([], ["admin"]));
-      }
-      if (url.includes("/admin/midseason-import/preview")) {
-        return Promise.resolve(jsonResponse({ digest: "a".repeat(64), is_valid: true, aggregates: {}, errors: [] }));
-      }
-      if (url.includes("/admin/midseason-import/apply") && init?.method === "POST") {
-        return Promise.resolve(jsonResponse({ import_id: "import-1", season_id: "season-1", status: "awaiting_pools" }));
-      }
-      if (url.includes("/admin/midseason-import/import-1/status")) {
-        return Promise.reject(new Error("status unavailable"));
-      }
-      return Promise.resolve(jsonResponse({}));
-    });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/admin/midseason-import");
-
-    await screen.findByRole("heading", { name: "Midseason import" });
-    for (const [label, name] of [["Season CSV", "season.csv"], ["Season sets CSV", "season_sets.csv"], ["Players CSV", "players.csv"], ["Matches CSV", "matches.csv"]] as const) {
-      fireEvent.change(screen.getByLabelText(label), {
-        target: { files: [new File([name], name, { type: "text/csv" })] }
-      });
-    }
-    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
-    await screen.findByRole("button", { name: "Confirm hidden import" });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm hidden import" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create hidden import" }));
-
-    expect(await screen.findByText("Hidden import created, but status could not load. Load status with its import ID.")).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Confirm import action" })).toBeNull();
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/admin/midseason-import/apply"))).toHaveLength(1);
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
+    expect(within(sectionNav).queryByText("Midseason import")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("midseason-import"))).toBe(false);
   });
 
   it("allows Admin users to load Admin data without effective permissions", async () => {

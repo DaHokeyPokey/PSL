@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Literal, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -26,15 +26,6 @@ class AdminAccountInviteRequest(BaseModel):
         if not EMAIL_PATTERN.fullmatch(normalized.casefold()):
             raise ValueError("Enter a valid email address.")
         return normalized
-
-
-class AdminConfirmedActionRequest(BaseModel):
-    confirmed: Literal[True]
-
-
-class AdminPlaceholderMappingRequest(BaseModel):
-    target_user_id: uuid.UUID
-    confirmed: Literal[True]
 
 
 class AdminAccountInviteResponse(BaseModel):
@@ -300,13 +291,11 @@ class AdminScryfallSyncStatusResponse(BaseModel):
 __all__ = [
     "AdminAuditLogListResponse",
     "AdminAuditLogResponse",
-    "AdminConfirmedActionRequest",
     "AdminCreateRoleRequest",
     "AdminHealthResponse",
     "AdminMemberListResponse",
     "AdminMemberResponse",
     "AdminPaginationResponse",
-    "AdminPlaceholderMappingRequest",
     "AdminPermissionResponse",
     "AdminRbacPermissionsResponse",
     "AdminRbacRolesResponse",

@@ -339,6 +339,60 @@ def test_frontend_static_spa_is_served_when_build_exists(tmp_path: Path) -> None
     assert image_response.headers["content-type"] == "image/png"
 
 
+def _packaged_app_client(tmp_path: Path) -> TestClient:
+    frontend_dist = tmp_path / "dist"
+    frontend_dist.mkdir()
+    (frontend_dist / "index.html").write_text("<main>PSL app shell</main>", encoding="utf-8")
+    (frontend_dist / "psl-symbol.png").write_bytes(b"png-data")
+    return TestClient(app_main.create_app(frontend_dist=frontend_dist))
+
+
+_RETIRED_ID = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/v1/admin/midseason-import/preview"),
+        ("POST", "/api/v1/admin/midseason-import/apply"),
+        ("GET", f"/api/v1/admin/midseason-import/{_RETIRED_ID}/status"),
+        ("POST", f"/api/v1/admin/midseason-import/{_RETIRED_ID}/discard"),
+        ("POST", f"/api/v1/admin/midseason-import/{_RETIRED_ID}/finalize"),
+        ("POST", f"/api/v1/admin/midseason-import/players/{_RETIRED_ID}/map"),
+        ("POST", f"/api/v1/admin/midseason-import/players/{_RETIRED_ID}/pool/preview"),
+        ("POST", f"/api/v1/admin/midseason-import/players/{_RETIRED_ID}/pool/apply"),
+        ("GET", "/api/v1/missing"),
+        ("POST", "/api/v1/missing"),
+        ("DELETE", "/api/v1/missing"),
+    ],
+)
+def test_packaged_app_returns_not_found_for_unknown_api_paths_on_any_method(
+    tmp_path: Path,
+    method: str,
+    path: str,
+) -> None:
+    response = _packaged_app_client(tmp_path).request(method, path)
+
+    assert response.status_code == 404
+    assert response.json() == {"error": {"code": "not_found", "message": "Not found."}}
+
+
+def test_packaged_app_keeps_spa_navigation_static_files_and_method_not_allowed(
+    tmp_path: Path,
+) -> None:
+    client = _packaged_app_client(tmp_path)
+
+    deep_link_response = client.get("/admin/members")
+    static_response = client.get("/psl-symbol.png")
+    wrong_method_response = client.post("/api/v1/auth/me")
+
+    assert deep_link_response.status_code == 200
+    assert "PSL app shell" in deep_link_response.text
+    assert static_response.status_code == 200
+    assert static_response.content == b"png-data"
+    assert wrong_method_response.status_code == 405
+
+
 def test_non_auth_api_routes_require_verified_or_admin_user() -> None:
     allowed_public_api_prefixes = {"/api/v1/auth/"}
     protected_dependency_calls = {require_admin_user, require_verified_user}

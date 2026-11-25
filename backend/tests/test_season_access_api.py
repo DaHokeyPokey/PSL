@@ -39,7 +39,7 @@ def test_draft_season_detail_is_hidden_from_regular_member() -> None:
         user_id=member.id,
         role=SeasonParticipantRole.MEMBER,
         status=SeasonParticipantStatus.ACTIVE,
-        joined_via="midseason_import",
+        joined_via="invite_acceptance",
     )
     db = FakeSeasonSession([[season], [participant]])
 
