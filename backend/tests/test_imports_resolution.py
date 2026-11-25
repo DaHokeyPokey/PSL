@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import pytest
@@ -13,7 +14,11 @@ from sqlalchemy.orm import Session
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
-from app.modules.imports.resolution import RowResolution, resolve_exact_printings
+from app.modules.imports.resolution import (
+    RowResolution,
+    resolve_exact_printings,
+    resolve_printings,
+)
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _cancel_cleanup_engine,
@@ -50,11 +55,20 @@ def _printing(set_id: uuid.UUID, collector_number: str, **overrides: object) -> 
     return CardPrinting(**values)
 
 
+def _named(
+    set_id: uuid.UUID, collector_number: str, name: str, **overrides: object
+) -> CardPrinting:
+    # search_name is the Scryfall name casefolded, as the sync stores it.
+    return _printing(set_id, collector_number, name=name, search_name=name.casefold(), **overrides)
+
+
 @pytest.fixture
 def catalog() -> Generator[Catalog]:
     tst = _set_record(code="tst")
     blocked = _set_record(code="blk", is_allowed_for_beta=False)
     dup = _set_record(code="dup")
+    old = _set_record(code="old", name="Old Set", released_at=date(2020, 1, 1))
+    undated = _set_record(code="nul", name="Undated Set", released_at=None)
     printings = {
         "bolt": _printing(tst.id, "42"),
         "letter": _printing(tst.id, "123a"),
@@ -66,6 +80,21 @@ def catalog() -> Generator[Catalog]:
         "blocked_set": _printing(blocked.id, "1"),
         "dup_en": _printing(dup.id, "5", lang="en"),
         "dup_ja": _printing(dup.id, "5", lang="ja"),
+        # Name-stage cards; the Opt printings are inserted out of candidate order.
+        "opt_undated_en": _named(undated.id, "1", "Opt", lang="en"),
+        "opt_old": _named(old.id, "9", "Opt"),
+        "opt_tst_31": _named(tst.id, "31", "Opt"),
+        "opt_undated_ja": _named(undated.id, "1", "Opt", lang="ja"),
+        "opt_dup": _named(dup.id, "9", "Opt"),
+        "opt_tst_30": _named(tst.id, "30", "Opt"),
+        "opt_disallowed": _named(tst.id, "32", "Opt", is_allowed_for_beta=False),
+        "opt_blocked_set": _named(blocked.id, "9", "Opt"),
+        "helix": _named(tst.id, "50", "Lightning Helix"),
+        "fire_ice": _named(tst.id, "60", "Fire // Ice"),
+        "delver": _named(tst.id, "61", "Delver of Secrets // Insectile Aberration"),
+        "hans": _named(tst.id, "62", "Ach! Hans, Run!"),
+        "forbidden": _named(tst.id, "63", "Forbidden Card", is_allowed_for_beta=False),
+        "forbidden_blocked_set": _named(blocked.id, "63", "Forbidden Card"),
     }
     engine = _cancel_cleanup_engine()
     statements: list[str] = []
@@ -76,7 +105,7 @@ def catalog() -> Generator[Catalog]:
 
     with Session(engine, expire_on_commit=False) as session:
         _create_cancel_cleanup_sqlite_tables(session, models=(ScryfallSet, CardPrinting))
-        session.add_all([tst, blocked, dup])
+        session.add_all([tst, blocked, dup, old, undated])
         session.flush()
         session.add_all(printings.values())
         session.commit()
@@ -108,6 +137,19 @@ def _row(
 def _resolve(catalog: Catalog, *rows: ImportRow) -> tuple[RowResolution, ...]:
     catalog.statements.clear()
     return asyncio.run(resolve_exact_printings(SQLiteSeasonSession(catalog.session), rows))
+
+
+def _resolve_all(catalog: Catalog, *rows: ImportRow) -> tuple[RowResolution, ...]:
+    catalog.statements.clear()
+    return asyncio.run(resolve_printings(SQLiteSeasonSession(catalog.session), rows))
+
+
+def _named_row(line_number: int, card_name: str | None, set_code: str | None = None) -> ImportRow:
+    return _row(line_number, card_name=card_name, set_code=set_code)
+
+
+def _candidate_ids(resolution: RowResolution) -> list[uuid.UUID]:
+    return [candidate.card.id for candidate in resolution.candidates]
 
 
 def _printing_id(resolution: RowResolution) -> uuid.UUID | None:
@@ -341,3 +383,237 @@ def test_the_query_count_does_not_grow_with_the_row_count(catalog: Catalog) -> N
     expected = [bolt.id, catalog.printings["seven"].id]
     assert [_printing_id(r) for r in small] == [_printing_id(r) for r in large[:2]] == expected
     assert {r.status for r in large[2:]} == {ResolutionStatus.UNRESOLVED}
+
+
+# Name stage (#109, AID-043).
+
+
+def _opt_candidate_ids(catalog: Catalog) -> list[uuid.UUID]:
+    # Newest set first (nulls last), then set code, collector number and printing id.
+    p = catalog.printings
+    undated = sorted([p["opt_undated_en"].id, p["opt_undated_ja"].id])
+    return [p["opt_dup"].id, p["opt_tst_30"].id, p["opt_tst_31"].id, p["opt_old"].id, *undated]
+
+
+def test_a_name_with_one_allowed_printing_resolves_after_case_and_space_folding(
+    catalog: Catalog,
+) -> None:
+    rows = (
+        _named_row(1, "  LIGHTNING HELIX "),
+        _named_row(2, "ach! HANS, run!"),
+        # Punctuation is compared as written, never stripped.
+        _named_row(3, "Ach Hans Run"),
+    )
+
+    resolutions = _resolve_all(catalog, *rows)
+
+    assert [r.row for r in resolutions] == list(rows)
+    assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, None, catalog.printings["helix"].id),
+        (ResolutionStatus.EXACT, None, catalog.printings["hans"].id),
+        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None),
+    ]
+    helix = resolutions[0]
+    assert helix.printing is not None
+    assert helix.printing.card.name == "Lightning Helix"
+    assert helix.printing.set_record.code == "tst"
+    assert (helix.candidates, helix.candidate_count) == ((), 0)
+
+
+def test_full_split_and_double_faced_names_match_but_a_single_face_does_not(
+    catalog: Catalog,
+) -> None:
+    resolutions = _resolve_all(
+        catalog,
+        _named_row(1, "FIRE // ICE"),
+        _named_row(2, "Delver of Secrets // Insectile Aberration"),
+        _named_row(3, "Fire"),
+        _named_row(4, "Delver of Secrets"),
+    )
+
+    assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, None, catalog.printings["fire_ice"].id),
+        (ResolutionStatus.EXACT, None, catalog.printings["delver"].id),
+        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None),
+        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None),
+    ]
+
+
+def test_a_name_with_several_allowed_printings_is_ambiguous_with_ordered_candidates(
+    catalog: Catalog,
+) -> None:
+    (resolution,) = _resolve_all(catalog, _named_row(4, "Opt"))
+
+    assert resolution.status is ResolutionStatus.AMBIGUOUS
+    assert resolution.printing is None
+    assert resolution.issue is not None
+    assert resolution.issue.code == "import_ambiguous_card_name"
+    assert resolution.issue.line_number == 4
+    assert "Opt" not in resolution.issue.message
+    # Allowed printings only: the disallowed printing and the blocked set's are left out.
+    assert _candidate_ids(resolution) == _opt_candidate_ids(catalog)
+    assert resolution.candidate_count == 6
+    first = resolution.candidates[0]
+    assert (first.card.name, first.card.collector_number) == ("Opt", "9")
+    assert (first.set_record.code, first.set_record.name) == ("dup", "Test Set")
+
+
+def test_a_set_code_limits_the_name_match_and_falls_back_when_it_finds_nothing(
+    catalog: Catalog,
+) -> None:
+    resolutions = _resolve_all(
+        catalog,
+        _named_row(1, "Opt", " OLD "),
+        _named_row(2, "Opt", "TST"),
+        # The only Opt in "blk" is not allowed, so every allowed Opt is a candidate.
+        _named_row(3, "Opt", "blk"),
+        _named_row(4, "Opt", "zzz"),
+        _named_row(5, "Lightning Helix", "old"),
+    )
+
+    p = catalog.printings
+    assert [(r.status, _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, p["opt_old"].id),
+        (ResolutionStatus.AMBIGUOUS, None),
+        (ResolutionStatus.AMBIGUOUS, None),
+        (ResolutionStatus.AMBIGUOUS, None),
+        (ResolutionStatus.EXACT, p["helix"].id),
+    ]
+    assert _candidate_ids(resolutions[1]) == [p["opt_tst_30"].id, p["opt_tst_31"].id]
+    assert resolutions[1].candidate_count == 2
+    assert _candidate_ids(resolutions[2]) == _candidate_ids(resolutions[3])
+    assert _candidate_ids(resolutions[2]) == _opt_candidate_ids(catalog)
+
+
+def test_names_with_no_allowed_printing_or_no_printing_are_unresolved(catalog: Catalog) -> None:
+    resolutions = _resolve_all(
+        catalog,
+        _named_row(1, "Forbidden Card"),
+        _named_row(2, "Forbidden Card", "tst"),
+        _named_row(3, "Nonexistent Card"),
+    )
+
+    assert [(r.status, _code(r)) for r in resolutions] == [
+        (ResolutionStatus.UNRESOLVED, "import_printing_not_allowed"),
+        (ResolutionStatus.UNRESOLVED, "import_printing_not_allowed"),
+        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name"),
+    ]
+    assert all(r.printing is None and r.candidates == () for r in resolutions)
+
+
+def test_duplicate_imported_names_resolve_every_row_from_one_query(catalog: Catalog) -> None:
+    rows = (
+        _named_row(1, "Opt"),
+        _named_row(2, "Lightning Helix"),
+        _named_row(3, " OPT"),
+        _named_row(4, "lightning helix"),
+    )
+
+    resolutions = _resolve_all(catalog, *rows)
+
+    helix = catalog.printings["helix"].id
+    assert [r.row for r in resolutions] == list(rows)
+    assert [(r.status, _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.AMBIGUOUS, None),
+        (ResolutionStatus.EXACT, helix),
+        (ResolutionStatus.AMBIGUOUS, None),
+        (ResolutionStatus.EXACT, helix),
+    ]
+    assert _candidate_ids(resolutions[0]) == _candidate_ids(resolutions[2])
+    assert _candidate_ids(resolutions[0]) == _opt_candidate_ids(catalog)
+    assert len(catalog.statements) == 1
+
+
+def test_only_rows_without_any_exact_identifier_fall_back_to_the_name(catalog: Catalog) -> None:
+    bolt = catalog.printings["bolt"]
+    helix = "Lightning Helix"
+    rows = (
+        _row(1, scryfall_id=uuid.uuid4(), card_name=helix),
+        _row(2, set_code="tst", collector_number="404", card_name=helix),
+        _row(3, set_code="tst", collector_number="4\x002", card_name=helix),
+        _row(
+            4, scryfall_id=bolt.scryfall_id, set_code="tst", collector_number="007", card_name=helix
+        ),
+        _row(5, set_code="tst", collector_number="99", card_name=helix),
+        _row(6, scryfall_id=bolt.scryfall_id, card_name=helix),
+        # A blank name has nothing to match.
+        _named_row(7, None),
+        _named_row(8, ""),
+        _named_row(9, "   ", "tst"),
+    )
+
+    resolutions = _resolve_all(catalog, *rows)
+
+    no_identifier = (ResolutionStatus.UNRESOLVED, "import_no_exact_identifier", None)
+    assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.UNRESOLVED, "import_unknown_scryfall_id", None),
+        (ResolutionStatus.UNRESOLVED, "import_unknown_printing", None),
+        (ResolutionStatus.UNRESOLVED, "import_invalid_set_or_collector_number", None),
+        (ResolutionStatus.AMBIGUOUS, "import_conflicting_identifiers", None),
+        (ResolutionStatus.UNRESOLVED, "import_printing_not_allowed", None),
+        (ResolutionStatus.EXACT, None, bolt.id),
+        no_identifier,
+        no_identifier,
+        no_identifier,
+    ]
+    # The exact stage's two queries only; no name was sent.
+    assert len(catalog.statements) == 2
+
+
+def test_names_the_database_cannot_hold_are_unresolved_without_a_query(catalog: Catalog) -> None:
+    resolutions = _resolve_all(
+        catalog,
+        # PostgreSQL text cannot hold NUL; UTF-8 cannot encode a lone surrogate.
+        _named_row(1, "Opt\x00"),
+        _named_row(2, "Op\ud800t", "tst"),
+    )
+
+    assert [(r.status, _code(r)) for r in resolutions] == [
+        (ResolutionStatus.UNRESOLVED, "import_invalid_card_name")
+    ] * 2
+    assert catalog.statements == []
+
+
+def test_candidates_are_capped_at_twenty_with_the_total_count(catalog: Catalog) -> None:
+    tst_id = catalog.printings["bolt"].set_id
+    plains = [_named(tst_id, f"P{number}", "Plains") for number in reversed(range(10, 35))]
+    catalog.session.add_all(plains)
+    catalog.session.commit()
+    catalog.session.expunge_all()
+
+    (resolution,) = _resolve_all(catalog, _named_row(1, "plains"))
+
+    expected = [card.id for card in sorted(plains, key=lambda card: card.collector_number)]
+    assert resolution.status is ResolutionStatus.AMBIGUOUS
+    assert resolution.candidate_count == 25
+    assert _candidate_ids(resolution) == expected[:20]
+
+
+def test_the_full_resolution_stays_at_three_queries_for_large_batches(catalog: Catalog) -> None:
+    bolt = catalog.printings["bolt"]
+    first_rows = (
+        _row(1, scryfall_id=bolt.scryfall_id),
+        _row(2, set_code="tst", collector_number="7"),
+        _named_row(3, "Lightning Helix"),
+    )
+    small = _resolve_all(catalog, *first_rows)
+    small_count = len(catalog.statements)
+    rows = [
+        _row(line, scryfall_id=uuid.uuid4())
+        if line % 3 == 0
+        else _row(line, set_code=f"s{line % 50}", collector_number=str(line))
+        if line % 3 == 1
+        else _named_row(line, f"Unknown Card {line}")
+        for line in range(4, limits.MAX_ROWS + 1)
+    ]
+    large = _resolve_all(catalog, *first_rows, *rows)
+
+    assert small_count == len(catalog.statements) == 3
+    assert len(large) == limits.MAX_ROWS
+    expected = [bolt.id, catalog.printings["seven"].id, catalog.printings["helix"].id]
+    assert [_printing_id(r) for r in small] == [_printing_id(r) for r in large[:3]] == expected
+    assert {_code(r) for r in large[3:]} == {
+        "import_unknown_scryfall_id",
+        "import_unknown_printing",
+        "import_unknown_card_name",
+    }

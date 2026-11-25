@@ -1,15 +1,17 @@
-"""Exact-identifier printing resolution for import rows (#108).
+"""Printing resolution for import rows (#108, #109).
 
-The first resolution stage: rows are matched to local `card_printings` by
-Scryfall ID, else by set code + collector number. Nothing here matches names
-(#109), infers printings (#110) or calls Scryfall. A batch costs at most two
-queries, whatever its row count: one IN over the Scryfall IDs and one over the
-(set code, collector number) pairs. That relies on the parsed-import cap
-(`limits.MAX_ROWS`, 10,000 rows): at up to 3 bind parameters per row, a batch
-stays under PostgreSQL's limit of 32,767.
+Rows are matched to local `card_printings` by Scryfall ID, else by set code +
+collector number (#108). Rows with neither are then matched by exact card name,
+normalized as card search does and optionally narrowed by set code (#109).
+Nothing here matches fuzzily, infers printings (#110) or calls Scryfall. A batch
+costs at most three queries, whatever its row count: one IN over the Scryfall
+IDs, one over the (set code, collector number) pairs and one over the names.
+That relies on the parsed-import cap (`limits.MAX_ROWS`, 10,000 rows): at up to
+3 bind parameters per row in any one query, a batch stays under PostgreSQL's
+limit of 32,767.
 
 Printings card search hides are fetched only so the row can say why it is
-unresolved; they are never returned as the resolved printing.
+unresolved; they are never returned as the resolved printing or a candidate.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import Select, and_, func, select, tuple_
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.cards.services import CardSearchResult, SearchDbSession
+from app.modules.cards.services import CardSearchResult, SearchDbSession, _normalized_query
 from app.modules.imports.domain import ImportRow, ResolutionStatus, RowIssue
 
 
@@ -34,6 +36,14 @@ class RowResolution:
     printing: CardSearchResult | None = None
     # Why the row is not EXACT.
     issue: RowIssue | None = None
+    # An ambiguous name's allowed printings, in candidate order, at most CANDIDATE_LIMIT.
+    candidates: tuple[CardSearchResult, ...] = ()
+    # Every allowed printing the name matched, so a preview can say "20 of N".
+    candidate_count: int = 0
+
+
+# The most candidates an ambiguous name lists (AID-043).
+CANDIDATE_LIMIT = 20
 
 
 # Card search's allowed-printing rule (`cards.services.search_cards`), selected as a
@@ -53,9 +63,9 @@ async def resolve_exact_printings(
     """Return one resolution per row, in row order."""
     scryfall_ids = sorted({row.scryfall_id for row in rows if row.scryfall_id is not None})
     keys = sorted(
-        {key for row in rows if (key := _set_number_key(row)) is not None and _matchable(key)}
+        {key for row in rows if (key := _set_number_key(row)) is not None and _matchable(*key)}
     )
-    # shortcut: up to 3 bind parameters per row (30,000 at limits.MAX_ROWS), under
+    # shortcut: each query binds up to 3 parameters per row (30,000 at limits.MAX_ROWS), under
     # PostgreSQL's 32,767; split the IN lists if MAX_ROWS grows.
     by_scryfall_id: dict[UUID, _Candidate] = {}
     if scryfall_ids:
@@ -78,6 +88,27 @@ async def resolve_exact_printings(
     return tuple(_resolve_row(row, by_scryfall_id, by_key) for row in rows)
 
 
+async def resolve_printings(
+    db: SearchDbSession, rows: Sequence[ImportRow]
+) -> tuple[RowResolution, ...]:
+    """Run the exact stage, then match names for rows it found no identifier on.
+
+    Returns one resolution per row, in row order.
+    """
+    resolutions = await resolve_exact_printings(db, rows)
+    names = sorted(
+        {name for resolution in resolutions if (name := _name_key(resolution)) and _matchable(name)}
+    )
+    # shortcut: one bind parameter per distinct name (at most limits.MAX_ROWS); split the
+    # IN list if MAX_ROWS grows past PostgreSQL's 32,767.
+    by_name: defaultdict[str, list[_Candidate]] = defaultdict(list)
+    if names:
+        result = await db.execute(_candidates().where(CardPrinting.search_name.in_(names)))
+        for card, set_record, allowed in result.all():
+            by_name[card.search_name].append((card, set_record, bool(allowed)))
+    return tuple(_resolve_name(resolution, by_name) for resolution in resolutions)
+
+
 def _candidates() -> Select[tuple[CardPrinting, ScryfallSet, bool]]:
     return select(CardPrinting, ScryfallSet, _ALLOWED).join(
         ScryfallSet, CardPrinting.set_id == ScryfallSet.id
@@ -91,10 +122,10 @@ def _set_number_key(row: ImportRow) -> _Key | None:
     return (code, number) if code and number else None
 
 
-def _matchable(key: _Key) -> bool:
+def _matchable(*values: str) -> bool:
     # A value PostgreSQL text cannot hold (NUL, or a lone surrogate UTF-8 cannot encode)
-    # would fail the whole batched query, so such keys are never sent.
-    text = "".join(key)
+    # would fail the whole batched query, so such values are never sent.
+    text = "".join(values)
     return "\x00" not in text and not any("\ud800" <= char <= "\udfff" for char in text)
 
 
@@ -130,7 +161,7 @@ def _resolve_row(
             "import_no_exact_identifier",
             "The row has no Scryfall ID, or set code and collector number, to match.",
         )
-    if not _matchable(key):
+    if not _matchable(*key):
         return _issue(
             row,
             ResolutionStatus.UNRESOLVED,
@@ -167,6 +198,78 @@ def _found(row: ImportRow, candidate: _Candidate) -> RowResolution:
         row=row,
         status=ResolutionStatus.EXACT,
         printing=CardSearchResult(card=card, set_record=set_record),
+    )
+
+
+def _name_key(resolution: RowResolution) -> str | None:
+    # AID-043: only rows with no exact identifier at all fall back to the name; an unknown,
+    # invalid or conflicting identifier keeps its exact-stage result.
+    if resolution.issue is None or resolution.issue.code != "import_no_exact_identifier":
+        return None
+    return _normalized_query(resolution.row.card_name or "") or None
+
+
+def _resolve_name(resolution: RowResolution, by_name: dict[str, list[_Candidate]]) -> RowResolution:
+    name = _name_key(resolution)
+    if name is None:
+        return resolution
+    row = resolution.row
+    if not _matchable(name):
+        return _issue(
+            row,
+            ResolutionStatus.UNRESOLVED,
+            "import_invalid_card_name",
+            "The card name has characters that cannot be matched.",
+        )
+    matches = by_name.get(name, [])
+    set_code = (row.set_code or "").strip().lower()
+    # The set code narrows the match; when it finds no allowed printing, any set may.
+    allowed = [m for m in matches if m[2] and m[1].code.lower() == set_code] or [
+        m for m in matches if m[2]
+    ]
+    if not allowed:
+        if matches:
+            return _issue(
+                row,
+                ResolutionStatus.UNRESOLVED,
+                "import_printing_not_allowed",
+                "No printing of this card is available in PSL.",
+            )
+        return _issue(
+            row,
+            ResolutionStatus.UNRESOLVED,
+            "import_unknown_card_name",
+            "No PSL printing has this card name.",
+        )
+    if len(allowed) == 1:
+        return _found(row, allowed[0])
+    allowed.sort(key=_candidate_order)
+    return RowResolution(
+        row=row,
+        status=ResolutionStatus.AMBIGUOUS,
+        issue=RowIssue(
+            line_number=row.line_number,
+            code="import_ambiguous_card_name",
+            message="More than one PSL printing has this card name.",
+        ),
+        candidates=tuple(
+            CardSearchResult(card=card, set_record=set_record)
+            for card, set_record, _ in allowed[:CANDIDATE_LIMIT]
+        ),
+        candidate_count=len(allowed),
+    )
+
+
+def _candidate_order(candidate: _Candidate) -> tuple[bool, int, str, str, UUID]:
+    # Card search's NAME_ASC tiebreak (newest set first, undated last), made total.
+    card, set_record, _ = candidate
+    released = set_record.released_at
+    return (
+        released is None,
+        -released.toordinal() if released else 0,
+        set_record.code,
+        card.collector_number,
+        card.id,
     )
 
 
