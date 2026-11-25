@@ -6,7 +6,7 @@ import random
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -19,8 +19,10 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.clock import clock_offset
 from app.core.config import Settings, quote_postgres_identifier
 from app.core.errors import ApiError
+from app.core.security import utc_now
 from app.db import session as db_session
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -67,12 +69,14 @@ from app.modules.seasons.models import (
     SeasonPlayoffMatch,
     SeasonPlayoffSeed,
     SeasonResultSubmission,
+    SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
+    WeekDay,
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as vault_services
@@ -2314,3 +2318,289 @@ def test_overlapping_weekly_intakes_for_one_player_cannot_share_one_allowance_in
     assert total <= budget
     assert isinstance(outcomes[0], vault_services.WeeklyIntakeResult)
     assert isinstance(outcomes[1], vault_services.CardPoolServiceError)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Issue #199: one whole season through the real services, moved along by the sandbox clock.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id = uuid4()
+    member_ids = [uuid4() for _ in range(7)]
+    players = {commissioner_id, *member_ids}  # the commissioner plays too, by default
+    season_cap = 15 * 14  # the default 15 season packs of 14 cards
+    one_day = timedelta(days=1)
+
+    async def jump(target: date) -> None:
+        async with sessionmaker() as session:
+            offset = await sandbox_services.set_clock_offset(
+                session, target_date=target, actor_user_id=commissioner_id, request_id=None
+            )
+        # What the sandbox middleware does for each request: later calls run on the new time.
+        clock_offset.set(offset)
+
+    async def complete_week(season_id: UUID) -> sandbox_complete_week.CompleteWeekOutcome:
+        async with sessionmaker() as session:
+            outcome = await sandbox_complete_week.complete_week(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                include_current_user=True,
+                request_id="req-full-season-postgres",
+            )
+        clock_offset.set(await sandbox_services.load_clock_offset())
+        return outcome
+
+    async def phase(season_id: UUID) -> str:
+        async with sessionmaker() as session:
+            season = await session.get(Season, season_id)
+        assert season is not None
+        return season_shared._lifecycle_state(season, now=utc_now()).phase
+
+    async def week_rows(
+        season_id: UUID, match_ids: list[UUID]
+    ) -> tuple[dict[UUID, SeasonMatchResult], dict[tuple[UUID, UUID], int], dict[UUID, int]]:
+        async with sessionmaker() as session:
+            results = {
+                result.match_id: result
+                for result in (
+                    await session.execute(
+                        select(SeasonMatchResult).where(SeasonMatchResult.match_id.in_(match_ids))
+                    )
+                ).scalars()
+            }
+            snapshot_cards = {
+                (match_id, user_id): count
+                for match_id, user_id, count in await session.execute(
+                    select(
+                        SeasonResultSubmission.match_id,
+                        SeasonResultSubmission.user_id,
+                        func.count(SeasonResultSubmissionDeckCard.id),
+                    )
+                    .outerjoin(
+                        SeasonResultSubmissionDeckCard,
+                        SeasonResultSubmissionDeckCard.submission_id == SeasonResultSubmission.id,
+                    )
+                    .where(SeasonResultSubmission.match_id.in_(match_ids))
+                    .group_by(SeasonResultSubmission.match_id, SeasonResultSubmission.user_id)
+                )
+            }
+            pool = {
+                user_id: int(total)
+                for user_id, total in await session.execute(
+                    select(SeasonCardPoolEntry.user_id, func.sum(SeasonCardPoolEntry.quantity))
+                    .where(SeasonCardPoolEntry.season_id == season_id)
+                    .group_by(SeasonCardPoolEntry.user_id)
+                )
+            }
+        return results, snapshot_cards, pool
+
+    async def play_season() -> None:
+        card_set = ScryfallSet(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            code=f"f{uuid4().hex[:8]}",
+            name="Full Season Set",
+            set_type="expansion",
+            is_allowed_for_beta=True,
+        )
+        async with sessionmaker.begin() as session:
+            session.add(card_set)
+            for user_id in players:
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add_all(
+                CardPrinting(
+                    id=uuid4(),
+                    scryfall_id=uuid4(),
+                    set_id=card_set.id,
+                    name=f"Season Card {number}",
+                    search_name=f"season card {number}",
+                    collector_number=str(number),
+                    type_line="Creature",
+                    finishes=["nonfoil"],
+                    color_identity=[],
+                    is_allowed_for_beta=True,
+                )
+                for number in range(120)
+            )
+
+        # 1. The commissioner creates and publishes an 8-player season with the default packs.
+        async with sessionmaker() as session:
+            defaults = await season_services.get_create_season_defaults(session)
+        start = defaults.season_start_date  # the first Saturday no other season holds
+        season_end = start + timedelta(weeks=7) - one_day
+        playoff_start = start + timedelta(weeks=8)
+        playoff_end = season_services.derive_playoff_end_date(
+            playoff_start_date=playoff_start, playoff_slots=4
+        )
+        async with sessionmaker() as session:
+            created = await season_services.create_season(
+                session,
+                actor_user_id=commissioner_id,
+                name=f"Integration Full Season {uuid4().hex[:12]}",
+                selected_set_id=card_set.id,
+                secondary_selected_set_id=None,
+                season_start_date=start,
+                season_end_date=season_end,
+                playoff_start_date=playoff_start,
+                playoff_end_date=playoff_end,
+                playoff_slots=4,
+                participant_limit=8,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+                max_copies_per_card=None,
+                week_start_day=WeekDay.SATURDAY,
+                business_timezone=season_shared.BUSINESS_TIMEZONE,
+            )
+        season_id = created.detail.season.id
+        async with sessionmaker() as session:
+            await season_services.publish_season(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_is_admin=False
+            )
+
+        # 2. Seven members accept their invites.
+        for member_id in member_ids:
+            async with sessionmaker() as session:
+                sent = await season_services.send_season_invite(
+                    session,
+                    season_id=season_id,
+                    actor_user_id=commissioner_id,
+                    actor_is_admin=False,
+                    invitee_user_id=member_id,
+                    invite_base_url="https://psl.example.test",
+                )
+            async with sessionmaker() as session:
+                await season_services.accept_current_user_season_invite(
+                    session, actor_user_id=member_id, invite_id=sent.invite.id
+                )
+
+        # 3. The regular-season schedule: a round robin, one round a week.
+        async with sessionmaker() as session:
+            await schedule_services.generate_draft_schedule(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+                replace_existing=False,
+            )
+        async with sessionmaker() as session:
+            schedule = await schedule_services.publish_schedule(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        weeks: dict[int, list[SeasonMatch]] = {}
+        for item in schedule.matches:
+            weeks.setdefault(item.round.round_number, []).append(item.match)
+        assert {week: len(matches) for week, matches in weeks.items()} == dict.fromkeys(
+            range(1, 8), 4
+        )
+
+        # 4. "Complete this week" seven times, everyone included.
+        await jump(start)
+        allowance = dict.fromkeys(players, 6 * 14)  # week 1 gets the 6 default initial packs
+        pool = dict.fromkeys(players, 0)
+        for week, matches in sorted(weeks.items()):
+            outcome = await complete_week(season_id)
+            results, snapshot_cards, stored_pool = await week_rows(
+                season_id, [match.id for match in matches]
+            )
+            added = {
+                user_id: min(allowance[user_id], season_cap - pool[user_id]) for user_id in players
+            }
+            pool = {user_id: pool[user_id] + added[user_id] for user_id in players}
+
+            assert (outcome.phase, outcome.week_completed, outcome.open_matches) == (
+                "regular_season",
+                week,
+                (),
+            )
+            assert outcome.sandbox_date == (
+                start + timedelta(weeks=week) if week < 7 else season_end + one_day
+            )
+            assert {
+                player.user_id: (
+                    player.cards_added,
+                    player.deck_card_count,
+                    player.matches_reported,
+                    player.errors,
+                )
+                for player in outcome.players
+            } == {user_id: (added[user_id], 40, 1, ()) for user_id in players}
+            assert {match_id: result.status for match_id, result in results.items()} == {
+                match.id: SeasonMatchResultStatus.CONFIRMED for match in matches
+            }
+            # Both sides reported with their Sandbox Deck, snapshotted one row per card.
+            assert snapshot_cards == {
+                (match.id, user_id): 40
+                for match in matches
+                for user_id in (match.player_one_user_id, match.player_two_user_id)
+            }
+            assert stored_pool == pool
+            assert max(pool.values()) <= season_cap
+            winners = {result.winner_user_id for result in results.values()}
+            allowance = {user_id: 14 if user_id in winners else 28 for user_id in players}
+
+        # 5. The bracket, generated and published before the playoffs start.
+        assert await phase(season_id) == "pre_playoffs"
+        async with sessionmaker() as session:
+            # #189: this failed on PostgreSQL while the rows went in out of foreign-key order.
+            generated = await playoff_services.generate_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        async with sessionmaker() as session:
+            await playoff_services.publish_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        await jump(playoff_start)
+
+        # 6. Two playoff weeks: the semifinals, then the final and the third-place match.
+        for playoff_week in (1, 2):
+            outcome = await complete_week(season_id)
+            assert (outcome.phase, outcome.open_matches, outcome.playoffs_finalized) == (
+                "playoffs",
+                (),
+                playoff_week == 2,
+            )
+        async with sessionmaker() as session:
+            bracket = await session.get(SeasonPlayoffBracket, generated.bracket.id)
+            seeds = (
+                (
+                    await session.execute(
+                        select(SeasonPlayoffSeed).where(
+                            SeasonPlayoffSeed.bracket_id == generated.bracket.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert bracket is not None
+        assert bracket.status is SeasonPlayoffBracketStatus.FINALIZED
+        assert sorted(seed.final_place or 0 for seed in seeds) == [1, 2, 3, 4]
+
+        # 7. Playoffs over, where the last playoff week already moved the clock; then archive.
+        playoffs_over = playoff_end + one_day
+        assert outcome.sandbox_date == playoffs_over
+        await jump(playoffs_over)
+        assert await phase(season_id) == "archive_ready"
+        async with sessionmaker() as session:
+            archived = await season_services.archive_season(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_is_admin=False
+            )
+        assert archived.season.status is SeasonStatus.ARCHIVED
+
+    try:
+        integration_loop.run_until_complete(play_season())
+    finally:
+        integration_loop.run_until_complete(_reset_sandbox_clock(sessionmaker))
