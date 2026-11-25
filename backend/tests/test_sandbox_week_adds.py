@@ -429,6 +429,41 @@ def test_too_small_a_pool_returns_not_enough_cards_without_a_deck(
     assert world.session.execute(select(SeasonDeck.id)).scalars().all() == []
 
 
+def test_pool_cards_outside_the_season_sets_are_left_out_of_the_deck() -> None:
+    world = _world(deck_minimum_size=3)
+    cards = _deck_cards(world)
+    # Beta-allowed, but from a set the season no longer uses (removed while it was a draft).
+    _give_pool(
+        world,
+        (cards["bravo"], CardFinish.NONFOIL, 2),
+        (cards["charlie"], CardFinish.NONFOIL, 1),
+        (world.printings["outside_set"], CardFinish.NONFOIL, 5),
+    )
+
+    outcome = _update_deck(world)
+
+    assert outcome.error_code is None
+    deck = _saved_deck(world, outcome)
+    _assert_legal(deck)
+    assert {group.name: group.total_quantity for group in deck.groups} == {
+        "Bravo": 2,
+        "Charlie": 1,
+    }
+
+
+def test_off_list_pool_cards_do_not_make_up_a_short_pool() -> None:
+    world = _world(deck_minimum_size=3)
+    cards = _deck_cards(world)
+    _give_pool(
+        world,
+        (cards["bravo"], CardFinish.NONFOIL, 2),
+        (world.printings["outside_set"], CardFinish.NONFOIL, 5),
+    )
+
+    assert _update_deck(world) == SandboxDeckOutcome(error_code="not_enough_cards")
+    assert world.session.execute(select(SeasonDeck.id)).scalars().all() == []
+
+
 def test_a_week_one_pool_makes_a_legal_default_deck() -> None:
     world = _world()
     _fill(world, 1, WEEK_ONE)

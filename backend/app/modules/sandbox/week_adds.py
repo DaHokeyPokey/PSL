@@ -124,6 +124,8 @@ async def update_sandbox_deck(
         season, _ = await _require_season_write_participant(
             db, season_id=season_id, actor_user_id=user_id
         )
+        # A pool can still hold cards from a set removed while the season was a draft.
+        allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
         result = await db.execute(
             select(SeasonCardPoolEntry, CardPrinting)
             .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
@@ -132,6 +134,7 @@ async def update_sandbox_deck(
                 SeasonCardPoolEntry.season_id == season.id,
                 SeasonCardPoolEntry.user_id == user_id,
                 SeasonCardPoolEntry.quantity > 0,
+                CardPrinting.set_id.in_(allowed_set_ids),
                 CardPrinting.is_allowed_for_beta.is_(True),
                 ScryfallSet.is_allowed_for_beta.is_(True),
             )
