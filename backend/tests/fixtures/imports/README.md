@@ -34,6 +34,15 @@ not publish its export columns). Values, IDs, prices, binders and timestamps are
 - ManaBox decks export as Arena-style text; `tests/test_imports_manabox.py` keeps
   those lines inline.
 
+Archidekt (#106), formats verified 2026-11-24 from public sources. Labels, prices and
+IDs are made up.
+
+- `providers/archidekt/text-export.txt`: Text export, current format with `[category]`
+  and `^label^` blocks. The older format's lines stay inline in
+  `tests/test_imports_archidekt.py`.
+- `providers/archidekt/default-export.csv`: default CSV export. It has two collector
+  number columns, so the CSV parser rejects it; the Text export is the supported format.
+
 ## Rules
 
 - Synthetic data only: no real user's collection or deck, no account IDs, emails,
