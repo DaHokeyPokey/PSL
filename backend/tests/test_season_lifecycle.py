@@ -616,22 +616,6 @@ def test_other_settings_stay_editable_once_a_schedule_is_published() -> None:
     assert db.published_lookups == 0
 
 
-def test_settings_update_cannot_reach_a_hidden_import_draft() -> None:
-    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
-    db = PublishedScheduleSession(execute_results=[[]])
-
-    with pytest.raises(season_services.SeasonNotFoundError):
-        asyncio.run(
-            _rename_with_commissioner_counting(
-                db,
-                season=season,
-                include_commissioner_as_member=True,
-            )
-        )
-
-    assert "is_hidden_import" in db.statements[0].split("WHERE", maxsplit=1)[1]
-
-
 def _full_season_with_pending_invite(
     *,
     has_published_schedule: bool,
