@@ -17,6 +17,7 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { appNow } from "../../app/sandboxClock";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -541,5 +542,5 @@ function hasMatchStarted(value: string | null): boolean {
     return false;
   }
   const parsed = new Date(value);
-  return !Number.isNaN(parsed.getTime()) && parsed.getTime() <= Date.now();
+  return !Number.isNaN(parsed.getTime()) && parsed.getTime() <= appNow();
 }

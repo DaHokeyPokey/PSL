@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -27,6 +27,7 @@ import {
   createDeckFromHome,
 
 } from "./vault-test-support";
+import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 
 describe("Vault and season persistence", () => {
   it("loads the saved profile vault and persists explicit vault saves", async () => {
@@ -294,41 +295,7 @@ describe("Vault and season persistence", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1") && !url.pathname.includes("/card-pool")) {
-        return jsonResponse({
-          season: {
-            id: "season-1",
-            name: "Week Two Season",
-            status: "active",
-            selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
-            selected_set_id: "set-1",
-            secondary_selected_set: null,
-            secondary_selected_set_id: null,
-            season_start_date: "2026-06-02",
-            week_start_day: "tuesday",
-            business_timezone: "UTC",
-            season_end_date: "2026-08-29",
-            playoff_start_date: "2026-09-05",
-            playoff_end_date: "2026-09-12",
-            playoff_slots: 4,
-            participant_limit: 8,
-            deck_minimum_size: 40,
-            initial_pack_count: 6,
-            season_pack_count: 15,
-            secondary_season_pack_count: 0,
-            include_commissioner_as_member: true,
-            max_copies_per_card: 2,
-            active_participant_count: 2,
-            pending_invite_count: 0,
-            current_user_role: "member",
-            user_is_participant: true,
-            user_has_pending_invite: false,
-            lifecycle_phase: "regular_season",
-            can_publish: false,
-            publish_blockers: [],
-            can_archive: false,
-            auto_archive_due_at: null
-          }
-        });
+        return weekTwoSeasonResponse();
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission") && init?.method === "PUT") {
         return jsonResponse({
@@ -400,6 +367,33 @@ describe("Vault and season persistence", () => {
           }),
           method: "PUT"
         })
+      );
+    });
+  });
+
+  it("picks the weekly add week from the sandbox clock", async () => {
+    // Real time is still week 1; the sandbox clock runs a week ahead.
+    vi.useFakeTimers({ now: new Date("2026-06-03T12:00:00Z"), toFake: ["Date"] });
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(7 * 86_400));
+    onTestFinished(() => {
+      vi.useRealTimers();
+      window.localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse();
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderSeasonVaultRoute();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2",
+        expect.anything()
       );
     });
   });
@@ -712,3 +706,41 @@ describe("Vault and season persistence", () => {
     ).toBeTruthy();
   });
 });
+
+function weekTwoSeasonResponse(): Response {
+  return jsonResponse({
+    season: {
+      id: "season-1",
+      name: "Week Two Season",
+      status: "active",
+      selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
+      selected_set_id: "set-1",
+      secondary_selected_set: null,
+      secondary_selected_set_id: null,
+      season_start_date: "2026-06-02",
+      week_start_day: "tuesday",
+      business_timezone: "UTC",
+      season_end_date: "2026-08-29",
+      playoff_start_date: "2026-09-05",
+      playoff_end_date: "2026-09-12",
+      playoff_slots: 4,
+      participant_limit: 8,
+      deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
+      secondary_season_pack_count: 0,
+      include_commissioner_as_member: true,
+      max_copies_per_card: 2,
+      active_participant_count: 2,
+      pending_invite_count: 0,
+      current_user_role: "member",
+      user_is_participant: true,
+      user_has_pending_invite: false,
+      lifecycle_phase: "regular_season",
+      can_publish: false,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
+    }
+  });
+}

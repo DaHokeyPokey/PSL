@@ -9,6 +9,7 @@ import {
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
+import { syncSandboxClock } from "./sandboxClock";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -55,6 +56,19 @@ export function AppShell() {
       isMounted = false;
     };
   }, []);
+
+  // The sandbox status route needs a signed-in user: check once per signed-in period. Leaving
+  // "authenticated" ends the period, so a late answer is ignored and the next sign-in checks again.
+  useEffect(() => {
+    if (session.status !== "authenticated") {
+      return;
+    }
+    let isCurrent = true;
+    void syncSandboxClock(() => isCurrent);
+    return () => {
+      isCurrent = false;
+    };
+  }, [session.status]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-psl-theme", "dark");

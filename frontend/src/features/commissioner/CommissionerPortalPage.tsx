@@ -32,6 +32,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
+import { appDate } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -1384,7 +1385,7 @@ function todayDateString(): string {
     timeZone: "America/New_York",
     year: "numeric"
   })
-    .format(new Date())
+    .format(appDate())
     .split("/");
   return `${year}-${month}-${day}`;
 }

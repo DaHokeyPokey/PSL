@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
@@ -780,6 +781,7 @@ function expectSeasonInfoValue(container: HTMLElement, label: string, value: str
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  window.localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -1836,6 +1838,25 @@ describe("season routes", () => {
     expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
     expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+  });
+
+  it("unlocks deck entry once the sandbox clock passes the scheduled match time", async () => {
+    // Real time is an hour before the match; the sandbox clock runs two hours ahead.
+    vi.useFakeTimers({ now: new Date("2026-06-07T19:00:00Z"), toFake: ["Date"] });
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(2 * 3600));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z")))
+      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
+    expect(screen.getByText("Choose the season deck you used when you submit your match result.")).toBeTruthy();
   });
 
   it("hides commissioner result controls when a commissioner opens the member match page", async () => {
