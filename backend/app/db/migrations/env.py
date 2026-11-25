@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import get_settings, quote_postgres_identifier
 from app.db.base import Base
+from app.modules.sandbox.models import include_in_alembic_autogenerate
 
 config = context.config
 
@@ -39,6 +40,7 @@ def run_migrations_offline() -> None:
         include_schemas=False,
         version_table_schema=None,
         output_buffer=None,
+        include_name=include_in_alembic_autogenerate,
     )
 
     with context.begin_transaction():
@@ -56,6 +58,7 @@ def do_run_migrations(connection: Connection) -> None:
         connection=connection,
         target_metadata=target_metadata,
         compare_type=True,
+        include_name=include_in_alembic_autogenerate,
     )
 
     with context.begin_transaction():

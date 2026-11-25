@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +22,10 @@ from app.modules.auth.dependencies import get_auth_rate_limiter
 from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole, UserSession
 from app.modules.auth.rbac import ADMIN_ROLE_SLUG, COMMISSIONER_ROLE_SLUG, MEMBER_ROLE_SLUG
 from app.modules.auth.sessions import build_user_session
+from app.modules.sandbox import services as sandbox_services
 from app.modules.sandbox.users import list_sandbox_users
 from app.modules.users.models import User, UserStatus
+from tests.support.sandbox_fakes import FakeClockDb
 from tests.support.season_api_fixtures import (
     SQLITE_CANCEL_MODELS,
     _create_cancel_cleanup_sqlite_tables,
@@ -68,6 +70,19 @@ class SyncBackedSession:
 
     async def rollback(self) -> None:
         self.session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def clock_db(monkeypatch: pytest.MonkeyPatch) -> FakeClockDb:
+    # The sandbox clock middleware reads this fake instead of the configured database
+    # (same fake as test_sandbox_api.py).
+    clock = FakeClockDb()
+
+    async def load_clock_offset() -> timedelta:
+        return await sandbox_services.read_clock_offset(clock)
+
+    monkeypatch.setattr(sandbox_services, "load_clock_offset", load_clock_offset)
+    return clock
 
 
 @pytest.fixture
@@ -377,3 +392,26 @@ def test_switch_user_is_rate_limited_under_its_own_scope(
         }
     }
     assert limiter.attempts == {("auth.sandbox_switch_user", "testclient"): max_attempts}
+
+
+def test_switch_user_keeps_the_sandbox_clock(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    db: Session,
+    clock_db: FakeClockDb,
+) -> None:
+    three_days = int(timedelta(days=3).total_seconds())
+    clock_db.offset_seconds = three_days
+    alice = _add_user(db, "alice")
+    bob = _add_user(db, "bob")
+    app = _build_app(monkeypatch, tmp_path, db)
+
+    response = _client(app, _sign_in(db, alice)).post(
+        SWITCH_USER_PATH, json={"user_id": str(bob.id)}, headers=TRUSTED_ORIGIN
+    )
+
+    assert response.status_code == 204
+    new_token = response.cookies.get(SANDBOX_ON.session_cookie_name)
+    status = _client(app, new_token).get(STATUS_PATH).json()
+    assert status["current_user_id"] == str(bob.id)
+    assert status["clock"]["offset_seconds"] == three_days
