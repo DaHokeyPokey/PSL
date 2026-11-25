@@ -25,6 +25,7 @@ _AUTH_RATE_LIMIT_SCOPES = {
     "/auth/password-reset/request": "auth.password_reset_request",
     "/auth/password-reset/confirm": "auth.password_reset_confirm",
     "/auth/password-change": "auth.password_change",
+    "/sandbox/switch-user": "auth.sandbox_switch_user",
 }
 _AUTH_RATE_LIMIT_CLEANUP_STATEMENT = text(
     """

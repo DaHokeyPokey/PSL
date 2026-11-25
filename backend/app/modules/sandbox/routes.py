@@ -1,17 +1,25 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.core.clock import clock_offset
+from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
-from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.dependencies import (
+    enforce_auth_rate_limit,
+    request_context_from_request,
+    require_verified_user,
+    set_session_cookie,
+)
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.sandbox import services as sandbox_services
+from app.modules.sandbox import users as sandbox_users
 from app.modules.sandbox.schemas import (
     SandboxClockResponse,
     SandboxClockUpdateRequest,
     SandboxStatusResponse,
+    SandboxSwitchUserRequest,
 )
 from app.modules.sandbox.seasons import list_season_summaries
 from app.modules.seasons.shared import SeasonDbSession
@@ -34,6 +42,7 @@ async def get_sandbox_status(
         current_user_id=context.user.id,
         clock=_current_clock(),
         seasons=await list_season_summaries(db),
+        users=await sandbox_users.list_sandbox_users(db),
     )
 
 
@@ -62,3 +71,40 @@ async def set_sandbox_clock(
     # The rest of this request, including the response, already runs on the new time.
     clock_offset.set(offset)
     return _current_clock()
+
+
+@router.post(
+    "/switch-user",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def switch_user(
+    payload: SandboxSwitchUserRequest,
+    request: Request,
+    response: Response,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: SeasonDbSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    try:
+        created = await sandbox_users.switch_user(
+            db,
+            caller=context,
+            target_user_id=payload.user_id,
+            request_context=request_context_from_request(request, settings=settings),
+        )
+    except sandbox_users.SandboxUserNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="sandbox_user_not_found",
+            message="User not found.",
+        ) from exc
+    except sandbox_users.SandboxSessionClaimLostError as exc:
+        # Same answer as any revoked or expired session.
+        raise ApiError(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="unauthenticated",
+            message="Authentication required.",
+        ) from exc
+    # Only reached after the switch committed.
+    set_session_cookie(response, raw_session_token=created.raw_session_token, settings=settings)
