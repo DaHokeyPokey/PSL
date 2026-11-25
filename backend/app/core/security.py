@@ -4,7 +4,9 @@ import hashlib
 import hmac
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import datetime
+
+from app.core.clock import clock_offset, real_utc_now
 
 TOKEN_BYTES = 32
 REQUEST_ID_MAX_LENGTH = 120
@@ -13,7 +15,7 @@ _CORRELATION_HASH_KEY = secrets.token_bytes(32)
 
 
 def utc_now() -> datetime:
-    return datetime.now(UTC)
+    return real_utc_now() + clock_offset.get()
 
 
 def generate_urlsafe_token(*, nbytes: int = TOKEN_BYTES) -> str:
@@ -82,4 +84,3 @@ def hash_shared_correlation_value(
 
 def secrets_match(raw_secret: str, stored_hash: str, *, purpose: str) -> bool:
     return hmac.compare_digest(hash_secret(raw_secret, purpose=purpose), stored_hash)
-
