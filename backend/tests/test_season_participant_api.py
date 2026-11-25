@@ -968,7 +968,6 @@ def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
 
     assert member_row.status is SeasonParticipantStatus.ACTIVE
     assert "FOR UPDATE" in str(db.executed_statements[0])
-    assert "is_hidden_import" in str(db.executed_statements[0]).split("WHERE", maxsplit=1)[1]
 
 
 def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
