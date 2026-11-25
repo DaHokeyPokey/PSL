@@ -8,7 +8,9 @@ import warnings
 import zipfile
 import zlib
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 from xml.etree import ElementTree
 
@@ -23,9 +25,12 @@ from openpyxl.worksheet._reader import WorkSheetParser
 
 from app.core.errors import ApiError
 from app.modules.imports import limits, xlsx_parser
+from app.modules.imports.csv_parser import parse_csv
 from app.modules.imports.domain import ImportKind, ParseResult, SourceSection
 from app.modules.imports.xlsx_parser import SheetChoice, parse_xlsx
+from tests.fixtures.imports.xlsx import workbooks
 
+CORPUS = Path(__file__).parent / "fixtures" / "imports"
 WORKBOOK_XML = "xl/workbook.xml"
 SHEET_XML = "xl/worksheets/sheet1.xml"
 SHARED_STRINGS = "xl/sharedStrings.xml"
@@ -205,6 +210,46 @@ def test_several_data_sheets_need_an_explicit_selection() -> None:
         ("Pyroblast", SourceSection.SIDEBOARD)
     ]
     assert _parsed(data, sheet=1).rows == ()
+
+
+def test_corpus_single_sheet_is_the_csv_collection_as_a_workbook() -> None:
+    collection = (CORPUS / "csv" / "collection.csv").read_text(encoding="utf-8")
+    expected = parse_csv(collection, kind=ImportKind.COLLECTION)
+
+    result = _parsed(workbooks.single_sheet(), kind=ImportKind.COLLECTION)
+
+    assert result.issues == ()
+    # Numbers stored as numbers read the same as their CSV text.
+    assert [replace(row, source_text="") for row in result.rows] == [
+        replace(row, source_text="") for row in expected.rows
+    ]
+
+
+def test_corpus_multi_sheet_offers_only_its_data_sheets() -> None:
+    data = workbooks.multi_sheet()
+
+    assert parse_xlsx(data, kind=ImportKind.DECK) == SheetChoice(
+        sheets=((0, "Deck"), (2, "Sideboard ✓"))
+    )
+    deck = _parsed(data, sheet=0)
+    assert [(row.line_number, row.card_name, row.section) for row in deck.rows] == [
+        (2, "Atraxa, Praetors' Voice", SourceSection.COMMANDER),
+        (3, "Lightning Bolt", SourceSection.MAINBOARD),
+        (4, "Treasure", SourceSection.UNKNOWN),
+    ]
+    assert dict(deck.rows[2].source_metadata) == {"section": "Tokens"}
+    assert [(row.card_name, row.section) for row in _parsed(data, sheet=2).rows] == [
+        ("Pyroblast", SourceSection.SIDEBOARD)
+    ]
+
+
+def test_corpus_formula_cells_without_cached_values_are_row_issues() -> None:
+    result = _parsed(workbooks.formula_cells())
+
+    assert [(row.line_number, row.card_name, row.quantity) for row in result.rows] == [
+        (2, "Opt", 1)
+    ]
+    assert _issues(result) == [(3, "import_missing_card_identity"), (4, "import_invalid_quantity")]
 
 
 @pytest.mark.parametrize("sheet", [-1, 3])
