@@ -74,6 +74,19 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
     }, "This week could not be completed.");
   }
 
+  // The week may have moved the clock. Storing the server's offset first stops the sign-in
+  // check after the reload from reloading a second time; without a status, reload anyway.
+  function reloadAfterWeek() {
+    void runRequest(async () => {
+      const latest = await loadSandboxStatus().catch(() => null);
+      if (latest) {
+        reloadWithSandboxOffset(latest.clock?.offsetSeconds ?? 0);
+      } else {
+        window.location.reload();
+      }
+    }, "The page could not be reloaded.");
+  }
+
   function switchUser() {
     void runRequest(async () => {
       await switchSandboxUser(switchUserId);
@@ -236,7 +249,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
             </button>
           </div>
 
-          {weekResult ? <WeekSummary result={weekResult} /> : null}
+          {weekResult ? <WeekSummary isBusy={isBusy} onReload={reloadAfterWeek} result={weekResult} /> : null}
         </div>
       )}
     </section>
@@ -244,21 +257,15 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
 }
 
 // Shown before the reload, which the user starts, so the summary can be read first.
-function WeekSummary({ result }: { result: SandboxCompleteWeekResult }) {
-  const [isReloading, setIsReloading] = useState(false);
-
-  // The week may have moved the clock. Storing the server's offset first stops the sign-in
-  // check after the reload from reloading a second time; without a status, reload anyway.
-  async function reloadWithServerOffset() {
-    setIsReloading(true);
-    const status = await loadSandboxStatus().catch(() => null);
-    if (status) {
-      reloadWithSandboxOffset(status.clock?.offsetSeconds ?? 0);
-    } else {
-      window.location.reload();
-    }
-  }
-
+function WeekSummary({
+  isBusy,
+  onReload,
+  result
+}: {
+  isBusy: boolean;
+  onReload: () => void;
+  result: SandboxCompleteWeekResult;
+}) {
   const heading = result.weekCompleted === null ? "Playoff week" : `Week ${result.weekCompleted}`;
   const clockText = result.clockAdvanced
     ? `Sandbox date is now ${result.sandboxDate}.`
@@ -283,8 +290,8 @@ function WeekSummary({ result }: { result: SandboxCompleteWeekResult }) {
       <p>{openMatchesText(result.openMatches)}</p>
       <button
         className="button is-small"
-        disabled={isReloading}
-        onClick={() => void reloadWithServerOffset()}
+        disabled={isBusy}
+        onClick={onReload}
         type="button"
       >
         Reload page

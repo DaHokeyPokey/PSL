@@ -121,10 +121,23 @@ function weekSummaryBody() {
   };
 }
 
+// Each call returns the offset stored at that moment, so tests can check what was saved before the reload.
 function stubReload() {
-  const reload = vi.fn();
+  const reload = vi.fn(() => localStorage.getItem(SANDBOX_OFFSET_STORAGE_KEY));
   vi.stubGlobal("location", { ...window.location, reload });
   return reload;
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function isDisabled(container: HTMLElement, name: string): boolean {
+  return (within(container).getByRole("button", { name }) as HTMLButtonElement).disabled;
 }
 
 function mockFetch(answer: (path: string) => Response | Promise<Response>) {
@@ -178,8 +191,8 @@ describe("SandboxToolbar", () => {
     });
     expect(sentBody(fetchMock, "/api/v1/sandbox/clock")).toEqual(body);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT" });
-    // Stored first, so the sign-in check after the reload has nothing to change.
-    expect(localStorage.getItem(SANDBOX_OFFSET_STORAGE_KEY)).toBe("172800");
+    // Stored before the reload, so the sign-in check after it has nothing to change.
+    expect(reload).toHaveReturnedWith("172800");
   });
 
   it("jumps to a picked date", async () => {
@@ -272,48 +285,85 @@ describe("SandboxToolbar", () => {
 
   });
 
-  it("reloads once after a completed week, storing the server's new offset first", async () => {
+  it("locks every toolbar action while Reload page waits for the status, then stores its offset and reloads once", async () => {
     const reload = stubReload();
     localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, "86400");
+    const status = deferred<Response>();
     const fetchMock = mockFetch((path) =>
-      path === "/api/v1/sandbox/status"
-        ? jsonResponse({ enabled: true, current_user_id: "user-1", clock: clockBody(604_800) })
-        : jsonResponse(weekSummaryBody())
+      path === "/api/v1/sandbox/status" ? status.promise : jsonResponse(weekSummaryBody())
     );
     const user = userEvent.setup();
-    renderToolbar();
+    const toolbar = renderToolbar();
 
-    await user.click(screen.getByRole("button", { name: "Complete this week" }));
-    const summary = await screen.findByRole("region", { name: "Week summary" });
+    await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    const summary = await within(toolbar).findByRole("region", { name: "Week summary" });
+    // Another user is picked, so only the lock can disable Switch.
+    await user.selectOptions(within(toolbar).getByLabelText("Switch user"), "user-2");
     await user.click(within(summary).getByRole("button", { name: "Reload page" }));
+
+    for (const name of [
+      "+1 day",
+      "+1 week",
+      "Go to date",
+      "Reset to real time",
+      "Start of week 3",
+      "Complete this week",
+      "Switch",
+      "Reload page"
+    ]) {
+      expect(isDisabled(toolbar, name), name).toBe(true);
+    }
+    expect(reload).not.toHaveBeenCalled();
+
+    status.resolve(jsonResponse({ enabled: true, current_user_id: "user-1", clock: clockBody(604_800) }));
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
     });
-    // The sign-in check after the reload then finds nothing to change, so it does not reload again.
-    expect(localStorage.getItem(SANDBOX_OFFSET_STORAGE_KEY)).toBe("604800");
+    // Stored before the reload, so the sign-in check after it does not reload a second time.
+    expect(reload).toHaveReturnedWith("604800");
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/sandbox/status")).toHaveLength(1);
+  });
+
+  it("disables Reload page while another toolbar request runs", async () => {
+    const reload = stubReload();
+    const clock = deferred<Response>();
+    mockFetch((path) => (path === "/api/v1/sandbox/clock" ? clock.promise : jsonResponse(weekSummaryBody())));
+    const user = userEvent.setup();
+    const toolbar = renderToolbar();
+
+    await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    const summary = await within(toolbar).findByRole("region", { name: "Week summary" });
+    await user.click(within(toolbar).getByRole("button", { name: "+1 day" }));
+
+    expect(isDisabled(summary, "Reload page")).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+
+    clock.resolve(jsonResponse(clockBody(172_800)));
+    await waitFor(() => {
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("still reloads after a completed week when the status check fails", async () => {
     const reload = stubReload();
     localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, "86400");
-    mockFetch((path) =>
-      path === "/api/v1/sandbox/status"
-        ? jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 })
-        : jsonResponse(weekSummaryBody())
-    );
+    const status = deferred<Response>();
+    mockFetch((path) => (path === "/api/v1/sandbox/status" ? status.promise : jsonResponse(weekSummaryBody())));
     const user = userEvent.setup();
     renderToolbar();
 
     await user.click(screen.getByRole("button", { name: "Complete this week" }));
     const summary = await screen.findByRole("region", { name: "Week summary" });
     await user.click(within(summary).getByRole("button", { name: "Reload page" }));
+    expect(reload).not.toHaveBeenCalled();
+
+    status.resolve(jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 }));
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
     });
-    expect(localStorage.getItem(SANDBOX_OFFSET_STORAGE_KEY)).toBe("86400");
+    expect(reload).toHaveReturnedWith("86400");
   });
 
   it("sends Include me when checked", async () => {
