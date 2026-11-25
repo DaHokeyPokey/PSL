@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -25,12 +25,20 @@ from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth import services as auth_services
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
 from app.modules.auth.tokens import create_account_action_token
-from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
+from app.modules.cards.models import (
+    CardPrinting,
+    ScryfallSet,
+    ScryfallSyncRun,
+    ScryfallSyncRunStatus,
+)
 from app.modules.cards.scryfall_sync import (
     PostgresScryfallSyncLock,
     ScryfallSyncAlreadyRunningError,
     sync_scryfall_cards,
 )
+from app.modules.cards.services import SearchDbSession
+from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
+from app.modules.imports.resolution import resolve_exact_printings
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -1527,3 +1535,95 @@ def test_decline_waits_for_publication_and_keeps_its_cancellation(
             assert invite.status is SeasonInviteStatus.CANCELED
 
     integration_loop.run_until_complete(check_race())
+
+
+def _import_row(
+    line_number: int,
+    *,
+    set_code: str,
+    collector_number: str,
+    scryfall_id: UUID | None = None,
+) -> ImportRow:
+    return ImportRow(
+        line_number=line_number,
+        source_text="1 Test Bolt",
+        quantity=1,
+        card_name="Test Bolt",
+        section=SourceSection.MAINBOARD,
+        set_code=set_code,
+        collector_number=collector_number,
+        scryfall_id=scryfall_id,
+    )
+
+
+# PostgreSQL text cannot hold NUL; UTF-8 cannot encode a lone surrogate.
+@pytest.mark.parametrize("unusable", ["\x00", "\ud800"], ids=["nul", "lone_surrogate"])
+def test_exact_import_resolution_keeps_unusable_set_numbers_row_local_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    postgres_engine: AsyncEngine,
+    unusable: str,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"r{uuid4().hex[:8]}",
+        name="Resolution Set",
+        set_type="expansion",
+    )
+    bolt, seven = (
+        CardPrinting(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            set_id=card_set.id,
+            name="Test Bolt",
+            search_name="test bolt",
+            collector_number=number,
+        )
+        for number in ("42", "7")
+    )
+    rows = (
+        _import_row(1, set_code=card_set.code, collector_number=f"4{unusable}2"),
+        _import_row(2, set_code=card_set.code, collector_number="42"),
+        _import_row(3, set_code=f"{card_set.code}{unusable}", collector_number="7"),
+        # The Scryfall ID still decides; the unusable set/number is not queried.
+        _import_row(
+            4, set_code=f"t{unusable}st", collector_number="7", scryfall_id=seven.scryfall_id
+        ),
+        _import_row(5, set_code=card_set.code, collector_number="7"),
+    )
+    statements: list[str] = []
+
+    def count_statement(*args: Any) -> None:
+        statements.append(args[2])
+
+    async def resolve() -> list[tuple[ImportRow, ResolutionStatus, str | None, UUID | None]]:
+        async with sessionmaker.begin() as session:
+            session.add(card_set)
+            await session.flush()
+            session.add_all([bolt, seven])
+        event.listen(postgres_engine.sync_engine, "before_cursor_execute", count_statement)
+        try:
+            async with sessionmaker() as session:
+                resolutions = await resolve_exact_printings(cast(SearchDbSession, session), rows)
+        finally:
+            event.remove(postgres_engine.sync_engine, "before_cursor_execute", count_statement)
+        return [
+            (
+                resolution.row,
+                resolution.status,
+                None if resolution.issue is None else resolution.issue.code,
+                None if resolution.printing is None else resolution.printing.card.id,
+            )
+            for resolution in resolutions
+        ]
+
+    invalid = (ResolutionStatus.UNRESOLVED, "import_invalid_set_or_collector_number", None)
+    assert integration_loop.run_until_complete(resolve()) == [
+        (rows[0], *invalid),
+        (rows[1], ResolutionStatus.EXACT, None, bolt.id),
+        (rows[2], *invalid),
+        (rows[3], ResolutionStatus.EXACT, None, seven.id),
+        (rows[4], ResolutionStatus.EXACT, None, seven.id),
+    ]
+    assert len(statements) == 2
