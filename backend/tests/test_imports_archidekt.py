@@ -123,6 +123,59 @@ def test_companion_category_keeps_its_label_like_a_companion_heading() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("category", "section", "metadata"),
+    [
+        ("Deck", MAIN, {}),
+        # An explicit `{noDeck}` exclusion never lands in the mainboard.
+        ("Deck{noDeck}", SourceSection.UNKNOWN, {"category": "Deck"}),
+        ("Mainboard{noDeck}", SourceSection.UNKNOWN, {"category": "Mainboard"}),
+    ],
+)
+def test_mainboard_alias_categories_respect_the_no_deck_flag(
+    category: str, section: SourceSection, metadata: dict[str, str]
+) -> None:
+    assert _row(f"1x Bojuka Bog (soc) 363 [{category}]") == (
+        1,
+        "Bojuka Bog",
+        "soc",
+        "363",
+        None,
+        section,
+        metadata,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "section"),
+    [(ImportKind.DECK, MAIN), (ImportKind.COLLECTION, SourceSection.COLLECTION)],
+)
+def test_collection_category_is_a_custom_category_not_a_deck_zone(
+    kind: ImportKind, section: SourceSection
+) -> None:
+    row = parse_text("1 Sol Ring [Collection]", kind=kind).rows[0]
+
+    assert (row.card_name, row.section, dict(row.source_metadata)) == (
+        "Sol Ring",
+        section,
+        {"category": "Collection"},
+    )
+
+
+def test_bracketed_collector_number_reads_as_a_category() -> None:
+    # Tradeoff (#106): any trailing `[...]` block is a category, so `[263]`, once read as
+    # the opaque collector number `[263]`, is now category `263`.
+    assert _row("1 Sol Ring (c21) [263]") == (
+        1,
+        "Sol Ring",
+        "c21",
+        None,
+        None,
+        MAIN,
+        {"category": "263"},
+    )
+
+
 def test_categories_accept_spaces_after_commas_and_keep_heading_metadata() -> None:
     result = parse_text("Tokens:\n1 Sol Ring [Ramp, Artifact]", kind=ImportKind.DECK)
 

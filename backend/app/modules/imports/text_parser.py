@@ -104,12 +104,16 @@ def _card_row(
     if block is not None:
         raw_categories = block.split(",")
         categories = [_CATEGORY_FLAG.sub("", category).strip() for category in raw_categories]
-        known = section_from_label(categories[0])
-        if known is not None:
-            section = known
-        elif "{noDeck}" in raw_categories[0]:
+        no_deck = "{noDeck}" in raw_categories[0]
+        zone = section_from_label(categories[0])
+        # Only deck zones set the section: Collection and a `{noDeck}` mainboard are categories.
+        if zone is SourceSection.COLLECTION or (zone is SourceSection.MAINBOARD and no_deck):
+            zone = None
+        if zone is not None:
+            section = zone
+        elif no_deck:
             section = SourceSection.UNKNOWN
-        if known in (None, SourceSection.UNKNOWN) or len(categories) > 1:
+        if zone in (None, SourceSection.UNKNOWN) or len(categories) > 1:
             metadata["category"] = ",".join(categories)
     name, set_code, collector_number, finish_hint = rest, None, None, None
     head, paren, tail = rest.rpartition("(")
