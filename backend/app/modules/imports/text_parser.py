@@ -32,6 +32,8 @@ _PRINTING_HINT = re.compile(
     r"(?:\s+(?!\*F\*(?!\S))(?P<collector_number>\S+))?"
     r"(?:\s+(?P<foil>\*F\*))?"
 )
+# Archidekt category flags such as `{top}` or `{noDeck}`.
+_CATEGORY_FLAG = re.compile(r"\{[^{}]*\}")
 
 
 def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
@@ -95,6 +97,20 @@ def _card_row(
     section: SourceSection,
     section_label: str | None,
 ) -> ImportRow | RowIssue:
+    metadata: dict[str, str] = {} if section_label is None else {"section": section_label}
+    # Archidekt: drop the `^label^` ownership tags, then read the `[category]` block.
+    rest = _split_trailing_block(rest, "^", "^")[0]
+    rest, block = _split_trailing_block(rest, "[", "]")
+    if block is not None:
+        raw_categories = block.split(",")
+        categories = [_CATEGORY_FLAG.sub("", category).strip() for category in raw_categories]
+        known = section_from_label(categories[0])
+        if known is not None:
+            section = known
+        elif "{noDeck}" in raw_categories[0]:
+            section = SourceSection.UNKNOWN
+        if known in (None, SourceSection.UNKNOWN) or len(categories) > 1:
+            metadata["category"] = ",".join(categories)
     name, set_code, collector_number, finish_hint = rest, None, None, None
     head, paren, tail = rest.rpartition("(")
     # An empty head is a hint with no name; normalize_row reports the missing identity.
@@ -117,8 +133,18 @@ def _card_row(
         set_code=set_code,
         collector_number=collector_number,
         finish_hint=finish_hint,
-        source_metadata={"section": section_label} if section_label is not None else None,
+        source_metadata=metadata,
     )
+
+
+def _split_trailing_block(rest: str, opener: str, closer: str) -> tuple[str, str | None]:
+    """Split a trailing ` <opener>...<closer>` block off `rest`; None when there is none."""
+    if not rest.endswith(closer):
+        return rest, None
+    head, found, block = rest[: -len(closer)].rpartition(opener)
+    if not found or (head and not head[-1].isspace()):
+        return rest, None
+    return head.rstrip(), block
 
 
 def _parentheses_close_name(name: str) -> bool:
