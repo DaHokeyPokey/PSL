@@ -1,12 +1,14 @@
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, Request, status
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
+from starlette.convertors import PathConvertor, register_url_convertor
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -155,10 +157,14 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
 
-        @app.get("/{full_path:path}", include_in_schema=False)
+        class _NonApiPathConvertor(PathConvertor):
+            # An API path matching this GET-only route would get 405 instead of 404.
+            regex = f"(?!{re.escape(settings.api_v1_prefix.strip('/') + '/')}).*"
+
+        register_url_convertor("non_api_path", _NonApiPathConvertor())
+
+        @app.get("/{full_path:non_api_path}", include_in_schema=False)
         async def frontend_spa(full_path: str) -> FileResponse:
-            if full_path.startswith(settings.api_v1_prefix.strip("/") + "/"):
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
             requested_file = (frontend_dist / full_path).resolve()
             try:
                 requested_file.relative_to(frontend_dist.resolve())
