@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app.modules.imports.csv_parser import parse_csv
 from app.modules.imports.domain import ImportKind, SourceSection
 from app.modules.imports.text_parser import parse_text
@@ -75,18 +77,35 @@ def test_copy_for_arena_maps_sections_and_keeps_the_about_block_visible() -> Non
     ]
 
 
-def test_copy_for_mtgo_commander_after_the_sideboard_stays_in_the_sideboard() -> None:
+def test_copy_for_mtgo_parses_cards_and_the_sideboard() -> None:
     # Moxfield "Copy for MTGO" deck export, verified 2026-11-24 from public sources.
+    # Copy for MTGO: cards and sideboard parse; the trailing commander block is not detected yet (#103).
     result = parse_text(_fixture("copy-for-mtgo.txt"), kind=ImportKind.DECK)
 
     assert result.issues == ()
-    # Blank lines never reset the section, so the unmarked commander line is a sideboard row.
-    assert [(row.line_number, row.quantity, row.card_name, row.section) for row in result.rows] == [
-        (1, 1, "Zurzoth, Chaos Rider", MAIN),
-        (2, 1, "Arcane Signet", MAIN),
-        (3, 3, "Plains", MAIN),
-        (6, 1, "Blood Moon", SIDE),
-        (8, 1, "Winota, Joiner of Forces", SIDE),
+    assert [(row.line_number, row.quantity, row.card_name) for row in result.rows] == [
+        (1, 1, "Zurzoth, Chaos Rider"),
+        (2, 1, "Arcane Signet"),
+        (3, 3, "Plains"),
+        (6, 1, "Blood Moon"),
+        (8, 1, "Winota, Joiner of Forces"),
+    ]
+    assert [row.section for row in result.rows[:4]] == [MAIN, MAIN, MAIN, SIDE]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Copy for MTGO doesn't mark its commander; needs format detection (#103)",
+)
+def test_copy_for_mtgo_marks_the_trailing_commander_block() -> None:
+    result = parse_text(_fixture("copy-for-mtgo.txt"), kind=ImportKind.DECK)
+
+    assert [(row.card_name, row.section) for row in result.rows] == [
+        ("Zurzoth, Chaos Rider", MAIN),
+        ("Arcane Signet", MAIN),
+        ("Plains", MAIN),
+        ("Blood Moon", SIDE),
+        ("Winota, Joiner of Forces", SourceSection.COMMANDER),
     ]
 
 
