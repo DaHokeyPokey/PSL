@@ -1,9 +1,10 @@
 # Import fixture corpus
 
-Shared, sanitized source files for deck/card import tests (#132). Backend parser,
-resolver, API and PostgreSQL integration tests read them from here. Playwright
-upload tests reference the same files by path (`../backend/tests/fixtures/imports/`
-from `frontend/`) instead of keeping copies.
+Shared, sanitized source files for deck/card import tests (#132). Today the text,
+CSV and XLSX parser tests, the dispatch test and the ManaBox, Moxfield and Archidekt
+compatibility tests read them. Resolver, API, PostgreSQL integration and Playwright
+upload tests (#111, #122, #125) can use them when they are added, referencing them by
+path (`../backend/tests/fixtures/imports/` from `frontend/`) instead of keeping copies.
 
 ## Fixtures
 
