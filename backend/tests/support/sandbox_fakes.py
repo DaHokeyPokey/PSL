@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Insert, Select
@@ -33,12 +34,19 @@ class FakeClockDb:
         self.executed: list[Any] = []
         self.added: list[object] = []
         self.commit_count = 0
+        # Ordered "execute <sql>", "add <type>" and "commit" steps, to check one transaction.
+        self.events: list[str] = []
+        self.expires_at_on_commit: list[datetime] = []
 
     def add(self, value: object) -> None:
         self.added.append(value)
+        self.events.append(f"add {type(value).__name__}")
 
     async def execute(self, statement: Any) -> FakeClockResult:
         self.executed.append(statement)
+        self.events.append(
+            "execute " + " ".join(str(statement.compile(dialect=POSTGRESQL_DIALECT)).split())
+        )
         if isinstance(statement, Insert):
             params = statement.compile(dialect=POSTGRESQL_DIALECT).params
             self.offset_seconds = params["offset_seconds"]
@@ -56,6 +64,8 @@ class FakeClockDb:
 
     async def commit(self) -> None:
         self.commit_count += 1
+        self.events.append("commit")
+        self.expires_at_on_commit = [session.expires_at for session in self.sessions]
 
     def compiled_sql(self) -> list[str]:
         return [

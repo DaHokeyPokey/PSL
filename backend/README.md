@@ -179,13 +179,13 @@ Both commands are allowed only when `PSL_ENVIRONMENT` resolves to `local`, `deve
 
 ## Season sandbox clock
 
-Test-only. It exists only when `PSL_SANDBOX_ENABLED` is on in `local`, `development`, or `test` (see Configuration), and gives the sandbox a simulated "today" so season phases and weekly add windows can be reached on demand.
+Test-only. It exists only when `PSL_SANDBOX_ENABLED` is on in `local`, `development`, or `test` (see Configuration), and gives the sandbox a simulated "today" so season phases and weekly add windows can be reached on demand. Use it only against an isolated test database or schema that holds test accounts, with a database role that may create a table in that schema for the on-demand setup.
 
 - `app.core.security.utc_now()` returns real UTC time plus a per-request offset from `app.core.clock`. With the sandbox off, the offset is always zero.
 - The offset lives in the single-row `sandbox_clock` table. It is not in Alembic metadata or any migration, and autogenerate ignores it: the app creates it on first use with `CREATE TABLE IF NOT EXISTS` in the `PSL_DATABASE_SCHEMA` schema.
 - A middleware loads the offset for each `/api/v1/*` request. If the clock cannot be read, it logs a warning and the request runs on real time.
 - `GET /api/v1/sandbox/status` includes a `clock` section: `now`, `real_now`, `offset_seconds`, and `business_today` (America/New_York).
-- `PUT /api/v1/sandbox/clock` takes exactly one of `reset: true`, `advance_days` (relative to the sandbox time, may be negative), `target_date` (midday America/New_York), or `target_now` (an instant with a timezone). Zero or several choices return `422`; offsets beyond 10 years either way return `400`. A forward move extends `expires_at` on every non-revoked session by the same amount, so nobody is signed out, and every move writes an `admin.sandbox_clock_set` audit event with the old and new offsets.
+- `PUT /api/v1/sandbox/clock` takes exactly one of `reset: true`, `advance_days` (relative to the sandbox time, may be negative), `target_date` (midday America/New_York), or `target_now` (an instant with a timezone). Zero or several choices return `422`; offsets beyond 10 years either way return `400`. A forward move extends `expires_at` on every non-revoked session by the same amount, so each server-side session keeps its remaining lifetime across the jump. Every move writes an `admin.sandbox_clock_set` audit event with the old and new offsets. Moves from the API and the CLI are serialized by a transaction-level PostgreSQL advisory lock, and each move commits once.
 
 Run from the `backend/` directory; the CLI uses the same flag and environment guard as the API:
 
@@ -202,6 +202,8 @@ Known limits:
 - The Admin "last 24 hours" audit view compares real `created_at` values with the simulated now, so it may look empty after a big jump.
 - Invites and account tokens expire naturally once the clock passes their expiry. This is intended: it matches real life.
 - Work outside API requests, such as other CLI commands and jobs, runs on real time.
+- Session extensions are permanent: a reset, a backward move or turning the sandbox off does not undo `expires_at` changes that were already committed.
+- The forward adjustment only keeps the server-side session lifetime. It does not extend the browser cookie, whose 14-day max-age runs in real time, so it cannot guarantee that nobody is signed out.
 
 ## RBAC Roles and Permissions
 

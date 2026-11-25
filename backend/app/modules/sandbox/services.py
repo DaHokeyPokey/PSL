@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.schema import CreateTable
 
@@ -21,6 +21,11 @@ from app.modules.seasons.shared import BUSINESS_TIMEZONE, _business_today
 
 CLOCK_ROW_ID = 1
 MAX_CLOCK_OFFSET = timedelta(days=3653)  # 10 years, leap days included
+# Serializes clock moves (API and CLI) until commit or rollback; distinct from the Scryfall key.
+SANDBOX_CLOCK_LOCK_KEY = 19_101_016
+_CLOCK_MOVE_LOCK = text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))").bindparams(
+    lock_key=SANDBOX_CLOCK_LOCK_KEY
+)
 _CREATE_CLOCK_TABLE = CreateTable(
     SandboxBase.metadata.tables[SandboxClock.__tablename__],
     if_not_exists=True,
@@ -111,7 +116,12 @@ async def set_clock_offset(
     actor_user_id: uuid.UUID | None,
     request_id: str | None,
 ) -> timedelta:
-    """Moves the sandbox clock to one target; with no target it returns to real time."""
+    """Moves the sandbox clock to one target; with no target it returns to real time.
+
+    Everything from the lock to the single commit is one transaction.
+    """
+    # Taken before the table DDL and the old-offset read, so it also holds when no row exists.
+    await db.execute(_CLOCK_MOVE_LOCK)
     old_offset = await read_clock_offset(db)
     try:
         new_offset = _new_offset(
@@ -128,8 +138,14 @@ async def set_clock_offset(
 
     moved_by = new_offset - old_offset
     if moved_by > timedelta(0):
-        # Keeps everyone signed in: a jump past SESSION_TTL would otherwise expire every session.
-        result = await db.execute(select(UserSession).where(UserSession.revoked_at.is_(None)))
+        # Keeps each server-side session's remaining lifetime; a jump past SESSION_TTL would
+        # otherwise expire them all. populate_existing re-reads rows the auth check loaded
+        # before the lock, so a concurrent move's extension is not overwritten.
+        result = await db.execute(
+            select(UserSession)
+            .where(UserSession.revoked_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
         for session in result.scalars().all():
             session.expires_at += moved_by
 

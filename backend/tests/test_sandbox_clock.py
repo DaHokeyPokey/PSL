@@ -317,6 +317,43 @@ def test_setting_the_clock_writes_an_audit_event_with_old_and_new_offsets() -> N
     assert db.commit_count == 1
 
 
+def _transaction_step(event: str) -> str:
+    steps = (
+        ("execute SELECT pg_advisory_xact_lock(", "lock"),
+        ("execute CREATE TABLE IF NOT EXISTS sandbox_clock", "create table"),
+        ("execute SELECT sandbox_clock.offset_seconds", "read offset"),
+        ("execute SELECT user_sessions.", "read sessions"),
+        ("execute INSERT INTO sandbox_clock", "upsert"),
+        ("add AuditLog", "audit"),
+        ("commit", "commit"),
+    )
+    return next((step for prefix, step in steps if event.startswith(prefix)), event)
+
+
+def test_a_clock_move_is_serialized_from_the_offset_read_to_one_commit() -> None:
+    session = _session(expires_at=FIXED_REAL_NOW + timedelta(days=1))
+    # No stored row yet: the lock must not depend on the row existing.
+    db = FakeClockDb(sessions=[session])
+
+    _set_clock(db, advance_days=30)
+
+    assert [_transaction_step(event) for event in db.events] == [
+        "lock",
+        "create table",
+        "read offset",
+        "read sessions",
+        "upsert",
+        "audit",
+        "commit",
+    ]
+    lock_params = db.executed[0].compile().params
+    assert lock_params == {"lock_key": sandbox_services.SANDBOX_CLOCK_LOCK_KEY}
+    assert db.expires_at_on_commit == [FIXED_REAL_NOW + timedelta(days=31)]
+    # Sessions already loaded by the request's auth check are re-read under the lock.
+    session_query = db.executed[3]
+    assert session_query.get_execution_options().get("populate_existing") is True
+
+
 def test_a_session_created_before_a_30_day_jump_is_still_valid_afterwards() -> None:
     created = build_user_session(user_id=uuid.uuid4())
     not_extended = build_user_session(user_id=uuid.uuid4()).session

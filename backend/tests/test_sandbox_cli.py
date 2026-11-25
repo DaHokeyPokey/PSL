@@ -115,6 +115,9 @@ def test_clock_cli_moves_the_clock_and_audits_the_change(
     [audit_log] = [value for value in clock_db.added if isinstance(value, AuditLog)]
     assert audit_log.action == "admin.sandbox_clock_set"
     assert audit_log.actor_user_id is None
+    # Same serialized setter as the API: the move takes the clock lock first and commits once.
+    assert clock_db.events[0].startswith("execute SELECT pg_advisory_xact_lock(")
+    assert clock_db.events.count("commit") == 1
 
 
 def test_clock_cli_moves_to_a_date(
