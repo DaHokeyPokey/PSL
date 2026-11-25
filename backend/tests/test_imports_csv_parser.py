@@ -99,18 +99,36 @@ def test_header_aliases_are_case_insensitive_trimmed_and_order_independent(text:
     ) == (2, "Opt", "xln", "65", "foil", SourceSection.SIDEBOARD)
 
 
-@pytest.mark.parametrize(
-    "header", ["Scryfall ID,Quantity", "ScryfallId,Quantity", "scryfall uuid,quantity"]
-)
-def test_scryfall_id_column_alone_identifies_cards(header: str) -> None:
-    row = parse_csv(f"{header}\n00000000-0000-4000-8000-000000000002,1", kind=ImportKind.DECK).rows[
-        0
-    ]
+@pytest.mark.parametrize("delimiter", [",", "\t"], ids=["csv", "tsv"])
+@pytest.mark.parametrize("alias", ["SCRYFALL ID", "ScryfallId", "scryfall uuid"])
+def test_scryfall_id_column_alone_identifies_cards(alias: str, delimiter: str) -> None:
+    card_id = "00000000-0000-4000-8000-000000000002"
+    text = f"{alias}{delimiter}Quantity\n{card_id}{delimiter}1"
 
-    assert (row.card_name, row.scryfall_id) == (
-        None,
-        UUID("00000000-0000-4000-8000-000000000002"),
+    row = parse_csv(text, kind=ImportKind.DECK, delimiter=delimiter).rows[0]
+
+    assert (row.card_name, row.scryfall_id) == (None, UUID(card_id))
+
+
+def test_scryfall_id_rows_keep_hints_and_bad_ids_fail_only_their_own_line() -> None:
+    result = parse_csv(
+        "Scryfall ID,Quantity,Name,Set,Collector Number\n"
+        "00000000-0000-4000-8000-000000000003,2,Opt,XLN,65\n"
+        "{00000000-0000-4000-8000-000000000004},1,Ponder,M21,\n"
+        "not-a-uuid,1,Preordain,,\n"
+        "00000000-0000-4000-8000-000000000005,1,,,\n",
+        kind=ImportKind.DECK,
     )
+
+    # A bad ID never falls back to the name on the same row.
+    assert _issues(result) == [(3, "import_invalid_scryfall_id"), (4, "import_invalid_scryfall_id")]
+    assert [
+        (row.line_number, row.card_name, row.set_code, row.collector_number, row.scryfall_id)
+        for row in result.rows
+    ] == [
+        (2, "Opt", "xln", "65", UUID("00000000-0000-4000-8000-000000000003")),
+        (5, None, None, None, UUID("00000000-0000-4000-8000-000000000005")),
+    ]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])

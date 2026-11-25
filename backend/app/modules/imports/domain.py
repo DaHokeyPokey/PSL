@@ -10,6 +10,7 @@ become `RowIssue` values so one bad row does not fail the whole import.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -160,13 +161,14 @@ def _optional_field(value: str | None, *, casefold: bool = False) -> str | None:
     return normalized or None
 
 
+# `UUID()` alone also accepts braces, "urn:uuid:", bare hex, moved hyphens and non-ASCII digits.
+_CANONICAL_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
 def _scryfall_id(value: str | None) -> UUID | None:
     stripped = (value or "").strip()
     if not stripped:
         return None
-    try:
-        return UUID(stripped)
-    except ValueError:
-        raise _RowProblem(
-            "import_invalid_scryfall_id", "Scryfall ID is not a valid UUID."
-        ) from None
+    if _CANONICAL_UUID.fullmatch(stripped) is None:
+        raise _RowProblem("import_invalid_scryfall_id", "Scryfall ID is not a valid UUID.")
+    return UUID(stripped)
