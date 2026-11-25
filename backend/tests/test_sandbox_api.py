@@ -154,6 +154,7 @@ def test_sandbox_status_returns_current_user_and_sandbox_clock(
         "enabled": True,
         "current_user_id": str(context.user.id),
         "seasons": [],
+        "users": [],
     }
 
 

@@ -49,12 +49,24 @@ class SandboxSeasonSummary(BaseModel):
     jump_targets: list[SandboxJumpTarget]
 
 
+class SandboxUserSummary(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+    role_slugs: list[str]
+
+
+class SandboxSwitchUserRequest(BaseModel):
+    user_id: uuid.UUID
+
+
 class SandboxStatusResponse(BaseModel):
-    # Later sandbox issues add optional sections here (users).
+    # Later sandbox issues add optional sections here.
     enabled: bool
     current_user_id: uuid.UUID
     clock: SandboxClockResponse | None = None
     seasons: list[SandboxSeasonSummary] = []
+    users: list[SandboxUserSummary] = []
 
 
 class SandboxClockUpdateRequest(BaseModel):
