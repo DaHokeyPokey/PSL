@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
@@ -973,11 +974,14 @@ describe("Commissioner portal routes", () => {
   });
 
   it.each([
-    { canEdit: true, now: "2099-07-11T03:59:00Z" },
-    { canEdit: false, now: "2099-07-11T04:00:00Z" }
-  ])("locks a round's match editor at New York midnight ($now)", async ({ canEdit, now }) => {
+    { canEdit: true, now: "2099-07-11T03:59:00Z", offsetSeconds: 0 },
+    { canEdit: false, now: "2099-07-11T04:00:00Z", offsetSeconds: 0 },
+    // The sandbox clock runs an hour ahead, so New York midnight has already passed.
+    { canEdit: false, now: "2099-07-11T03:00:00Z", offsetSeconds: 3600 }
+  ])("locks a round's match editor at New York midnight ($now, sandbox offset $offsetSeconds s)", async ({ canEdit, now, offsetSeconds }) => {
     // Only Date is faked, so Testing Library's polling keeps running.
     vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(offsetSeconds));
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))

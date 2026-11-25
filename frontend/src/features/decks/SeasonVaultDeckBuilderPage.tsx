@@ -10,6 +10,7 @@ import {
   type WeeklySubmission
 } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
+import { appNow } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 
@@ -316,7 +317,7 @@ function currentWeekFromStartDate(seasonStartDate: string | null): number {
   if (Number.isNaN(start)) {
     return 1;
   }
-  const elapsedDays = Math.floor((Date.now() - start) / 86_400_000);
+  const elapsedDays = Math.floor((appNow() - start) / 86_400_000);
   return Math.max(1, Math.floor(elapsedDays / 7) + 1);
 }
 

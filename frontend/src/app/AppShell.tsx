@@ -9,6 +9,7 @@ import {
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
+import { syncSandboxClock } from "./sandboxClock";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -33,6 +34,7 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const sandboxCheckedRef = useRef(false);
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
 
@@ -55,6 +57,14 @@ export function AppShell() {
       isMounted = false;
     };
   }, []);
+
+  // The sandbox status route needs a signed-in user, so detect it once the session is authenticated.
+  useEffect(() => {
+    if (session.status === "authenticated" && !sandboxCheckedRef.current) {
+      sandboxCheckedRef.current = true;
+      void syncSandboxClock();
+    }
+  }, [session.status]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-psl-theme", "dark");

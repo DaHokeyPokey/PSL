@@ -31,6 +31,24 @@ export default tseslint.config(
     }
   },
   {
+    // The season sandbox shifts the app's clock, so app code reads the time through appNow().
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/app/sandboxClock.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']",
+          message: "Use appNow() from src/app/sandboxClock.ts so the sandbox clock applies."
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+          message: "Use appDate() from src/app/sandboxClock.ts so the sandbox clock applies."
+        }
+      ]
+    }
+  },
+  {
     files: ["**/*.{js,mjs,cjs}"],
     languageOptions: {
       globals: {
