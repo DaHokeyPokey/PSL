@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, text
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -105,6 +105,9 @@ class WeeklySubmission:
 
 
 _PACK_SIZE = 14
+# Held until commit or rollback. Only weekly intake writes take it, one key per season and
+# owner, so it cannot wait in a cycle with the row locks other paths take.
+_OWNER_INTAKE_LOCK = text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))")
 
 
 class CardPoolServiceError(Exception):
@@ -687,6 +690,24 @@ async def update_card_pool_entry(
         raise
 
 
+async def _lock_owner_intake(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+) -> None:
+    """Serializes weekly intake writes for one season and owner until the transaction ends.
+
+    Without it, two overlapping intakes could both pass the same remaining allowance.
+    PostgreSQL only: the SQLite and fake sessions in unit tests run one writer at a time.
+    """
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(
+            _OWNER_INTAKE_LOCK.bindparams(lock_key=f"vault-intake:{season_id}:{owner_user_id}")
+        )
+
+
 async def _record_weekly_intake_for_owner(
     db: CardPoolDbSession,
     *,
@@ -701,6 +722,8 @@ async def _record_weekly_intake_for_owner(
     request_id: str | None,
     timestamp: datetime,
 ) -> WeeklyIntakeResult:
+    # Before the allowance and pool reads below, so they see every committed intake.
+    await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
     card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
     if card_pair is None:
         raise CardPoolValidationError(

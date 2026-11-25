@@ -64,8 +64,10 @@ SCHEDULE_KIND_BY_PHASE = {
 class WeekResultsOutcome:
     # Each attempted match by its stored status once this call is done with it.
     confirmed_match_ids: tuple[uuid.UUID, ...] = ()
-    # Left open because an excluded player has not reported their side yet.
+    # Left open because one of its players is excluded, whatever sides are already in.
     excluded_match_ids: tuple[uuid.UUID, ...] = ()
+    # Left open because a player has no deck in season_deck_ids: (match id, user id).
+    missing_deck_matches: tuple[tuple[uuid.UUID, uuid.UUID], ...] = ()
     disputed_match_ids: tuple[uuid.UUID, ...] = ()
     # Left open because a submission failed: (match id, user id, error code).
     failed_matches: tuple[tuple[uuid.UUID, uuid.UUID, str], ...] = ()
@@ -158,6 +160,7 @@ async def _finalize_decided_bracket(
     db: ResultDbSession,
     *,
     season_id: uuid.UUID,
+    request_id: str | None,
     now: datetime,
 ) -> bool:
     bracket = await _load_bracket(db, season_id=season_id)
@@ -187,6 +190,7 @@ async def _finalize_decided_bracket(
         season_id=season_id,
         actor_user_id=commissioner_user_id,
         actor_global_roles=(),
+        request_id=request_id,
         now=now,
     )
     return True
@@ -199,6 +203,7 @@ async def report_week_results(
     excluded_user_ids: Collection[uuid.UUID] = (),
     season_deck_ids: Mapping[uuid.UUID, uuid.UUID] | None = None,
     random_seed: int | None = None,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> WeekResultsOutcome:
     """Report the current week's open matches with random best-of-three scores.
@@ -215,8 +220,11 @@ async def report_week_results(
     side is listed in `failed_matches` and the other matches still run. The playoff bracket
     is finalized only once every placement match has a winner and an active commissioner
     exists to act as. The same seed gives the same scores only for the same ordered inputs
-    (matches and existing submissions); it is not a replay guarantee. `season_deck_ids` maps
-    a user id to the season deck that player submits with.
+    (matches and existing submissions); it is not a replay guarantee.
+
+    A match with an excluded player stays open, whatever sides are already in. When
+    `season_deck_ids` is given, it maps each user id to the season deck that player submits
+    with, and a match where a player has none stays open; without it, sides go in deckless.
     """
     now = now or utc_now()
     season = await _load_season(db, season_id=season_id)
@@ -251,9 +259,16 @@ async def report_week_results(
     rng = random.Random(random_seed)
     by_status: dict[SeasonMatchResultStatus, list[uuid.UUID]] = defaultdict(list)
     excluded: list[uuid.UUID] = []
+    missing_deck: list[tuple[uuid.UUID, uuid.UUID]] = []
     failed: list[tuple[uuid.UUID, uuid.UUID, str]] = []
     submitted: list[tuple[uuid.UUID, uuid.UUID]] = []
     for match_id, players in candidates:
+        is_excluded = any(user_id in excluded_user_ids for user_id in players)
+        deckless = (
+            [user_id for user_id in players if user_id not in deck_ids]
+            if season_deck_ids is not None
+            else []
+        )
         while True:
             status, submissions = await _locked_match_state(
                 db, season_id=season_id, match_id=match_id
@@ -263,14 +278,17 @@ async def report_week_results(
             if (
                 status is not SeasonMatchResultStatus.PENDING
                 or not unsubmitted
-                or any(user_id in excluded_user_ids for user_id in unsubmitted)
+                or is_excluded
+                or deckless
             ):
                 # Nothing is pending; this only ends the transaction and its row locks.
                 await db.commit()
-                if status is SeasonMatchResultStatus.PENDING:
-                    excluded.append(match_id)
-                else:
+                if status is not SeasonMatchResultStatus.PENDING:
                     by_status[status].append(match_id)
+                elif deckless and not is_excluded:
+                    missing_deck.append((match_id, deckless[0]))
+                else:
+                    excluded.append(match_id)
                 break
             user_id = unsubmitted[0]
             score = (
@@ -285,6 +303,7 @@ async def report_week_results(
                     actor_global_roles=(),
                     score=score,
                     season_deck_id=deck_ids.get(user_id),
+                    request_id=request_id,
                     now=now,
                 )
             except ResultServiceError as exc:
@@ -293,11 +312,12 @@ async def report_week_results(
                 break
             submitted.append((match_id, user_id))
     finalized = kind is SeasonScheduleKind.PLAYOFF and await _finalize_decided_bracket(
-        db, season_id=season_id, now=now
+        db, season_id=season_id, request_id=request_id, now=now
     )
     return WeekResultsOutcome(
         confirmed_match_ids=tuple(by_status[SeasonMatchResultStatus.CONFIRMED]),
         excluded_match_ids=tuple(excluded),
+        missing_deck_matches=tuple(missing_deck),
         disputed_match_ids=tuple(by_status[SeasonMatchResultStatus.DISPUTED]),
         failed_matches=tuple(failed),
         submissions=tuple(submitted),

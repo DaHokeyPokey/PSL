@@ -19,13 +19,15 @@ from sqlalchemy.pool import StaticPool
 from app import main as app_main
 from app.core.config import Settings
 from app.db.session import get_db_session
-from app.modules.audit.models import AuditLog
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.auth.models import UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting
 from app.modules.decks.models import SeasonDeck
+from app.modules.decks.services import SeasonDeckValidationError, save_season_deck_cards
 from app.modules.sandbox import services as sandbox_services
+from app.modules.sandbox import week_adds
 from app.modules.sandbox.complete_week import (
     CompleteWeekOutcome,
     OpenMatch,
@@ -44,12 +46,14 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
     SeasonPlayoffBracketStatus,
+    SeasonResultSubmission,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.results import MatchResultScore, submit_match_result
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.sandbox_fakes import FakeClockDb
@@ -231,7 +235,7 @@ def _regular_world(db: Session) -> SimpleNamespace:
     _add(db, *rounds.values())
     _add(db, *(match for week_matches in matches.values() for match in week_matches))
     db.commit()
-    return SimpleNamespace(season=season, matches=matches)
+    return SimpleNamespace(season=season, schedule=schedule, rounds=rounds, matches=matches)
 
 
 def _complete(
@@ -257,6 +261,36 @@ def _complete(
 def _result(db: Session, match_id: uuid.UUID) -> SeasonMatchResult | None:
     statement = select(SeasonMatchResult).where(SeasonMatchResult.match_id == match_id)
     return db.scalars(statement).first()
+
+
+def _submissions(db: Session, match_id: uuid.UUID) -> list[SeasonResultSubmission]:
+    statement = select(SeasonResultSubmission).where(SeasonResultSubmission.match_id == match_id)
+    return list(db.scalars(statement))
+
+
+def _score(row: SeasonResultSubmission | SeasonMatchResult) -> tuple[Any, ...]:
+    return (row.winner_user_id, row.player_one_game_wins, row.player_two_game_wins)
+
+
+def _report_own_side(db: Session, match: SeasonMatch, user_id: uuid.UUID) -> SeasonResultSubmission:
+    """The player reports their own side by hand before "Complete this week"."""
+    asyncio.run(
+        submit_match_result(
+            SyncBackedSession(db),
+            season_id=match.season_id,
+            match_id=match.id,
+            actor_user_id=user_id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=user_id,
+                player_one_game_wins=2 if user_id == match.player_one_user_id else 1,
+                player_two_game_wins=2 if user_id == match.player_two_user_id else 1,
+            ),
+            now=_midday(SEASON_START),
+        )
+    )
+    [submission] = _submissions(db, match.id)
+    return submission
 
 
 def _pool_totals(db: Session) -> dict[uuid.UUID, int]:
@@ -322,12 +356,15 @@ def test_seven_weeks_each_confirm_the_week_and_allowances_follow_the_previous_ro
             SEASON_START + timedelta(weeks=week) if week < 7 else SEASON_END + timedelta(days=1)
         )
         assert jumps[-1] == expected_jump == outcome.sandbox_date
+        assert outcome.clock_advanced is True
         now = _midday(jumps[-1])
 
     # Every player reached the season cap, and the cap cut some weeks' adds short.
     assert set(pool.values()) == {SEASON_CAP}
     assert capped_adds > 0
     assert len(_week_audits(db)) == 7
+    # The adds, deck and result rows each step wrote carry the call's request id.
+    assert {row.request_id for row in db.scalars(select(AuditLog))} == {"req-complete-week"}
     with pytest.raises(SandboxWeekNotAvailableError) as error:
         _complete(db, world.season.id, now=now)
     assert error.value.next_step == (
@@ -342,6 +379,8 @@ def test_the_caller_is_left_alone_unless_included(db: Session, jumps: list[date]
         for match in world.matches[1]
         if TESTER in (match.player_one_user_id, match.player_two_user_id)
     ]
+    # The caller's own side is already in; the opponent's side is not.
+    own_side = _report_own_side(db, own_match, TESTER)
 
     outcome = _complete(db, world.season.id, now=_midday(SEASON_START), actor_user_id=TESTER)
 
@@ -351,7 +390,10 @@ def test_the_caller_is_left_alone_unless_included(db: Session, jumps: list[date]
     assert players[opponent].matches_reported == 0
     assert players[opponent].cards_added == 84
     assert outcome.open_matches == (OpenMatch(match_id=own_match.id, reason="excluded_player"),)
-    assert _result(db, own_match.id) is None
+    assert _result(db, own_match.id).status is SeasonMatchResultStatus.PENDING  # type: ignore[union-attr]
+    assert [(side.id, _score(side)) for side in _submissions(db, own_match.id)] == [
+        (own_side.id, _score(own_side))
+    ]
     assert TESTER not in _pool_totals(db)
     assert db.scalars(select(SeasonDeck).where(SeasonDeck.user_id == TESTER)).all() == []
     for match in world.matches[1]:
@@ -383,7 +425,11 @@ def test_the_caller_is_left_alone_unless_included(db: Session, jumps: list[date]
     )
 
     assert TESTER in {player.user_id for player in included.players}
-    assert _result(db, own_match.id).status is SeasonMatchResultStatus.CONFIRMED  # type: ignore[union-attr]
+    own_result = _result(db, own_match.id)
+    assert own_result is not None
+    assert own_result.status is SeasonMatchResultStatus.CONFIRMED
+    assert _score(own_result) == _score(own_side)
+    assert own_side.id in {side.id for side in _submissions(db, own_match.id)}
     assert _pool_totals(db)[TESTER] == 84
 
 
@@ -460,6 +506,77 @@ def test_phases_without_a_week_to_complete_name_the_next_step_and_change_nothing
     assert _week_audits(db) == []
 
 
+@pytest.mark.parametrize("missing", ["unpublished-schedule", "no-round-this-week"])
+def test_a_regular_week_without_a_published_round_names_the_schedule_step_and_changes_nothing(
+    db: Session,
+    jumps: list[date],
+    missing: str,
+) -> None:
+    world = _regular_world(db)
+    if missing == "unpublished-schedule":
+        world.schedule.status = SeasonScheduleStatus.DRAFT
+    else:
+        world.rounds[1].round_number = 8
+        world.rounds[1].round_start_date = None
+    db.commit()
+
+    with pytest.raises(SandboxWeekNotAvailableError) as error:
+        _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    assert error.value.next_step == (
+        "Generate and publish the regular-season schedule, then complete this week."
+    )
+    assert jumps == []
+    assert _pool_totals(db) == {}
+    assert db.scalars(select(SeasonDeck)).all() == []
+    assert db.scalars(select(SeasonMatchResult)).all() == []
+    assert _week_audits(db) == []
+
+
+def test_a_settled_week_still_completes_and_moves_the_clock(
+    db: Session,
+    jumps: list[date],
+) -> None:
+    world = _regular_world(db)
+    _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    again = _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    assert again.week_completed == 1
+    assert again.clock_advanced is True
+    assert again.open_matches == ()
+    assert {
+        (player.cards_added, player.matches_reported, player.errors) for player in again.players
+    } == {(0, 0, ())}
+    assert jumps == [date(2026, 6, 8), date(2026, 6, 8)]
+
+
+def test_a_late_failure_still_records_the_call_once_and_raises(
+    db: Session,
+    jumps: list[date],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _regular_world(db)
+
+    async def failing_report(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr("app.modules.sandbox.complete_week.report_week_results", failing_report)
+
+    with pytest.raises(RuntimeError, match="late failure"):
+        _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    # The adds and decks committed before the failure stay; the clock does not move.
+    assert _pool_totals(db) == dict.fromkeys(PLAYERS, 84)
+    assert jumps == []
+    [audit] = _week_audits(db)
+    assert audit.outcome == AuditOutcome.FAILED
+    assert audit.request_id == "req-complete-week"
+    assert audit.metadata_json["week_completed"] == 1
+    assert audit.metadata_json["clock_advanced"] is False
+    assert {row.request_id for row in db.scalars(select(AuditLog))} == {"req-complete-week"}
+
+
 def test_each_playoff_call_plays_the_ready_round_then_jumps_to_the_next_round(
     db: Session,
     jumps: list[date],
@@ -490,6 +607,8 @@ def test_each_playoff_call_plays_the_ready_round_then_jumps_to_the_next_round(
     assert world.bracket.status is SeasonPlayoffBracketStatus.FINALIZED
     # The day after the playoffs end: archive-ready.
     assert jumps[-1] == date(2026, 9, 15) == finals.sandbox_date
+    # The result and finalize rows carry the call's request id too.
+    assert {row.request_id for row in db.scalars(select(AuditLog))} == {"req-complete-week"}
 
 
 def test_an_unknown_season_is_not_found(db: Session, jumps: list[date]) -> None:
@@ -654,7 +773,85 @@ def test_completing_a_week_returns_each_player_and_the_new_date(
         "errors": [],
     }
     assert len(body["players"]) == 7
+    assert body["clock_advanced"] is True
     assert jumps == [date(2026, 6, 8)]
     [audit] = _week_audits(db)
     assert audit.request_id == "req-complete-week-api"
     assert audit.actor_user_id == TESTER
+    assert audit.outcome == AuditOutcome.SUCCEEDED
+    assert audit.metadata_json["clock_advanced"] is True
+
+
+def test_a_failed_deck_save_holds_the_clock_and_a_retry_completes_the_same_week(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    db: Session,
+    jumps: list[date],
+) -> None:
+    world = _regular_world(db)
+    app = _signed_in_app(monkeypatch, tmp_path, db, now=_midday(SEASON_START).astimezone(UTC))
+    partial = world.matches[1][1]
+    reporter, failing = partial.player_one_user_id, partial.player_two_user_id
+    assert TESTER not in (reporter, failing)
+    # A side from before the call: the helper would mirror it for the opponent.
+    reporter_side = _report_own_side(db, partial, reporter)
+
+    async def failing_save(*args: Any, actor_user_id: uuid.UUID, **kwargs: Any) -> Any:
+        if actor_user_id == failing:
+            raise SeasonDeckValidationError(code="card_printing_not_available", message="Gone.")
+        return await save_season_deck_cards(*args, actor_user_id=actor_user_id, **kwargs)
+
+    monkeypatch.setattr(week_adds, "save_season_deck_cards", failing_save)
+    response = _post(app, world.season.id)
+
+    assert response.status_code == 200
+    held = response.json()
+    assert (held["week_completed"], held["clock_advanced"], held["sandbox_date"]) == (
+        1,
+        False,
+        "2026-06-01",
+    )
+    assert jumps == []
+    assert {
+        "match_id": str(partial.id),
+        "reason": "no_sandbox_deck",
+        "error_code": "card_printing_not_available",
+    } in held["open_matches"]
+    [failing_player] = [item for item in held["players"] if item["user_id"] == str(failing)]
+    assert failing_player["errors"] == ["card_printing_not_available"]
+    assert failing_player["deck_card_count"] is None
+    assert failing_player["matches_reported"] == 0
+    # No side was submitted without the player's saved deck.
+    assert _result(db, partial.id).status is SeasonMatchResultStatus.PENDING  # type: ignore[union-attr]
+    assert [side.id for side in _submissions(db, partial.id)] == [reporter_side.id]
+    [held_audit] = _week_audits(db)
+    assert held_audit.outcome == AuditOutcome.FAILED
+    assert held_audit.metadata_json["clock_advanced"] is False
+
+    monkeypatch.setattr(week_adds, "save_season_deck_cards", save_season_deck_cards)
+    retried = _post(app, world.season.id).json()
+
+    # The same week again: the adds, the created deck and the stored side are reused.
+    [deck_id] = db.scalars(select(SeasonDeck.id).where(SeasonDeck.user_id == failing)).all()
+    assert (retried["week_completed"], retried["clock_advanced"], retried["sandbox_date"]) == (
+        1,
+        True,
+        "2026-06-08",
+    )
+    assert jumps == [date(2026, 6, 8)]
+    assert {item["cards_added"] for item in retried["players"]} == {0}
+    assert {
+        item["user_id"]: item["matches_reported"]
+        for item in retried["players"]
+        if item["matches_reported"]
+    } == {str(failing): 1}
+    assert _pool_totals(db) == {user_id: 84 for user_id in PLAYERS if user_id != TESTER}
+    sides = {side.user_id: side for side in _submissions(db, partial.id)}
+    assert sides[reporter].id == reporter_side.id
+    assert sides[failing].season_deck_id == deck_id
+    assert _score(sides[failing]) == _score(reporter_side)
+    assert _result(db, partial.id).status is SeasonMatchResultStatus.CONFIRMED  # type: ignore[union-attr]
+    assert [audit.outcome for audit in _week_audits(db)] == [
+        AuditOutcome.FAILED,
+        AuditOutcome.SUCCEEDED,
+    ]

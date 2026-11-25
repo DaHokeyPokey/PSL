@@ -211,6 +211,18 @@ Test-only, behind the same switch as the sandbox clock. `GET /api/v1/sandbox/sta
 
 Warning: any verified tester can switch into any active, verified account, including privileged fixture accounts such as `psl_admin`. Run the sandbox only against an isolated store of test accounts, never one that holds real users.
 
+## Season sandbox: complete this week
+
+Test-only, behind the same switch as the sandbox clock. `POST /api/v1/sandbox/seasons/{season_id}/complete-week` with `{"include_current_user": false}` plays the season's current week for every active player except the caller (set `include_current_user` to `true` to include them), acting as each player through the real services. Any verified signed-in user may call it on any season.
+
+- Regular season: for each player, the week's adds up to the remaining allowance, then a "Sandbox Deck" at the season's minimum size, then the week's matches with random best-of-three scores; then the clock jumps to the next week's start, or to the day after `season_end_date` after the last week.
+- Playoffs: every ready playoff match is played, then the clock jumps to the next round's date, or to the archive-ready date once the bracket is final.
+- `409 sandbox_week_not_available` names the next step instead: "Jump to Season start." before the season; "Generate and publish the regular-season schedule, then complete this week." in a regular season with no published schedule round for the current week; "Generate and publish the playoff bracket, then jump to Playoffs start." between the seasons or in the playoffs without a published bracket; "Archive the season." after the playoffs. These checks run before any write.
+- Matches left open, with their reason: `excluded_player` (the caller, when not included, is either player, whatever sides are already in), `no_sandbox_deck` (a player has no Sandbox Deck saved in this run; `error_code` gives the deck error, such as `not_enough_cards`), `disputed`, and `error` (a side's submission failed; `error_code` says why).
+- Failed work (an adds error, a deck error other than `not_enough_cards`, or a failed side) holds the clock: the response has `clock_advanced: false` and lists the errors per player. Calling again runs the same week and reuses what was committed: adds only fill the remaining allowance, the Sandbox Deck keeps its id, and sides already in set the score. `not_enough_cards`, excluded players and a used-up allowance or season cap do not hold the clock.
+- Each step commits as it goes, so one player's failure does not undo the others' work. Each call writes one `sandbox.week_completed` audit event (`failed` when the clock was held or a step raised), and every step's own audit events carry the request's `X-Request-ID`.
+- The route never generates, publishes, or finalizes a playoff bracket as an action of its own. Its results helper finalizes a bracket only once every placement match has a winner, acting as the season's earliest-joined active commissioner, as a commissioner's manual reports would.
+
 ## RBAC Roles and Permissions
 
 RBAC is database-backed:
@@ -346,7 +358,7 @@ Season card-pool routes under the configured API prefix, currently `/api/v1`:
 - `PUT /api/v1/seasons/{season_id}/card-pool/entries` - lets a verified active season participant set their own non-negative quantity for a card printing and finish from the season's selected set or additional sets, and lets permitted Commissioner/Admin tooling target `owner_user_id` for elevated season-vault edits.
 - `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` - lets permitted participants, Commissioners, and Admins read a season-vault view for an active season participant.
 
-Season-card-pool entries remain keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected and additional sets, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Season-vault writes also synchronize protected season-floor quantities into shared `profile_vault_entries`, record elevated-edit and profile-sync audit metadata, and preserve selected- and additional-set enforcement plus explicit RBAC checks. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
+Season-card-pool entries remain keyed by season, owner user, card printing, and finish. Updates reject cards outside the season's selected and additional sets, inactive/non-participant owners, negative quantities, and finishes not available on the selected card printing. Season-vault writes also synchronize protected season-floor quantities into shared `profile_vault_entries`, record elevated-edit and profile-sync audit metadata, and preserve selected- and additional-set enforcement plus explicit RBAC checks. Weekly intake writes (player adds, weekly submissions, and commissioner adjustments) for one season and owner are serialized by a transaction-level PostgreSQL advisory lock taken before the allowance is read, so overlapping intakes cannot both pass the same remaining allowance. Responses return safe card/set display fields and quantities only; they do not expose emails, passwords, raw Scryfall IDs, provider payloads, sync metadata, credentials, invite tokens, or unrelated account data.
 
 Pack rewards and physical-card verification are out of scope for the current backend surface.
 

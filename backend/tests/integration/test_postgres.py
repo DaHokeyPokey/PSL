@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import event, select, text, update
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -28,6 +28,7 @@ from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth import services as auth_services
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
 from app.modules.auth.tokens import create_account_action_token
+from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import (
     CardPrinting,
     ScryfallSet,
@@ -74,6 +75,9 @@ from app.modules.seasons.models import (
     SeasonStatus,
 )
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import services as vault_services
+from app.modules.vault.models import SeasonCardPoolEntry
+from tests.support.season_api_fixtures import _season_deck
 
 pytestmark = pytest.mark.integration
 
@@ -1467,7 +1471,7 @@ def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
     integration_loop.run_until_complete(play_playoffs())
 
 
-async def _wait_for_a_blocked_connection(sessionmaker: Any) -> None:
+async def _wait_for_a_blocked_connection(sessionmaker: Any, *, count: int = 1) -> None:
     async with sessionmaker() as observer:
         for _ in range(200):
             blocked = await observer.scalar(
@@ -1478,7 +1482,7 @@ async def _wait_for_a_blocked_connection(sessionmaker: Any) -> None:
             )
             # A new transaction is needed for a fresh view of pg_stat_activity.
             await observer.rollback()
-            if blocked:
+            if blocked >= count:
                 return
             await asyncio.sleep(0.05)
     pytest.fail("No connection reached a row lock in time.")
@@ -2003,9 +2007,20 @@ def test_sandbox_week_report_keeps_a_committed_side_and_a_retry_completes_the_ma
             )
 
     world = integration_loop.run_until_complete(_seed_sandbox_week(sessionmaker))
+    one_deck = _season_deck(season_id=world.season_id, user_id=world.one_id)
+
+    async def add_one_deck() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(one_deck)
+
+    integration_loop.run_until_complete(add_one_deck())
     # Player two's deck does not exist, so their side fails after player one's side committed.
     failed = integration_loop.run_until_complete(
-        report(world, season_deck_ids={world.two_id: uuid4()}, random_seed=196)
+        report(
+            world,
+            season_deck_ids={world.one_id: one_deck.id, world.two_id: uuid4()},
+            random_seed=196,
+        )
     )
     after_failure = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
 
@@ -2029,7 +2044,7 @@ def test_sandbox_week_report_keeps_a_committed_side_and_a_retry_completes_the_ma
 
 
 @pytest.mark.usefixtures("postgres_engine")
-def test_completing_a_sandbox_week_moves_the_clock_after_a_failed_side_in_postgres(
+def test_completing_a_sandbox_week_leaves_a_deckless_match_open_and_moves_the_clock_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
     sessionmaker = db_session.get_sessionmaker()
@@ -2102,7 +2117,7 @@ def test_completing_a_sandbox_week_moves_the_clock_after_a_failed_side_in_postgr
             }
             session.add_all(participants.values())
             await session.flush()
-            # The removed player's side cannot be submitted, so this match fails part-way.
+            # The removed player gets no Sandbox Deck, so this match stays open untouched.
             session.add(
                 SeasonMatch(
                     id=extra_match_id,
@@ -2134,7 +2149,7 @@ def test_completing_a_sandbox_week_moves_the_clock_after_a_failed_side_in_postgr
     try:
         outcome = integration_loop.run_until_complete(complete())
 
-        async def stored() -> tuple[Any, list[str]]:
+        async def stored() -> tuple[Any, list[str], list[Any]]:
             async with sessionmaker() as session:
                 offset = await sandbox_services.read_clock_offset(session)
                 actions = (
@@ -2148,33 +2163,154 @@ def test_completing_a_sandbox_week_moves_the_clock_after_a_failed_side_in_postgr
                     .scalars()
                     .all()
                 )
-            return offset, list(actions)
+                extra_rows = [
+                    *(
+                        await session.execute(
+                            select(SeasonMatchResult).where(
+                                SeasonMatchResult.match_id == extra_match_id
+                            )
+                        )
+                    ).scalars(),
+                    *(
+                        await session.execute(
+                            select(SeasonResultSubmission).where(
+                                SeasonResultSubmission.match_id == extra_match_id
+                            )
+                        )
+                    ).scalars(),
+                ]
+            return offset, list(actions), extra_rows
 
-        offset, actions = integration_loop.run_until_complete(stored())
+        offset, actions, extra_rows = integration_loop.run_until_complete(stored())
         match = integration_loop.run_until_complete(_stored_match(sessionmaker, world.match_id))
-        extra = integration_loop.run_until_complete(_stored_match(sessionmaker, extra_match_id))
     finally:
         integration_loop.run_until_complete(_reset_sandbox_clock(sessionmaker))
 
     today = season_shared._business_today(world.now)
     assert outcome.week_completed == 1
+    assert outcome.clock_advanced is True
     assert outcome.sandbox_date == today + timedelta(days=7)
     assert sandbox_services.describe_clock(offset).business_today == today + timedelta(days=7)
-    assert sorted(actions) == ["admin.sandbox_clock_set", "sandbox.week_completed"]
+    # One completion row and one clock move; each step's own rows carry the request id too.
+    assert actions.count("sandbox.week_completed") == actions.count("admin.sandbox_clock_set") == 1
+    assert "card_pool.weekly_intake" in actions
     assert {
         player.user_id: (player.cards_added, player.deck_card_count, player.matches_reported)
         for player in outcome.players
-    } == {world.one_id: (84, 40, 1), world.two_id: (84, 40, 1), three_id: (84, 40, 1)}
+    } == {world.one_id: (84, 40, 1), world.two_id: (84, 40, 1), three_id: (84, 40, 0)}
     assert outcome.open_matches == (
-        sandbox_complete_week.OpenMatch(
-            match_id=extra_match_id, reason="error", error_code="result_not_found"
-        ),
+        sandbox_complete_week.OpenMatch(match_id=extra_match_id, reason="no_sandbox_deck"),
     )
     assert match.result.status is SeasonMatchResultStatus.CONFIRMED
-    assert extra.result.status is SeasonMatchResultStatus.PENDING
-    assert list(extra.submissions) == [three_id]
+    # No side, not even the active player's, went in for the match without a deck.
+    assert extra_rows == []
 
 
 async def _reset_sandbox_clock(sessionmaker: Any) -> None:
     async with sessionmaker() as session:
         await sandbox_services.set_clock_offset(session, actor_user_id=None, request_id=None)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_overlapping_weekly_intakes_for_one_player_cannot_share_one_allowance_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def overlap() -> tuple[int, list[Any], int]:
+        world = await _seed_sandbox_week(sessionmaker)
+        card_set = ScryfallSet(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            code=f"v{uuid4().hex[:8]}",
+            name="Vault Intake Race Set",
+            set_type="expansion",
+            is_allowed_for_beta=True,
+        )
+        printings = [
+            CardPrinting(
+                id=uuid4(),
+                scryfall_id=uuid4(),
+                set_id=card_set.id,
+                name=f"Race Card {number}",
+                search_name=f"race card {number}",
+                collector_number=str(number),
+                type_line="Creature",
+                finishes=["nonfoil"],
+                color_identity=[],
+                is_allowed_for_beta=True,
+            )
+            for number in range(2)
+        ]
+        # Empty pool rows, so each intake updates an existing row the blocker can hold.
+        entries = [
+            SeasonCardPoolEntry(
+                id=uuid4(),
+                season_id=world.season_id,
+                user_id=world.one_id,
+                card_printing_id=printing.id,
+                finish=CardFinish.NONFOIL,
+                quantity=0,
+                created_at=world.now,
+                updated_at=world.now,
+            )
+            for printing in printings
+        ]
+        async with sessionmaker.begin() as session:
+            session.add(card_set)
+            await session.flush()
+            season = await session.get(Season, world.season_id)
+            assert season is not None
+            season.selected_set_id = card_set.id
+            session.add_all(printings)
+            await session.flush()
+            session.add_all(entries)
+        async with sessionmaker() as session:
+            allowance = await vault_services.get_weekly_intake_allowance(
+                session, season_id=world.season_id, actor_user_id=world.one_id, week_number=1
+            )
+        budget = min(allowance.remaining_cards, allowance.season_remaining_cards)
+        # Each intake fits the budget alone; the two together do not.
+        quantity = budget // 2 + 1
+
+        async def intake(printing: CardPrinting) -> Any:
+            async with sessionmaker() as session:
+                return await vault_services.record_weekly_intake(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    card_printing_id=printing.id,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=quantity,
+                    now=world.now,
+                )
+
+        async with sessionmaker() as blocker:
+            # Holding both pool rows stops each intake at its write, after its allowance check,
+            # so without a common lock both checks see the same remaining budget.
+            await blocker.execute(
+                select(SeasonCardPoolEntry)
+                .where(SeasonCardPoolEntry.id.in_([entry.id for entry in entries]))
+                .with_for_update()
+            )
+            first = asyncio.create_task(intake(printings[0]))
+            await _wait_for_a_blocked_connection(sessionmaker)
+            second = asyncio.create_task(intake(printings[1]))
+            await _wait_for_a_blocked_connection(sessionmaker, count=2)
+            await blocker.rollback()
+            outcomes = list(await asyncio.gather(first, second, return_exceptions=True))
+        async with sessionmaker() as session:
+            total = await session.scalar(
+                select(func.sum(SeasonCardPoolEntry.quantity)).where(
+                    SeasonCardPoolEntry.season_id == world.season_id,
+                    SeasonCardPoolEntry.user_id == world.one_id,
+                )
+            )
+        return budget, outcomes, int(total or 0)
+
+    budget, outcomes, total = integration_loop.run_until_complete(overlap())
+
+    assert total <= budget
+    assert isinstance(outcomes[0], vault_services.WeeklyIntakeResult)
+    assert isinstance(outcomes[1], vault_services.CardPoolServiceError)

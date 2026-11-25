@@ -367,7 +367,7 @@ def test_both_players_submit_the_same_score_and_it_confirms_with_deck_snapshots(
         assert [(card.card_name, card.set_code) for card in snapshot] == [("Lightning Bolt", "clu")]
 
 
-def test_a_match_the_tester_already_reported_is_completed_by_the_opponent_side_only(
+def test_an_excluded_testers_match_stays_open_with_only_the_side_they_reported(
     db: Session,
 ) -> None:
     world = _regular_week(db)
@@ -376,16 +376,14 @@ def test_a_match_the_tester_already_reported_is_completed_by_the_opponent_side_o
 
     outcome = _report_week_two(db, world)
 
-    submissions = _submissions(db, reported.id)
-    [opponent_submission] = [item for item in submissions if item is not tester_submission]
     result = _result(db, reported.id)
-    assert reported.id in outcome.confirmed_match_ids
+    assert reported.id in outcome.excluded_match_ids
     assert tester_submission.user_id == world.tester.user_id
-    assert opponent_submission.user_id == reported.player_two_user_id
-    assert _score(opponent_submission) == _score(tester_submission)
+    assert _submissions(db, reported.id) == [tester_submission]
     assert result is not None
-    assert result.status is SeasonMatchResultStatus.CONFIRMED
-    assert _score(result) == _score(tester_submission)
+    assert result.status is SeasonMatchResultStatus.PENDING
+    # Only the "both" match had sides to submit.
+    assert {match_id for match_id, _ in outcome.submissions} == {world.match["both"].id}
 
 
 def test_excluded_players_matches_stay_open_and_are_listed(db: Session) -> None:
@@ -394,7 +392,7 @@ def test_excluded_players_matches_stay_open_and_are_listed(db: Session) -> None:
 
     outcome = _report_week_two(db, world)
 
-    assert outcome.excluded_match_ids == (excluded.id,)
+    assert outcome.excluded_match_ids == (world.match["reported"].id, excluded.id)
     assert _submissions(db, excluded.id) == []
     assert _result(db, excluded.id) is None
     assert excluded.status is SeasonMatchStatus.SCHEDULED
@@ -407,7 +405,7 @@ def test_byes_other_weeks_resolved_and_disputed_matches_are_skipped(db: Session)
 
     outcome = _report_week_two(db, world)
 
-    assert set(outcome.confirmed_match_ids) == {world.match["both"].id, world.match["reported"].id}
+    assert outcome.confirmed_match_ids == (world.match["both"].id,)
     assert outcome.disputed_match_ids == (world.match["disputed"].id,)
     for match in (world.bye, world.past, world.future, *resolved_or_disputed):
         assert _submissions(db, match.id) == []
@@ -423,7 +421,7 @@ def test_the_current_round_falls_back_to_the_round_number_without_round_dates(
 
     outcome = _report_week_two(db, world)
 
-    assert set(outcome.confirmed_match_ids) == {world.match["both"].id, world.match["reported"].id}
+    assert outcome.confirmed_match_ids == (world.match["both"].id,)
     assert _submissions(db, world.past.id) == []
     assert _submissions(db, world.future.id) == []
 

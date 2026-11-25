@@ -77,6 +77,7 @@ async def fill_weekly_adds(
     user_id: uuid.UUID,
     week_number: int,
     random_seed: int | None = None,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> WeekAddsOutcome:
     """Adds random cards up to the player's remaining allowance, acting as that player.
@@ -111,6 +112,7 @@ async def fill_weekly_adds(
                 card_printing_id=card_printing_id,
                 finish=finish,
                 quantity_delta=quantity,
+                request_id=request_id,
                 now=now,
             )
             added += quantity
@@ -126,6 +128,7 @@ async def update_sandbox_deck(
     *,
     season_id: uuid.UUID,
     user_id: uuid.UUID,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> SandboxDeckOutcome:
     """Keeps the player's "Sandbox Deck" at the minimum size, filled from their season pool."""
@@ -176,14 +179,25 @@ async def update_sandbox_deck(
         )
         if deck is None:
             created = await create_season_deck(
-                db, season_id=season_id, actor_user_id=user_id, name=SANDBOX_DECK_NAME, now=now
+                db,
+                season_id=season_id,
+                actor_user_id=user_id,
+                name=SANDBOX_DECK_NAME,
+                request_id=request_id,
+                now=now,
             )
             deck = created.deck
         # Create and save commit separately; a failed save keeps the deck id in the outcome,
         # and the next run fills that same deck.
         deck_id = deck.id
         saved = await save_season_deck_cards(
-            db, season_id=season_id, actor_user_id=user_id, deck_id=deck_id, cards=cards, now=now
+            db,
+            season_id=season_id,
+            actor_user_id=user_id,
+            deck_id=deck_id,
+            cards=cards,
+            request_id=request_id,
+            now=now,
         )
     except SeasonDeckServiceError as exc:
         return SandboxDeckOutcome(deck_id=deck_id, error_code=exc.code)

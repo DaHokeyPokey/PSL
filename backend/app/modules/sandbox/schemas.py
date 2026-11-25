@@ -103,7 +103,8 @@ class SandboxCompletedPlayer(BaseModel):
 
 class SandboxOpenMatch(BaseModel):
     match_id: uuid.UUID
-    reason: Literal["excluded_player", "disputed", "error"]
+    # no_sandbox_deck: a player has no Sandbox Deck saved in this run (error_code says why).
+    reason: Literal["excluded_player", "no_sandbox_deck", "disputed", "error"]
     error_code: str | None
 
 
@@ -112,6 +113,8 @@ class SandboxCompleteWeekResponse(BaseModel):
     # The regular-season week; null in the playoffs.
     week_completed: int | None
     sandbox_date: date
+    # False when failed work held the clock (see errors; a retry runs the same week).
+    clock_advanced: bool
     playoffs_finalized: bool
     players: list[SandboxCompletedPlayer]
     open_matches: list[SandboxOpenMatch]
