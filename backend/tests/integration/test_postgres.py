@@ -19,7 +19,7 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.clock import clock_offset
+from app.core.clock import clock_offset, real_utc_now
 from app.core.config import Settings, quote_postgres_identifier
 from app.core.errors import ApiError
 from app.core.security import utc_now
@@ -2599,6 +2599,12 @@ def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
                 session, season_id=season_id, actor_user_id=commissioner_id, actor_is_admin=False
             )
         assert archived.season.status is SeasonStatus.ARCHIVED
+
+        # Then the clock goes back to real time, as the next request's middleware reads it.
+        await _reset_sandbox_clock(sessionmaker)
+        clock_offset.set(await sandbox_services.load_clock_offset())
+        assert clock_offset.get() == timedelta(0)
+        assert abs(utc_now() - real_utc_now()) < timedelta(seconds=5)
 
     try:
         integration_loop.run_until_complete(play_season())
