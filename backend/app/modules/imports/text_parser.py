@@ -26,7 +26,12 @@ from app.modules.imports.domain import (
 
 # Lines are untrusted: keep matching linear (fullmatch with no nested repeats, rpartition).
 _CARD_LINE = re.compile(r"(?P<quantity>[+-]?[0-9]+)[xX]?(?:\s+(?P<rest>.*))?")
-_PRINTING_HINT = re.compile(r"(?P<set_code>[A-Za-z0-9]+)\)(?:\s+(?P<collector_number>\S+))?")
+# A trailing `*F*` (Moxfield's foil marker) is never read as the collector number.
+_PRINTING_HINT = re.compile(
+    r"(?P<set_code>[A-Za-z0-9]+)\)"
+    r"(?:\s+(?!\*F\*(?!\S))(?P<collector_number>\S+))?"
+    r"(?:\s+(?P<foil>\*F\*))?"
+)
 
 
 def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
@@ -90,12 +95,13 @@ def _card_row(
     section: SourceSection,
     section_label: str | None,
 ) -> ImportRow | RowIssue:
-    name, set_code, collector_number = rest, None, None
+    name, set_code, collector_number, finish_hint = rest, None, None, None
     head, paren, tail = rest.rpartition("(")
     # An empty head is a hint with no name; normalize_row reports the missing identity.
     hint = _PRINTING_HINT.fullmatch(tail) if paren and (not head or head[-1].isspace()) else None
     if hint is not None:
         name, set_code, collector_number = head, hint["set_code"], hint["collector_number"]
+        finish_hint = "foil" if hint["foil"] else None
     if not _parentheses_close_name(name):
         return RowIssue(
             line_number=line_number,
@@ -110,6 +116,7 @@ def _card_row(
         section=section,
         set_code=set_code,
         collector_number=collector_number,
+        finish_hint=finish_hint,
         source_metadata={"section": section_label} if section_label is not None else None,
     )
 
