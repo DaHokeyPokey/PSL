@@ -5,6 +5,8 @@ import type { SeasonStatus } from "./seasons";
 
 const INVALID_STATUS = "Invalid sandbox status response.";
 const INVALID_CLOCK = "Invalid sandbox clock response.";
+// Mirrors the server's MAX_CLOCK_OFFSET (3653 days) in backend/app/modules/sandbox/services.py.
+const MAX_SANDBOX_OFFSET_SECONDS = 3653 * 86_400;
 
 export interface SandboxClock {
   now: string;
@@ -111,12 +113,20 @@ function normalizeStatus(value: unknown): SandboxStatus {
   };
 }
 
+export function isValidSandboxOffsetSeconds(offsetSeconds: number): boolean {
+  return Number.isInteger(offsetSeconds) && Math.abs(offsetSeconds) <= MAX_SANDBOX_OFFSET_SECONDS;
+}
+
 function normalizeClock(value: unknown): SandboxClock {
   const clock = requireRecord(value, INVALID_CLOCK);
+  const offsetSeconds = readNumber(clock, "offset_seconds", INVALID_CLOCK);
+  if (!isValidSandboxOffsetSeconds(offsetSeconds)) {
+    throw new Error(INVALID_CLOCK);
+  }
   return {
     now: readString(clock, "now", INVALID_CLOCK),
     realNow: readString(clock, "real_now", INVALID_CLOCK),
-    offsetSeconds: readNumber(clock, "offset_seconds", INVALID_CLOCK),
+    offsetSeconds,
     businessToday: readString(clock, "business_today", INVALID_CLOCK)
   };
 }

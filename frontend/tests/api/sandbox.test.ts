@@ -132,6 +132,30 @@ describe("loadSandboxStatus", () => {
   });
 });
 
+describe("sandbox offset limits", () => {
+  // The server's 10-year limit (MAX_CLOCK_OFFSET, 3653 days).
+  const maxOffsetSeconds = 3653 * 86_400;
+
+  it.each([1.5, maxOffsetSeconds + 1, -maxOffsetSeconds - 1])(
+    "rejects an offset that is not a whole number of seconds within the limit (%s)",
+    async (offsetSeconds) => {
+      globalThis.fetch = vi.fn(async () =>
+        jsonResponse({ enabled: true, current_user_id: "user-1", clock: clockBody(offsetSeconds) })
+      ) as unknown as typeof fetch;
+
+      await expect(loadSandboxStatus()).rejects.toThrow("Invalid sandbox clock response.");
+    }
+  );
+
+  it("accepts an offset of exactly the limit", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ enabled: true, current_user_id: "user-1", clock: clockBody(-maxOffsetSeconds) })
+    ) as unknown as typeof fetch;
+
+    await expect(loadSandboxStatus()).resolves.toMatchObject({ clock: { offsetSeconds: -maxOffsetSeconds } });
+  });
+});
+
 describe("updateSandboxClock", () => {
   it.each([
     [{ reset: true } as const, { reset: true }],

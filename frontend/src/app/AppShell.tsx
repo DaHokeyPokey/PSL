@@ -34,7 +34,6 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
-  const sandboxCheckedRef = useRef(false);
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
 
@@ -58,12 +57,17 @@ export function AppShell() {
     };
   }, []);
 
-  // The sandbox status route needs a signed-in user, so detect it once the session is authenticated.
+  // The sandbox status route needs a signed-in user: check once per signed-in period. Leaving
+  // "authenticated" ends the period, so a late answer is ignored and the next sign-in checks again.
   useEffect(() => {
-    if (session.status === "authenticated" && !sandboxCheckedRef.current) {
-      sandboxCheckedRef.current = true;
-      void syncSandboxClock();
+    if (session.status !== "authenticated") {
+      return;
     }
+    let isCurrent = true;
+    void syncSandboxClock(() => isCurrent);
+    return () => {
+      isCurrent = false;
+    };
   }, [session.status]);
 
   useEffect(() => {

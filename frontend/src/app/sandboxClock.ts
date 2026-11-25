@@ -1,4 +1,4 @@
-import { loadSandboxStatus } from "../api/sandbox";
+import { isValidSandboxOffsetSeconds, loadSandboxStatus } from "../api/sandbox";
 
 // The one place allowed to read the browser clock (see eslint.config.js); everything else calls appNow().
 export const SANDBOX_OFFSET_STORAGE_KEY = "psl.sandbox.clockOffsetSeconds";
@@ -11,10 +11,11 @@ export function appDate(): Date {
   return new Date(appNow());
 }
 
-// Called once after sign-in. Errors other than the sandbox-off 404 leave the stored offset alone.
-export async function syncSandboxClock(): Promise<void> {
+// Called once per sign-in. Errors other than the sandbox-off 404 leave the stored offset alone, and an
+// answer that arrives once isCurrent() is false (the user signed out or in again) changes nothing.
+export async function syncSandboxClock(isCurrent: () => boolean = () => true): Promise<void> {
   const status = await loadSandboxStatus().catch(() => undefined);
-  if (status === undefined) {
+  if (status === undefined || !isCurrent()) {
     return;
   }
   if (status === null) {
@@ -32,7 +33,7 @@ export async function syncSandboxClock(): Promise<void> {
 function readStoredOffsetSeconds(): number {
   try {
     const offsetSeconds = Number(window.localStorage.getItem(SANDBOX_OFFSET_STORAGE_KEY));
-    return Number.isFinite(offsetSeconds) ? offsetSeconds : 0;
+    return isValidSandboxOffsetSeconds(offsetSeconds) ? offsetSeconds : 0;
   } catch {
     return 0;
   }
