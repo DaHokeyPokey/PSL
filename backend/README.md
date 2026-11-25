@@ -177,6 +177,32 @@ Both commands are allowed only when `PSL_ENVIRONMENT` resolves to `local`, `deve
 
 `seed-local-users` creates or reconciles deterministic non-secret local accounts using `example.test` identifiers: `psl_admin`, `psl_commissioner`, and `psl_member_01` through `psl_member_10`. Seeded users are active and email-verified for immediate local login. Admin receives `admin` plus `member`, Commissioner receives `commissioner` plus `member`, and Members receive `member`. Repeated runs update matching seed accounts and restore missing expected roles without removing unexpected extra roles; split email/username conflicts fail safely and roll back.
 
+## Season sandbox clock
+
+Test-only. It exists only when `PSL_SANDBOX_ENABLED` is on in `local`, `development`, or `test` (see Configuration), and gives the sandbox a simulated "today" so season phases and weekly add windows can be reached on demand.
+
+- `app.core.security.utc_now()` returns real UTC time plus a per-request offset from `app.core.clock`. With the sandbox off, the offset is always zero.
+- The offset lives in the single-row `sandbox_clock` table. It is not in Alembic metadata or any migration, and autogenerate ignores it: the app creates it on first use with `CREATE TABLE IF NOT EXISTS` in the `PSL_DATABASE_SCHEMA` schema.
+- A middleware loads the offset for each `/api/v1/*` request. If the clock cannot be read, it logs a warning and the request runs on real time.
+- `GET /api/v1/sandbox/status` includes a `clock` section: `now`, `real_now`, `offset_seconds`, and `business_today` (America/New_York).
+- `PUT /api/v1/sandbox/clock` takes exactly one of `reset: true`, `advance_days` (relative to the sandbox time, may be negative), `target_date` (midday America/New_York), or `target_now` (an instant with a timezone). Zero or several choices return `422`; offsets beyond 10 years either way return `400`. A forward move extends `expires_at` on every non-revoked session by the same amount, so nobody is signed out, and every move writes an `admin.sandbox_clock_set` audit event with the old and new offsets.
+
+Run from the `backend/` directory; the CLI uses the same flag and environment guard as the API:
+
+```powershell
+uv run python -m app.cli.sandbox clock                      # show
+uv run python -m app.cli.sandbox clock --advance-days 7
+uv run python -m app.cli.sandbox clock --date 2027-01-16
+uv run python -m app.cli.sandbox clock --reset
+```
+
+Known limits:
+
+- Database-side timestamps stay in real time: `server_default=now()` columns such as `created_at`, and the auth rate-limit counters that use `CURRENT_TIMESTAMP`.
+- The Admin "last 24 hours" audit view compares real `created_at` values with the simulated now, so it may look empty after a big jump.
+- Invites and account tokens expire naturally once the clock passes their expiry. This is intended: it matches real life.
+- Work outside API requests, such as other CLI commands and jobs, runs on real time.
+
 ## RBAC Roles and Permissions
 
 RBAC is database-backed:
@@ -324,7 +350,7 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_DATABASE_SCHEMA` - PostgreSQL schema for application tables and Alembic migrations; defaults to `psl`, must be a valid identifier, and is applied through runtime and migration `search_path` setup.
 - `PSL_DEBUG` - enables FastAPI debug mode when set truthy; settings validation rejects it outside `local`, `development`, and `test`.
 - `PSL_SQL_ECHO` - enables SQLAlchemy SQL echo when set truthy; rejected outside `local`, `development`, and `test` like `PSL_DEBUG`.
-- `PSL_SANDBOX_ENABLED` - test-only season sandbox switch; defaults to `false`. When truthy, the app mounts the `/api/v1/sandbox` endpoints (signed-in verified users only); with it off those paths return 404 and stay out of `openapi.json`. Settings validation rejects it outside `local`, `development`, and `test`, so a production container started with it on fails to start. Compose passes it through with a `false` default.
+- `PSL_SANDBOX_ENABLED` - test-only season sandbox switch; defaults to `false`. When truthy, the app mounts the `/api/v1/sandbox` endpoints (signed-in verified users only) and the sandbox clock (see Season sandbox clock); with it off those paths return 404 and stay out of `openapi.json`. Settings validation rejects it outside `local`, `development`, and `test`, so a production container started with it on fails to start. Compose passes it through with a `false` default.
 - `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
 - `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
