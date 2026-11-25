@@ -13,10 +13,16 @@ from sqlalchemy.orm import Session
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
-from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
+from app.modules.imports.domain import (
+    ImportDestination,
+    ImportRow,
+    ResolutionStatus,
+    SourceSection,
+)
 from app.modules.imports.resolution import (
     RowResolution,
     resolve_exact_printings,
+    resolve_for_destination,
     resolve_printings,
 )
 from tests.support.season_api_fixtures import (
@@ -158,6 +164,25 @@ def _printing_id(resolution: RowResolution) -> uuid.UUID | None:
 
 def _code(resolution: RowResolution) -> str | None:
     return None if resolution.issue is None else resolution.issue.code
+
+
+def _resolve_for(
+    catalog: Catalog, destination: ImportDestination, *rows: ImportRow
+) -> tuple[RowResolution, ...]:
+    catalog.statements.clear()
+    return asyncio.run(
+        resolve_for_destination(SQLiteSeasonSession(catalog.session), rows, destination)
+    )
+
+
+def _summary(resolution: RowResolution) -> tuple[object, ...]:
+    return (
+        resolution.status,
+        _printing_id(resolution),
+        _code(resolution),
+        _candidate_ids(resolution),
+        resolution.candidate_count,
+    )
 
 
 def test_a_scryfall_id_resolves_to_the_local_printing_with_preview_metadata(
@@ -617,3 +642,77 @@ def test_the_full_resolution_stays_at_three_queries_for_large_batches(catalog: C
         "import_unknown_printing",
         "import_unknown_card_name",
     }
+
+
+def _destination_rows(catalog: Catalog) -> tuple[ImportRow, ...]:
+    bolt = catalog.printings["bolt"]
+    return (
+        _row(1, scryfall_id=bolt.scryfall_id),
+        _named_row(2, "Lightning Helix"),
+        _named_row(3, "Opt"),
+        _named_row(4, "Opt", "tst"),
+        _row(5, set_code="dup", collector_number="5"),
+        _row(6, scryfall_id=bolt.scryfall_id, set_code="tst", collector_number="7"),
+        _named_row(7, "Unknown Card"),
+        _row(8, scryfall_id=uuid.uuid4()),
+    )
+
+
+def test_a_vault_import_never_selects_a_printing_for_an_ambiguous_row(catalog: Catalog) -> None:
+    rows = _destination_rows(catalog)
+    strict = [_summary(r) for r in _resolve_all(catalog, *rows)]
+
+    resolutions = _resolve_for(catalog, ImportDestination.PROFILE_VAULT, *rows)
+
+    exact, ambiguous, unresolved = (
+        ResolutionStatus.EXACT,
+        ResolutionStatus.AMBIGUOUS,
+        ResolutionStatus.UNRESOLVED,
+    )
+    assert [r.status for r in resolutions] == [exact, exact, *[ambiguous] * 4, *[unresolved] * 2]
+    assert [r.printing for r in resolutions if r.status is not exact] == [None] * 6
+    assert [_summary(r) for r in resolutions] == strict
+
+
+def test_a_deck_import_infers_the_first_candidate_for_name_ambiguity_only(
+    catalog: Catalog,
+) -> None:
+    p = catalog.printings
+    rows = _destination_rows(catalog)
+    strict = [_summary(r) for r in _resolve_all(catalog, *rows)]
+
+    resolutions = _resolve_for(catalog, ImportDestination.PROFILE_DECK, *rows)
+
+    assert [r.row for r in resolutions] == list(rows)
+    assert [(r.status, _printing_id(r), _code(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, p["bolt"].id, None),
+        (ResolutionStatus.EXACT, p["helix"].id, None),
+        (ResolutionStatus.INFERRED, p["opt_dup"].id, "import_inferred_printing"),
+        (ResolutionStatus.INFERRED, p["opt_tst_30"].id, "import_inferred_printing"),
+        (ResolutionStatus.AMBIGUOUS, None, "import_ambiguous_printing"),
+        (ResolutionStatus.AMBIGUOUS, None, "import_conflicting_identifiers"),
+        (ResolutionStatus.UNRESOLVED, None, "import_unknown_card_name"),
+        (ResolutionStatus.UNRESOLVED, None, "import_unknown_scryfall_id"),
+    ]
+    # Inferred rows keep the strict candidates and count, so the user can pick another.
+    for inferred, ambiguous in zip(resolutions[2:4], strict[2:4], strict=True):
+        assert (_candidate_ids(inferred), inferred.candidate_count) == ambiguous[3:]
+        assert inferred.issue is not None
+        assert inferred.issue.line_number == inferred.row.line_number
+    # Every other row is what the strict policy returns.
+    assert [_summary(r) for r in resolutions[:2] + resolutions[4:]] == strict[:2] + strict[4:]
+
+
+def test_deck_inference_picks_the_same_printing_on_every_run_and_row_order(
+    catalog: Catalog,
+) -> None:
+    rows = _destination_rows(catalog)
+
+    runs = [
+        [_summary(r) for r in _resolve_for(catalog, ImportDestination.PROFILE_DECK, *rows)]
+        for _ in range(3)
+    ]
+    reversed_run = _resolve_for(catalog, ImportDestination.PROFILE_DECK, *reversed(rows))
+
+    assert runs[0] == runs[1] == runs[2]
+    assert [_summary(r) for r in reversed(reversed_run)] == runs[0]
