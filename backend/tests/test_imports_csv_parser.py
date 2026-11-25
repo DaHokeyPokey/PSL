@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -9,7 +10,7 @@ import pytest
 from app.core.errors import ApiError
 from app.modules.imports import limits
 from app.modules.imports.csv_parser import parse_csv, parse_records
-from app.modules.imports.domain import ImportKind, ParseResult, SourceSection
+from app.modules.imports.domain import ImportKind, ImportRow, ParseResult, SourceSection
 
 FIXTURES = Path(__file__).parent / "fixtures" / "imports"
 MAIN = SourceSection.MAINBOARD
@@ -75,6 +76,73 @@ def test_tsv_deck_uses_the_section_column_and_keeps_unknown_sections() -> None:
     ]
     assert dict(result.rows[4].source_metadata) == {"section": "Tokens"}
     assert dict(result.rows[2].source_metadata) == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "delimiter"),
+    [("csv/reordered-columns.csv", ","), ("tsv/collection.tsv", "\t")],
+)
+def test_the_generic_collection_parses_the_same_in_every_layout(name: str, delimiter: str) -> None:
+    def cards(text: str, delimiter: str = ",") -> list[ImportRow]:
+        result = parse_csv(text, kind=ImportKind.COLLECTION, delimiter=delimiter)
+        assert result.issues == ()
+        # Only the re-joined source text differs between layouts.
+        return [replace(row, source_text="") for row in result.rows]
+
+    assert cards(_fixture(name), delimiter) == cards(_fixture("csv/collection.csv"))
+
+
+def test_quoted_values_keep_commas_quotes_and_line_breaks() -> None:
+    result = parse_csv(_fixture("csv/quoted-values.csv"), kind=ImportKind.COLLECTION)
+
+    assert result.issues == ()
+    assert [
+        (row.line_number, row.quantity, row.card_name, row.set_code) for row in result.rows
+    ] == [
+        (2, 2, "Borrowing 100,000 Arrows", "ptk"),
+        (3, 1, 'Kongming, "Sleeping Dragon"', "ptk"),
+        (4, 1, "Fire // Ice", None),
+        (6, 4, "Lightning Bolt", "2xm"),
+    ]
+
+
+def test_duplicate_printings_stay_separate_rows_in_order() -> None:
+    result = parse_csv(_fixture("csv/duplicate-printings.csv"), kind=ImportKind.COLLECTION)
+
+    assert result.issues == ()
+    assert [
+        (
+            row.line_number,
+            row.quantity,
+            row.card_name,
+            row.set_code,
+            row.collector_number,
+            row.finish_hint,
+        )
+        for row in result.rows
+    ] == [
+        (2, 4, "Lightning Bolt", "2xm", "129", None),
+        (3, 1, "Lightning Bolt", "2xm", "129", "foil"),
+        (4, 2, "Lightning Bolt", "2xm", "129", None),
+        (5, 1, "Lightning Bolt", "m11", "149", None),
+        # Name only: many printings match, so the resolver cannot pick one.
+        (6, 3, "Lightning Bolt", None, None, None),
+    ]
+
+
+def test_scryfall_id_collection_identifies_every_row_by_id() -> None:
+    result = parse_csv(_fixture("providers/scryfall-id-collection.csv"), kind=ImportKind.COLLECTION)
+
+    assert result.issues == ()
+    assert [
+        (row.line_number, row.quantity, row.card_name, row.scryfall_id, row.finish_hint)
+        for row in result.rows
+    ] == [
+        (2, 4, None, UUID("00000000-0000-4000-8000-000000000301"), "nonfoil"),
+        (3, 1, None, UUID("00000000-0000-4000-8000-000000000302"), "foil"),
+        (4, 1, None, UUID("00000000-0000-4000-8000-000000000301"), "foil"),
+    ]
+    assert all(row.section is SourceSection.COLLECTION for row in result.rows)
 
 
 @pytest.mark.parametrize(
