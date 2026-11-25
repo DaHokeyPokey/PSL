@@ -3,8 +3,10 @@
 The first resolution stage: rows are matched to local `card_printings` by
 Scryfall ID, else by set code + collector number. Nothing here matches names
 (#109), infers printings (#110) or calls Scryfall. A batch costs at most two
-queries, whatever its size: one IN over the Scryfall IDs and one over the
-(set code, collector number) pairs.
+queries, whatever its row count: one IN over the Scryfall IDs and one over the
+(set code, collector number) pairs. That relies on the parsed-import cap
+(`limits.MAX_ROWS`, 10,000 rows): at up to 3 bind parameters per row, a batch
+stays under PostgreSQL's limit of 32,767.
 
 Printings card search hides are fetched only so the row can say why it is
 unresolved; they are never returned as the resolved printing.
@@ -50,7 +52,9 @@ async def resolve_exact_printings(
 ) -> tuple[RowResolution, ...]:
     """Return one resolution per row, in row order."""
     scryfall_ids = sorted({row.scryfall_id for row in rows if row.scryfall_id is not None})
-    keys = sorted({key for row in rows if (key := _set_number_key(row)) is not None})
+    keys = sorted(
+        {key for row in rows if (key := _set_number_key(row)) is not None and _matchable(key)}
+    )
     # shortcut: up to 3 bind parameters per row (30,000 at limits.MAX_ROWS), under
     # PostgreSQL's 32,767; split the IN lists if MAX_ROWS grows.
     by_scryfall_id: dict[UUID, _Candidate] = {}
@@ -87,6 +91,13 @@ def _set_number_key(row: ImportRow) -> _Key | None:
     return (code, number) if code and number else None
 
 
+def _matchable(key: _Key) -> bool:
+    # A value PostgreSQL text cannot hold (NUL, or a lone surrogate UTF-8 cannot encode)
+    # would fail the whole batched query, so such keys are never sent.
+    text = "".join(key)
+    return "\x00" not in text and not any("\ud800" <= char <= "\udfff" for char in text)
+
+
 def _resolve_row(
     row: ImportRow,
     by_scryfall_id: dict[UUID, _Candidate],
@@ -118,6 +129,13 @@ def _resolve_row(
             ResolutionStatus.UNRESOLVED,
             "import_no_exact_identifier",
             "The row has no Scryfall ID, or set code and collector number, to match.",
+        )
+    if not _matchable(key):
+        return _issue(
+            row,
+            ResolutionStatus.UNRESOLVED,
+            "import_invalid_set_or_collector_number",
+            "The set code or collector number has characters that cannot be matched.",
         )
     if not key_matches:
         return _issue(

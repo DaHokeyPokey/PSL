@@ -288,6 +288,28 @@ def test_duplicate_identifiers_resolve_every_row_in_input_order(catalog: Catalog
     assert len(catalog.statements) == 2
 
 
+def test_set_numbers_the_database_cannot_hold_stay_row_local(catalog: Catalog) -> None:
+    bolt = catalog.printings["bolt"]
+    resolutions = _resolve(
+        catalog,
+        # PostgreSQL text cannot hold NUL; UTF-8 cannot encode a lone surrogate.
+        _row(1, set_code="tst", collector_number="4\x002"),
+        _row(2, set_code="t\ud800st", collector_number="42"),
+        # The Scryfall ID still decides; the unusable set/number is not queried.
+        _row(3, scryfall_id=bolt.scryfall_id, set_code="tst", collector_number="7\x00"),
+        _row(4, set_code="tst", collector_number="42"),
+    )
+
+    invalid = (ResolutionStatus.UNRESOLVED, "import_invalid_set_or_collector_number", None)
+    assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
+        invalid,
+        invalid,
+        (ResolutionStatus.EXACT, None, bolt.id),
+        (ResolutionStatus.EXACT, None, bolt.id),
+    ]
+    assert len(catalog.statements) == 2
+
+
 def test_the_query_count_does_not_grow_with_the_row_count(catalog: Catalog) -> None:
     bolt = catalog.printings["bolt"]
     _resolve(catalog, _row(1, scryfall_id=bolt.scryfall_id))
