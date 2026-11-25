@@ -117,13 +117,15 @@ Image channels, digest publication, and protecting a rollback digest from GHCR c
 
 Migration `20261125_0029` drops the midseason import schema: tables `season_imports` and `season_import_players`, and column `seasons.is_hidden_import`. Run it as a planned cutover in each environment (the remote dev database and the deployed app):
 
-1. Take a restorable database backup.
-2. Stop the running app so no traffic or writers reach the database. The upgrade locks `seasons`, `season_imports`, and `season_import_players`, so it waits for any open transaction on them.
+1. Stop the running app so no traffic or writers reach the database. The upgrade locks `seasons`, `season_imports`, and `season_import_players`, so it waits for any open transaction on them.
+2. Take a restorable database backup. Taken after the stop, it covers every write up to the cutover.
 3. Run `alembic upgrade head` from the new image as a one-off (the `migrate` service in [Beta Compose](#beta-compose)), before any web process starts.
-4. If it refuses or fails, start the old image again. The upgrade refuses before dropping anything while an unfinished import or a hidden season remains, and any other failure rolls back the whole migration transaction.
-5. On success, start the new image.
+4. Confirm before traffic: the maintainer checks that the migration process has finished, then checks the revision (`alembic current`) and the schema. No image takes traffic before this check.
+   - Still `20260808_0028`, with `season_imports`, `season_import_players`, and `seasons.is_hidden_import` all present: the upgrade refused or rolled back, so start the old image again. The upgrade refuses before dropping anything while an unfinished import or a hidden season remains, and any other failure rolls back the whole migration transaction.
+   - `20261125_0029`, with both tables and the column gone: `0029` committed, so start the new image. Restoring the backup instead needs the maintainer's explicit approval and loses every write made after the backup, for example once the new image has served traffic.
+   - Outcome unknown, or the migration is still running or hung: keep traffic stopped and inspect. Do not start any image until the revision and schema are known.
 
-After `0029`, rolling back only the image is unsafe: older code expects `seasons.is_hidden_import`. Recover by restoring the backup and starting the old image. `alembic downgrade` to `20260808_0028` recreates both tables empty and the `is_hidden_import` column with its `false` default; it does not restore dropped rows or flag values.
+After `0029`, rolling back only the image is unsafe: older code expects `seasons.is_hidden_import`. The general rules in [Migration failure recovery](#migration-failure-recovery) still apply, including explicit approval before any downgrade or restore. `alembic downgrade` to `20260808_0028` recreates both tables empty and the `is_hidden_import` column with its `false` default; it does not restore dropped rows or flag values.
 
 
 ### Avatar volume backup and restore
