@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import random
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from typing import cast
+
+from sqlalchemy import select
+
+from app.modules.cards.enums import CardFinish
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks.profile_decks import DeckDbSession, ProfileDeckSaveCard, _is_basic_land
+from app.modules.decks.services import (
+    SeasonDeckServiceError,
+    _load_season_deck_by_name,
+    _require_season_write_participant,
+    create_season_deck,
+    save_season_deck_cards,
+)
+from app.modules.seasons.models import Season
+from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.services import (
+    CardPoolDbSession,
+    CardPoolServiceError,
+    _load_allowed_season_set_ids,
+    _load_season,
+    get_weekly_submission,
+    upsert_weekly_submission,
+)
+
+SANDBOX_DECK_NAME = "Sandbox Deck"
+
+
+@dataclass(frozen=True)
+class WeekAddsOutcome:
+    added_cards: int = 0
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class SandboxDeckOutcome:
+    deck_id: uuid.UUID | None = None
+    error_code: str | None = None
+
+
+def _finish(card: CardPrinting) -> CardFinish:
+    if CardFinish.NONFOIL in card.finishes:
+        return CardFinish.NONFOIL
+    return CardFinish(card.finishes[0])
+
+
+async def _allowed_printings(db: CardPoolDbSession, *, season: Season) -> list[CardPrinting]:
+    allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
+    result = await db.execute(
+        select(CardPrinting)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(
+            CardPrinting.set_id.in_(allowed_set_ids),
+            CardPrinting.is_allowed_for_beta.is_(True),
+            ScryfallSet.is_allowed_for_beta.is_(True),
+        )
+        # A stable order, so a seed always picks the same cards.
+        .order_by(CardPrinting.id)
+    )
+    return [card for card in cast(list[CardPrinting], result.scalars().all()) if card.finishes]
+
+
+async def fill_weekly_adds(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    week_number: int,
+    random_seed: int | None = None,
+    now: datetime | None = None,
+) -> WeekAddsOutcome:
+    """Adds random cards up to the player's remaining allowance, acting as that player."""
+    try:
+        submission = await get_weekly_submission(
+            db, season_id=season_id, actor_user_id=user_id, week_number=week_number
+        )
+        allowance = submission.allowance
+        count = min(allowance.remaining_cards, allowance.season_remaining_cards)
+        if count == 0:
+            return WeekAddsOutcome()
+        # get_weekly_submission has already found the season.
+        season = cast(Season, await _load_season(db, season_id=season_id))
+        printings = await _allowed_printings(db, season=season)
+        if not printings:
+            return WeekAddsOutcome(error_code="no_allowed_card_printings")
+        picks = random.Random(random_seed).choices(printings, k=count)
+        # The submission replaces the week's items, so the existing ones go back in.
+        items: list[dict[str, object]] = [
+            {"card_printing_id": item.card.id, "finish": item.finish, "quantity": item.quantity}
+            for item in submission.items
+        ]
+        items += [
+            {"card_printing_id": card.id, "finish": _finish(card), "quantity": 1} for card in picks
+        ]
+        await upsert_weekly_submission(
+            db,
+            season_id=season_id,
+            actor_user_id=user_id,
+            week_number=week_number,
+            items=items,
+            now=now,
+        )
+    except CardPoolServiceError as exc:
+        return WeekAddsOutcome(error_code=exc.code)
+    return WeekAddsOutcome(added_cards=count)
+
+
+async def update_sandbox_deck(
+    db: DeckDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    now: datetime | None = None,
+) -> SandboxDeckOutcome:
+    """Keeps the player's "Sandbox Deck" at the minimum size, filled from their season pool."""
+    try:
+        season, _ = await _require_season_write_participant(
+            db, season_id=season_id, actor_user_id=user_id
+        )
+        result = await db.execute(
+            select(SeasonCardPoolEntry, CardPrinting)
+            .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(
+                SeasonCardPoolEntry.season_id == season.id,
+                SeasonCardPoolEntry.user_id == user_id,
+                SeasonCardPoolEntry.quantity > 0,
+                CardPrinting.is_allowed_for_beta.is_(True),
+                ScryfallSet.is_allowed_for_beta.is_(True),
+            )
+            .order_by(CardPrinting.search_name, CardPrinting.id)
+        )
+        # The copy limit counts every printing of a card name; basic lands have none.
+        copies_by_name: defaultdict[str, list[uuid.UUID]] = defaultdict(list)
+        limit_by_name: dict[str, int | None] = {}
+        for entry, card in cast(list[tuple[SeasonCardPoolEntry, CardPrinting]], result.all()):
+            copies_by_name[card.search_name] += [card.id] * entry.quantity
+            limit_by_name[card.search_name] = (
+                None if _is_basic_land(card) else season.max_copies_per_card
+            )
+        # One copy of every card first, then second copies, and so on.
+        ranked = sorted(
+            (copy_index, name, card_printing_id)
+            for name, card_printing_ids in copies_by_name.items()
+            for copy_index, card_printing_id in enumerate(card_printing_ids[: limit_by_name[name]])
+        )
+        if len(ranked) < season.deck_minimum_size:
+            return SandboxDeckOutcome(error_code="not_enough_cards")
+
+        deck = await _load_season_deck_by_name(
+            db, season_id=season.id, user_id=user_id, name=SANDBOX_DECK_NAME
+        )
+        if deck is None:
+            created = await create_season_deck(
+                db, season_id=season.id, actor_user_id=user_id, name=SANDBOX_DECK_NAME, now=now
+            )
+            deck = created.deck
+        await save_season_deck_cards(
+            db,
+            season_id=season.id,
+            actor_user_id=user_id,
+            deck_id=deck.id,
+            cards=[
+                ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_printing_id)
+                for _, _, card_printing_id in ranked[: season.deck_minimum_size]
+            ],
+            now=now,
+        )
+    except SeasonDeckServiceError as exc:
+        return SandboxDeckOutcome(error_code=exc.code)
+    return SandboxDeckOutcome(deck_id=deck.id)
