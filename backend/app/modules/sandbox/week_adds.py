@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
@@ -26,8 +26,8 @@ from app.modules.vault.services import (
     CardPoolServiceError,
     _load_allowed_season_set_ids,
     _load_season,
-    get_weekly_submission,
-    upsert_weekly_submission,
+    get_weekly_intake_allowance,
+    record_weekly_intake,
 )
 
 SANDBOX_DECK_NAME = "Sandbox Deck"
@@ -37,12 +37,15 @@ SANDBOX_DECK_NAME = "Sandbox Deck"
 class WeekAddsOutcome:
     added_cards: int = 0
     error_code: str | None = None
+    # Allowance left unused because of the error; a full fill leaves none.
+    remaining_cards: int = 0
 
 
 @dataclass(frozen=True)
 class SandboxDeckOutcome:
     deck_id: uuid.UUID | None = None
     error_code: str | None = None
+    card_count: int = 0
 
 
 def _finish(card: CardPrinting) -> CardFinish:
@@ -74,42 +77,50 @@ async def fill_weekly_adds(
     user_id: uuid.UUID,
     week_number: int,
     random_seed: int | None = None,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> WeekAddsOutcome:
-    """Adds random cards up to the player's remaining allowance, acting as that player."""
+    """Adds random cards up to the player's remaining allowance, acting as that player.
+
+    Each card goes in as an add on top of the week's current items, checked against the
+    allowance at write time, so an edit that commits meanwhile is never undone; if it used
+    up the allowance, the adds stop and the outcome says why.
+    """
+    added = count = 0
     try:
-        submission = await get_weekly_submission(
+        allowance = await get_weekly_intake_allowance(
             db, season_id=season_id, actor_user_id=user_id, week_number=week_number
         )
-        allowance = submission.allowance
         count = min(allowance.remaining_cards, allowance.season_remaining_cards)
         if count == 0:
             return WeekAddsOutcome()
-        # get_weekly_submission has already found the season.
+        # get_weekly_intake_allowance has already found the season.
         season = cast(Season, await _load_season(db, season_id=season_id))
         printings = await _allowed_printings(db, season=season)
         if not printings:
-            return WeekAddsOutcome(error_code="no_allowed_card_printings")
-        picks = random.Random(random_seed).choices(printings, k=count)
-        # The submission replaces the week's items, so the existing ones go back in.
-        items: list[dict[str, object]] = [
-            {"card_printing_id": item.card.id, "finish": item.finish, "quantity": item.quantity}
-            for item in submission.items
-        ]
-        items += [
-            {"card_printing_id": card.id, "finish": _finish(card), "quantity": 1} for card in picks
-        ]
-        await upsert_weekly_submission(
-            db,
-            season_id=season_id,
-            actor_user_id=user_id,
-            week_number=week_number,
-            items=items,
-            now=now,
+            return WeekAddsOutcome(error_code="no_allowed_card_printings", remaining_cards=count)
+        picks = Counter(
+            (card.id, _finish(card))
+            for card in random.Random(random_seed).choices(printings, k=count)
         )
+        for (card_printing_id, finish), quantity in picks.items():
+            await record_weekly_intake(
+                db,
+                season_id=season_id,
+                actor_user_id=user_id,
+                week_number=week_number,
+                card_printing_id=card_printing_id,
+                finish=finish,
+                quantity_delta=quantity,
+                request_id=request_id,
+                now=now,
+            )
+            added += quantity
     except CardPoolServiceError as exc:
-        return WeekAddsOutcome(error_code=exc.code)
-    return WeekAddsOutcome(added_cards=count)
+        return WeekAddsOutcome(
+            added_cards=added, error_code=exc.code, remaining_cards=count - added
+        )
+    return WeekAddsOutcome(added_cards=added)
 
 
 async def update_sandbox_deck(
@@ -117,9 +128,11 @@ async def update_sandbox_deck(
     *,
     season_id: uuid.UUID,
     user_id: uuid.UUID,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> SandboxDeckOutcome:
     """Keeps the player's "Sandbox Deck" at the minimum size, filled from their season pool."""
+    deck_id: uuid.UUID | None = None
     try:
         season, _ = await _require_season_write_participant(
             db, season_id=season_id, actor_user_id=user_id
@@ -157,25 +170,35 @@ async def update_sandbox_deck(
         if len(ranked) < season.deck_minimum_size:
             return SandboxDeckOutcome(error_code="not_enough_cards")
 
+        cards = [
+            ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_printing_id)
+            for _, _, card_printing_id in ranked[: season.deck_minimum_size]
+        ]
         deck = await _load_season_deck_by_name(
-            db, season_id=season.id, user_id=user_id, name=SANDBOX_DECK_NAME
+            db, season_id=season_id, user_id=user_id, name=SANDBOX_DECK_NAME
         )
         if deck is None:
             created = await create_season_deck(
-                db, season_id=season.id, actor_user_id=user_id, name=SANDBOX_DECK_NAME, now=now
+                db,
+                season_id=season_id,
+                actor_user_id=user_id,
+                name=SANDBOX_DECK_NAME,
+                request_id=request_id,
+                now=now,
             )
             deck = created.deck
-        await save_season_deck_cards(
+        # Create and save commit separately; a failed save keeps the deck id in the outcome,
+        # and the next run fills that same deck.
+        deck_id = deck.id
+        saved = await save_season_deck_cards(
             db,
-            season_id=season.id,
+            season_id=season_id,
             actor_user_id=user_id,
-            deck_id=deck.id,
-            cards=[
-                ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_printing_id)
-                for _, _, card_printing_id in ranked[: season.deck_minimum_size]
-            ],
+            deck_id=deck_id,
+            cards=cards,
+            request_id=request_id,
             now=now,
         )
     except SeasonDeckServiceError as exc:
-        return SandboxDeckOutcome(error_code=exc.code)
-    return SandboxDeckOutcome(deck_id=deck.id)
+        return SandboxDeckOutcome(deck_id=deck_id, error_code=exc.code)
+    return SandboxDeckOutcome(deck_id=deck_id, card_count=saved.card_count)

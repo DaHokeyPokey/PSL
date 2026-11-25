@@ -22,6 +22,7 @@ ALLOWED_AUDIT_PREFIXES = frozenset(
         "notification",
         "participant",
         "role",
+        "sandbox",
         "schedule",
         "scryfall",
         "season",

@@ -83,3 +83,38 @@ class SandboxClockUpdateRequest(BaseModel):
                 "Choose exactly one of reset, advance_days, target_date, or target_now."
             )
         return self
+
+
+class SandboxCompleteWeekRequest(BaseModel):
+    include_current_user: bool = False
+
+
+class SandboxCompletedPlayer(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    cards_added: int
+    # Null in the playoffs, which have no weekly adds or deck step.
+    remaining_allowance: int | None
+    # The Sandbox Deck's size; null when it was not saved (see errors, e.g. not_enough_cards).
+    deck_card_count: int | None
+    matches_reported: int
+    errors: list[str]
+
+
+class SandboxOpenMatch(BaseModel):
+    match_id: uuid.UUID
+    # no_sandbox_deck: a player has no Sandbox Deck saved in this run (error_code says why).
+    reason: Literal["excluded_player", "no_sandbox_deck", "disputed", "error"]
+    error_code: str | None
+
+
+class SandboxCompleteWeekResponse(BaseModel):
+    phase: str
+    # The regular-season week; null in the playoffs.
+    week_completed: int | None
+    sandbox_date: date
+    # False when failed work held the clock (see errors; a retry runs the same week).
+    clock_advanced: bool
+    playoffs_finalized: bool
+    players: list[SandboxCompletedPlayer]
+    open_matches: list[SandboxOpenMatch]

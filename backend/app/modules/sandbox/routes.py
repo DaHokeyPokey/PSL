@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import uuid
+from dataclasses import asdict
+
 from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.core.clock import clock_offset
@@ -15,9 +18,16 @@ from app.modules.auth.dependencies import (
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.sandbox import services as sandbox_services
 from app.modules.sandbox import users as sandbox_users
+from app.modules.sandbox.complete_week import (
+    SandboxSeasonNotFoundError,
+    SandboxWeekNotAvailableError,
+    complete_week,
+)
 from app.modules.sandbox.schemas import (
     SandboxClockResponse,
     SandboxClockUpdateRequest,
+    SandboxCompleteWeekRequest,
+    SandboxCompleteWeekResponse,
     SandboxStatusResponse,
     SandboxSwitchUserRequest,
 )
@@ -108,3 +118,39 @@ async def switch_user(
         ) from exc
     # Only reached after the switch committed.
     set_session_cookie(response, raw_session_token=created.raw_session_token, settings=settings)
+
+
+@router.post(
+    "/seasons/{season_id}/complete-week",
+    response_model=SandboxCompleteWeekResponse,
+)
+async def complete_sandbox_week(
+    season_id: uuid.UUID,
+    payload: SandboxCompleteWeekRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: SeasonDbSession = Depends(get_db_session),
+) -> SandboxCompleteWeekResponse:
+    # Read first: a failed step rolls the shared session back and expires the loaded user.
+    actor_user_id = context.user.id
+    try:
+        outcome = await complete_week(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            include_current_user=payload.include_current_user,
+            request_id=request_id_from_request(request),
+        )
+    except SandboxSeasonNotFoundError as exc:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="season_not_found",
+            message="Season not found.",
+        ) from exc
+    except SandboxWeekNotAvailableError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="sandbox_week_not_available",
+            message=exc.next_step,
+        ) from exc
+    return SandboxCompleteWeekResponse.model_validate(asdict(outcome))
