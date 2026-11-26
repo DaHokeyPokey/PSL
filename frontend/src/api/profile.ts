@@ -182,7 +182,7 @@ function normalizeProfileEnvelope(response: unknown): ProfileDetail {
   return normalizeProfile(body.profile);
 }
 
-function normalizeProfileVaultEnvelope(response: unknown): ProfileVaultDetail {
+export function normalizeProfileVaultEnvelope(response: unknown): ProfileVaultDetail {
   const body = requireRecord(response, INVALID_PROFILE_RESPONSE);
   return normalizeProfileVault(body.vault);
 }
