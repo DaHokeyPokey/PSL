@@ -16,6 +16,7 @@ Documentation:
 - [Backend developer guide](backend/README.md): configuration contract, local startup, API and security behavior to preserve.
 - [Frontend developer guide](frontend/README.md): commands, routes, API contract, and feature notes.
 - [Software documentation](docs/software/README.md): architecture, CI, GHCR channels and cleanup, container runtime, auth and permissions.
+- [Testing a season in the sandbox](docs/software/season-sandbox.md): turn on the test-only season sandbox and play a whole season in the real UI.
 - [Database documentation](docs/database/README.md): schema, deployment sequence, migration recovery, avatar backup and restore.
 - [Dependency security audit](docs/security/dependency-audit.md): audit policy, commands, and the exception process.
 - [Project history](docs/history/README.md): where completed implementation history lives.
