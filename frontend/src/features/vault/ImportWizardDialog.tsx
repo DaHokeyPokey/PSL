@@ -9,6 +9,7 @@ import {
   type ImportPreview
 } from "../../api/imports";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ImportPreviewReview } from "./ImportPreviewReview";
 import { safeVaultPersistenceError } from "./VaultCardPresentation";
 
 type ImportSource = "text" | "file";
@@ -38,6 +39,8 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   // A worksheet index from the worksheet step; always null on the source step, because every Back clears it.
   const [worksheet, setWorksheet] = useState<number | null>(null);
+  // The worksheet step a ready preview came from, so Back can return to it without another request.
+  const [worksheetStep, setWorksheetStep] = useState<ImportPreview | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -106,6 +109,7 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
       if (!next.worksheets.some((sheet) => sheet.index === worksheet)) {
         setWorksheet(null);
       }
+      setWorksheetStep(needsWorksheet && next.status === "ready" ? preview : null);
       showStep(next);
     } catch (error) {
       if (error instanceof ApiClientError && error.code === "import_invalid_sheet") {
@@ -129,16 +133,14 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
     </div>
   ) : null;
 
-  const resultActions = (
-    <>
-      <button className="button psl-vault-action-button" onClick={backToSource} type="button">
-        Back
-      </button>
-      <button className="button psl-vault-action-button" onClick={onClose} type="button">
-        Close
-      </button>
-    </>
-  );
+  // The worksheet step keeps its chosen sheet; any other review goes back to the source step.
+  function backFromReview() {
+    if (worksheetStep) {
+      showStep(worksheetStep);
+    } else {
+      backToSource();
+    }
+  }
 
   let content;
   let actions;
@@ -186,17 +188,26 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
       </form>
     );
   } else if (preview) {
-    actions = resultActions;
+    actions = (
+      <>
+        <button className="button psl-vault-action-button" onClick={backFromReview} type="button">
+          Back
+        </button>
+        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+          Close
+        </button>
+        {/* Choosing printings and committing arrive in #120 and #121. */}
+        <button className="button psl-vault-action-button" disabled type="button">
+          Continue
+        </button>
+      </>
+    );
     content = (
-      <div className="psl-import-wizard">
-        <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-          Preview ready
-        </h3>
-        <p>
-          {preview.totalRows} {preview.totalRows === 1 ? "row" : "rows"} found.
-        </p>
-        <p>Reviewing and importing these rows is not available yet.</p>
-      </div>
+      <ImportPreviewReview
+        destinationLabel={DESTINATIONS.find((option) => option.value === preview.destination)?.label}
+        headingRef={stepHeadingRef}
+        preview={preview}
+      />
     );
   } else {
     actions = (

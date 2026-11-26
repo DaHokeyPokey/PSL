@@ -1,7 +1,10 @@
+import { createRef } from "react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { previewImportText } from "../../src/api/imports";
+import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewReview";
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
 import {
   jsonResponse,
@@ -115,6 +118,139 @@ function requestUrls(fetchMock: FetchMock): string[] {
   return fetchMock.mock.calls.map(([input]) => String(input));
 }
 
+const REVIEW_HEADING = "Review import preview";
+const NO_COUNTS = { exact: 0, inferred: 0, ambiguous: 0, unresolved: 0, unsupported: 0, parse_error: 0 };
+
+function previewRow(lineNumber: number, status: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    line_number: lineNumber,
+    status,
+    issue: null,
+    source_text: `1 Card ${lineNumber}`,
+    quantity: 1,
+    card_name: `Card ${lineNumber}`,
+    section: null,
+    set_code: null,
+    collector_number: null,
+    scryfall_id: null,
+    finish_hint: null,
+    source_metadata: {},
+    printing: null,
+    candidates: [],
+    candidate_count: 0,
+    ...overrides
+  };
+}
+
+function printing(setName: string, setCode: string, collectorNumber: string): Record<string, unknown> {
+  return {
+    id: `printing-${setCode}-${collectorNumber}`,
+    name: "Printing",
+    collector_number: collectorNumber,
+    finishes: ["nonfoil"],
+    rarity: "common",
+    set: { id: `set-${setCode}`, code: setCode, name: setName, released_at: null }
+  };
+}
+
+// One row of each status, carrying the details that status shows.
+const MIXED_ROWS = [
+  previewRow(1, "exact", {
+    quantity: 4,
+    card_name: "Lightning Bolt",
+    section: "mainboard",
+    printing: printing("Magic 2010", "m10", "146")
+  }),
+  previewRow(2, "inferred", { quantity: 2, card_name: "Counterspell", printing: printing("Limited Edition Alpha", "lea", "54") }),
+  previewRow(3, "ambiguous", {
+    card_name: "Forest",
+    section: "mainboard",
+    candidate_count: 12,
+    candidates: [printing("Limited Edition Alpha", "lea", "294"), printing("Limited Edition Beta", "leb", "295")]
+  }),
+  previewRow(4, "unresolved", {
+    card_name: null,
+    source_text: "1 ??? (ZZZ) 999",
+    issue: { code: "card_not_found", message: "No card matches this row." }
+  }),
+  previewRow(5, "unsupported", {
+    card_name: "Sol Ring",
+    section: "maybeboard",
+    issue: { code: "unsupported_section", message: "Maybeboard cards are not imported." }
+  }),
+  // A parse error has only its line number and issue.
+  previewRow(6, "parse_error", {
+    quantity: null,
+    card_name: null,
+    source_text: null,
+    issue: { code: "invalid_quantity", message: "Line 6 has no valid quantity." }
+  })
+];
+const MIXED_PREVIEW = previewEnvelope({
+  total_rows: 6,
+  counts: { exact: 1, inferred: 1, ambiguous: 1, unresolved: 1, unsupported: 1, parse_error: 1 },
+  rows: MIXED_ROWS
+});
+
+// A ready preview whose rows come in status blocks, in the order given, with matching counts.
+function previewOf(statusCounts: Partial<Record<keyof typeof NO_COUNTS, number>>, overrides: Record<string, unknown> = {}) {
+  const statuses = Object.entries(statusCounts).flatMap(([status, count]) => Array<string>(count ?? 0).fill(status));
+  return previewEnvelope({
+    total_rows: statuses.length,
+    counts: { ...NO_COUNTS, ...statusCounts },
+    rows: statuses.map((status, index) => previewRow(index + 1, status)),
+    ...overrides
+  });
+}
+
+// Previews pasted text to My Vault and waits for the review step.
+async function openReviewStep(user: ReturnType<typeof userEvent.setup>, envelope: unknown) {
+  const fetchMock = mockPreviewFetch(() => jsonResponse(envelope));
+  const dialog = renderWizard();
+  await user.type(within(dialog).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+  await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
+  await user.click(previewButton(dialog));
+  await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+  return { dialog, fetchMock };
+}
+
+function summaryPairs(dialog: HTMLElement): string[][] {
+  return Array.from(dialog.querySelectorAll("dt"), (term) => [
+    term.textContent ?? "",
+    term.nextElementSibling?.textContent ?? ""
+  ]);
+}
+
+function filterButtons(dialog: HTMLElement): HTMLButtonElement[] {
+  const group = within(dialog).getByRole("group", { name: "Filter rows by status" });
+  return within(group).getAllByRole("button") as HTMLButtonElement[];
+}
+
+function pressedFilters(dialog: HTMLElement): (string | null)[] {
+  return filterButtons(dialog)
+    .filter((button) => button.getAttribute("aria-pressed") === "true")
+    .map((button) => button.textContent);
+}
+
+function filterButton(dialog: HTMLElement, name: string): HTMLButtonElement {
+  return within(within(dialog).getByRole("group", { name: "Filter rows by status" })).getByRole("button", {
+    name
+  }) as HTMLButtonElement;
+}
+
+function previewTable(dialog: HTMLElement): HTMLTableElement {
+  return within(dialog).getByRole("table", { name: "Preview rows" }) as HTMLTableElement;
+}
+
+// Plain DOM reads, not role queries, so the 10,000-row test stays fast.
+function lineNumbers(dialog: HTMLElement): string[] {
+  return Array.from(previewTable(dialog).tBodies[0]?.rows ?? [], (row) => row.cells[0]?.textContent ?? "");
+}
+
+function rangeText(dialog: HTMLElement): string | null {
+  return within(dialog).getByText(/^Showing /).textContent;
+}
+
 describe("Profile import wizard entry", () => {
   it("opens one import dialog from the profile Vault library actions and returns focus on cancel", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
@@ -166,8 +302,8 @@ describe("Profile import wizard source step", () => {
     await user.click(within(destinations).getByRole("radio", { name: "My Vault" }));
     await user.click(previewButton(dialog));
 
-    expect(await within(dialog).findByRole("heading", { name: "Preview ready" })).toBeTruthy();
-    expect(within(dialog).getByText("3 rows found.")).toBeTruthy();
+    expect(await within(dialog).findByRole("heading", { name: REVIEW_HEADING })).toBeTruthy();
+    expect(summaryPairs(dialog)).toContainEqual(["Total rows", "3"]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/imports/preview",
@@ -178,20 +314,23 @@ describe("Profile import wizard source step", () => {
     );
     expectNoCommitRequest(fetchMock);
 
-    // Tab order follows the page from the focused step heading: forward to Back, back to the header close.
-    const readyHeading = within(dialog).getByRole("heading", { name: "Preview ready" });
-    expect(document.activeElement).toBe(readyHeading);
+    // Tab order follows the page from the focused step heading: forward to the first filter, back to the header close.
+    const reviewHeading = within(dialog).getByRole("heading", { name: REVIEW_HEADING });
+    expect(document.activeElement).toBe(reviewHeading);
     await user.tab();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Back" }));
-    readyHeading.focus();
+    expect(document.activeElement).toBe(filterButton(dialog, "All (3)"));
+    reviewHeading.focus();
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close import" }));
 
+    // A preview that never went through the worksheet step goes back to the source step, inputs kept.
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a source and destination" }));
     expect((within(dialog).getByRole("textbox", { name: "Card list" }) as HTMLTextAreaElement).value).toBe(
       "4 Lightning Bolt"
     );
     expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("previews a browsed file as raw bytes and lists only the supported file types", async () => {
@@ -215,7 +354,7 @@ describe("Profile import wizard source step", () => {
     await user.click(within(dialog).getByRole("radio", { name: "New Profile Deck" }));
     await user.click(previewButton(dialog));
 
-    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe("/api/v1/imports/preview/file?destination=profile_deck&filename=deck.csv");
@@ -288,7 +427,7 @@ describe("Profile import wizard source step", () => {
     await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
     await user.click(previewButton(dialog));
 
-    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
       "/api/v1/imports/preview/file?destination=profile_vault&filename=fresh.tsv"
     ]);
@@ -410,7 +549,7 @@ describe("Profile import wizard source step", () => {
     expect((await within(dialog).findByText(/could not be loaded/)).textContent).toBe(
       "The import preview could not be loaded. Please try again."
     );
-    expect(within(dialog).queryByRole("heading", { name: "Preview ready" })).toBeNull();
+    expect(within(dialog).queryByRole("heading", { name: REVIEW_HEADING })).toBeNull();
   });
 
   it("shows the server's import message for a rejected file but keeps generic text for other 422s", async () => {
@@ -463,10 +602,22 @@ describe("Profile import wizard worksheet step", () => {
   ];
 
   it("lists the worksheets in backend order and previews exactly one chosen sheet with the same file and destination", async () => {
+    // A ready preview lists every worksheet, including ones without data.
+    const sheetPreview = () =>
+      jsonResponse(
+        previewEnvelope({
+          filename: "book.xlsx",
+          source_format: "xlsx",
+          selected_worksheet: 5,
+          total_rows: 7,
+          worksheets: [...sheets, { index: 1, name: "Notes" }]
+        })
+      );
     const user = userEvent.setup();
     const { dialog, fetchMock, file } = await openWorksheetStep(user, [
       worksheetRequiredResponse(sheets),
-      jsonResponse(previewEnvelope({ filename: "book.xlsx", source_format: "xlsx", selected_worksheet: 5, total_rows: 7 })),
+      sheetPreview(),
+      sheetPreview(),
       worksheetRequiredResponse(sheets)
     ]);
 
@@ -482,17 +633,29 @@ describe("Profile import wizard worksheet step", () => {
     expect(checkedWorksheets(dialog)).toEqual([false, false, true]);
     await user.click(continueButton(dialog));
 
-    const ready = await within(dialog).findByRole("heading", { name: "Preview ready" });
+    const ready = await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(document.activeElement).toBe(ready);
-    expect(within(dialog).getByText("7 rows found.")).toBeTruthy();
+    expect(summaryPairs(dialog)).toContainEqual(["Worksheet", "Extras"]);
+    expect(summaryPairs(dialog)).toContainEqual(["Total rows", "7"]);
     expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`]);
     expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(file);
 
-    // Back from the result resets the choice, so the next source preview asks for a worksheet again.
+    // Back from the review returns to the worksheet step with the choice kept and no new request.
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a worksheet" }));
+    expect(worksheetRadios(dialog).map((radio) => radio.labels?.[0]?.textContent)).toEqual(["Sideboard", "Main", "Extras"]);
+    expect(checkedWorksheets(dialog)).toEqual([false, false, true]);
+    expect(requestUrls(fetchMock)).toHaveLength(2);
+    await user.click(continueButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`, `${BOOK_URL}&worksheet=5`]);
+
+    // Back from the worksheet step still resets the choice, so the next source preview asks for a worksheet again.
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
     await user.click(previewButton(dialog));
     await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
-    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`, BOOK_URL]);
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`, `${BOOK_URL}&worksheet=5`, BOOK_URL]);
     expect(checkedWorksheets(dialog)).toEqual([false, false, false]);
     expectNoCommitRequest(fetchMock);
   });
@@ -516,7 +679,7 @@ describe("Profile import wizard worksheet step", () => {
     expect(document.activeElement).toBe(continueButton(dialog));
     await user.keyboard("{Enter}");
 
-    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(requestUrls(fetchMock).at(-1)).toBe(`${BOOK_URL}&worksheet=0`);
   });
 
@@ -545,7 +708,7 @@ describe("Profile import wizard worksheet step", () => {
     expect(checkedWorksheets(dialog)).toEqual([false, true, false]);
 
     resolvePreview(jsonResponse(previewEnvelope()));
-    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -570,7 +733,7 @@ describe("Profile import wizard worksheet step", () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
 
     await user.click(continueButton(dialog));
-    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
     expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=2`, `${BOOK_URL}&worksheet=2`]);
   });
 
@@ -656,5 +819,303 @@ describe("Profile import wizard worksheet step", () => {
     expect(worksheetRadios(dialog).map((radio) => radio.labels?.[0]?.textContent)).toEqual([`${longName} A`, `${longName} B`]);
     expect(within(dialog).getByRole("radiogroup", { name: "Worksheet" }).closest(".psl-import-worksheet-step")).toBeTruthy();
     expect(normalizedAppStyles).toMatch(/\.psl-import-worksheet-step \{\n {2}overflow-wrap: anywhere;/);
+  });
+});
+
+describe("Profile import wizard review step", () => {
+  it("summarizes the source and every backend count, each with a text label", async () => {
+    const fetchMock = mockPreviewFetch(() =>
+      jsonResponse(
+        previewOf(
+          { exact: 6, inferred: 5, ambiguous: 4, unresolved: 3, unsupported: 2, parse_error: 1 },
+          {
+            destination: "profile_deck",
+            filename: "book.xlsx",
+            source_format: "xlsx",
+            provider_hint: "Moxfield",
+            // A workbook with one data sheet is read without the worksheet step.
+            selected_worksheet: 2,
+            worksheets: [
+              { index: 0, name: "Notes" },
+              { index: 2, name: "Main" }
+            ]
+          }
+        )
+      )
+    );
+    const user = userEvent.setup();
+    const dialog = renderWizard();
+    await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+    await user.upload(within(dialog).getByLabelText("Choose a file"), new File(["x"], "book.xlsx"));
+    await user.click(within(dialog).getByRole("radio", { name: "New Profile Deck" }));
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+
+    expect(summaryPairs(dialog)).toEqual([
+      ["Source", "book.xlsx"],
+      ["Format", "XLSX"],
+      ["Provider", "Moxfield"],
+      ["Worksheet", "Main"],
+      ["Destination", "New Profile Deck"],
+      ["Total rows", "21"],
+      ["✓ Exact", "6"],
+      ["~ Inferred", "5"],
+      ["⚠ Needs review", "4"],
+      ["✕ Not found", "3"],
+      ["⊘ Unsupported section", "2"],
+      ["✕ Parse error", "1"]
+    ]);
+    // The symbols are decoration; the text label carries the meaning.
+    expect(Array.from(dialog.querySelectorAll("dt [aria-hidden='true']"), (node) => node.textContent)).toEqual([
+      "✓",
+      "~",
+      "⚠",
+      "✕",
+      "⊘",
+      "✕"
+    ]);
+
+    // Without the worksheet step, Back returns to the source step with its inputs kept.
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
+    expect((within(dialog).getByRole("radio", { name: "New Profile Deck" }) as HTMLInputElement).checked).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names pasted text as the source and leaves out an unset provider and worksheet", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+
+    expect(summaryPairs(dialog).slice(0, 4)).toEqual([
+      ["Source", "Pasted text"],
+      ["Format", "Pasted text"],
+      ["Destination", "My Vault"],
+      ["Total rows", "6"]
+    ]);
+  });
+
+  it("lists every status with its line, quantity, card, section and printing or details, and commits nothing", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+
+    const table = previewTable(dialog);
+    expect(within(table).getAllByRole("columnheader").map((header) => [header.textContent, header.getAttribute("scope")])).toEqual([
+      ["Line", "col"],
+      ["Qty", "col"],
+      ["Card", "col"],
+      ["Section", "col"],
+      ["Status", "col"],
+      ["Printing or details", "col"]
+    ]);
+    const cells = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
+    expect(cells).toEqual([
+      ["1", "4", "Lightning Bolt", "mainboard", "✓ Exact", "Magic 2010 (M10) #146"],
+      ["2", "2", "Counterspell", "", "~ Inferred", "Limited Edition Alpha (LEA) #54"],
+      ["3", "1", "Forest", "mainboard", "⚠ Needs review", "12 printings match"],
+      ["4", "1", "1 ??? (ZZZ) 999", "", "✕ Not found", "No card matches this row."],
+      ["5", "1", "Sol Ring", "maybeboard", "⊘ Unsupported section", "Maybeboard cards are not imported."],
+      ["6", "", "", "", "✕ Parse error", "Line 6 has no valid quantity."]
+    ]);
+
+    // Each status has its own class, and an unsupported section is styled apart from a card that was not found.
+    expect(new Set(Array.from(table.querySelectorAll(".psl-import-status"), (node) => node.className)).size).toBe(6);
+    expect(normalizedAppStyles).toMatch(/\.psl-import-status-unsupported \{\n {2}border: 1px dashed/);
+    // The table scrolls sideways inside a wider dialog instead of squeezing six columns.
+    expect(table.parentElement?.classList.contains("table-container")).toBe(true);
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-vault-modal:has\(\.psl-import-review\) \{\n {2}width: min\(64rem, 100%\);\n.*\n {2}grid-template-columns: minmax\(0, 1fr\);/
+    );
+
+    // Ambiguous rows only count their matches; choosing a printing is a later step.
+    expect(within(table).queryAllByRole("button")).toEqual([]);
+    expect(within(table).queryAllByRole("radio")).toEqual([]);
+    expect(within(table).queryByText(/Limited Edition Beta/)).toBeNull();
+
+    expect(continueButton(dialog).disabled).toBe(true);
+    expect(within(dialog).getByText("Choosing printings and importing come in a later step.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("filters rows by each status locally, one at a time, without another request", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+
+    expect(filterButtons(dialog).map((button) => [button.textContent, button.getAttribute("aria-pressed")])).toEqual([
+      ["All (6)", "true"],
+      ["Exact (1)", "false"],
+      ["Inferred (1)", "false"],
+      ["Needs review (1)", "false"],
+      ["Unresolved (1)", "false"],
+      ["Unsupported (1)", "false"],
+      ["Errors (1)", "false"]
+    ]);
+    expect(lineNumbers(dialog)).toEqual(["1", "2", "3", "4", "5", "6"]);
+
+    const views: [string, string[]][] = [
+      ["Exact (1)", ["1"]],
+      ["Inferred (1)", ["2"]],
+      ["Needs review (1)", ["3"]],
+      ["Unresolved (1)", ["4"]],
+      ["Unsupported (1)", ["5"]],
+      ["Errors (1)", ["6"]],
+      ["All (6)", ["1", "2", "3", "4", "5", "6"]]
+    ];
+    for (const [name, lines] of views) {
+      await user.click(filterButton(dialog, name));
+      expect(pressedFilters(dialog)).toEqual([name]);
+      expect(lineNumbers(dialog)).toEqual(lines);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("keeps rows that share a line number apart when the filter changes", async () => {
+    // Nothing promises one preview row per source line, so rows must not be keyed by it.
+    const consoleError = vi.spyOn(console, "error");
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(
+      user,
+      previewEnvelope({
+        total_rows: 4,
+        counts: { ...NO_COUNTS, exact: 2, inferred: 1, unresolved: 1 },
+        rows: [
+          previewRow(1, "exact"),
+          previewRow(2, "exact", { card_name: "Island" }),
+          previewRow(2, "unresolved", { card_name: "Isle of Nowhere" }),
+          previewRow(3, "inferred")
+        ]
+      })
+    );
+    const cardNames = () => Array.from(previewTable(dialog).tBodies[0]?.rows ?? [], (row) => row.cells[2]?.textContent);
+
+    expect(lineNumbers(dialog)).toEqual(["1", "2", "2", "3"]);
+    expect(cardNames()).toEqual(["Card 1", "Island", "Isle of Nowhere", "Card 3"]);
+    await user.click(filterButton(dialog, "Unresolved (1)"));
+    expect(cardNames()).toEqual(["Isle of Nowhere"]);
+    await user.click(filterButton(dialog, "Exact (2)"));
+    expect(cardNames()).toEqual(["Card 1", "Island"]);
+    await user.click(filterButton(dialog, "All (4)"));
+    expect(cardNames()).toEqual(["Card 1", "Island", "Isle of Nowhere", "Card 3"]);
+    expect(consoleError.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
+    consoleError.mockRestore();
+  });
+
+  it("pages the filtered rows 100 at a time and starts each new filter on its first page", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, previewOf({ exact: 150, inferred: 100 }));
+    const previous = () => within(dialog).getByRole("button", { name: "Previous" });
+    const next = () => within(dialog).getByRole("button", { name: "Next" });
+
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 250");
+    expect(lineNumbers(dialog)).toHaveLength(100);
+    expect(previous().getAttribute("aria-disabled")).toBe("true");
+
+    await user.click(next());
+    await user.click(next());
+    expect(rangeText(dialog)).toBe("Showing 201–250 of 250");
+    expect(lineNumbers(dialog)).toEqual(Array.from({ length: 50 }, (_, index) => String(201 + index)));
+    // At the last page Next stays focusable, so keyboard focus never drops out of the dialog.
+    expect(next().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next());
+    await user.click(next());
+    expect(rangeText(dialog)).toBe("Showing 201–250 of 250");
+    await user.click(previous());
+    expect(rangeText(dialog)).toBe("Showing 101–200 of 250");
+
+    await user.click(filterButton(dialog, "Inferred (100)"));
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 100");
+    expect(lineNumbers(dialog)[0]).toBe("151");
+    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+
+    await user.click(filterButton(dialog, "Exact (150)"));
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 150");
+    await user.click(next());
+    expect(rangeText(dialog)).toBe("Showing 101–150 of 150");
+    expect(lineNumbers(dialog).at(-1)).toBe("150");
+    await user.click(filterButton(dialog, "All (250)"));
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 250");
+    expect(lineNumbers(dialog)[0]).toBe("1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a 10,000-row preview usable by rendering one page at a time", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(
+      user,
+      previewOf({ exact: 9000, ambiguous: 500, unresolved: 300, parse_error: 200 })
+    );
+
+    expect(summaryPairs(dialog)).toContainEqual(["Total rows", "10000"]);
+    expect(lineNumbers(dialog)).toHaveLength(100);
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 10000");
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(lineNumbers(dialog)[0]).toBe("101");
+
+    await user.click(filterButton(dialog, "Errors (200)"));
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 200");
+    expect(lineNumbers(dialog)[0]).toBe("9801");
+
+    await user.click(filterButton(dialog, "Unsupported (0)"));
+    expect(within(dialog).queryByRole("table")).toBeNull();
+    expect(within(dialog).getByText("No rows match this filter.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+});
+
+// Freezes every nested object and array, so any write to it throws in strict-mode modules.
+function deepFreeze<Value>(value: Value): Value {
+  if (typeof value === "object" && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+describe("Import preview review data", () => {
+  it("never changes the preview while filtering and paging", async () => {
+    // Every status with its printing, candidates, issue and metadata, over more than one page.
+    const rows = Array.from({ length: 120 }, (_, index) => ({
+      ...MIXED_ROWS[index % MIXED_ROWS.length],
+      line_number: index + 1,
+      source_metadata: { Set: "M10" }
+    }));
+    mockPreviewFetch(() =>
+      jsonResponse(
+        previewEnvelope({
+          total_rows: 120,
+          counts: { exact: 20, inferred: 20, ambiguous: 20, unresolved: 20, unsupported: 20, parse_error: 20 },
+          rows
+        })
+      )
+    );
+    // Decoding builds new objects, so freeze the decoded preview the component receives, not the mocked JSON.
+    const preview = deepFreeze(await previewImportText("profile_vault", "4 Lightning Bolt"));
+    const before = structuredClone(preview);
+    // React reports an error thrown in a click handler to the window, not to user.click.
+    const errors: unknown[] = [];
+    const recordError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener("error", recordError);
+    const user = userEvent.setup();
+    const { container } = render(
+      <ImportPreviewReview destinationLabel="My Vault" headingRef={createRef()} preview={preview} />
+    );
+
+    await user.click(within(container).getByRole("button", { name: "Next" }));
+    expect(lineNumbers(container)[0]).toBe("101");
+    await user.click(within(container).getByRole("button", { name: "Previous" }));
+    for (const button of filterButtons(container)) {
+      await user.click(button);
+    }
+    await user.click(filterButton(container, "All (120)"));
+
+    window.removeEventListener("error", recordError);
+    expect(errors).toEqual([]);
+    expect(lineNumbers(container)).toHaveLength(100);
+    expect(preview).toEqual(before);
   });
 });
