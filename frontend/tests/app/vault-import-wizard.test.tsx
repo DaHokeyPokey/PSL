@@ -1,7 +1,10 @@
+import { createRef } from "react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { previewImportText } from "../../src/api/imports";
+import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewReview";
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
 import {
   jsonResponse,
@@ -1061,5 +1064,58 @@ describe("Profile import wizard review step", () => {
     expect(within(dialog).getByText("No rows match this filter.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expectNoCommitRequest(fetchMock);
+  });
+});
+
+// Freezes every nested object and array, so any write to it throws in strict-mode modules.
+function deepFreeze<Value>(value: Value): Value {
+  if (typeof value === "object" && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+describe("Import preview review data", () => {
+  it("never changes the preview while filtering and paging", async () => {
+    // Every status with its printing, candidates, issue and metadata, over more than one page.
+    const rows = Array.from({ length: 120 }, (_, index) => ({
+      ...MIXED_ROWS[index % MIXED_ROWS.length],
+      line_number: index + 1,
+      source_metadata: { Set: "M10" }
+    }));
+    mockPreviewFetch(() =>
+      jsonResponse(
+        previewEnvelope({
+          total_rows: 120,
+          counts: { exact: 20, inferred: 20, ambiguous: 20, unresolved: 20, unsupported: 20, parse_error: 20 },
+          rows
+        })
+      )
+    );
+    // Decoding builds new objects, so freeze the decoded preview the component receives, not the mocked JSON.
+    const preview = deepFreeze(await previewImportText("profile_vault", "4 Lightning Bolt"));
+    const before = structuredClone(preview);
+    // React reports an error thrown in a click handler to the window, not to user.click.
+    const errors: unknown[] = [];
+    const recordError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener("error", recordError);
+    const user = userEvent.setup();
+    const { container } = render(
+      <ImportPreviewReview destinationLabel="My Vault" headingRef={createRef()} preview={preview} />
+    );
+
+    await user.click(within(container).getByRole("button", { name: "Next" }));
+    expect(lineNumbers(container)[0]).toBe("101");
+    await user.click(within(container).getByRole("button", { name: "Previous" }));
+    for (const button of filterButtons(container)) {
+      await user.click(button);
+    }
+    await user.click(filterButton(container, "All (120)"));
+
+    window.removeEventListener("error", recordError);
+    expect(errors).toEqual([]);
+    expect(lineNumbers(container)).toHaveLength(100);
+    expect(preview).toEqual(before);
   });
 });
