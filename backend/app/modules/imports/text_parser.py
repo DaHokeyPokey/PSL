@@ -95,8 +95,9 @@ def _mtgo_commander_start(lines: list[str]) -> int | None:
     """Line number where Moxfield Copy for MTGO's unmarked commander block starts, or None (#209).
 
     Copy for MTGO writes the commander last, with no heading, after the sideboard and a blank line.
-    Only this exact shape counts: a `SIDEBOARD:` line, its card lines, blank lines, then one or two
-    card lines that end the input. Anywhere else a blank line never changes the section.
+    Only this exact shape counts: card and blank lines only, a `SIDEBOARD:` line, its card lines,
+    blank lines, then one or two card lines that end the input. Anywhere else a blank line never
+    changes the section.
     """
     # Walk back from the end of the input; `left` is the number of lines not yet passed.
     left = len(lines)
@@ -116,14 +117,22 @@ def _mtgo_commander_start(lines: list[str]) -> int | None:
         and _CARD_LINE.fullmatch(lines[left - 1].strip())
     ):
         left -= 1
-    if (
+    if not (
         1 <= commander_end - commander_start + 1 <= 2
         and sideboard_end < commander_start - 1  # a blank line before the commander block
         and 0 < left < sideboard_end
         and lines[left - 1].strip() == "SIDEBOARD:"
     ):
-        return commander_start
-    return None
+        return None
+    # Any earlier heading or invalid line means explicitly sectioned text, not this export (AID-084).
+    cards_seen = 0
+    for line in lines[: left - 1]:
+        if stripped := line.strip():
+            cards_seen += 1
+            # A longer input fails the row limit anyway, so the scan stops there.
+            if cards_seen > limits.MAX_ROWS or not _CARD_LINE.fullmatch(stripped):
+                return None
+    return commander_start
 
 
 def _card_row(

@@ -147,6 +147,23 @@ def test_copy_for_mtgo_marks_a_two_card_commander_block() -> None:
             [MAIN, MAIN, MAIN],
             id="generic-text-without-sideboard",
         ),
+        pytest.param(
+            "Commander:\n1 Winota, Joiner of Forces\nMainboard:\n1 Opt\n"
+            "SIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.COMMANDER, MAIN, SIDE, SIDE],
+            id="earlier-headings",
+        ),
+        pytest.param(
+            "commander:\n1 Winota, Joiner of Forces\nMainboard\n1 Opt\n"
+            "SIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.COMMANDER, MAIN, SIDE, SIDE],
+            id="earlier-case-variant-headings",
+        ),
+        pytest.param(
+            "Foo:\n1 Opt\n\nSIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.UNKNOWN, SIDE, SIDE],
+            id="earlier-unknown-heading",
+        ),
     ],
 )
 def test_near_miss_copy_for_mtgo_shapes_parse_as_before(
