@@ -41,6 +41,8 @@ import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
 type CancelSeasonDialogStep = "first" | "final";
 type CommissionerMessageQueue = "ask" | "disputes";
+// Why the published schedule is missing, when the commissioner can fix it from the dashboard.
+type DraftScheduleProblem = "missing" | "roster_changed";
 
 interface DashboardMatchEditForm {
   roundNumber: string;
@@ -146,8 +148,8 @@ function CommissionerDashboard() {
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
-  const [draftRosterChanged, setDraftRosterChanged] = useState(false);
-  const [isRegeneratingSchedule, setIsRegeneratingSchedule] = useState(false);
+  const [draftProblem, setDraftProblem] = useState<DraftScheduleProblem | null>(null);
+  const [isGeneratingSchedule, setIsGeneratingSchedule] = useState(false);
   const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
   const [standings, setStandings] = useState<StandingRow[]>([]);
   const [isStandingsLoading, setIsStandingsLoading] = useState(false);
@@ -203,7 +205,7 @@ function CommissionerDashboard() {
     setSchedule(null);
     setScheduleError(null);
     setScheduleNotice(null);
-    setDraftRosterChanged(false);
+    setDraftProblem(null);
     setEditingMatchId(null);
     setEditForm(emptyMatchEditForm());
     setSchedulePageIndex(0);
@@ -223,12 +225,12 @@ function CommissionerDashboard() {
         }
       })
       .catch(async (caught) => {
-        const rosterChanged = await isDraftRosterStale(currentSeasonId, caught);
+        const problem = await findDraftScheduleProblem(currentSeasonId, caught);
         if (!isMounted) {
           return;
         }
-        if (rosterChanged) {
-          setDraftRosterChanged(true);
+        if (problem) {
+          setDraftProblem(problem);
         } else {
           setScheduleError(safeSeasonError(caught, "Schedule could not be loaded."));
         }
@@ -382,18 +384,23 @@ function CommissionerDashboard() {
     setEditForm((current) => ({ ...current, [field]: value }));
   }
 
-  async function regenerateDraftSchedule() {
-    setIsRegeneratingSchedule(true);
+  async function generateSchedule(replaceExisting: boolean) {
+    setIsGeneratingSchedule(true);
     setScheduleError(null);
     try {
-      await generateDraftSchedule(currentSeasonId, true);
+      await generateDraftSchedule(currentSeasonId, replaceExisting);
       // Loading the dashboard publishes the fresh draft.
       setDashboard(await loadCommissionerDashboard());
       setScheduleReloadKey((key) => key + 1);
     } catch (caught) {
-      setScheduleError(safeSeasonError(caught, "Schedule could not be regenerated."));
+      setScheduleError(
+        safeSeasonError(
+          caught,
+          replaceExisting ? "Schedule could not be regenerated." : "Schedule could not be generated."
+        )
+      );
     } finally {
-      setIsRegeneratingSchedule(false);
+      setIsGeneratingSchedule(false);
     }
   }
 
@@ -667,17 +674,18 @@ function CommissionerDashboard() {
       ) : null}
       {isCurrentSeason ? (
         <DashboardScheduleSection
-          draftRosterChanged={draftRosterChanged}
+          draftProblem={draftProblem}
           editForm={editForm}
           editingMatchId={editingMatchId}
           error={scheduleError}
+          isGenerating={isGeneratingSchedule}
           isLoading={isScheduleLoading}
-          isRegenerating={isRegeneratingSchedule}
           isSaving={isSavingMatch}
           members={dashboard.members}
           notice={scheduleNotice}
           onCancelEdit={cancelEditingMatch}
           onEdit={startEditingMatch}
+          onGenerate={() => void generateSchedule(false)}
           onOpenMatch={(matchId) =>
             navigate(
               `/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`
@@ -685,7 +693,7 @@ function CommissionerDashboard() {
           }
           onMainTableChange={(match, isMainTable) => void setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
-          onRegenerate={() => void regenerateDraftSchedule()}
+          onRegenerate={() => void generateSchedule(true)}
           onSave={() => void saveEditedMatch()}
           onUpdateEditField={updateEditField}
           pageIndex={schedulePageIndex}
@@ -794,17 +802,18 @@ function DashboardStandingsSection({
 }
 
 function DashboardScheduleSection({
-  draftRosterChanged,
+  draftProblem,
   editForm,
   editingMatchId,
   error,
+  isGenerating,
   isLoading,
-  isRegenerating,
   isSaving,
   members,
   notice,
   onCancelEdit,
   onEdit,
+  onGenerate,
   onOpenMatch,
   onMainTableChange,
   onPageChange,
@@ -815,17 +824,18 @@ function DashboardScheduleSection({
   schedule,
   weeks
 }: {
-  draftRosterChanged: boolean;
+  draftProblem: DraftScheduleProblem | null;
   editForm: DashboardMatchEditForm;
   editingMatchId: string | null;
   error: string | null;
+  isGenerating: boolean;
   isLoading: boolean;
-  isRegenerating: boolean;
   isSaving: boolean;
   members: CommissionerDashboardResponse["members"];
   notice: string | null;
   onCancelEdit: () => void;
   onEdit: (match: ScheduleMatch) => void;
+  onGenerate: () => void;
   onOpenMatch: (matchId: string) => void;
   onMainTableChange: (match: ScheduleMatch, isMainTable: boolean) => void;
   onPageChange: (pageIndex: number) => void;
@@ -877,19 +887,32 @@ function DashboardScheduleSection({
         </p>
       ) : null}
 
-      {!isLoading && !schedule && !draftRosterChanged ? (
+      {!isLoading && !schedule && !draftProblem ? (
         <p className="psl-commissioner-empty-copy">Schedule pending.</p>
       ) : null}
-      {!isLoading && draftRosterChanged ? (
+      {!isLoading && draftProblem === "roster_changed" ? (
         <div className="psl-commissioner-empty-copy" role="status">
           <p>The player list changed after this draft was made, so it can&apos;t be published.</p>
           <button
             className="button psl-vault-action-button"
-            disabled={isRegenerating}
+            disabled={isGenerating}
             onClick={onRegenerate}
             type="button"
           >
             Regenerate schedule
+          </button>
+        </div>
+      ) : null}
+      {!isLoading && draftProblem === "missing" ? (
+        <div className="psl-commissioner-empty-copy" role="status">
+          <p>This season has no schedule yet.</p>
+          <button
+            className="button psl-vault-action-button"
+            disabled={isGenerating}
+            onClick={onGenerate}
+            type="button"
+          >
+            Generate schedule
           </button>
         </div>
       ) : null}
@@ -1390,15 +1413,19 @@ function todayDateString(): string {
   return `${year}-${month}-${day}`;
 }
 
-async function isDraftRosterStale(seasonId: string, loadError: unknown): Promise<boolean> {
+async function findDraftScheduleProblem(
+  seasonId: string,
+  loadError: unknown
+): Promise<DraftScheduleProblem | null> {
   if (!(loadError instanceof ApiClientError) || loadError.code !== "schedule_not_found") {
-    return false;
+    return null;
   }
   try {
     const validation = await validateDraftSchedule(seasonId);
-    return validation.blockers.includes("schedule_membership_changed");
-  } catch {
-    return false;
+    return validation.blockers.includes("schedule_membership_changed") ? "roster_changed" : null;
+  } catch (caught) {
+    // Draft validation answers schedule_not_found when the season has no draft at all.
+    return caught instanceof ApiClientError && caught.code === "schedule_not_found" ? "missing" : null;
   }
 }
 

@@ -1,4 +1,5 @@
 import {
+  CalendarPlus,
   ChevronDown,
   ChevronRight,
   RotateCcw,
@@ -9,17 +10,21 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
+import { useAuthSession } from "../../app/AuthSessionContext";
+import { hasPermission } from "../../auth/permissions";
 import {
   SeasonDetail,
   SeasonInviteCandidate,
   SeasonSchedule,
+  SeasonScheduleView,
   SeasonSettingsPayload,
   WeekDay,
   cancelSeasonInvite,
   cancelUpcomingSeason,
+  generateDraftSchedule,
   listCommissionerUpcomingSeasons,
   loadSeasonSchedule,
   searchSeasonInviteCandidates,
@@ -70,6 +75,7 @@ export function UpcomingSeasonsPage() {
   const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
+  const [canGenerateSchedule, setCanGenerateSchedule] = useState(false);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [isScheduleMutating, setIsScheduleMutating] = useState(false);
   const [schedulePageIndex, setSchedulePageIndex] = useState(0);
@@ -92,6 +98,17 @@ export function UpcomingSeasonsPage() {
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const session = useAuthSession();
+  // Matches the backend: the Admin role bypasses permission checks.
+  const canWriteSchedule =
+    session.status === "authenticated" &&
+    (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "schedule.write"));
+  // Live selection for async handlers, whose closures keep the season they started with.
+  const selectedSeasonIdRef = useRef(selectedSeasonId);
+
+  useEffect(() => {
+    selectedSeasonIdRef.current = selectedSeasonId;
+  }, [selectedSeasonId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -203,7 +220,11 @@ export function UpcomingSeasonsPage() {
       setError(null);
       setNotice(null);
       try {
-        const existingSchedule = await loadOptionalDraftSchedule(seasonId);
+        const existingSchedule = await loadOptionalSchedule(seasonId, "draft");
+        // A season with a published schedule must not get a second, unpublishable draft.
+        setCanGenerateSchedule(
+          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null
+        );
         setSchedule(existingSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
@@ -244,6 +265,7 @@ export function UpcomingSeasonsPage() {
     setIsScheduleCollapsed(true);
     setSchedule(null);
     setHasLoadedSchedule(false);
+    setCanGenerateSchedule(false);
     setIsScheduleLoading(false);
     setIsScheduleMutating(false);
     setSchedulePageIndex(0);
@@ -359,6 +381,35 @@ export function UpcomingSeasonsPage() {
       setError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
     } finally {
       setIsSavingSettings(false);
+    }
+  }
+
+  async function generateSchedule() {
+    if (!selectedSeason) {
+      return;
+    }
+    const seasonId = selectedSeason.id;
+    // The commissioner may open another season while this runs; its panel must keep its own state.
+    const isStillSelected = () => selectedSeasonIdRef.current === seasonId;
+    setIsScheduleMutating(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const generatedSchedule = await generateDraftSchedule(seasonId, false);
+      if (!isStillSelected()) {
+        return;
+      }
+      setSchedule(generatedSchedule);
+      setSchedulePageIndex(0);
+      setNotice("Schedule generated.");
+    } catch (caught) {
+      if (isStillSelected()) {
+        setError(safeSeasonError(caught, "Schedule could not be generated."));
+      }
+    } finally {
+      if (isStillSelected()) {
+        setIsScheduleMutating(false);
+      }
     }
   }
 
@@ -1029,6 +1080,17 @@ export function UpcomingSeasonsPage() {
                       {!isScheduleLoading && hasLoadedSchedule && !schedule ? (
                         <p>No schedule available.</p>
                       ) : null}
+                      {!isScheduleLoading && hasLoadedSchedule && !schedule && canGenerateSchedule && canWriteSchedule ? (
+                        <button
+                          className="button psl-vault-action-button"
+                          disabled={isScheduleMutating}
+                          onClick={() => void generateSchedule()}
+                          type="button"
+                        >
+                          <CalendarPlus aria-hidden="true" size={16} />
+                          <span>Generate schedule</span>
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </section>
@@ -1138,9 +1200,12 @@ function InviteCandidateAction({
   );
 }
 
-async function loadOptionalDraftSchedule(seasonId: string): Promise<SeasonSchedule | null> {
+async function loadOptionalSchedule(
+  seasonId: string,
+  view: SeasonScheduleView
+): Promise<SeasonSchedule | null> {
   try {
-    return await loadSeasonSchedule(seasonId, "draft");
+    return await loadSeasonSchedule(seasonId, view);
   } catch (caught) {
     if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
       return null;
