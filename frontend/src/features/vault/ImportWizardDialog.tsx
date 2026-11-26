@@ -36,6 +36,8 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   // No preview is the source step; the preview's status picks the next step (#118 worksheet, #119 review).
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  // A worksheet index from the worksheet step; always null on the source step, because every Back clears it.
+  const [worksheet, setWorksheet] = useState<number | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -87,7 +89,8 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
 
   async function handlePreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isPending || destination === null || !hasSource) {
+    const needsWorksheet = preview?.status === "worksheet_required";
+    if (isPending || destination === null || !hasSource || (needsWorksheet && worksheet === null)) {
       return;
     }
     // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
@@ -95,21 +98,40 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
     setIsPending(true);
     setPreviewError(null);
     try {
-      showStep(
+      const next =
         source === "file" && file
-          ? await previewImportFile(destination, file)
-          : await previewImportText(destination, text)
-      );
+          ? await previewImportFile(destination, file, worksheet)
+          : await previewImportText(destination, text);
+      // A new worksheet list keeps the choice only while it still offers that sheet.
+      if (!next.worksheets.some((sheet) => sheet.index === worksheet)) {
+        setWorksheet(null);
+      }
+      showStep(next);
     } catch (error) {
+      if (error instanceof ApiClientError && error.code === "import_invalid_sheet") {
+        setWorksheet(null);
+      }
       setPreviewError(safeImportPreviewError(error));
     } finally {
       setIsPending(false);
     }
   }
 
+  function backToSource() {
+    setWorksheet(null);
+    setPreviewError(null);
+    showStep(null);
+  }
+
+  const previewAlert = previewError ? (
+    <div className="notification is-warning is-light" role="alert">
+      {previewError}
+    </div>
+  ) : null;
+
   const resultActions = (
     <>
-      <button className="button psl-vault-action-button" onClick={() => showStep(null)} type="button">
+      <button className="button psl-vault-action-button" onClick={backToSource} type="button">
         Back
       </button>
       <button className="button psl-vault-action-button" onClick={onClose} type="button">
@@ -121,19 +143,47 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
   let content;
   let actions;
   if (preview?.status === "worksheet_required") {
-    actions = resultActions;
+    actions = (
+      <>
+        <button className="button psl-vault-action-button" disabled={isPending} onClick={backToSource} type="button">
+          Back
+        </button>
+        <button
+          className="button psl-vault-action-button"
+          disabled={isPending || worksheet === null}
+          form="import-worksheet-form"
+          type="submit"
+        >
+          {isPending ? "Previewing" : "Continue"}
+        </button>
+      </>
+    );
     content = (
-      <div className="psl-import-wizard">
-        <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-          Choose a worksheet
-        </h3>
-        <p>This workbook needs a worksheet before it can be previewed. Choosing one is not available yet.</p>
-        <ul aria-label="Worksheets" className="psl-import-worksheet-list">
-          {preview.worksheets.map((worksheet) => (
-            <li key={worksheet.index}>{worksheet.name}</li>
-          ))}
-        </ul>
-      </div>
+      <form className="psl-import-worksheet-step" id="import-worksheet-form" onSubmit={(event) => void handlePreview(event)}>
+        {/* Frozen while pending, like the source step. */}
+        <fieldset className="psl-import-wizard" disabled={isPending}>
+          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+            Choose a worksheet
+          </h3>
+          <p>Workbook: {file?.name}</p>
+          <fieldset className="psl-import-worksheet-list" role="radiogroup">
+            <legend className="label">Worksheet</legend>
+            {preview.worksheets.map((sheet) => (
+              <label className="radio" key={sheet.index}>
+                <input
+                  checked={worksheet === sheet.index}
+                  name="import-worksheet"
+                  onChange={() => setWorksheet(sheet.index)}
+                  type="radio"
+                  value={sheet.index}
+                />
+                <span>{sheet.name}</span>
+              </label>
+            ))}
+          </fieldset>
+          {previewAlert}
+        </fieldset>
+      </form>
     );
   } else if (preview) {
     actions = resultActions;
@@ -251,11 +301,7 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
               </label>
             ))}
           </fieldset>
-          {previewError ? (
-            <div className="notification is-warning is-light" role="alert">
-              {previewError}
-            </div>
-          ) : null}
+          {previewAlert}
         </fieldset>
       </form>
     );

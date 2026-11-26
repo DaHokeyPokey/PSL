@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
@@ -75,6 +75,44 @@ async function startPendingFilePreview(user: ReturnType<typeof userEvent.setup>)
 
 function previewButton(dialog: HTMLElement): HTMLButtonElement {
   return within(dialog).getByRole("button", { name: "Preview import" }) as HTMLButtonElement;
+}
+
+const BOOK_URL = "/api/v1/imports/preview/file?destination=profile_vault&filename=book.xlsx";
+
+function worksheetRequiredResponse(worksheets: { index: number; name: string }[]): Response {
+  return jsonResponse(
+    previewEnvelope({ filename: "book.xlsx", source_format: "xlsx", status: "worksheet_required", total_rows: 0, worksheets })
+  );
+}
+
+// Previews book.xlsx to My Vault and waits for the worksheet step; each request takes the next queued response.
+async function openWorksheetStep(user: ReturnType<typeof userEvent.setup>, responses: (Response | Promise<Response>)[]) {
+  const fetchMock = mockPreviewFetch(() => responses.shift() ?? jsonResponse({}));
+  const dialog = renderWizard();
+  const file = new File(["x"], "book.xlsx");
+  await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+  await user.upload(within(dialog).getByLabelText("Choose a file"), file);
+  await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
+  await user.click(previewButton(dialog));
+  await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
+  return { dialog, fetchMock, file };
+}
+
+function worksheetRadios(dialog: HTMLElement): HTMLInputElement[] {
+  const group = within(dialog).getByRole("radiogroup", { name: "Worksheet" });
+  return within(group).getAllByRole("radio") as HTMLInputElement[];
+}
+
+function checkedWorksheets(dialog: HTMLElement): boolean[] {
+  return worksheetRadios(dialog).map((radio) => radio.checked);
+}
+
+function continueButton(dialog: HTMLElement): HTMLButtonElement {
+  return within(dialog).getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+}
+
+function requestUrls(fetchMock: FetchMock): string[] {
+  return fetchMock.mock.calls.map(([input]) => String(input));
 }
 
 describe("Profile import wizard entry", () => {
@@ -296,9 +334,9 @@ describe("Profile import wizard source step", () => {
 
     const heading = await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
     expect(document.activeElement).toBe(heading);
-    expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Main", "Sideboard"]);
+    expect(worksheetRadios(dialog).map((radio) => radio.labels?.[0]?.textContent)).toEqual(["Main", "Sideboard"]);
     await user.tab();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Back" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("radio", { name: "Main" }));
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
     expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
     expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
@@ -413,5 +451,210 @@ describe("Profile import wizard source step", () => {
     expect(normalizedAppStyles).toMatch(
       /\.psl-vault-modal:has\(\.psl-import-wizard\) \{\n {2}max-height: calc\(100dvh - 2rem\);\n {2}overflow-y: auto;/
     );
+  });
+});
+
+describe("Profile import wizard worksheet step", () => {
+  // Backend order, not alphabetical, with index gaps: only sheets with data are listed.
+  const sheets = [
+    { index: 0, name: "Sideboard" },
+    { index: 2, name: "Main" },
+    { index: 5, name: "Extras" }
+  ];
+
+  it("lists the worksheets in backend order and previews exactly one chosen sheet with the same file and destination", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock, file } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      jsonResponse(previewEnvelope({ filename: "book.xlsx", source_format: "xlsx", selected_worksheet: 5, total_rows: 7 })),
+      worksheetRequiredResponse(sheets)
+    ]);
+
+    expect(within(dialog).getByText("Workbook: book.xlsx")).toBeTruthy();
+    const radios = worksheetRadios(dialog);
+    expect(radios.map((radio) => radio.labels?.[0]?.textContent)).toEqual(["Sideboard", "Main", "Extras"]);
+    expect(radios.map((radio) => radio.value)).toEqual(["0", "2", "5"]);
+    expect(checkedWorksheets(dialog)).toEqual([false, false, false]);
+    expect(continueButton(dialog).disabled).toBe(true);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Main" }));
+    await user.click(within(dialog).getByRole("radio", { name: "Extras" }));
+    expect(checkedWorksheets(dialog)).toEqual([false, false, true]);
+    await user.click(continueButton(dialog));
+
+    const ready = await within(dialog).findByRole("heading", { name: "Preview ready" });
+    expect(document.activeElement).toBe(ready);
+    expect(within(dialog).getByText("7 rows found.")).toBeTruthy();
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`]);
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(file);
+
+    // Back from the result resets the choice, so the next source preview asks for a worksheet again.
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=5`, BOOK_URL]);
+    expect(checkedWorksheets(dialog)).toEqual([false, false, false]);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("selects and previews a worksheet with the keyboard alone", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      jsonResponse(previewEnvelope())
+    ]);
+
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a worksheet" }));
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("radio", { name: "Sideboard" }));
+    // Arrow keys between sheets are native radio-group behavior; user-event's version needs CSS.escape, which jsdom lacks.
+    await user.keyboard(" ");
+    expect(checkedWorksheets(dialog)).toEqual([true, false, false]);
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Back" }));
+    await user.tab();
+    expect(document.activeElement).toBe(continueButton(dialog));
+    await user.keyboard("{Enter}");
+
+    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    expect(requestUrls(fetchMock).at(-1)).toBe(`${BOOK_URL}&worksheet=0`);
+  });
+
+  it("freezes the step and blocks duplicate previews while the worksheet preview loads", async () => {
+    let resolvePreview: (response: Response) => void = () => undefined;
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      new Promise<Response>((resolve) => {
+        resolvePreview = resolve;
+      })
+    ]);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Main" }));
+    await user.click(continueButton(dialog));
+
+    const pendingButton = within(dialog).getByRole("button", { name: "Previewing" }) as HTMLButtonElement;
+    expect(pendingButton.disabled).toBe(true);
+    expect((within(dialog).getByRole("button", { name: "Back" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(worksheetRadios(dialog).map((radio) => radio.matches(":disabled"))).toEqual([true, true, true]);
+    expect(dialog.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(dialog);
+    await user.click(pendingButton);
+    await user.click(within(dialog).getByRole("radio", { name: "Extras" }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(checkedWorksheets(dialog)).toEqual([false, true, false]);
+
+    resolvePreview(jsonResponse(previewEnvelope()));
+    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the chosen worksheet after a failed preview so a retry sends it again", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      jsonResponse(
+        { error: { code: "import_workbook_limit_exceeded", message: "This workbook is too large to preview." } },
+        { status: 422 }
+      ),
+      jsonResponse(previewEnvelope())
+    ]);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Main" }));
+    await user.click(continueButton(dialog));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("This workbook is too large to preview.");
+    expect(within(dialog).getByRole("heading", { name: "Choose a worksheet" })).toBeTruthy();
+    expect(checkedWorksheets(dialog)).toEqual([false, true, false]);
+    expect(continueButton(dialog).disabled).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.click(continueButton(dialog));
+    await within(dialog).findByRole("heading", { name: "Preview ready" });
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=2`, `${BOOK_URL}&worksheet=2`]);
+  });
+
+  it("clears the choice when the backend rejects the worksheet", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      jsonResponse(
+        { error: { code: "import_invalid_sheet", message: "Selected worksheet does not exist." } },
+        { status: 422 }
+      )
+    ]);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Extras" }));
+    await user.click(continueButton(dialog));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("Selected worksheet does not exist.");
+    expect(checkedWorksheets(dialog)).toEqual([false, false, false]);
+    expect(continueButton(dialog).disabled).toBe(true);
+  });
+
+  it("stays on the step with a new worksheet list and keeps the choice only while it is listed", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      worksheetRequiredResponse([
+        { index: 2, name: "Main" },
+        { index: 7, name: "Tokens" }
+      ]),
+      worksheetRequiredResponse([{ index: 7, name: "Tokens" }])
+    ]);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Main" }));
+    await user.click(continueButton(dialog));
+    await within(dialog).findByRole("radio", { name: "Tokens" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a worksheet" }));
+    expect(checkedWorksheets(dialog)).toEqual([true, false]);
+
+    await user.click(continueButton(dialog));
+    await waitFor(() => expect(worksheetRadios(dialog)).toHaveLength(1));
+    expect(checkedWorksheets(dialog)).toEqual([false]);
+    expect(continueButton(dialog).disabled).toBe(true);
+  });
+
+  it("goes back to the source step with its inputs kept, the choice reset and nothing committed", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openWorksheetStep(user, [
+      worksheetRequiredResponse(sheets),
+      jsonResponse(
+        { error: { code: "import_workbook_limit_exceeded", message: "This workbook is too large to preview." } },
+        { status: 422 }
+      ),
+      worksheetRequiredResponse(sheets)
+    ]);
+
+    await user.click(within(dialog).getByRole("radio", { name: "Main" }));
+    await user.click(continueButton(dialog));
+    await within(dialog).findByRole("alert");
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a source and destination" }));
+    expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
+    expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
+    expect(checkedWorksheets(dialog)).toEqual([false, false, false]);
+    expect(requestUrls(fetchMock)).toEqual([BOOK_URL, `${BOOK_URL}&worksheet=2`, BOOK_URL]);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("keeps long workbook and worksheet names distinct and wrapping on small screens", async () => {
+    const longName = "Sideboard".repeat(20);
+    const user = userEvent.setup();
+    const { dialog } = await openWorksheetStep(user, [
+      worksheetRequiredResponse([
+        { index: 0, name: `${longName} A` },
+        { index: 1, name: `${longName} B` }
+      ])
+    ]);
+
+    expect(worksheetRadios(dialog).map((radio) => radio.labels?.[0]?.textContent)).toEqual([`${longName} A`, `${longName} B`]);
+    expect(within(dialog).getByRole("radiogroup", { name: "Worksheet" }).closest(".psl-import-worksheet-step")).toBeTruthy();
+    expect(normalizedAppStyles).toMatch(/\.psl-import-worksheet-step \{\n {2}overflow-wrap: anywhere;/);
   });
 });
