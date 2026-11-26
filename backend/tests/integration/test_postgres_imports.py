@@ -508,6 +508,10 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
     def record(*args: Any) -> None:
         statements.append(args[2])
 
+    def copies(card: CardPrinting) -> int:
+        # 1 to 3 per row, so a row saved with the wrong quantity shows.
+        return int(card.collector_number) % 3 + 1
+
     def source(batch: list[CardPrinting]) -> bytes:
         # A third of the rows each by Scryfall ID, by set and collector number, and by name.
         lines = [_CSV_HEADER]
@@ -517,7 +521,7 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
                 f",{card_set.code},{card.collector_number},",
                 ",,,",
             )[index % 3]
-            lines.append(f"1,{card.name}{identifier}")
+            lines.append(f"{copies(card)},{card.name}{identifier}")
         return "\n".join(lines).encode()
 
     async def statement_counts(user: User, batch: list[CardPrinting]) -> tuple[int, int]:
@@ -531,7 +535,12 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
             )
             previewed = len(statements)
             rows = _preview_rows(preview)
+            # Every row of the batch, each resolved to its own printing and quantity.
+            assert len(rows) == len(batch)
             assert {row["status"] for row in rows.values()} == {"exact"}
+            assert {row["printing"]["id"]: row["quantity"] for row in rows.values()} == {
+                str(card.id): copies(card) for card in batch
+            }
             statements.clear()
             committed = await api.post(
                 f"{API}/imports/commit/{destination.replace('_', '-')}",
@@ -544,14 +553,23 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
         await _seed([small_user, large_user, card_set], cards)
         event.listen(postgres_engine.sync_engine, "before_cursor_execute", record)
         try:
-            return (
-                await statement_counts(small_user, cards[:10]),
-                await statement_counts(large_user, cards),
-            )
+            small = await statement_counts(small_user, cards[:10])
+            large = await statement_counts(large_user, cards)
         finally:
             event.remove(postgres_engine.sync_engine, "before_cursor_execute", record)
 
+        # Outside the counted window: each commit saved its whole batch.
+        for user, batch in ((small_user, cards[:10]), (large_user, cards)):
+            saved = {card.id: copies(card) for card in batch}
+            if destination == "profile_vault":
+                assert await _vault(user.id) == {card_id: (n, 0) for card_id, n in saved.items()}
+            else:
+                assert await _decks(user.id) == {deck["name"]: Counter(saved)}
+        return small, large
+
     small, large = integration_loop.run_until_complete(scenario())
 
-    # The same statements for 10 rows as for 300: nothing runs once per row.
+    # The listener saw every request, and the same statements ran for 10 rows as for
+    # 300: nothing runs once per row.
+    assert all(count > 0 for count in (*small, *large)), (small, large)
     assert large == small
