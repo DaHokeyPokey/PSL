@@ -11,17 +11,24 @@ are never logged.
 from __future__ import annotations
 
 import asyncio
-import json
+import uuid
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.routing import APIRoute
 from starlette.types import Message
 
+from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
-from app.modules.auth.dependencies import require_permission, require_verified_user
+from app.modules.auth.dependencies import (
+    AuthRateLimiterUnavailableError,
+    consume_rate_limit,
+    rate_limit_client_key,
+    require_permission,
+    require_verified_user,
+)
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
@@ -62,7 +69,66 @@ _FILE_BODY = {
 }
 
 
-@router.post("/preview", response_model=ImportPreviewEnvelope)
+class ImportRateLimiter(Protocol):
+    async def consume(self, *, scope: str, user_id: uuid.UUID, settings: Settings) -> bool:
+        """Count one of the user's requests in `scope`; False once over the limit."""
+        ...
+
+
+class PostgresImportRateLimiter:
+    """The auth limiter's shared PostgreSQL counters, keyed by an HMAC of the user ID."""
+
+    async def consume(self, *, scope: str, user_id: uuid.UUID, settings: Settings) -> bool:
+        client_key_hash = rate_limit_client_key(
+            str(user_id), purpose=f"{scope}-rate-limit-user", settings=settings
+        )
+        return await consume_rate_limit(
+            scope=scope,
+            client_key_hash=client_key_hash,
+            max_attempts=limits.RATE_LIMITS[scope],
+            window_seconds=limits.RATE_LIMIT_WINDOW_SECONDS,
+        )
+
+
+def get_import_rate_limiter() -> ImportRateLimiter:
+    return PostgresImportRateLimiter()
+
+
+def _rate_limited(scope: str) -> Any:
+    """A route dependency spending one request of the signed-in user's `scope` budget (#115).
+
+    The user is resolved first, so an anonymous caller gets 401 and spends nothing. It
+    runs before FastAPI validates the body, so an invalid import still spends budget.
+    """
+
+    async def _spend(
+        context: AuthenticatedSessionContext = Depends(require_verified_user),
+        settings: Settings = Depends(get_settings),
+        limiter: ImportRateLimiter = Depends(get_import_rate_limiter),
+    ) -> None:
+        try:
+            allowed = await limiter.consume(scope=scope, user_id=context.user.id, settings=settings)
+        except AuthRateLimiterUnavailableError as exc:
+            raise ApiError(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="import_rate_limiter_unavailable",
+                message="Imports are temporarily unavailable.",
+            ) from exc
+        if not allowed:
+            raise ApiError(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                code="rate_limit_exceeded",
+                message="Too many requests. Please try again later.",
+            )
+
+    return Depends(_spend)
+
+
+_PREVIEW_LIMIT = _rate_limited("import.preview")
+_COMMIT_LIMIT = _rate_limited("import.commit")
+
+
+@router.post("/preview", response_model=ImportPreviewEnvelope, dependencies=[_PREVIEW_LIMIT])
 async def preview_text_import(
     payload: ImportTextPreviewRequest,
     context: AuthenticatedSessionContext = Depends(require_verified_user),
@@ -72,7 +138,12 @@ async def preview_text_import(
     return await _preview(db, payload.destination, text=payload.text)
 
 
-@router.post("/preview/file", response_model=ImportPreviewEnvelope, openapi_extra=_FILE_BODY)
+@router.post(
+    "/preview/file",
+    response_model=ImportPreviewEnvelope,
+    openapi_extra=_FILE_BODY,
+    dependencies=[_PREVIEW_LIMIT],
+)
 async def preview_file_import(
     request: Request,
     destination: ImportDestination,
@@ -91,11 +162,8 @@ class _CappedBodyRoute(APIRoute):
     """Reads the body under the import byte cap before FastAPI parses it (AID-060).
 
     FastAPI still parses and documents the JSON body itself; it only ever sees a body
-    that passed the cap and `check_body`.
+    that passed the cap.
     """
-
-    def check_body(self, body: bytes) -> None:
-        """Check the capped bytes before FastAPI parses them; nothing by default."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
@@ -107,7 +175,6 @@ class _CappedBodyRoute(APIRoute):
                 declared = 0  # No usable length; the streaming check still applies.
             limits.check_source_size(declared, limit=limits.MAX_FILE_BYTES)
             body = await _read_import_body(request)
-            self.check_body(body)
             pending: list[Message] = [{"type": "http.request", "body": body}]
 
             async def replay() -> Message:
@@ -119,35 +186,36 @@ class _CappedBodyRoute(APIRoute):
         return capped_handler
 
 
-def _body_row_count(body: bytes) -> int | None:
-    # Count the rows before FastAPI validates each one (AID-063). Malformed JSON or
-    # another shape is left to FastAPI's own error response.
+async def _body_row_count(request: Request) -> int | None:
+    # Count the rows before FastAPI validates each one (AID-063), from the JSON FastAPI has
+    # already decoded and cached. Malformed JSON or another shape is left to FastAPI's
+    # own error response.
     try:
-        document = json.loads(body)
+        document = await request.json()
     except ValueError, RecursionError:
         return None
     rows = document.get("rows") if isinstance(document, dict) else None
     return len(rows) if isinstance(rows, list) else None
 
 
-class _ProfileVaultCommitRoute(_CappedBodyRoute):
-    def check_body(self, body: bytes) -> None:
-        count = _body_row_count(body)
-        if count is not None:
-            try:
-                profile_vault.check_import_row_count(count)
-            except profile_vault.ProfileVaultServiceError as exc:
-                raise _api_error(exc) from exc
+# Route dependencies run in order, after the import limiter and before FastAPI validates
+# the body, so an import over the row limit still spends budget (AID-074).
+async def _check_vault_rows(request: Request) -> None:
+    count = await _body_row_count(request)
+    if count is not None:
+        try:
+            profile_vault.check_import_row_count(count)
+        except profile_vault.ProfileVaultServiceError as exc:
+            raise _api_error(exc) from exc
 
 
-class _ProfileDeckCommitRoute(_CappedBodyRoute):
-    def check_body(self, body: bytes) -> None:
-        count = _body_row_count(body)
-        if count is not None:
-            try:
-                profile_decks.check_import_row_count(count)
-            except profile_decks.ProfileDeckServiceError as exc:
-                raise _api_error(exc) from exc
+async def _check_deck_rows(request: Request) -> None:
+    count = await _body_row_count(request)
+    if count is not None:
+        try:
+            profile_decks.check_import_row_count(count)
+        except profile_decks.ProfileDeckServiceError as exc:
+            raise _api_error(exc) from exc
 
 
 def _api_error(
@@ -187,7 +255,8 @@ router.add_api_route(
     commit_profile_vault_import,
     methods=["POST"],
     response_model=ProfileVaultEnvelope,
-    route_class_override=_ProfileVaultCommitRoute,
+    dependencies=[_COMMIT_LIMIT, Depends(_check_vault_rows)],
+    route_class_override=_CappedBodyRoute,
 )
 
 
@@ -227,7 +296,8 @@ router.add_api_route(
     methods=["POST"],
     response_model=ProfileDeckEnvelope,
     status_code=status.HTTP_201_CREATED,
-    route_class_override=_ProfileDeckCommitRoute,
+    dependencies=[_COMMIT_LIMIT, Depends(_check_deck_rows)],
+    route_class_override=_CappedBodyRoute,
 )
 
 

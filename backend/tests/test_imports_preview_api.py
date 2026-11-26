@@ -31,6 +31,7 @@ from app.modules.imports import limits, routes
 from app.modules.imports.domain import ImportDestination
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.fixtures.imports.xlsx import workbooks
+from tests.support.import_fakes import FakeImportRateLimiter
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
@@ -83,6 +84,8 @@ def _printing(set_id: uuid.UUID, collector_number: str, name: str) -> CardPrinti
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
+    limiter = FakeImportRateLimiter()
+    app.dependency_overrides[routes.get_import_rate_limiter] = lambda: limiter
     yield
     app.dependency_overrides.clear()
 

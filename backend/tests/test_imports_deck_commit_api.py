@@ -27,9 +27,10 @@ from app.modules.auth.dependencies import get_current_auth_context, require_veri
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck
-from app.modules.imports import limits
+from app.modules.imports import limits, routes
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry
+from tests.support.import_fakes import FakeImportRateLimiter
 from tests.support.season_api_fixtures import (
     _create_cancel_cleanup_sqlite_tables,
     _set_record,
@@ -53,6 +54,8 @@ class Decks:
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
+    limiter = FakeImportRateLimiter()
+    app.dependency_overrides[routes.get_import_rate_limiter] = lambda: limiter
     yield
     app.dependency_overrides.clear()
 

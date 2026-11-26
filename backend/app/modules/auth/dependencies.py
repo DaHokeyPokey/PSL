@@ -119,6 +119,25 @@ def _rate_limit_scope(path: str) -> str | None:
     return None
 
 
+def rate_limit_client_key(value: str | None, *, purpose: str, settings: Settings) -> str:
+    """The HMAC of a client value (an IP, a user ID) that keys a shared rate-limit counter.
+
+    Raw values are never stored. Outside local and test environments every worker must
+    hash with the shared key; without it the limiter is unavailable.
+    """
+    if settings.auth_rate_limit_key:
+        client_hash = hash_shared_correlation_value(
+            value,
+            purpose=purpose,
+            key=settings.auth_rate_limit_key,
+        )
+    elif settings.environment.strip().casefold() in LOCAL_COOKIE_ENVIRONMENTS:
+        client_hash = hash_correlation_value(value, purpose=purpose)
+    else:
+        raise AuthRateLimiterUnavailableError()
+    return client_hash or "unknown-client"
+
+
 def _auth_rate_limit_key(
     request: Request,
     *,
@@ -126,20 +145,41 @@ def _auth_rate_limit_key(
     settings: Settings,
 ) -> tuple[str, str]:
     client_ip = request.client.host if request.client else None
-    if settings.auth_rate_limit_key:
-        client_hash = hash_shared_correlation_value(
-            client_ip,
-            purpose=f"{scope}-rate-limit-ip",
-            key=settings.auth_rate_limit_key,
-        )
-    elif settings.environment.strip().casefold() in LOCAL_COOKIE_ENVIRONMENTS:
-        client_hash = hash_correlation_value(
-            client_ip,
-            purpose=f"{scope}-rate-limit-ip",
-        )
-    else:
-        raise AuthRateLimiterUnavailableError()
-    return (scope, client_hash or "unknown-client")
+    return (
+        scope,
+        rate_limit_client_key(client_ip, purpose=f"{scope}-rate-limit-ip", settings=settings),
+    )
+
+
+async def consume_rate_limit(
+    *,
+    scope: str,
+    client_key_hash: str,
+    max_attempts: int,
+    window_seconds: float,
+) -> bool:
+    """Count one request in the shared PostgreSQL fixed-window counter; False once over.
+
+    The auth and import limiters (#115) share it. Raises AuthRateLimiterUnavailableError
+    when the counter cannot be used, so callers fail closed.
+    """
+    try:
+        async with get_engine().begin() as connection:
+            # ponytail: indexed cleanup sweep fits low-volume auth and import traffic; add a
+            # scheduled bounded janitor if counter volume grows.
+            await connection.execute(_AUTH_RATE_LIMIT_CLEANUP_STATEMENT)
+            result = await connection.execute(
+                _AUTH_RATE_LIMIT_INCREMENT_STATEMENT,
+                {
+                    "scope": scope,
+                    "client_key_hash": client_key_hash,
+                    "max_attempts": max_attempts,
+                    "window_seconds": window_seconds,
+                },
+            )
+            return bool(result.scalar_one())
+    except Exception as exc:
+        raise AuthRateLimiterUnavailableError() from exc
 
 
 async def _enforce_auth_rate_limit(
@@ -157,20 +197,12 @@ async def _enforce_auth_rate_limit(
             scope=scope,
             settings=settings,
         )
-        async with get_engine().begin() as connection:
-            # ponytail: indexed cleanup sweep fits low-volume auth traffic; add a scheduled
-            # bounded janitor if counter volume grows.
-            await connection.execute(_AUTH_RATE_LIMIT_CLEANUP_STATEMENT)
-            result = await connection.execute(
-                _AUTH_RATE_LIMIT_INCREMENT_STATEMENT,
-                {
-                    "scope": scope,
-                    "client_key_hash": client_key_hash,
-                    "max_attempts": settings.auth_rate_limit_max_attempts,
-                    "window_seconds": settings.auth_rate_limit_window_seconds,
-                },
-            )
-            allowed = bool(result.scalar_one())
+        allowed = await consume_rate_limit(
+            scope=scope,
+            client_key_hash=client_key_hash,
+            max_attempts=settings.auth_rate_limit_max_attempts,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+        )
     except AuthRateLimiterUnavailableError:
         raise
     except Exception as exc:

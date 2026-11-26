@@ -46,6 +46,7 @@ from app.modules.cards.scryfall_sync import (
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeckCard
+from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
 from app.modules.sandbox import complete_week as sandbox_complete_week
@@ -823,6 +824,41 @@ def test_auth_rate_limit_fixed_window_resets_at_boundary(
         assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
         assert await attempt(auth_dependencies.PostgresAuthRateLimiter())
         assert not await attempt(auth_dependencies.PostgresAuthRateLimiter())
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_import_rate_limit_is_shared_by_separate_engines(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two engines with their own pools stand in for two workers on one database (#115).
+    settings = Settings(environment="test", auth_rate_limit_key="integration-import-rate-limit-key")
+    engines = [postgres_engine, db_session.get_engine.__wrapped__()]
+    used: list[AsyncEngine] = []
+
+    def next_engine() -> AsyncEngine:
+        used.append(engines[len(used) % 2])
+        return used[-1]
+
+    monkeypatch.setattr(auth_dependencies, "get_engine", next_engine)
+    user_id = uuid4()
+
+    async def consume(scope: str, user: UUID = user_id) -> bool:
+        limiter = import_routes.PostgresImportRateLimiter()
+        return await limiter.consume(scope=scope, user_id=user, settings=settings)
+
+    async def check_database() -> None:
+        try:
+            results = await asyncio.gather(*(consume("import.commit") for _ in range(14)))
+            assert sum(results) == 10
+            assert not await consume("import.commit")
+            assert await consume("import.preview")
+            assert await consume("import.commit", uuid4())
+        finally:
+            await engines[1].dispose()
+        assert {id(engine) for engine in used} == {id(engine) for engine in engines}
 
     integration_loop.run_until_complete(check_database())
 

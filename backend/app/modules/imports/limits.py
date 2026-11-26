@@ -14,6 +14,12 @@ the shared-string table) and `import_deck_too_large` (422, a Profile Deck commit
 summed card total) are fatal for the whole import. Row-level quantity and field limits are recoverable
 row issues (see `domain.normalize_row`). Error details never include source
 content.
+
+Request rate (#115, D-037) is limited per signed-in user in the shared PostgreSQL
+counters the auth limiter uses, so every worker counts alike: text and file previews
+share `import.preview`, Vault and deck commits share `import.commit`. Over the limit is
+429 `rate_limit_exceeded`; a counter that cannot be used is 503
+`import_rate_limiter_unavailable` (fail closed).
 """
 
 from __future__ import annotations
@@ -50,6 +56,9 @@ MAX_XLSX_SHARED_STRING_CHARS = 10 * 1024 * 1024
 # holds the elements it scans in memory. Measured: 500,000 elements with an attribute
 # that openpyxl never frees peaked at ~229 MiB.
 MAX_XLSX_ELEMENTS = 500_000
+# Requests per signed-in user in one fixed window, by rate-limit scope.
+RATE_LIMITS = {"import.preview": 30, "import.commit": 10}
+RATE_LIMIT_WINDOW_SECONDS = 60.0
 
 
 def check_source_size(size: int, *, limit: int) -> None:
