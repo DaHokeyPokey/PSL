@@ -57,6 +57,7 @@ Safety (openpyxl never reads the uploaded archive itself):
 A sheet has data when it stores a non-blank value; formatting alone never counts.
 A shared string's blankness is found once, however many cells use it.
 Several worksheets with data return a `SheetChoice`; the caller picks one by index.
+A parsed workbook's `ParseResult` lists every worksheet and the index it read.
 Finding the sheets with data applies no import limits, so one sheet never affects
 another; the limits apply to the sheet being imported. An explicit selection reads
 other sheets only while it is blank. Sheet names are display data only. Fatal
@@ -72,7 +73,7 @@ import string
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import IO, Any
 from xml.etree import ElementTree
 from xml.parsers import expat
@@ -605,7 +606,8 @@ def _parse_workbook(
                     (index, sheets[index].title[: limits.MAX_FIELD_CHARS]) for index in with_data
                 )
             )
-        selected = sheets[with_data[0]]
+        index = with_data[0]  # not always 0: earlier tabs may be blank
+        selected = sheets[index]
         _check_row_cap(selected, last_rows)
     elif not 0 <= sheet_index < len(sheets):
         raise ApiError(
@@ -614,13 +616,14 @@ def _parse_workbook(
             message="Selected worksheet does not exist.",
         )
     else:
-        selected = sheets[sheet_index]
+        index = sheet_index
+        selected = sheets[index]
         _check_row_cap(selected, last_rows)  # before openpyxl reads any of its rows
         if not _has_data(selected, last_rows, strings) and not any(
             _has_data(sheet, last_rows, strings) for sheet in sheets if sheet is not selected
         ):
             raise _empty_workbook()
-    return parse_records(
+    result = parse_records(
         (
             (row_number, [_cell_text(value) for value in row])
             for row_number, row in _rows(selected, strings)
@@ -628,6 +631,14 @@ def _parse_workbook(
         kind=kind,
         separator="\t",
         has_text=strings.has_text,
+    )
+    return replace(
+        result,
+        worksheets=tuple(
+            (position, sheet.title[: limits.MAX_FIELD_CHARS])
+            for position, sheet in enumerate(sheets)
+        ),
+        worksheet=index,
     )
 
 

@@ -77,6 +77,11 @@ def multi_sheet() -> bytes:
     )
 
 
+def data_after_blank_sheet() -> bytes:
+    """A blank first tab before the only data sheet; the import must read the second."""
+    return _save(("Notes", []), ("Deck", [["Card", "Qty"], ["Opt", 1]]))
+
+
 def formula_cells() -> bytes:
     """Formulas as openpyxl writes them: no cached value, so the parser sees none."""
     return _save(

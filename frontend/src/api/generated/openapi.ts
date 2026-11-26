@@ -432,6 +432,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Text Import */
+        post: operations["preview_text_import_api_v1_imports_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/preview/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview File Import
+         * @description Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.
+         */
+        post: operations["preview_file_import_api_v1_imports_preview_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile/me": {
         parameters: {
             query?: never;
@@ -2224,6 +2261,179 @@ export interface components {
             items: components["schemas"]["CardSearchItem"][];
             pagination: components["schemas"]["CardSearchPagination"];
         };
+        /**
+         * ImportDestination
+         * @description Where resolved rows are headed; it sets the printing policy (#110, AID-048).
+         * @enum {string}
+         */
+        ImportDestination: "profile_vault" | "profile_deck";
+        /** ImportPreviewCounts */
+        ImportPreviewCounts: {
+            /**
+             * Ambiguous
+             * @default 0
+             */
+            ambiguous: number;
+            /**
+             * Exact
+             * @default 0
+             */
+            exact: number;
+            /**
+             * Inferred
+             * @default 0
+             */
+            inferred: number;
+            /**
+             * Parse Error
+             * @default 0
+             */
+            parse_error: number;
+            /**
+             * Unresolved
+             * @default 0
+             */
+            unresolved: number;
+            /**
+             * Unsupported
+             * @default 0
+             */
+            unsupported: number;
+        };
+        /** ImportPreviewEnvelope */
+        ImportPreviewEnvelope: {
+            preview: components["schemas"]["ImportPreviewResponse"];
+        };
+        /** ImportPreviewResponse */
+        ImportPreviewResponse: {
+            /**
+             * @default {
+             *       "ambiguous": 0,
+             *       "exact": 0,
+             *       "inferred": 0,
+             *       "parse_error": 0,
+             *       "unresolved": 0,
+             *       "unsupported": 0
+             *     }
+             */
+            counts: components["schemas"]["ImportPreviewCounts"];
+            destination: components["schemas"]["ImportDestination"];
+            /** Filename */
+            filename: string | null;
+            /** Provider Hint */
+            provider_hint: string | null;
+            /**
+             * Rows
+             * @default []
+             */
+            rows: components["schemas"]["ImportPreviewRow"][];
+            /** Selected Worksheet */
+            selected_worksheet: number | null;
+            source_format: components["schemas"]["ImportSourceFormat"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "worksheet_required";
+            /**
+             * Total Rows
+             * @default 0
+             */
+            total_rows: number;
+            /**
+             * Worksheets
+             * @default []
+             */
+            worksheets: components["schemas"]["ImportWorksheet"][];
+        };
+        /** ImportPreviewRow */
+        ImportPreviewRow: {
+            /**
+             * Candidate Count
+             * @default 0
+             */
+            candidate_count: number;
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["ImportPrintingSummary"][];
+            /** Card Name */
+            card_name: string | null;
+            /** Collector Number */
+            collector_number: string | null;
+            /** Finish Hint */
+            finish_hint: string | null;
+            issue: components["schemas"]["ImportRowIssue"] | null;
+            /** Line Number */
+            line_number: number;
+            printing: components["schemas"]["ImportPrintingSummary"] | null;
+            /** Quantity */
+            quantity: number | null;
+            /** Scryfall Id */
+            scryfall_id: string | null;
+            section: components["schemas"]["SourceSection"] | null;
+            /** Set Code */
+            set_code: string | null;
+            /**
+             * Source Metadata
+             * @default {}
+             */
+            source_metadata: {
+                [key: string]: string;
+            };
+            /** Source Text */
+            source_text: string | null;
+            status: components["schemas"]["ImportPreviewRowStatus"];
+        };
+        /**
+         * ImportPreviewRowStatus
+         * @description A resolution status, or `parse_error` for a row the parser could not read.
+         * @enum {string}
+         */
+        ImportPreviewRowStatus: "exact" | "inferred" | "ambiguous" | "unresolved" | "unsupported" | "parse_error";
+        /** ImportPrintingSummary */
+        ImportPrintingSummary: {
+            /** Collector Number */
+            collector_number: string;
+            /** Finishes */
+            finishes: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Rarity */
+            rarity: string | null;
+            set: components["schemas"]["CardSetSummary"];
+        };
+        /** ImportRowIssue */
+        ImportRowIssue: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * ImportSourceFormat
+         * @enum {string}
+         */
+        ImportSourceFormat: "text" | "txt" | "csv" | "tsv" | "xlsx";
+        /** ImportTextPreviewRequest */
+        ImportTextPreviewRequest: {
+            destination: components["schemas"]["ImportDestination"];
+            /** Text */
+            text: string;
+        };
+        /** ImportWorksheet */
+        ImportWorksheet: {
+            /** Index */
+            index: number;
+            /** Name */
+            name: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Identifier */
@@ -3708,6 +3918,11 @@ export interface components {
             items: components["schemas"]["SetSearchItem"][];
             pagination: components["schemas"]["SearchPagination"];
         };
+        /**
+         * SourceSection
+         * @enum {string}
+         */
+        SourceSection: "mainboard" | "commander" | "sideboard" | "maybeboard" | "collection" | "unknown";
         /** StandingRowResponse */
         StandingRowResponse: {
             /** Game Wins */
@@ -7199,6 +7414,256 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetSearchResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_text_import_api_v1_imports_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportTextPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreviewEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_file_import_api_v1_imports_preview_file_post: {
+        parameters: {
+            query: {
+                destination: components["schemas"]["ImportDestination"];
+                filename: string;
+                worksheet?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreviewEnvelope"];
                 };
             };
             /** @description PSL error envelope. */
