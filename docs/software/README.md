@@ -27,6 +27,7 @@ Primary backend areas:
 - `backend/app/modules/vault/` handles season card-pool and profile-vault persistence.
 - `backend/app/integrations/scryfall/` and `backend/app/jobs/scryfall_sync.py` handle Scryfall sync integration and scheduler boundaries. Sync coordination uses PostgreSQL rather than process-local state.
 - `backend/app/cli/admin.py` contains local operator commands such as Admin grant and local seed commands.
+- `backend/app/modules/sandbox/` and `backend/app/cli/sandbox.py` are the test-only season sandbox: a simulated clock, Switch user, and Complete this week, on only with `PSL_SANDBOX_ENABLED` in a local environment. How to turn it on and play a season: [Testing a season in the sandbox](season-sandbox.md).
 
 ### Backend commands
 

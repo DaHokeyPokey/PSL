@@ -65,6 +65,10 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 `VITE_API_BASE_URL` is optional and must be a same-origin path such as `/api/v1` or another reviewed relative path. Absolute URLs and protocol-relative URLs are rejected before fetch is called, because auth, registration, verification, invite, and session requests use cookie credentials and can contain sensitive request bodies. Hosted split-origin deployment and production CORS policy remain deferred deployment-planning decisions.
 
+## Season sandbox toolbar
+
+Test-only. The frontend has no setting for it; the backend's `PSL_SANDBOX_ENABLED` decides. After sign-in, `AppShell.tsx` calls `GET /api/v1/sandbox/status` once and renders `SandboxToolbar.tsx` only when it answers. With the sandbox off, the route is not mounted, the backend answers `404`, and no toolbar appears, so the same build works with the Vite dev server and the Docker beta image. App code reads the time through `appNow()` or `appDate()` in `src/app/sandboxClock.ts`, which add the sandbox offset; an ESLint rule blocks direct `Date.now()` and `new Date()` calls elsewhere. Setup and a full walkthrough: [Testing a season in the sandbox](../docs/software/season-sandbox.md).
+
 ## API contract types
 
 FastAPI and Pydantic schemas are the API source of truth. The backend exports deterministic `../backend/openapi.json`; `openapi-typescript@7.13.0` generates `src/api/generated/openapi.ts` from that artifact.
@@ -108,7 +112,7 @@ Implemented frontend routes currently include:
 - `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, and invite controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
-Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage. The only browser storage is the non-sensitive Deck Library density preference (`psl.deckLibrary.density`).
+Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage. The only browser storage is the non-sensitive Deck Library density preference (`psl.deckLibrary.density`), plus, while the season sandbox is on, the toolbar's clock offset, collapsed state, and selected season (`psl.sandbox.*` keys).
 
 Authenticated shell behavior:
 
