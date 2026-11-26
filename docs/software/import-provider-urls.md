@@ -12,7 +12,7 @@ The code is in `backend/app/modules/imports/providers/`:
 - `fetch.py`: `fetch_payload`, the one bounded HTTP fetch.
 - `registry.py`: `PROVIDERS`, the allowlist of adapters, and `import_from_provider_url`, the one entry point.
 
-`PROVIDERS` is empty, so every link is rejected with `import_unsupported_provider` (422): "Links from this site are not supported. Import a file or pasted text."
+`PROVIDERS` is empty. A link that fails `check_url` gets `import_invalid_provider_url` (422) first. Every link that passes `check_url` is rejected with `import_unsupported_provider` (422): "Links from this site are not supported. Import a file or pasted text."
 
 `import_from_provider_url(url, kind=...)` does this, in order:
 
