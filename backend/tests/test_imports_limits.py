@@ -11,6 +11,7 @@ def test_limit_defaults_match_the_documented_policy() -> None:
     assert limits.MAX_TEXT_BYTES == 1024 * 1024
     assert limits.MAX_ROWS == 10_000
     assert limits.MAX_ROW_QUANTITY == 10_000
+    assert limits.MAX_DECK_CARDS == 10_000
     assert limits.MAX_FIELD_CHARS == 200
     assert limits.MAX_DIAGNOSTIC_CHARS == 500
     assert limits.MAX_XLSX_ENTRIES == 1_000

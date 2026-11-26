@@ -1,4 +1,4 @@
-"""Import preview and commit API schemas (#111, AID-051; #112, AID-056)."""
+"""Import preview and commit API schemas (#111, AID-051; #112, AID-056; #113, AID-066)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.cards.services import CardSearchResult
+from app.modules.decks.profile_decks import ProfileDeckImportItem
+from app.modules.decks.schemas import CreateProfileDeckRequest
 from app.modules.imports.domain import ImportDestination, ParseResult, RowIssue, SourceSection
 from app.modules.imports.resolution import RowResolution
 from app.modules.imports.xlsx_parser import SheetChoice
@@ -64,6 +66,38 @@ class ImportCommitRow(BaseModel):
 
 class ImportCommitRequest(BaseModel):
     rows: list[ImportCommitRow]
+
+
+class ImportDeckCommitRow(BaseModel):
+    """A reviewed deck row: the PSL printing, how many copies, and its source section.
+
+    The section only decides inclusion; card details are never read from the client.
+    """
+
+    card_printing_id: uuid.UUID
+    quantity: int
+    section: SourceSection = Field(
+        description=(
+            "Only `mainboard` and `commander` rows can be committed; commander rows count "
+            "toward the deck. A row from any other section rejects the whole import."
+        )
+    )
+    # The preview row's line number, only echoed back to point at rejected rows.
+    line_number: int | None = None
+
+    def to_service_item(self) -> ProfileDeckImportItem:
+        return ProfileDeckImportItem(
+            card_printing_id=self.card_printing_id,
+            quantity=self.quantity,
+            section=self.section,
+            line_number=self.line_number,
+        )
+
+
+class ImportDeckCommitRequest(CreateProfileDeckRequest):
+    """A new Profile Deck's name and minimum size, as for any new deck, and its rows."""
+
+    rows: list[ImportDeckCommitRow]
 
 
 class ImportPrintingSummary(BaseModel):

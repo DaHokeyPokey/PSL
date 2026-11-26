@@ -432,6 +432,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/commit/profile-deck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Profile Deck Import
+         * @description Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.
+         *
+         *     Only `mainboard` and `commander` rows are accepted; PSL has no commander zone, so
+         *     commander rows count toward the deck.
+         *     A row from any other section rejects the whole import.
+         */
+        post: operations["commit_profile_deck_import_api_v1_imports_commit_profile_deck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/commit/profile-vault": {
         parameters: {
             query?: never;
@@ -2303,6 +2327,37 @@ export interface components {
             line_number?: number | null;
             /** Quantity */
             quantity: number;
+        };
+        /**
+         * ImportDeckCommitRequest
+         * @description A new Profile Deck's name and minimum size, as for any new deck, and its rows.
+         */
+        ImportDeckCommitRequest: {
+            /** Minimum Legal Card Count */
+            minimum_legal_card_count: number;
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: components["schemas"]["ImportDeckCommitRow"][];
+        };
+        /**
+         * ImportDeckCommitRow
+         * @description A reviewed deck row: the PSL printing, how many copies, and its source section.
+         *
+         *     The section only decides inclusion; card details are never read from the client.
+         */
+        ImportDeckCommitRow: {
+            /**
+             * Card Printing Id
+             * Format: uuid
+             */
+            card_printing_id: string;
+            /** Line Number */
+            line_number?: number | null;
+            /** Quantity */
+            quantity: number;
+            /** @description Only `mainboard` and `commander` rows can be committed; commander rows count toward the deck. A row from any other section rejects the whole import. */
+            section: components["schemas"]["SourceSection"];
         };
         /**
          * ImportDestination
@@ -7457,6 +7512,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetSearchResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    commit_profile_deck_import_api_v1_imports_commit_profile_deck_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportDeckCommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDeckEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

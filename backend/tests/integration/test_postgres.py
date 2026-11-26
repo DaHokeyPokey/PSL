@@ -44,6 +44,8 @@ from app.modules.cards.scryfall_sync import (
     sync_scryfall_cards,
 )
 from app.modules.cards.services import SearchDbSession
+from app.modules.decks import profile_decks
+from app.modules.decks.models import ProfileDeckCard
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
 from app.modules.sandbox import complete_week as sandbox_complete_week
@@ -1955,6 +1957,161 @@ def test_profile_vault_import_is_atomic_and_concurrent_commits_both_land_in_post
         added,
         added,
     ]
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_profile_deck_import_is_atomic_and_keeps_the_deck_order_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"d{uuid4().hex[:8]}",
+        name="Deck Import Set",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+    opt, bolt = (
+        CardPrinting(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            set_id=card_set.id,
+            name=name,
+            search_name=name.casefold(),
+            collector_number=str(number),
+            is_allowed_for_beta=True,
+        )
+        for number, name in enumerate(("Deck Opt", "Deck Bolt"))
+    )
+    item = profile_decks.ProfileDeckImportItem
+    mainboard, commander = SourceSection.MAINBOARD, SourceSection.COMMANDER
+
+    async def commit(name: str, *items: profile_decks.ProfileDeckImportItem) -> Any:
+        async with sessionmaker() as session:
+            return await profile_decks.import_profile_deck(
+                cast(profile_decks.ProfileDeckDbSession, session),
+                user_id=user_id,
+                name=name,
+                minimum_legal_card_count=60,
+                items=list(items),
+                request_id="req-113-pg",
+            )
+
+    async def fail_on_card_save(db: Any, **kwargs: Any) -> Any:
+        if kwargs["action"] == "deck.save" and kwargs["outcome"] is AuditOutcome.SUCCEEDED:
+            raise AuditWriteError("Audit event could not be written.")
+        return await write_audit_event(db, **kwargs)
+
+    async def scenario() -> dict[str, Any]:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"deck-import-{user_id}@example.test",
+                    username=f"deck_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            session.add(card_set)
+            await session.flush()
+            session.add_all([opt, bolt])
+            await session.flush()
+            session.add(
+                ProfileVaultEntry(
+                    id=uuid4(),
+                    user_id=user_id,
+                    card_printing_id=opt.id,
+                    personal_quantity=1,
+                    season_floor_quantity=0,
+                )
+            )
+        async with sessionmaker() as session:
+            await profile_decks.create_profile_deck(
+                cast(profile_decks.ProfileDeckDbSession, session),
+                user_id=user_id,
+                name="Existing",
+                minimum_legal_card_count=40,
+            )
+        seen: dict[str, Any] = {}
+
+        # Duplicate rows are summed, and the commander counts toward the deck.
+        imported = await commit(
+            "Imported",
+            item(opt.id, 3, mainboard),
+            item(bolt.id, 1, commander),
+            item(opt.id, 1, mainboard),
+        )
+        seen["imported"] = (
+            imported.deck.sort_order,
+            imported.card_count,
+            imported.has_ownership_warnings,
+        )
+
+        # One unavailable printing rejects every row before the deck is made.
+        with pytest.raises(profile_decks.ProfileDeckValidationError):
+            await commit("Rejected", item(bolt.id, 1, mainboard), item(uuid4(), 1, mainboard, 2))
+
+        # A failure after the deck and its cards reached PostgreSQL rolls both back.
+        monkeypatch.setattr("app.modules.decks.profile_decks.write_audit_event", fail_on_card_save)
+        with pytest.raises(AuditWriteError):
+            await commit("Rolled Back", item(opt.id, 2, mainboard))
+        monkeypatch.undo()
+
+        # The failed attempts take no position: the next deck still goes last.
+        await commit("Next", item(bolt.id, 1, mainboard))
+
+        async with sessionmaker() as session:
+            listed = await profile_decks.list_profile_decks(
+                cast(profile_decks.ProfileDeckDbSession, session), user_id=user_id
+            )
+            seen["decks"] = [
+                (result.deck.name, result.deck.sort_order, result.card_count) for result in listed
+            ]
+            seen["card_rows"] = await session.scalar(
+                select(func.count())
+                .select_from(ProfileDeckCard)
+                .where(ProfileDeckCard.card_printing_id.in_([opt.id, bolt.id]))
+            )
+            vault = await session.execute(
+                select(
+                    ProfileVaultEntry.card_printing_id,
+                    ProfileVaultEntry.personal_quantity,
+                    ProfileVaultEntry.season_floor_quantity,
+                ).where(ProfileVaultEntry.user_id == user_id)
+            )
+            seen["vault"] = {card_id: (personal, floor) for card_id, personal, floor in vault}
+            audits = await session.execute(
+                select(AuditLog.action, AuditLog.outcome, AuditLog.metadata_json).where(
+                    AuditLog.actor_user_id == user_id
+                )
+            )
+            seen["audits"] = sorted(
+                (action, outcome.value, metadata.get("reason"))
+                for action, outcome, metadata in audits
+            )
+        return seen
+
+    seen = integration_loop.run_until_complete(scenario())
+
+    assert seen["imported"] == (1, 5, True)
+    assert seen["decks"] == [("Existing", 0, 0), ("Imported", 1, 5), ("Next", 2, 1)]
+    assert seen["card_rows"] == 6
+    assert seen["vault"] == {opt.id: (1, 0)}
+    succeeded, failed = AuditOutcome.SUCCEEDED.value, AuditOutcome.FAILED.value
+    assert seen["audits"] == sorted(
+        [
+            ("deck.create", succeeded, None),
+            ("deck.create", succeeded, None),
+            ("deck.save", succeeded, None),
+            ("deck.save", failed, "import_printing_not_available"),
+            ("deck.create", succeeded, None),
+            ("deck.save", succeeded, None),
+        ]
+    )
 
 
 async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:
