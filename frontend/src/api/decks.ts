@@ -259,7 +259,7 @@ function saveDeckCardRequestBody(card: SaveDeckCardInput): Record<string, unknow
   };
 }
 
-function normalizeProfileDeckEnvelope(response: unknown): ProfileDeckSummary {
+export function normalizeProfileDeckEnvelope(response: unknown): ProfileDeckSummary {
   const body = requireRecord(response, INVALID_DECK_RESPONSE);
   return normalizeProfileDeckSummary(body.deck);
 }
