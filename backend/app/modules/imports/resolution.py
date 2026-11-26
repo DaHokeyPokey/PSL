@@ -1,9 +1,9 @@
-"""Printing resolution for import rows (#108, #109).
+"""Printing resolution for import rows (#108, #109, #110).
 
 Rows are matched to local `card_printings` by Scryfall ID, else by set code +
 collector number (#108). Rows with neither are then matched by exact card name,
 normalized as card search does and optionally narrowed by set code (#109).
-Nothing here matches fuzzily, infers printings (#110) or calls Scryfall. A batch
+Nothing here matches fuzzily or calls Scryfall. A batch
 costs at most three queries, whatever its row count: one IN over the Scryfall
 IDs, one over the (set code, collector number) pairs and one over the names.
 That relies on the parsed-import cap (`limits.MAX_ROWS`, 10,000 rows): at up to
@@ -12,31 +12,44 @@ limit of 32,767.
 
 Printings card search hides are fetched only so the row can say why it is
 unresolved; they are never returned as the resolved printing or a candidate.
+
+`resolve_for_destination` then applies the import destination's policy (#110,
+AID-048). A Profile Vault import records ownership, so it keeps that result as it
+is: an ambiguous row stays ambiguous and nothing is picked for the user. A Profile
+Deck import may suggest a printing for a row whose card name, with or without a
+set code, matched several allowed printings: the row becomes INFERRED, never
+EXACT, with the first candidate as its printing. Candidates are in card search's
+name order (newest set first, undated last, then set code, collector number and
+printing id), so the pick is the same on every run. The row keeps its candidates
+and count so the user can choose another before committing; the suggestion is not
+proof of ownership. Ambiguous or conflicting identifiers are never inferred, and
+EXACT and UNRESOLVED rows pass through unchanged.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy import Select, and_, func, select, tuple_
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult, SearchDbSession, _normalized_query
-from app.modules.imports.domain import ImportRow, ResolutionStatus, RowIssue
+from app.modules.imports.domain import ImportDestination, ImportRow, ResolutionStatus, RowIssue
 
 
 @dataclass(frozen=True, slots=True)
 class RowResolution:
     row: ImportRow
     status: ResolutionStatus
-    # The card and set records for preview; set only when status is EXACT.
+    # The card and set records for preview; set only when status is EXACT or INFERRED.
     printing: CardSearchResult | None = None
     # Why the row is not EXACT.
     issue: RowIssue | None = None
-    # An ambiguous name's allowed printings, in candidate order, at most CANDIDATE_LIMIT.
+    # An ambiguous or inferred name's allowed printings, in candidate order, at most
+    # CANDIDATE_LIMIT.
     candidates: tuple[CardSearchResult, ...] = ()
     # Every allowed printing the name matched, so a preview can say "20 of N".
     candidate_count: int = 0
@@ -107,6 +120,41 @@ async def resolve_printings(
         for card, set_record, allowed in result.all():
             by_name[card.search_name].append((card, set_record, bool(allowed)))
     return tuple(_resolve_name(resolution, by_name) for resolution in resolutions)
+
+
+async def resolve_for_destination(
+    db: SearchDbSession, rows: Sequence[ImportRow], destination: ImportDestination
+) -> tuple[RowResolution, ...]:
+    """Resolve the rows, then apply the destination's printing policy (AID-048).
+
+    Returns one resolution per row, in row order.
+    """
+    resolutions = await resolve_printings(db, rows)
+    if destination is not ImportDestination.PROFILE_DECK:
+        # The Vault records ownership, so it keeps the strict result; nothing is picked.
+        return resolutions
+    return tuple(_infer_printing(resolution) for resolution in resolutions)
+
+
+def _infer_printing(resolution: RowResolution) -> RowResolution:
+    # Only name ambiguity is inferred; an ambiguous or conflicting identifier is a
+    # contradiction in the row that the user must settle.
+    if (
+        resolution.status is not ResolutionStatus.AMBIGUOUS
+        or resolution.issue is None
+        or resolution.issue.code != "import_ambiguous_card_name"
+    ):
+        return resolution
+    return replace(
+        resolution,
+        status=ResolutionStatus.INFERRED,
+        printing=resolution.candidates[0],
+        issue=RowIssue(
+            line_number=resolution.row.line_number,
+            code="import_inferred_printing",
+            message="PSL suggested the newest printing; check it before importing.",
+        ),
+    )
 
 
 def _candidates() -> Select[tuple[CardPrinting, ScryfallSet, bool]]:

@@ -25,6 +25,13 @@ class ImportKind(StrEnum):
     COLLECTION = "collection"
 
 
+class ImportDestination(StrEnum):
+    """Where resolved rows are headed; it sets the printing policy (#110, AID-048)."""
+
+    PROFILE_VAULT = "profile_vault"
+    PROFILE_DECK = "profile_deck"
+
+
 class SourceSection(StrEnum):
     MAINBOARD = "mainboard"
     COMMANDER = "commander"
