@@ -47,10 +47,13 @@ def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
         .replace("\r", "\n")
         .split("\n")
     )
+    commander_start = _mtgo_commander_start(lines)
     for line_number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not stripped:
             continue
+        if line_number == commander_start:
+            section, section_label = SourceSection.COMMANDER, None
         result: ImportRow | RowIssue
         # The length check also bounds int() below, which rejects very long digit strings.
         if len(stripped) > limits.MAX_DIAGNOSTIC_CHARS:
@@ -86,6 +89,50 @@ def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
             issues.append(result)
         limits.check_row_count(len(rows) + len(issues))
     return ParseResult(kind=kind, rows=tuple(rows), issues=tuple(issues))
+
+
+def _mtgo_commander_start(lines: list[str]) -> int | None:
+    """Line number where Moxfield Copy for MTGO's unmarked commander block starts, or None (#209).
+
+    Copy for MTGO writes the commander last, with no heading, after the sideboard and a blank line.
+    Only this exact shape counts: card and blank lines only, a `SIDEBOARD:` line, its card lines,
+    blank lines, then one or two card lines that end the input. Anywhere else a blank line never
+    changes the section.
+    """
+    # Walk back from the end of the input; `left` is the number of lines not yet passed.
+    left = len(lines)
+    while left and not lines[left - 1].strip():
+        left -= 1
+    commander_end = left
+    while left and commander_end - left < 3 and _CARD_LINE.fullmatch(lines[left - 1].strip()):
+        left -= 1
+    commander_start = left + 1
+    while left and not lines[left - 1].strip():
+        left -= 1
+    sideboard_end = left
+    # A longer sideboard fails the row limit anyway, so the walk stops there.
+    while (
+        left
+        and sideboard_end - left <= limits.MAX_ROWS
+        and _CARD_LINE.fullmatch(lines[left - 1].strip())
+    ):
+        left -= 1
+    if not (
+        1 <= commander_end - commander_start + 1 <= 2
+        and sideboard_end < commander_start - 1  # a blank line before the commander block
+        and 0 < left < sideboard_end
+        and lines[left - 1].strip() == "SIDEBOARD:"
+    ):
+        return None
+    # Any earlier heading or invalid line means explicitly sectioned text, not this export (AID-084).
+    cards_seen = 0
+    for line in lines[: left - 1]:
+        if stripped := line.strip():
+            cards_seen += 1
+            # A longer input fails the row limit anyway, so the scan stops there.
+            if cards_seen > limits.MAX_ROWS or not _CARD_LINE.fullmatch(stripped):
+                return None
+    return commander_start
 
 
 def _card_row(

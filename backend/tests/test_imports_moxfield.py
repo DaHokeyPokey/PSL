@@ -79,7 +79,6 @@ def test_copy_for_arena_maps_sections_and_keeps_the_about_block_visible() -> Non
 
 def test_copy_for_mtgo_parses_cards_and_the_sideboard() -> None:
     # Moxfield "Copy for MTGO" deck export, verified 2026-11-24 from public sources.
-    # Copy for MTGO: cards and sideboard parse; the trailing commander block is not detected yet (#103).
     result = parse_text(_fixture("copy-for-mtgo.txt"), kind=ImportKind.DECK)
 
     assert result.issues == ()
@@ -93,11 +92,8 @@ def test_copy_for_mtgo_parses_cards_and_the_sideboard() -> None:
     assert [row.section for row in result.rows[:4]] == [MAIN, MAIN, MAIN, SIDE]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Copy for MTGO doesn't mark its commander; needs format detection (#103)",
-)
 def test_copy_for_mtgo_marks_the_trailing_commander_block() -> None:
+    # Copy for MTGO writes the commander last, with no heading, after the sideboard (#209).
     result = parse_text(_fixture("copy-for-mtgo.txt"), kind=ImportKind.DECK)
 
     assert [(row.card_name, row.section) for row in result.rows] == [
@@ -107,6 +103,77 @@ def test_copy_for_mtgo_marks_the_trailing_commander_block() -> None:
         ("Blood Moon", SIDE),
         ("Winota, Joiner of Forces", SourceSection.COMMANDER),
     ]
+
+
+def test_copy_for_mtgo_marks_a_two_card_commander_block() -> None:
+    text = "1 Opt\r\n\r\nSIDEBOARD:\r\n1 Blood Moon\r\n\r\n1 Thrasios, Triton Hero\r\n1 Tymna the Weaver\r\n"
+
+    result = parse_text(text, kind=ImportKind.DECK)
+
+    assert result.issues == ()
+    assert [(row.card_name, row.section) for row in result.rows] == [
+        ("Opt", MAIN),
+        ("Blood Moon", SIDE),
+        ("Thrasios, Triton Hero", SourceSection.COMMANDER),
+        ("Tymna the Weaver", SourceSection.COMMANDER),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "sections"),
+    [
+        pytest.param(
+            "1 Opt\n\nSIDEBOARD:\n1 Blood Moon\n\n1 Winota\n1 Zurzoth\n1 Arcane Signet",
+            [MAIN, SIDE, SIDE, SIDE, SIDE],
+            id="three-card-trailing-block",
+        ),
+        pytest.param(
+            "1 Opt\n\nSIDEBOARD:\n1 Blood Moon\n1 Winota",
+            [MAIN, SIDE, SIDE],
+            id="no-blank-line-before-the-trailing-block",
+        ),
+        pytest.param(
+            "1 Opt\n\nSideboard:\n1 Blood Moon\n\n1 Winota",
+            [MAIN, SIDE, SIDE],
+            id="lowercase-sideboard-heading",
+        ),
+        pytest.param(
+            "1 Opt\n\nSIDEBOARD:\n\n1 Winota",
+            [MAIN, SIDE],
+            id="empty-sideboard-block",
+        ),
+        pytest.param(
+            "1 Opt\n\n1 Brainstorm\n\n1 Winota",
+            [MAIN, MAIN, MAIN],
+            id="generic-text-without-sideboard",
+        ),
+        pytest.param(
+            "Commander:\n1 Winota, Joiner of Forces\nMainboard:\n1 Opt\n"
+            "SIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.COMMANDER, MAIN, SIDE, SIDE],
+            id="earlier-headings",
+        ),
+        pytest.param(
+            "commander:\n1 Winota, Joiner of Forces\nMainboard\n1 Opt\n"
+            "SIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.COMMANDER, MAIN, SIDE, SIDE],
+            id="earlier-case-variant-headings",
+        ),
+        pytest.param(
+            "Foo:\n1 Opt\n\nSIDEBOARD:\n1 Blood Moon\n\n1 Negate",
+            [SourceSection.UNKNOWN, SIDE, SIDE],
+            id="earlier-unknown-heading",
+        ),
+    ],
+)
+def test_near_miss_copy_for_mtgo_shapes_parse_as_before(
+    text: str, sections: list[SourceSection]
+) -> None:
+    # Outside the exact Copy for MTGO shape a blank line never changes the section (#209).
+    result = parse_text(text, kind=ImportKind.DECK)
+
+    assert result.issues == ()
+    assert [row.section for row in result.rows] == sections
 
 
 def test_collection_csv_maps_count_printing_and_foil_only() -> None:
