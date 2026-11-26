@@ -26,6 +26,7 @@ csv/malformed-rows.csv        bad quantities, a missing name, a bad Scryfall ID
 tsv/collection.tsv            the generic collection, tab-separated
 tsv/deck.tsv                  a Section column with a supported and an unknown value
 xlsx/workbooks.py             builds the workbooks below in memory
+xlsx/three-sheets.xlsx        `three_sheets()` saved to disk for the Playwright journey (#125)
 providers/...                 see Provider exports
 ```
 
@@ -42,11 +43,19 @@ parsed rows, never bytes.
 - `multi_sheet()`: a `Deck` sheet, a blank `Notes` tab and a `Sideboard ✓` sheet; the
   import must ask which sheet to read.
 - `formula_cells()`: formulas without cached values, as openpyxl writes them.
+- `three_sheets()`: `Collection` (card rows), `Decks` (deck names, which match no card)
+  and `Wishlist` (no Quantity column), so the import must ask; no formulas.
 
 Cases that need hand-made package XML (cached formula values, malformed or oversized
 parts) stay inline in `tests/test_imports_xlsx_parser.py`. A Playwright upload test
-that needs a file on disk (#125) saves one of these workbooks under `xlsx/` and notes
-it in its commit message.
+that needs a file on disk saves one of these workbooks under `xlsx/` and notes it in
+its commit message. `xlsx/three-sheets.xlsx` is the only one (`frontend/e2e/xlsx-import.spec.ts`,
+#125); a parser test checks it still matches its builder. After changing the builder,
+regenerate it from `backend/`:
+
+```text
+uv run python -c "from pathlib import Path; from tests.fixtures.imports.xlsx import workbooks; Path('tests/fixtures/imports/xlsx/three-sheets.xlsx').write_bytes(workbooks.three_sheets())"
+```
 
 ## Required cases
 
@@ -58,7 +67,7 @@ it in its commit message.
 | Unsupported section | `text/sections-deck.txt` (Companion, Tokens), `tsv/deck.tsv` (Tokens), `multi_sheet()` (Tokens) |
 | Unicode card name | `text/unicode-names.txt`, `csv/collection.csv` (`Jötun Grunt`) |
 | Malformed row | `text/malformed-rows.txt`, `csv/malformed-rows.csv`, `formula_cells()` |
-| Multi-sheet workbook | `multi_sheet()` |
+| Multi-sheet workbook | `multi_sheet()`, `three_sheets()` (`xlsx/three-sheets.xlsx`) |
 
 ## Provider exports
 
