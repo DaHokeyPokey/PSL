@@ -1591,6 +1591,444 @@
         "title": "GlobalCardSearchResponse",
         "type": "object"
       },
+      "ImportDestination": {
+        "description": "Where resolved rows are headed; it sets the printing policy (#110, AID-048).",
+        "enum": [
+          "profile_vault",
+          "profile_deck"
+        ],
+        "title": "ImportDestination",
+        "type": "string"
+      },
+      "ImportPreviewCounts": {
+        "properties": {
+          "ambiguous": {
+            "default": 0,
+            "title": "Ambiguous",
+            "type": "integer"
+          },
+          "exact": {
+            "default": 0,
+            "title": "Exact",
+            "type": "integer"
+          },
+          "inferred": {
+            "default": 0,
+            "title": "Inferred",
+            "type": "integer"
+          },
+          "parse_error": {
+            "default": 0,
+            "title": "Parse Error",
+            "type": "integer"
+          },
+          "unresolved": {
+            "default": 0,
+            "title": "Unresolved",
+            "type": "integer"
+          },
+          "unsupported": {
+            "default": 0,
+            "title": "Unsupported",
+            "type": "integer"
+          }
+        },
+        "title": "ImportPreviewCounts",
+        "type": "object"
+      },
+      "ImportPreviewEnvelope": {
+        "properties": {
+          "preview": {
+            "$ref": "#/components/schemas/ImportPreviewResponse"
+          }
+        },
+        "required": [
+          "preview"
+        ],
+        "title": "ImportPreviewEnvelope",
+        "type": "object"
+      },
+      "ImportPreviewResponse": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportPreviewCounts",
+            "default": {
+              "ambiguous": 0,
+              "exact": 0,
+              "inferred": 0,
+              "parse_error": 0,
+              "unresolved": 0,
+              "unsupported": 0
+            }
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ImportDestination"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "provider_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Hint"
+          },
+          "rows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportPreviewRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "selected_worksheet": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Worksheet"
+          },
+          "source_format": {
+            "$ref": "#/components/schemas/ImportSourceFormat"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "worksheet_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_rows": {
+            "default": 0,
+            "title": "Total Rows",
+            "type": "integer"
+          },
+          "worksheets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportWorksheet"
+            },
+            "title": "Worksheets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "destination",
+          "source_format",
+          "filename",
+          "provider_hint",
+          "worksheets",
+          "selected_worksheet",
+          "total_rows",
+          "counts",
+          "rows"
+        ],
+        "title": "ImportPreviewResponse",
+        "type": "object"
+      },
+      "ImportPreviewRow": {
+        "properties": {
+          "candidate_count": {
+            "default": 0,
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportPrintingSummary"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "card_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Name"
+          },
+          "collector_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collector Number"
+          },
+          "finish_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Hint"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportRowIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "line_number": {
+            "title": "Line Number",
+            "type": "integer"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportPrintingSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "scryfall_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scryfall Id"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceSection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "source_metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Source Metadata",
+            "type": "object"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ImportPreviewRowStatus"
+          }
+        },
+        "required": [
+          "line_number",
+          "status",
+          "issue",
+          "source_text",
+          "quantity",
+          "card_name",
+          "section",
+          "set_code",
+          "collector_number",
+          "scryfall_id",
+          "finish_hint",
+          "source_metadata",
+          "printing",
+          "candidates",
+          "candidate_count"
+        ],
+        "title": "ImportPreviewRow",
+        "type": "object"
+      },
+      "ImportPreviewRowStatus": {
+        "description": "A resolution status, or `parse_error` for a row the parser could not read.",
+        "enum": [
+          "exact",
+          "inferred",
+          "ambiguous",
+          "unresolved",
+          "unsupported",
+          "parse_error"
+        ],
+        "title": "ImportPreviewRowStatus",
+        "type": "string"
+      },
+      "ImportPrintingSummary": {
+        "properties": {
+          "collector_number": {
+            "title": "Collector Number",
+            "type": "string"
+          },
+          "finishes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Finishes",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "set": {
+            "$ref": "#/components/schemas/CardSetSummary"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "set",
+          "collector_number",
+          "rarity",
+          "finishes"
+        ],
+        "title": "ImportPrintingSummary",
+        "type": "object"
+      },
+      "ImportRowIssue": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ImportRowIssue",
+        "type": "object"
+      },
+      "ImportSourceFormat": {
+        "enum": [
+          "text",
+          "txt",
+          "csv",
+          "tsv",
+          "xlsx"
+        ],
+        "title": "ImportSourceFormat",
+        "type": "string"
+      },
+      "ImportTextPreviewRequest": {
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/ImportDestination"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "destination"
+        ],
+        "title": "ImportTextPreviewRequest",
+        "type": "object"
+      },
+      "ImportWorksheet": {
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name"
+        ],
+        "title": "ImportWorksheet",
+        "type": "object"
+      },
       "LoginRequest": {
         "properties": {
           "identifier": {
@@ -5924,6 +6362,18 @@
         ],
         "title": "SetSearchResponse",
         "type": "object"
+      },
+      "SourceSection": {
+        "enum": [
+          "mainboard",
+          "commander",
+          "sideboard",
+          "maybeboard",
+          "collection",
+          "unknown"
+        ],
+        "title": "SourceSection",
+        "type": "string"
       },
       "StandingRowResponse": {
         "properties": {
@@ -10515,6 +10965,328 @@
         "summary": "Search Sets",
         "tags": [
           "cards"
+        ]
+      }
+    },
+    "/api/v1/imports/preview": {
+      "post": {
+        "operationId": "preview_text_import_api_v1_imports_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportTextPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreviewEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Preview Text Import",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/v1/imports/preview/file": {
+      "post": {
+        "description": "Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.",
+        "operationId": "preview_file_import_api_v1_imports_preview_file_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "destination",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ImportDestination"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "worksheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Worksheet"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreviewEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Preview File Import",
+        "tags": [
+          "imports"
         ]
       }
     },

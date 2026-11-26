@@ -1,0 +1,203 @@
+"""Import preview API schemas (#111, AID-051)."""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter
+from collections.abc import Sequence
+from enum import StrEnum
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict
+
+from app.modules.cards.schemas import CardSetSummary
+from app.modules.cards.services import CardSearchResult
+from app.modules.imports.domain import ImportDestination, RowIssue, SourceSection
+from app.modules.imports.resolution import RowResolution
+from app.modules.imports.xlsx_parser import SheetChoice
+
+
+class ImportSourceFormat(StrEnum):
+    TEXT = "text"
+    TXT = "txt"
+    CSV = "csv"
+    TSV = "tsv"
+    XLSX = "xlsx"
+
+
+class ImportPreviewRowStatus(StrEnum):
+    """A resolution status, or `parse_error` for a row the parser could not read."""
+
+    EXACT = "exact"
+    INFERRED = "inferred"
+    AMBIGUOUS = "ambiguous"
+    UNRESOLVED = "unresolved"
+    UNSUPPORTED = "unsupported"
+    PARSE_ERROR = "parse_error"
+
+
+class ImportTextPreviewRequest(BaseModel):
+    text: str
+    destination: ImportDestination
+
+
+class ImportPrintingSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    set: CardSetSummary
+    collector_number: str
+    rarity: str | None
+    finishes: list[str]
+
+    @classmethod
+    def from_result(cls, result: CardSearchResult) -> Self:
+        card = result.card
+        return cls(
+            id=card.id,
+            name=card.name,
+            set=CardSetSummary.from_set(result.set_record),
+            collector_number=card.collector_number,
+            rarity=card.rarity,
+            finishes=card.finishes,
+        )
+
+
+class ImportRowIssue(BaseModel):
+    code: str
+    message: str
+
+    @classmethod
+    def from_issue(cls, issue: RowIssue) -> Self:
+        return cls(code=issue.code, message=issue.message)
+
+
+class ImportWorksheet(BaseModel):
+    index: int
+    name: str
+
+
+class ImportPreviewRow(BaseModel):
+    # Defaults keep the builders short; every field is still always in the response.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+    # A parse error has only its line number and issue; the other row fields stay null.
+    line_number: int
+    status: ImportPreviewRowStatus
+    issue: ImportRowIssue | None = None
+    source_text: str | None = None
+    quantity: int | None = None
+    card_name: str | None = None
+    section: SourceSection | None = None
+    set_code: str | None = None
+    collector_number: str | None = None
+    scryfall_id: uuid.UUID | None = None
+    finish_hint: str | None = None
+    source_metadata: dict[str, str] = {}
+    printing: ImportPrintingSummary | None = None
+    candidates: list[ImportPrintingSummary] = []
+    candidate_count: int = 0
+
+    @classmethod
+    def from_resolution(cls, resolution: RowResolution) -> Self:
+        row = resolution.row
+        return cls(
+            line_number=row.line_number,
+            status=ImportPreviewRowStatus(resolution.status),
+            issue=None if resolution.issue is None else ImportRowIssue.from_issue(resolution.issue),
+            source_text=row.source_text,
+            quantity=row.quantity,
+            card_name=row.card_name,
+            section=row.section,
+            set_code=row.set_code,
+            collector_number=row.collector_number,
+            scryfall_id=row.scryfall_id,
+            finish_hint=row.finish_hint,
+            source_metadata=dict(row.source_metadata),
+            printing=None
+            if resolution.printing is None
+            else ImportPrintingSummary.from_result(resolution.printing),
+            candidates=[ImportPrintingSummary.from_result(c) for c in resolution.candidates],
+            candidate_count=resolution.candidate_count,
+        )
+
+    @classmethod
+    def from_parse_issue(cls, issue: RowIssue) -> Self:
+        return cls(
+            line_number=issue.line_number,
+            status=ImportPreviewRowStatus.PARSE_ERROR,
+            issue=ImportRowIssue.from_issue(issue),
+        )
+
+
+class ImportPreviewCounts(BaseModel):
+    exact: int = 0
+    inferred: int = 0
+    ambiguous: int = 0
+    unresolved: int = 0
+    unsupported: int = 0
+    parse_error: int = 0
+
+
+class ImportPreviewResponse(BaseModel):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+    # `worksheet_required`: a workbook with several data sheets; resend with `worksheet`.
+    status: Literal["ready", "worksheet_required"]
+    destination: ImportDestination
+    source_format: ImportSourceFormat
+    filename: str | None
+    # Informational only; no parser detects a provider yet, so it is always null.
+    provider_hint: str | None = None
+    # The sheets with data, listed only when status is `worksheet_required`.
+    worksheets: list[ImportWorksheet] = []
+    # The `worksheet` the request named; null when there was none to choose.
+    selected_worksheet: int | None = None
+    total_rows: int = 0
+    counts: ImportPreviewCounts = ImportPreviewCounts()
+    rows: list[ImportPreviewRow] = []
+
+    @classmethod
+    def worksheet_required(
+        cls, *, destination: ImportDestination, filename: str | None, choice: SheetChoice
+    ) -> Self:
+        return cls(
+            status="worksheet_required",
+            destination=destination,
+            source_format=ImportSourceFormat.XLSX,
+            filename=filename,
+            worksheets=[ImportWorksheet(index=index, name=name) for index, name in choice.sheets],
+        )
+
+    @classmethod
+    def ready(
+        cls,
+        *,
+        destination: ImportDestination,
+        source_format: ImportSourceFormat,
+        filename: str | None,
+        selected_worksheet: int | None,
+        resolutions: Sequence[RowResolution],
+        issues: Sequence[RowIssue],
+    ) -> Self:
+        rows = sorted(
+            [
+                *(ImportPreviewRow.from_resolution(resolution) for resolution in resolutions),
+                *(ImportPreviewRow.from_parse_issue(issue) for issue in issues),
+            ],
+            key=lambda row: row.line_number,
+        )
+        counts = Counter(row.status.value for row in rows)
+        return cls(
+            status="ready",
+            destination=destination,
+            source_format=source_format,
+            filename=filename,
+            selected_worksheet=selected_worksheet,
+            total_rows=len(rows),
+            counts=ImportPreviewCounts(**counts),
+            rows=rows,
+        )
+
+
+class ImportPreviewEnvelope(BaseModel):
+    preview: ImportPreviewResponse
