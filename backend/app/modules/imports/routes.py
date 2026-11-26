@@ -117,8 +117,7 @@ async def _preview(
         destination=destination,
         source_format=source_format,
         filename=filename,
-        selected_worksheet=worksheet if source_format is ImportSourceFormat.XLSX else None,
+        parsed=parsed,
         resolutions=resolutions,
-        issues=parsed.issues,
     )
     return ImportPreviewEnvelope(preview=preview)

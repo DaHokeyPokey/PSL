@@ -243,6 +243,19 @@ def test_corpus_multi_sheet_offers_only_its_data_sheets() -> None:
     ]
 
 
+def test_a_parsed_workbook_lists_every_worksheet_and_the_one_it_read() -> None:
+    picked = _parsed(workbooks.data_after_blank_sheet())
+
+    assert picked.worksheets == ((0, "Notes"), (1, "Deck"))
+    assert picked.worksheet == 1
+    assert [row.card_name for row in picked.rows] == ["Opt"]
+
+    chosen = _parsed(workbooks.multi_sheet(), sheet=2)
+
+    assert chosen.worksheets == ((0, "Deck"), (1, "Notes"), (2, "Sideboard ✓"))
+    assert chosen.worksheet == 2
+
+
 def test_corpus_formula_cells_without_cached_values_are_row_issues() -> None:
     result = _parsed(workbooks.formula_cells())
 

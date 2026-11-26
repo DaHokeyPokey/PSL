@@ -97,6 +97,9 @@ class ParseResult:
     kind: ImportKind
     rows: tuple[ImportRow, ...]
     issues: tuple[RowIssue, ...] = ()
+    # XLSX only: every worksheet as `(index, name)`, and the index of the one read.
+    worksheets: tuple[tuple[int, str], ...] = ()
+    worksheet: int | None = None
 
 
 class _RowProblem(Exception):

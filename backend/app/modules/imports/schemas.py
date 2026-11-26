@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.cards.services import CardSearchResult
-from app.modules.imports.domain import ImportDestination, RowIssue, SourceSection
+from app.modules.imports.domain import ImportDestination, ParseResult, RowIssue, SourceSection
 from app.modules.imports.resolution import RowResolution
 from app.modules.imports.xlsx_parser import SheetChoice
 
@@ -148,9 +148,9 @@ class ImportPreviewResponse(BaseModel):
     filename: str | None
     # Informational only; no parser detects a provider yet, so it is always null.
     provider_hint: str | None = None
-    # The sheets with data, listed only when status is `worksheet_required`.
+    # XLSX only. `worksheet_required` lists the sheets with data to choose from; a
+    # ready preview lists every worksheet and the index of the one it read.
     worksheets: list[ImportWorksheet] = []
-    # The `worksheet` the request named; null when there was none to choose.
     selected_worksheet: int | None = None
     total_rows: int = 0
     counts: ImportPreviewCounts = ImportPreviewCounts()
@@ -175,14 +175,13 @@ class ImportPreviewResponse(BaseModel):
         destination: ImportDestination,
         source_format: ImportSourceFormat,
         filename: str | None,
-        selected_worksheet: int | None,
+        parsed: ParseResult,
         resolutions: Sequence[RowResolution],
-        issues: Sequence[RowIssue],
     ) -> Self:
         rows = sorted(
             [
                 *(ImportPreviewRow.from_resolution(resolution) for resolution in resolutions),
-                *(ImportPreviewRow.from_parse_issue(issue) for issue in issues),
+                *(ImportPreviewRow.from_parse_issue(issue) for issue in parsed.issues),
             ],
             key=lambda row: row.line_number,
         )
@@ -192,7 +191,10 @@ class ImportPreviewResponse(BaseModel):
             destination=destination,
             source_format=source_format,
             filename=filename,
-            selected_worksheet=selected_worksheet,
+            worksheets=[
+                ImportWorksheet(index=index, name=name) for index, name in parsed.worksheets
+            ],
+            selected_worksheet=parsed.worksheet,
             total_rows=len(rows),
             counts=ImportPreviewCounts(**counts),
             rows=rows,

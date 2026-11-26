@@ -6,6 +6,7 @@ threads because TestClient runs the app in its own thread.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -17,13 +18,17 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from starlette.requests import Request
+from starlette.types import Message, Receive
 
+from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
-from app.modules.imports import limits
+from app.modules.imports import limits, routes
+from app.modules.imports.domain import ImportDestination
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.fixtures.imports.xlsx import workbooks
 from tests.support.season_api_fixtures import (
@@ -125,6 +130,14 @@ def catalog() -> Generator[Catalog]:
         )
         yield Catalog(session=session, db=db, printings=printings, statements=statements)
     engine.dispose()
+
+
+@pytest.fixture
+def parse_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Replace the parser with a recorder, for tests that must never reach it."""
+    calls: list[object] = []
+    monkeypatch.setattr(routes, "parse_import_source", lambda **kwargs: calls.append(kwargs))
+    return calls
 
 
 def _preview(response: Any) -> dict[str, Any]:
@@ -249,6 +262,8 @@ def test_file_preview_reads_text_files(
     assert preview["status"] == "ready"
     assert preview["source_format"] == source_format
     assert preview["filename"] == filename
+    assert preview["worksheets"] == []
+    assert preview["selected_worksheet"] is None
     assert preview["counts"] == _counts(exact=1)
     assert preview["rows"][0]["printing"]["id"] == str(catalog.printings["opt"].id)
 
@@ -258,8 +273,19 @@ def test_file_preview_reads_a_single_sheet_workbook(catalog: Catalog) -> None:
 
     assert preview["status"] == "ready"
     assert preview["source_format"] == "xlsx"
+    assert preview["worksheets"] == [{"index": 0, "name": "Collection"}]
+    assert preview["selected_worksheet"] == 0
     assert preview["total_rows"] == 5
     assert preview["counts"] == _counts(unresolved=5)
+
+
+def test_file_preview_reports_the_sheet_it_picked_after_a_blank_tab(catalog: Catalog) -> None:
+    preview = _preview(_post_file(workbooks.data_after_blank_sheet(), "deck.xlsx"))
+
+    assert preview["status"] == "ready"
+    assert preview["worksheets"] == [{"index": 0, "name": "Notes"}, {"index": 1, "name": "Deck"}]
+    assert preview["selected_worksheet"] == 1
+    assert preview["rows"][0]["printing"]["id"] == str(catalog.printings["opt"].id)
 
 
 def test_multi_sheet_workbook_without_a_worksheet_asks_for_one(catalog: Catalog) -> None:
@@ -284,6 +310,11 @@ def test_multi_sheet_workbook_previews_the_selected_worksheet(catalog: Catalog) 
     )
 
     assert preview["status"] == "ready"
+    assert preview["worksheets"] == [
+        {"index": 0, "name": "Deck"},
+        {"index": 1, "name": "Notes"},
+        {"index": 2, "name": "Sideboard ✓"},
+    ]
     assert preview["selected_worksheet"] == 2
     assert [row["card_name"] for row in preview["rows"]] == ["Pyroblast"]
     assert preview["rows"][0]["section"] == "sideboard"
@@ -319,21 +350,68 @@ def test_missing_worksheet_index_is_a_safe_4xx(catalog: Catalog) -> None:
 
 
 def test_file_over_the_limit_is_rejected_while_streaming(
-    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, parse_calls: list[object]
 ) -> None:
-    called = False
-
-    def fake_parse(**kwargs: object) -> None:
-        nonlocal called
-        called = True
-
-    monkeypatch.setattr("app.modules.imports.routes.parse_import_source", fake_parse)
-
     response = _post_file(b"x" * (limits.MAX_FILE_BYTES + 1), "deck.txt")
 
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "import_too_large"
-    assert called is False
+    assert parse_calls == []
+
+
+def _request(receive: Receive) -> Request:
+    # TestClient buffers the whole body first, so these tests call the route directly.
+    return Request({"type": "http", "method": "POST", "headers": [], "query_string": b""}, receive)
+
+
+def test_file_body_stops_at_the_chunk_that_crosses_the_limit(
+    catalog: Catalog, parse_calls: list[object]
+) -> None:
+    chunk = b"x" * (limits.MAX_FILE_BYTES // 4 + 1)  # each under the cap; the fourth crosses it
+    pulled = 0
+
+    async def receive() -> Message:
+        nonlocal pulled
+        pulled += 1
+        return {"type": "http.request", "body": chunk, "more_body": True}
+
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(
+            routes.preview_file_import(
+                _request(receive),
+                ImportDestination.PROFILE_VAULT,
+                filename="deck.txt",
+                worksheet=None,
+                context=_verified_context(permissions=BOTH_PERMISSIONS),
+                db=catalog.db,
+            )
+        )
+
+    assert (caught.value.status_code, caught.value.code) == (413, "import_too_large")
+    assert pulled == 4
+    assert parse_calls == []
+
+
+def test_file_preview_checks_the_permission_before_reading_the_body(
+    catalog: Catalog, parse_calls: list[object]
+) -> None:
+    async def receive() -> Message:
+        raise AssertionError("the request body was read")
+
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(
+            routes.preview_file_import(
+                _request(receive),
+                ImportDestination.PROFILE_DECK,
+                filename="deck.txt",
+                worksheet=None,
+                context=_verified_context(permissions=("profile_vault.write",)),
+                db=catalog.db,
+            )
+        )
+
+    assert (caught.value.status_code, caught.value.code) == (403, "permission_required")
+    assert parse_calls == []
 
 
 def test_text_over_the_limit_is_rejected(catalog: Catalog) -> None:
@@ -371,18 +449,11 @@ def test_preview_requires_a_verified_email(catalog: Catalog) -> None:
     [("profile_vault", "profile_decks.write"), ("profile_deck", "profile_vault.write")],
 )
 def test_preview_requires_the_destination_write_permission(
-    catalog: Catalog, monkeypatch: pytest.MonkeyPatch, destination: str, granted: str
+    catalog: Catalog, parse_calls: list[object], destination: str, granted: str
 ) -> None:
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         permissions=(granted,)
     )
-    called = False
-
-    def fake_parse(**kwargs: object) -> None:
-        nonlocal called
-        called = True
-
-    monkeypatch.setattr("app.modules.imports.routes.parse_import_source", fake_parse)
 
     for response in (
         _post_text(destination),
@@ -390,7 +461,7 @@ def test_preview_requires_the_destination_write_permission(
     ):
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "permission_required"
-    assert called is False
+    assert parse_calls == []
 
 
 def _snapshot(session: Session) -> dict[str, list[Any]]:
