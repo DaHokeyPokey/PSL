@@ -12,24 +12,28 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.core.clock import clock_offset, real_utc_now
-from app.core.config import Settings, quote_postgres_identifier
+from app.core.config import Settings, get_settings, quote_postgres_identifier
 from app.core.errors import ApiError
 from app.core.security import utc_now
 from app.db import session as db_session
+from app.main import app
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth import dependencies as auth_dependencies
+from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
+from app.modules.auth.sessions import create_user_session
 from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import (
@@ -46,6 +50,7 @@ from app.modules.cards.scryfall_sync import (
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeckCard
+from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
@@ -861,6 +866,84 @@ def test_import_rate_limit_is_shared_by_separate_engines(
         assert {id(engine) for engine in used} == {id(engine) for engine in engines}
 
     integration_loop.run_until_complete(check_database())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_an_import_request_needs_one_pool_connection_and_invalid_imports_still_count(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # AID-077: with a one-connection pool, a request that kept its auth read open while the
+    # limiter waited for a second connection would time out into a 503.
+    settings = get_settings()
+    assert settings.database_url
+    engine = create_async_engine(
+        settings.database_url,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=2,
+        connect_args={"server_settings": {"search_path": settings.database_schema}},
+    )
+    sessionmaker = async_sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(db_session, "get_sessionmaker", lambda: sessionmaker)
+    monkeypatch.setattr(auth_dependencies, "get_engine", lambda: engine)
+    monkeypatch.setattr(import_limits, "MAX_ROWS", 2)
+    user_id = uuid4()
+    counter_key = auth_dependencies.rate_limit_client_key(
+        str(user_id), purpose="import.commit-rate-limit-user", settings=settings
+    )
+    too_many_rows = {"rows": [{"card_printing_id": str(uuid4()), "quantity": 1}] * 3}
+
+    async def scenario() -> None:
+        async with sessionmaker.begin() as session:
+            user = User(
+                id=user_id,
+                email=f"import-pool-{user_id}@example.test",
+                username=f"import_pool_{user_id.hex[:16]}",
+                password_hash="integration-only",
+                status=UserStatus.ACTIVE,
+                email_verified_at=utc_now(),
+            )
+            session.add(user)
+            await session.flush()
+            await rbac.ensure_member_role_for_verified_user(
+                session, user=user, reason="integration", audit=False
+            )
+            created = await create_user_session(session, user_id=user_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={settings.session_cookie_name: created.raw_session_token},
+            headers={"origin": "http://testserver"},
+        ) as client:
+            preview = await client.post(
+                "/api/v1/imports/preview", json={"destination": "profile_vault", "text": "1 Opt"}
+            )
+            commit = await client.post("/api/v1/imports/commit/profile-vault", json=too_many_rows)
+
+        assert preview.status_code == 200, preview.json()
+        assert commit.json()["error"]["code"] == "import_row_limit_exceeded"
+        async with engine.connect() as connection:
+            spent = await connection.scalar(
+                text(
+                    "SELECT attempt_count FROM auth_rate_limit_counters"
+                    " WHERE scope = 'import.commit' AND client_key_hash = :key"
+                ),
+                {"key": counter_key},
+            )
+            vault_rows = await connection.scalar(
+                select(func.count())
+                .select_from(ProfileVaultEntry)
+                .where(ProfileVaultEntry.user_id == user_id)
+            )
+        # The rejected commit spent its request durably and wrote no Vault rows.
+        assert spent == 1
+        assert vault_rows == 0
+
+    try:
+        integration_loop.run_until_complete(scenario())
+    finally:
+        integration_loop.run_until_complete(engine.dispose())
 
 
 class EmptyScryfallClient:

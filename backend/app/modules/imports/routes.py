@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.routing import APIRoute
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Message
 
 from app.core.config import Settings, get_settings
@@ -105,7 +106,10 @@ def _rate_limited(scope: str) -> Any:
         context: AuthenticatedSessionContext = Depends(require_verified_user),
         settings: Settings = Depends(get_settings),
         limiter: ImportRateLimiter = Depends(get_import_rate_limiter),
+        db: AsyncSession = Depends(get_db_session),
     ) -> None:
+        # End auth's read transaction first, so a request never holds two pool connections.
+        await db.commit()
         try:
             allowed = await limiter.consume(scope=scope, user_id=context.user.id, settings=settings)
         except AuthRateLimiterUnavailableError as exc:

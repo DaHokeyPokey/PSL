@@ -514,7 +514,9 @@ def test_preview_never_changes_the_vault_decks_or_season_pools(catalog: Catalog)
     assert catalog.statements
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in catalog.statements)
     assert catalog.db.added == []
-    assert catalog.db.commit_count == 0
+    # One commit per request: the limiter ending auth's read transaction (AID-077), with
+    # nothing added or flushed to commit.
+    assert catalog.db.commit_count == 6
     assert catalog.db.flush_count == 0
     assert _snapshot(session) == before
     assert all(before[table] for table in WRITE_TABLES)

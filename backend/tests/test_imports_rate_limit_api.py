@@ -49,6 +49,13 @@ UNAVAILABLE = {
 }
 
 
+class _NoDatabase:
+    """These requests never reach the database; the limiter only ends auth's read (AID-077)."""
+
+    async def commit(self) -> None:
+        return None
+
+
 @pytest.fixture(autouse=True)
 def users() -> Generator[dict[str, AuthenticatedSessionContext]]:
     """Two signed-in users, picked per request with the `x-test-user` header."""
@@ -61,7 +68,7 @@ def users() -> Generator[dict[str, AuthenticatedSessionContext]]:
         return contexts[request.headers["x-test-user"]]
 
     app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = lambda: None
+    app.dependency_overrides[get_db_session] = _NoDatabase
     app.dependency_overrides[require_verified_user] = signed_in
     yield contexts
     app.dependency_overrides.clear()
@@ -176,6 +183,25 @@ def test_an_invalid_preview_still_spends_the_budget(
 
     assert [response.status_code for response in invalid] == [422] * 30
     assert _preview_text(client).status_code == 429
+    assert parse_calls == []
+
+
+def test_an_oversized_file_preview_spends_budget_but_an_oversized_commit_does_not(
+    limiter: FakeImportRateLimiter,
+    parse_calls: list[object],
+    users: dict[str, AuthenticatedSessionContext],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Commits cap the body before any dependency runs; the file preview reads its body in
+    # the handler, after the limiter.
+    monkeypatch.setattr(limits, "MAX_FILE_BYTES", 1)
+    client = _client()
+
+    responses = [_preview_file(client), _commit(client, VAULT_URL), _commit(client, DECK_URL)]
+
+    assert [response.status_code for response in responses] == [413] * 3
+    assert {response.json()["error"]["code"] for response in responses} == {"import_too_large"}
+    assert limiter.counts == {("import.preview", users["a"].user.id): 1}
     assert parse_calls == []
 
 
