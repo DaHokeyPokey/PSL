@@ -4,7 +4,8 @@ Upload readers, parsers, preview and commit all use these values; do not
 define import limits anywhere else. Request bodies must be bounded with
 `check_source_size` while streaming, before the whole body is buffered.
 Commit re-checks limits instead of trusting preview. Like the avatar and admin
-import limits, these are code constants: change them here.
+import limits, these are code constants: change them here. The network bounds of
+provider-URL fetches (timeouts, retries, response bytes) are in `providers/fetch.py`.
 
 Error codes: `import_too_large` (413, also for the XLSX central directory, entry
 count, expanded size, XML element count and metadata parts), `import_row_limit_exceeded` (422) and
