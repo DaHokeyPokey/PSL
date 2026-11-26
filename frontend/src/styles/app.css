@@ -8775,6 +8775,67 @@ html.psl-document-vault {
   width: 100%;
 }
 
+/* The import form is taller than other dialogs, so it scrolls instead of leaving small screens. */
+.psl-vault-modal:has(.psl-import-wizard) {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+.psl-import-wizard {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.psl-import-step-heading {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.psl-import-fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.psl-import-wizard .radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.psl-import-drop-zone {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px dashed var(--psl-border-soft);
+  border-radius: 12px;
+}
+
+.psl-import-selected-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.psl-import-worksheet-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
 @keyframes floatCard {
   0%,
   100% {
