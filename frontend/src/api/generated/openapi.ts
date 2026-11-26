@@ -432,6 +432,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/commit/profile-vault": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Profile Vault Import
+         * @description Add reviewed rows to the caller's own Profile Vault: every row, or none.
+         */
+        post: operations["commit_profile_vault_import_api_v1_imports_commit_profile_vault_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/preview": {
         parameters: {
             query?: never;
@@ -2260,6 +2280,29 @@ export interface components {
             /** Items */
             items: components["schemas"]["CardSearchItem"][];
             pagination: components["schemas"]["CardSearchPagination"];
+        };
+        /** ImportCommitRequest */
+        ImportCommitRequest: {
+            /** Rows */
+            rows: components["schemas"]["ImportCommitRow"][];
+        };
+        /**
+         * ImportCommitRow
+         * @description A reviewed row: the PSL printing and how many copies to add.
+         *
+         *     Card details and Vault quantities are never read from the client; the server
+         *     reloads the printing and checks the bounds itself.
+         */
+        ImportCommitRow: {
+            /**
+             * Card Printing Id
+             * Format: uuid
+             */
+            card_printing_id: string;
+            /** Line Number */
+            line_number?: number | null;
+            /** Quantity */
+            quantity: number;
         };
         /**
          * ImportDestination
@@ -7414,6 +7457,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetSearchResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    commit_profile_vault_import_api_v1_imports_commit_profile_vault_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportCommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileVaultEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

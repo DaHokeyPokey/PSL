@@ -1,4 +1,4 @@
-"""Import preview API schemas (#111, AID-051)."""
+"""Import preview and commit API schemas (#111, AID-051; #112, AID-056)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from app.modules.cards.services import CardSearchResult
 from app.modules.imports.domain import ImportDestination, ParseResult, RowIssue, SourceSection
 from app.modules.imports.resolution import RowResolution
 from app.modules.imports.xlsx_parser import SheetChoice
+from app.modules.vault.profile_vault import ProfileVaultImportItem
 
 
 class ImportSourceFormat(StrEnum):
@@ -39,6 +40,30 @@ class ImportPreviewRowStatus(StrEnum):
 class ImportTextPreviewRequest(BaseModel):
     text: str
     destination: ImportDestination
+
+
+class ImportCommitRow(BaseModel):
+    """A reviewed row: the PSL printing and how many copies to add.
+
+    Card details and Vault quantities are never read from the client; the server
+    reloads the printing and checks the bounds itself.
+    """
+
+    card_printing_id: uuid.UUID
+    quantity: int
+    # The preview row's line number, only echoed back to point at rejected rows.
+    line_number: int | None = None
+
+    def to_service_item(self) -> ProfileVaultImportItem:
+        return ProfileVaultImportItem(
+            card_printing_id=self.card_printing_id,
+            quantity=self.quantity,
+            line_number=self.line_number,
+        )
+
+
+class ImportCommitRequest(BaseModel):
+    rows: list[ImportCommitRow]
 
 
 class ImportPrintingSummary(BaseModel):

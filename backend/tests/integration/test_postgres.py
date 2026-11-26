@@ -26,6 +26,7 @@ from app.core.security import utc_now
 from app.db import session as db_session
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth import services as auth_services
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType
@@ -79,8 +80,9 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import profile_vault
 from app.modules.vault import services as vault_services
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.season_api_fixtures import _season_deck
 
 pytestmark = pytest.mark.integration
@@ -1803,6 +1805,156 @@ def test_exact_import_resolution_keeps_unusable_set_numbers_row_local_in_postgre
         (rows[4], ResolutionStatus.EXACT, None, seven.id),
     ]
     assert len(statements) == 2
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_profile_vault_import_is_atomic_and_concurrent_commits_both_land_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id = uuid4()
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"i{uuid4().hex[:8]}",
+        name="Vault Import Set",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+    opt, bolt, race = (
+        CardPrinting(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            set_id=card_set.id,
+            name=name,
+            search_name=name.casefold(),
+            collector_number=str(number),
+            is_allowed_for_beta=True,
+        )
+        for number, name in enumerate(("Import Opt", "Import Bolt", "Import Race"))
+    )
+    item = profile_vault.ProfileVaultImportItem
+
+    async def commit(*items: profile_vault.ProfileVaultImportItem) -> Any:
+        async with sessionmaker() as session:
+            return await profile_vault.import_profile_vault(
+                cast(profile_vault.ProfileVaultDbSession, session),
+                user_id=user_id,
+                items=list(items),
+                request_id="req-112-pg",
+            )
+
+    async def quantities() -> dict[UUID, tuple[int, int]]:
+        async with sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    ProfileVaultEntry.card_printing_id,
+                    ProfileVaultEntry.personal_quantity,
+                    ProfileVaultEntry.season_floor_quantity,
+                ).where(ProfileVaultEntry.user_id == user_id)
+            )
+            return {card_id: (personal, floor) for card_id, personal, floor in rows}
+
+    async def fail_on_success(db: Any, **kwargs: Any) -> Any:
+        if kwargs["outcome"] is AuditOutcome.SUCCEEDED:
+            raise AuditWriteError("Audit event could not be written.")
+        return await write_audit_event(db, **kwargs)
+
+    async def scenario() -> dict[str, Any]:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"import-{user_id}@example.test",
+                    username=f"import_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            session.add(card_set)
+            await session.flush()
+            session.add_all([opt, bolt, race])
+            await session.flush()
+            session.add(
+                ProfileVaultEntry(
+                    id=uuid4(),
+                    user_id=user_id,
+                    card_printing_id=opt.id,
+                    personal_quantity=2,
+                    season_floor_quantity=4,
+                )
+            )
+        seen: dict[str, Any] = {}
+
+        # Duplicate rows are summed, then added to the personal quantity only.
+        await commit(item(opt.id, 3), item(opt.id, 1), item(bolt.id, 2))
+        seen["merged"] = await quantities()
+
+        # One unavailable printing rejects every row.
+        with pytest.raises(profile_vault.ProfileVaultValidationError):
+            await commit(item(bolt.id, 5), item(uuid4(), 1, line_number=2))
+        seen["rejected"] = await quantities()
+
+        # A failure after both writes reached PostgreSQL rolls them back.
+        monkeypatch.setattr("app.modules.vault.profile_vault.write_audit_event", fail_on_success)
+        with pytest.raises(profile_vault.ProfileVaultServiceError) as failed:
+            await commit(item(opt.id, 1), item(race.id, 1))
+        monkeypatch.undo()
+        seen["failure_code"] = failed.value.code
+        seen["failed"] = await quantities()
+
+        # Two imports at once, each adding to an existing entry and creating the same new one.
+        async with sessionmaker() as blocker:
+            await blocker.execute(
+                select(ProfileVaultEntry)
+                .where(
+                    ProfileVaultEntry.user_id == user_id,
+                    ProfileVaultEntry.card_printing_id == opt.id,
+                )
+                .with_for_update()
+            )
+            first = asyncio.create_task(commit(item(opt.id, 1), item(race.id, 1)))
+            second = asyncio.create_task(commit(item(opt.id, 1), item(race.id, 1)))
+            # The first waits on the entry, the second on the Vault owner's row.
+            await _wait_for_a_blocked_connection(sessionmaker, count=2)
+            await blocker.rollback()
+            seen["outcomes"] = await asyncio.gather(first, second, return_exceptions=True)
+        seen["concurrent"] = await quantities()
+
+        async with sessionmaker() as session:
+            audits = await session.execute(
+                select(AuditLog.outcome, AuditLog.request_id, AuditLog.metadata_json)
+                .where(
+                    AuditLog.action == "user.profile_vault_import",
+                    AuditLog.actor_user_id == user_id,
+                )
+                .order_by(AuditLog.created_at)
+            )
+            seen["audits"] = [tuple(row) for row in audits]
+        return seen
+
+    seen = integration_loop.run_until_complete(scenario())
+
+    merged = {opt.id: (6, 4), bolt.id: (2, 0)}
+    assert seen["merged"] == merged
+    assert seen["rejected"] == merged
+    assert seen["failure_code"] == "import_commit_failed"
+    assert seen["failed"] == merged
+    assert [type(outcome) for outcome in seen["outcomes"]] == [profile_vault.ProfileVaultResult] * 2
+    assert seen["concurrent"] == {opt.id: (8, 4), bolt.id: (2, 0), race.id: (2, 0)}
+    added = (AuditOutcome.SUCCEEDED, "req-112-pg", {"printing_count": 2, "total_quantity": 2})
+    assert seen["audits"] == [
+        (AuditOutcome.SUCCEEDED, "req-112-pg", {"printing_count": 2, "total_quantity": 6}),
+        (
+            AuditOutcome.FAILED,
+            "req-112-pg",
+            {"reason": "import_printing_not_available", "item_count": 2},
+        ),
+        (AuditOutcome.FAILED, "req-112-pg", {"reason": "import_commit_failed", "item_count": 2}),
+        added,
+        added,
+    ]
 
 
 async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:

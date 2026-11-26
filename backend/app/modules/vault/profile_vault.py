@@ -1,18 +1,27 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
-from app.modules.audit.service import write_audit_event
+from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.imports import limits
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry
+
+# The quantity columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so an
+# entry's total must fit one.
+MAX_PROFILE_VAULT_QUANTITY = 2**31 - 1
+_IMPORT_AUDIT_ACTION = "user.profile_vault_import"
 
 
 class ProfileVaultDbSession(Protocol):
@@ -36,6 +45,14 @@ class ProfileVaultDbSession(Protocol):
 class ProfileVaultSaveItem:
     card_printing_id: uuid.UUID
     personal_quantity: int
+
+
+@dataclass(frozen=True)
+class ProfileVaultImportItem:
+    card_printing_id: uuid.UUID
+    quantity: int
+    # Only names the source row in errors.
+    line_number: int | None = None
 
 
 @dataclass(frozen=True)
@@ -95,8 +112,13 @@ def profile_vault_total_quantity(entry: ProfileVaultEntry) -> int:
     return entry.personal_quantity + entry.season_floor_quantity
 
 
-async def _load_user(db: ProfileVaultDbSession, *, user_id: uuid.UUID) -> User | None:
-    result = await db.execute(select(User).where(User.id == user_id))
+async def _load_user(
+    db: ProfileVaultDbSession, *, user_id: uuid.UUID, for_update: bool = False
+) -> User | None:
+    statement = select(User).where(User.id == user_id)
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return cast(User | None, result.scalars().first())
 
 
@@ -162,9 +184,10 @@ def _validate_profile_vault_quantity(personal_quantity: int) -> None:
         )
 
 
-async def _write_profile_vault_save_failure_audit(
+async def _write_profile_vault_failure_audit(
     db: ProfileVaultDbSession,
     *,
+    action: str,
     user_id: uuid.UUID,
     request_id: str | None,
     reason: str,
@@ -172,7 +195,7 @@ async def _write_profile_vault_save_failure_audit(
 ) -> None:
     await write_audit_event(
         db,
-        action="user.profile_vault_save",
+        action=action,
         outcome=AuditOutcome.FAILED,
         actor_user_id=user_id,
         resource_type="user",
@@ -321,8 +344,9 @@ async def save_profile_vault(
         )
     except ProfileVaultServiceError as exc:
         await db.rollback()
-        await _write_profile_vault_save_failure_audit(
+        await _write_profile_vault_failure_audit(
             db,
+            action="user.profile_vault_save",
             user_id=user_id,
             request_id=request_id,
             reason=exc.code,
@@ -335,15 +359,177 @@ async def save_profile_vault(
         raise
 
 
+def _import_rejected(
+    code: str, message: str, rows: Iterable[ProfileVaultImportItem] = ()
+) -> ProfileVaultValidationError:
+    line_numbers = sorted({row.line_number for row in rows if row.line_number is not None})
+    return ProfileVaultValidationError(
+        code=code,
+        message=f"{message} No changes were made.",
+        details={"line_numbers": line_numbers} if line_numbers else None,
+    )
+
+
+async def import_profile_vault(
+    db: ProfileVaultDbSession,
+    *,
+    user_id: uuid.UUID,
+    items: list[ProfileVaultImportItem],
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> ProfileVaultResult:
+    """Add reviewed import rows to the user's personal quantities: every row, or none (#112).
+
+    Merge only: rows for one printing are summed, then added to its personal quantity.
+    Season-floor quantities are never changed. Locking the owner's user row serializes
+    imports into one Vault; locking the entries keeps a concurrent save from being lost.
+    """
+    timestamp = now or utc_now()
+    try:
+        # Commit re-checks the import limits instead of trusting the preview.
+        if len(items) > limits.MAX_ROWS:
+            raise _import_rejected(
+                "import_row_limit_exceeded", f"Import must have {limits.MAX_ROWS:,} rows or fewer."
+            )
+        if not items:
+            raise _import_rejected("import_no_rows", "The import has no rows to add.")
+        bad_quantities = [
+            item for item in items if not 0 < item.quantity <= limits.MAX_ROW_QUANTITY
+        ]
+        if bad_quantities:
+            raise _import_rejected(
+                "import_invalid_quantity",
+                f"Each row must add 1 to {limits.MAX_ROW_QUANTITY:,} copies.",
+                bad_quantities,
+            )
+
+        user = await _load_user(db, user_id=user_id, for_update=True)
+        if user is None:
+            raise ProfileVaultNotFoundError()
+
+        added: Counter[uuid.UUID] = Counter()
+        for item in items:
+            added[item.card_printing_id] += item.quantity
+        card_ids = sorted(added)
+        # Card search's allowed-printing rule, as the Vault save and import resolution use it.
+        available = await db.execute(
+            select(CardPrinting.id)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(
+                CardPrinting.id.in_(card_ids),
+                CardPrinting.is_allowed_for_beta.is_(True),
+                ScryfallSet.is_allowed_for_beta.is_(True),
+            )
+        )
+        available_ids = set(available.scalars().all())
+        unavailable = [item for item in items if item.card_printing_id not in available_ids]
+        if unavailable:
+            raise _import_rejected(
+                "import_printing_not_available",
+                "A card printing in the import is not available in PSL.",
+                unavailable,
+            )
+
+        existing = await db.execute(
+            select(ProfileVaultEntry)
+            .where(
+                ProfileVaultEntry.user_id == user.id,
+                ProfileVaultEntry.card_printing_id.in_(card_ids),
+            )
+            .order_by(ProfileVaultEntry.id)
+            .with_for_update()
+        )
+        entries = {entry.card_printing_id: entry for entry in existing.scalars().all()}
+        # A new entry holds at most MAX_ROWS * MAX_ROW_QUANTITY copies, far under the bound.
+        too_many = {
+            card_id
+            for card_id, entry in entries.items()
+            if profile_vault_total_quantity(entry) + added[card_id] > MAX_PROFILE_VAULT_QUANTITY
+        }
+        if too_many:
+            raise _import_rejected(
+                "import_vault_quantity_exceeded",
+                "The import would put more copies of a card in the Vault than it can hold.",
+                [item for item in items if item.card_printing_id in too_many],
+            )
+
+        for card_id in card_ids:
+            entry = entries.get(card_id)
+            if entry is None:
+                db.add(
+                    ProfileVaultEntry(
+                        id=uuid.uuid4(),
+                        user_id=user.id,
+                        card_printing_id=card_id,
+                        personal_quantity=added[card_id],
+                        season_floor_quantity=0,
+                        created_at=timestamp,
+                        updated_at=timestamp,
+                    )
+                )
+            else:
+                entry.personal_quantity += added[card_id]
+                entry.updated_at = timestamp
+        await db.flush()
+        vault_items = await _load_profile_vault_results(db, user_id=user.id)
+        await write_audit_event(
+            db,
+            action=_IMPORT_AUDIT_ACTION,
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=user.id,
+            resource_type="user",
+            resource_id=user.id,
+            request_id=request_id,
+            metadata={"printing_count": len(card_ids), "total_quantity": added.total()},
+        )
+        await db.commit()
+        return ProfileVaultResult(owner=user, items=vault_items)
+    except ProfileVaultServiceError as exc:
+        await db.rollback()
+        await _write_profile_vault_failure_audit(
+            db,
+            action=_IMPORT_AUDIT_ACTION,
+            user_id=user_id,
+            request_id=request_id,
+            reason=exc.code,
+            item_count=len(items),
+        )
+        await db.commit()
+        raise
+    except (SQLAlchemyError, AuditWriteError) as exc:
+        await db.rollback()
+        failure = ProfileVaultServiceError(
+            status_code=500,
+            code="import_commit_failed",
+            message="The import could not be saved. No changes were made.",
+        )
+        await _write_profile_vault_failure_audit(
+            db,
+            action=_IMPORT_AUDIT_ACTION,
+            user_id=user_id,
+            request_id=request_id,
+            reason=failure.code,
+            item_count=len(items),
+        )
+        await db.commit()
+        raise failure from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+
 __all__ = [
+    "MAX_PROFILE_VAULT_QUANTITY",
     "ProfileVaultDbSession",
     "ProfileVaultEntryResult",
+    "ProfileVaultImportItem",
     "ProfileVaultNotFoundError",
     "ProfileVaultResult",
     "ProfileVaultSaveItem",
     "ProfileVaultServiceError",
     "ProfileVaultValidationError",
     "get_profile_vault",
+    "import_profile_vault",
     "profile_vault_total_quantity",
     "save_profile_vault",
 ]

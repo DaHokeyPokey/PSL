@@ -1,0 +1,409 @@
+"""Profile Vault import commit API (#112, AID-056): reviewed rows merge into the
+caller's own Vault, all of them or none.
+
+Route tests run on SQLite, like the preview's. The PostgreSQL behaviour (row locks,
+concurrent commits, rollback of flushed writes) is in tests/integration/test_postgres.py.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Generator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.db.session import get_db_session
+from app.main import app
+from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.audit.service import AuditWriteError, write_audit_event
+from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.imports import limits
+from app.modules.users.models import User
+from app.modules.vault import profile_vault
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
+from tests.support.season_api_fixtures import (
+    SQLiteSeasonSession,
+    _create_cancel_cleanup_sqlite_tables,
+    _set_record,
+    _user,
+    _verified_context,
+)
+
+URL = "/api/v1/imports/commit/profile-vault"
+NO_CHANGES = "No changes were made."
+SEEDED_AT = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+Quantities = dict[tuple[uuid.UUID, uuid.UUID], tuple[int, int]]
+
+
+class OrmSession(SQLiteSeasonSession):
+    # The base helper only records added rows; the commit needs them stored.
+    def add(self, value: object) -> None:
+        self.session.add(value)
+
+    async def flush(self) -> None:
+        self.session.flush()
+
+
+@dataclass(frozen=True)
+class Vault:
+    session: Session
+    user: User
+    other: User
+    printings: dict[str, CardPrinting]
+
+
+def _printing(
+    set_id: uuid.UUID, collector_number: str, name: str, **overrides: Any
+) -> CardPrinting:
+    values: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "scryfall_id": uuid.uuid4(),
+        "set_id": set_id,
+        "name": name,
+        "search_name": name.casefold(),
+        "collector_number": collector_number,
+        "colors": [],
+        "color_identity": [],
+        "keywords": [],
+        "image_uris": {},
+        "legalities": {},
+        "games": ["paper"],
+        "finishes": ["nonfoil"],
+        "is_allowed_for_beta": True,
+    }
+    values.update(overrides)
+    return CardPrinting(**values)
+
+
+def _entry(user: User, printing: CardPrinting, personal: int, floor: int = 0) -> ProfileVaultEntry:
+    return ProfileVaultEntry(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        card_printing_id=printing.id,
+        personal_quantity=personal,
+        season_floor_quantity=floor,
+        # The SQLite tables have no server defaults.
+        created_at=SEEDED_AT,
+        updated_at=SEEDED_AT,
+    )
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Generator[None]:
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def vault() -> Generator[Vault]:
+    shown = _set_record(code="new", name="New Set")
+    hidden = _set_record(code="hid", name="Hidden Set", is_allowed_for_beta=False)
+    printings = {
+        "opt": _printing(shown.id, "1", "Opt"),
+        "bolt": _printing(shown.id, "2", "Lightning Bolt"),
+        "pyroblast": _printing(shown.id, "3", "Pyroblast"),
+        "not_allowed": _printing(shown.id, "4", "Banned Card", is_allowed_for_beta=False),
+        "hidden_set": _printing(hidden.id, "5", "Hidden Card"),
+    }
+    user = _user()
+    other = _user(email="other@example.com", username="other")
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    with Session(engine, expire_on_commit=False) as session:
+        _create_cancel_cleanup_sqlite_tables(
+            session,
+            models=(
+                ScryfallSet,
+                CardPrinting,
+                User,
+                ProfileVaultEntry,
+                SeasonCardPoolEntry,
+                AuditLog,
+            ),
+        )
+        session.add_all([shown, hidden, user, other])
+        session.flush()
+        session.add_all(printings.values())
+        session.flush()
+        session.add_all(
+            [
+                _entry(user, printings["opt"], personal=2, floor=4),
+                _entry(user, printings["pyroblast"], personal=1),
+                _entry(other, printings["opt"], personal=7),
+                SeasonCardPoolEntry(
+                    id=uuid.uuid4(),
+                    season_id=uuid.uuid4(),
+                    user_id=user.id,
+                    card_printing_id=printings["opt"].id,
+                    quantity=3,
+                ),
+            ]
+        )
+        session.commit()
+        session.expunge_all()
+        app.dependency_overrides[get_db_session] = lambda: OrmSession(session)
+        app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+            user=user, permissions=("profile_vault.write",)
+        )
+        yield Vault(session=session, user=user, other=other, printings=printings)
+    engine.dispose()
+
+
+def _row(printing: CardPrinting, quantity: int, line_number: int | None = None) -> dict[str, Any]:
+    row: dict[str, Any] = {"card_printing_id": str(printing.id), "quantity": quantity}
+    if line_number is not None:
+        row["line_number"] = line_number
+    return row
+
+
+def _commit(*rows: dict[str, Any], request_id: str = "req-112") -> Any:
+    return TestClient(app).post(
+        URL, json={"rows": list(rows)}, headers={"x-request-id": request_id}
+    )
+
+
+def _quantities(session: Session) -> Quantities:
+    rows = session.execute(
+        select(
+            ProfileVaultEntry.user_id,
+            ProfileVaultEntry.card_printing_id,
+            ProfileVaultEntry.personal_quantity,
+            ProfileVaultEntry.season_floor_quantity,
+        )
+    ).all()
+    return {(user_id, card_id): (personal, floor) for user_id, card_id, personal, floor in rows}
+
+
+def _audits(session: Session) -> list[tuple[str, AuditOutcome, str | None, dict[str, Any]]]:
+    return [
+        (audit.action, audit.outcome, audit.request_id, audit.metadata_json)
+        for audit in session.scalars(select(AuditLog))
+    ]
+
+
+def _assert_rejected(
+    vault: Vault,
+    response: Any,
+    before: Quantities,
+    *,
+    code: str,
+    status_code: int = 422,
+    line_numbers: list[int] | None = None,
+) -> None:
+    assert response.status_code == status_code, response.text
+    error = response.json()["error"]
+    assert error["code"] == code
+    assert error["message"].endswith(NO_CHANGES)
+    assert error.get("details") == (
+        None if line_numbers is None else {"line_numbers": line_numbers}
+    )
+    assert _quantities(vault.session) == before
+    assert [
+        (action, outcome, metadata["reason"])
+        for action, outcome, _, metadata in _audits(vault.session)
+    ] == [("user.profile_vault_import", AuditOutcome.FAILED, code)]
+
+
+def test_reviewed_rows_add_to_personal_quantities_and_keep_the_season_floor(vault: Vault) -> None:
+    opt, bolt, pyroblast = (vault.printings[key] for key in ("opt", "bolt", "pyroblast"))
+    response = TestClient(app).post(
+        URL,
+        json={
+            # The request names no owner or season, and the server reads nothing else from a row.
+            "user_id": str(vault.other.id),
+            "season_id": str(uuid.uuid4()),
+            "rows": [
+                {**_row(opt, 3), "season_floor_quantity": 99, "personal_quantity": 50, "name": "X"},
+                _row(bolt, 1),
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    items = {item["card"]["id"]: item for item in response.json()["vault"]["items"]}
+    assert {
+        card_id: (item["personal_quantity"], item["season_floor_quantity"], item["total_quantity"])
+        for card_id, item in items.items()
+    } == {str(opt.id): (5, 4, 9), str(bolt.id): (1, 0, 1), str(pyroblast.id): (1, 0, 1)}
+    assert items[str(opt.id)]["card"]["name"] == "Opt"
+    assert _quantities(vault.session) == {
+        (vault.user.id, opt.id): (5, 4),
+        (vault.user.id, bolt.id): (1, 0),
+        (vault.user.id, pyroblast.id): (1, 0),
+        (vault.other.id, opt.id): (7, 0),
+    }
+    assert vault.session.scalar(select(func.sum(SeasonCardPoolEntry.quantity))) == 3
+
+
+def test_duplicate_rows_for_one_printing_are_summed_before_the_merge(vault: Vault) -> None:
+    opt = vault.printings["opt"]
+
+    response = _commit(_row(opt, 1, line_number=1), _row(opt, 2, line_number=4))
+
+    assert response.status_code == 200, response.text
+    assert _quantities(vault.session)[(vault.user.id, opt.id)] == (5, 4)
+
+
+def test_a_commit_writes_one_summary_audit_event_without_the_card_list(vault: Vault) -> None:
+    opt, bolt = vault.printings["opt"], vault.printings["bolt"]
+
+    response = _commit(_row(opt, 3), _row(opt, 1), _row(bolt, 2), request_id="req-112-audit")
+
+    assert response.status_code == 200, response.text
+    assert _audits(vault.session) == [
+        (
+            "user.profile_vault_import",
+            AuditOutcome.SUCCEEDED,
+            "req-112-audit",
+            {"printing_count": 2, "total_quantity": 6},
+        )
+    ]
+
+
+def test_an_empty_import_is_rejected(vault: Vault) -> None:
+    before = _quantities(vault.session)
+
+    _assert_rejected(vault, _commit(), before, code="import_no_rows")
+
+
+def test_more_rows_than_the_import_limit_reject_the_import(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "MAX_ROWS", 2)
+    opt = vault.printings["opt"]
+    before = _quantities(vault.session)
+
+    response = _commit(_row(opt, 1), _row(opt, 1), _row(opt, 1))
+
+    _assert_rejected(vault, response, before, code="import_row_limit_exceeded")
+
+
+@pytest.mark.parametrize("quantity", [0, -1, limits.MAX_ROW_QUANTITY + 1])
+def test_a_row_quantity_out_of_bounds_rejects_the_whole_import(vault: Vault, quantity: int) -> None:
+    before = _quantities(vault.session)
+
+    response = _commit(
+        _row(vault.printings["bolt"], 1, line_number=1),
+        _row(vault.printings["opt"], quantity, line_number=2),
+    )
+
+    _assert_rejected(vault, response, before, code="import_invalid_quantity", line_numbers=[2])
+
+
+@pytest.mark.parametrize("printing", ["unknown", "not_allowed", "hidden_set"])
+def test_an_unavailable_printing_rejects_the_whole_import(vault: Vault, printing: str) -> None:
+    card_id = uuid.uuid4() if printing == "unknown" else vault.printings[printing].id
+    before = _quantities(vault.session)
+
+    response = _commit(
+        _row(vault.printings["bolt"], 1, line_number=1),
+        {"card_printing_id": str(card_id), "quantity": 1, "line_number": 3},
+    )
+
+    _assert_rejected(
+        vault, response, before, code="import_printing_not_available", line_numbers=[3]
+    )
+
+
+@pytest.mark.parametrize(("added", "accepted"), [(1, True), (2, False)])
+def test_an_entry_total_past_the_vault_bound_rejects_the_whole_import(
+    vault: Vault, added: int, accepted: bool
+) -> None:
+    opt = vault.printings["opt"]
+    entry = vault.session.scalars(
+        select(ProfileVaultEntry).where(
+            ProfileVaultEntry.user_id == vault.user.id, ProfileVaultEntry.card_printing_id == opt.id
+        )
+    ).one()
+    # The floor is 4, so the entry totals one copy under the bound.
+    entry.personal_quantity = profile_vault.MAX_PROFILE_VAULT_QUANTITY - 5
+    vault.session.commit()
+    before = _quantities(vault.session)
+
+    response = _commit(
+        _row(vault.printings["bolt"], 1, line_number=1), _row(opt, added, line_number=2)
+    )
+
+    if accepted:
+        assert response.status_code == 200, response.text
+        totals = {
+            item["card"]["id"]: item["total_quantity"] for item in response.json()["vault"]["items"]
+        }
+        assert totals[str(opt.id)] == profile_vault.MAX_PROFILE_VAULT_QUANTITY
+    else:
+        _assert_rejected(
+            vault, response, before, code="import_vault_quantity_exceeded", line_numbers=[2]
+        )
+
+
+def test_a_database_failure_rolls_back_every_row(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail_on_success(db: Any, **kwargs: Any) -> Any:
+        if kwargs["outcome"] is AuditOutcome.SUCCEEDED:
+            raise AuditWriteError("Audit event could not be written.")
+        return await write_audit_event(db, **kwargs)
+
+    monkeypatch.setattr("app.modules.vault.profile_vault.write_audit_event", fail_on_success)
+    before = _quantities(vault.session)
+
+    # One row updates an entry and one inserts an entry; both writes were flushed.
+    response = _commit(_row(vault.printings["opt"], 3), _row(vault.printings["bolt"], 1))
+
+    _assert_rejected(vault, response, before, code="import_commit_failed", status_code=500)
+
+
+def test_commit_requires_authentication(vault: Vault) -> None:
+    del app.dependency_overrides[require_verified_user]
+
+    response = _commit(_row(vault.printings["opt"], 1))
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+
+
+def test_commit_requires_a_verified_email(vault: Vault) -> None:
+    del app.dependency_overrides[require_verified_user]
+    unverified = _verified_context(user=_user(id=vault.user.id, email_verified_at=None))
+    app.dependency_overrides[get_current_auth_context] = lambda: unverified
+
+    response = _commit(_row(vault.printings["opt"], 1))
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "email_verification_required"
+
+
+def test_commit_requires_the_profile_vault_write_permission(vault: Vault) -> None:
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        user=vault.user, permissions=("profile_decks.write", "profile_vault.read")
+    )
+    before = _quantities(vault.session)
+
+    response = _commit(_row(vault.printings["opt"], 1))
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert _quantities(vault.session) == before
+    assert _audits(vault.session) == []
+
+
+def test_openapi_commit_rows_carry_only_a_printing_quantity_and_line_number() -> None:
+    schemas = app.openapi()["components"]["schemas"]
+
+    assert set(schemas["ImportCommitRequest"]["properties"]) == {"rows"}
+    assert set(schemas["ImportCommitRow"]["properties"]) == {
+        "card_printing_id",
+        "quantity",
+        "line_number",
+    }
+    assert schemas["ImportCommitRow"]["required"] == ["card_printing_id", "quantity"]

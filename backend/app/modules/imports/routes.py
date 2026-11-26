@@ -1,8 +1,9 @@
-"""Import preview API (#111, AID-051).
+"""Import preview and commit API (#111, AID-051; #112, AID-056).
 
-Parses and resolves pasted text or an uploaded file for a destination and returns
-the result. It never writes: no Vault, deck, pool, import-session or audit rows.
-Request bodies are never logged.
+The preview routes parse and resolve pasted text or an uploaded file for a
+destination and return the result. They never write: no Vault, deck, pool,
+import-session or audit rows. The commit route adds reviewed rows to the caller's
+own Profile Vault, all of them or none. Request bodies are never logged.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
 from app.modules.auth.dependencies import require_permission, require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
@@ -20,12 +22,15 @@ from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportDestination, ImportKind
 from app.modules.imports.resolution import resolve_for_destination
 from app.modules.imports.schemas import (
+    ImportCommitRequest,
     ImportPreviewEnvelope,
     ImportPreviewResponse,
     ImportSourceFormat,
     ImportTextPreviewRequest,
 )
 from app.modules.imports.xlsx_parser import SheetChoice
+from app.modules.profile.schemas import ProfileVaultEnvelope
+from app.modules.vault import profile_vault
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
@@ -70,6 +75,33 @@ async def preview_file_import(
     await require_permission(_WRITE_PERMISSIONS[destination])(context)
     data = await _read_import_body(request)
     return await _preview(db, destination, data=data, filename=filename, worksheet=worksheet)
+
+
+@router.post("/commit/profile-vault", response_model=ProfileVaultEnvelope)
+async def commit_profile_vault_import(
+    payload: ImportCommitRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(
+        require_permission(_WRITE_PERMISSIONS[ImportDestination.PROFILE_VAULT])
+    ),
+    db: profile_vault.ProfileVaultDbSession = Depends(get_db_session),
+) -> ProfileVaultEnvelope:
+    """Add reviewed rows to the caller's own Profile Vault: every row, or none."""
+    try:
+        result = await profile_vault.import_profile_vault(
+            db,
+            user_id=context.user.id,
+            items=[row.to_service_item() for row in payload.rows],
+            request_id=request_id_from_request(request),
+        )
+    except profile_vault.ProfileVaultServiceError as exc:
+        raise ApiError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            details=exc.details,
+        ) from exc
+    return ProfileVaultEnvelope.from_result(result)
 
 
 async def _read_import_body(request: Request) -> bytes:
