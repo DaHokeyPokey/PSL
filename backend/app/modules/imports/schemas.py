@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.cards.services import CardSearchResult
@@ -76,7 +76,12 @@ class ImportDeckCommitRow(BaseModel):
 
     card_printing_id: uuid.UUID
     quantity: int
-    section: SourceSection
+    section: SourceSection = Field(
+        description=(
+            "Only `mainboard` and `commander` rows can be committed; commander rows count "
+            "toward the deck. A row from any other section rejects the whole import."
+        )
+    )
     # The preview row's line number, only echoed back to point at rejected rows.
     line_number: int | None = None
 

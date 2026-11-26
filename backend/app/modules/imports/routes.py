@@ -199,7 +199,12 @@ async def commit_profile_deck_import(
     ),
     db: profile_decks.ProfileDeckDbSession = Depends(get_db_session),
 ) -> ProfileDeckEnvelope:
-    """Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none."""
+    """Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.
+
+    Only `mainboard` and `commander` rows are accepted; PSL has no commander zone, so
+    commander rows count toward the deck.
+    A row from any other section rejects the whole import.
+    """
     try:
         # Before a service item is built for every row; the service checks again.
         profile_decks.check_import_row_count(len(payload.rows))

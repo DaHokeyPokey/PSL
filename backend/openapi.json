@@ -1692,7 +1692,8 @@
             "type": "integer"
           },
           "section": {
-            "$ref": "#/components/schemas/SourceSection"
+            "$ref": "#/components/schemas/SourceSection",
+            "description": "Only `mainboard` and `commander` rows can be committed; commander rows count toward the deck. A row from any other section rejects the whole import."
           }
         },
         "required": [
@@ -11082,7 +11083,7 @@
     },
     "/api/v1/imports/commit/profile-deck": {
       "post": {
-        "description": "Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.",
+        "description": "Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.\n\nOnly `mainboard` and `commander` rows are accepted; PSL has no commander zone, so\ncommander rows count toward the deck.\nA row from any other section rejects the whole import.",
         "operationId": "commit_profile_deck_import_api_v1_imports_commit_profile_deck_post",
         "requestBody": {
           "content": {

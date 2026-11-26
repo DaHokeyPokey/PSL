@@ -845,6 +845,10 @@ def _import_rejected(
     )
 
 
+def _has_valid_quantity(item: ProfileDeckImportItem) -> bool:
+    return 0 < item.quantity <= limits.MAX_ROW_QUANTITY
+
+
 async def import_profile_deck(
     db: DeckDbSession,
     *,
@@ -873,9 +877,7 @@ async def import_profile_deck(
                 "Only mainboard and commander rows can be added to a deck.",
                 excluded,
             )
-        bad_quantities = [
-            item for item in items if not 0 < item.quantity <= limits.MAX_ROW_QUANTITY
-        ]
+        bad_quantities = [item for item in items if not _has_valid_quantity(item)]
         if bad_quantities:
             raise _import_rejected(
                 "import_invalid_quantity",
@@ -932,7 +934,8 @@ async def import_profile_deck(
             deck_id=None,
             request_id=request_id,
             reason=exc.code,
-            card_count=len(items),
+            # Copies, as a deck save counts them; a row with an invalid quantity adds none.
+            card_count=sum(item.quantity for item in items if _has_valid_quantity(item)),
         )
         await db.commit()
         raise

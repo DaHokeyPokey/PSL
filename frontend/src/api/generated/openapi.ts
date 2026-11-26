@@ -444,6 +444,10 @@ export interface paths {
         /**
          * Commit Profile Deck Import
          * @description Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.
+         *
+         *     Only `mainboard` and `commander` rows are accepted; PSL has no commander zone, so
+         *     commander rows count toward the deck.
+         *     A row from any other section rejects the whole import.
          */
         post: operations["commit_profile_deck_import_api_v1_imports_commit_profile_deck_post"];
         delete?: never;
@@ -2352,6 +2356,7 @@ export interface components {
             line_number?: number | null;
             /** Quantity */
             quantity: number;
+            /** @description Only `mainboard` and `commander` rows can be committed; commander rows count toward the deck. A row from any other section rejects the whole import. */
             section: components["schemas"]["SourceSection"];
         };
         /**

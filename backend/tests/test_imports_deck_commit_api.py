@@ -25,6 +25,7 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck
 from app.modules.imports import limits
 from app.modules.users.models import User
@@ -152,7 +153,7 @@ def _commit(
 
 def _state(session: Session) -> State:
     """The decks, deck cards and Vault entries, to show a rejected commit changed nothing."""
-    profile_decks = {
+    deck_rows = {
         (deck.user_id, deck.name, deck.sort_order) for deck in session.scalars(select(ProfileDeck))
     }
     cards = Counter(
@@ -171,7 +172,7 @@ def _state(session: Session) -> State:
             )
         ).all()
     )
-    return profile_decks, cards, vault
+    return deck_rows, cards, vault
 
 
 def _deck_cards(session: Session, deck_id: str) -> Counter[uuid.UUID]:
@@ -369,11 +370,13 @@ def test_a_row_quantity_out_of_bounds_rejects_the_whole_import(decks: Decks, qua
     before = _state(decks.session)
 
     response = _commit(
-        _row(decks.printings["bolt"], 1, line_number=1),
+        _row(decks.printings["bolt"], 3, line_number=1),
         _row(decks.printings["opt"], quantity, line_number=2),
     )
 
     _assert_rejected(decks, response, before, code="import_invalid_quantity", line_numbers=[2])
+    # Only the rows with a valid quantity count toward the audited copies.
+    assert _audits(decks.session)[0][3]["card_count"] == 3
 
 
 def test_a_deck_of_exactly_the_card_limit_is_committed(
@@ -432,13 +435,16 @@ def test_an_unavailable_printing_rejects_the_whole_import(decks: Decks, printing
 def test_the_deck_name_rules_reject_the_whole_import(decks: Decks, name: str, code: str) -> None:
     before = _state(decks.session)
 
-    response = _commit(_row(decks.printings["opt"], 1), name=name)
+    opt = decks.printings["opt"]
+
+    response = _commit(_row(opt, 1), _row(opt, 2, "commander"), name=name)
 
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == code
     assert _state(decks.session) == before
+    # The failure audit counts copies, as a deck save does, not rows.
     assert [(action, outcome, meta) for action, outcome, _, meta in _audits(decks.session)] == [
-        ("deck.save", AuditOutcome.FAILED, {"reason": code, "card_count": 1})
+        ("deck.save", AuditOutcome.FAILED, {"reason": code, "card_count": 3})
     ]
 
 
@@ -525,6 +531,39 @@ def test_a_failure_after_the_writes_rolls_back_the_deck_and_its_cards(
     assert _audits(decks.session) == []
 
 
+def test_a_printing_the_card_save_rejects_after_the_deck_was_made_rolls_it_back(
+    decks: Decks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load_card_printings = profile_decks._load_card_printings
+    lookups = 0
+
+    async def gone_on_the_second_lookup(db: Any, **kwargs: Any) -> Any:
+        # The import's own check finds the printing; the card save's check, later in the
+        # same transaction, does not.
+        nonlocal lookups
+        lookups += 1
+        return await load_card_printings(db, **kwargs) if lookups == 1 else {}
+
+    monkeypatch.setattr(profile_decks, "_load_card_printings", gone_on_the_second_lookup)
+    before = _state(decks.session)
+
+    response = _commit(_row(decks.printings["opt"], 2), request_id="req-113-race")
+
+    assert lookups == 2
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "card_printing_not_available"
+    # The deck and its create audit were flushed; neither survives, nor does any card.
+    assert _state(decks.session) == before
+    assert _audits(decks.session) == [
+        (
+            "deck.save",
+            AuditOutcome.FAILED,
+            "req-113-race",
+            {"reason": "card_printing_not_available", "card_count": 2},
+        )
+    ]
+
+
 def test_commit_requires_authentication(decks: Decks) -> None:
     del app.dependency_overrides[require_verified_user]
 
@@ -575,7 +614,14 @@ def test_openapi_deck_commit_carries_the_deck_fields_and_sectioned_rows() -> Non
         "line_number",
     }
     assert schemas["ImportDeckCommitRow"]["required"] == ["card_printing_id", "quantity", "section"]
-    created = document["paths"]["/api/v1/imports/commit/profile-deck"]["post"]["responses"]["201"]
-    assert created["content"]["application/json"]["schema"] == {
+    operation = document["paths"]["/api/v1/imports/commit/profile-deck"]["post"]
+    assert operation["responses"]["201"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ProfileDeckEnvelope"
     }
+    # The schema lists every source section; the descriptions say which ones commit.
+    for description in (
+        schemas["ImportDeckCommitRow"]["properties"]["section"]["description"],
+        operation["description"],
+    ):
+        assert "Only `mainboard` and `commander` rows" in description
+        assert "any other section rejects the whole import" in description
