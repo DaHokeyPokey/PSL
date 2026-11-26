@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1587,6 +1587,101 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByText("No schedule available.")).toBeNull();
     expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
     expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps the newly opened season's schedule when an earlier season's generate finishes", async () => {
+    let resolveGenerate: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        upcomingListResponse([
+          seasonDetail({
+            id: "season-1",
+            lifecycle_phase: "scheduled",
+            name: "July League",
+            season_start_date: "2026-07-04",
+            status: "scheduled"
+          }),
+          seasonDetail({
+            id: "season-2",
+            lifecycle_phase: "scheduled",
+            name: "August League",
+            season_start_date: "2026-08-01",
+            status: "scheduled"
+          })
+        ])
+      )
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
+      .mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          resolveGenerate = resolve;
+        })
+      )
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const [julyExpand] = await screen.findAllByRole("button", { name: "Expand upcoming season" });
+    fireEvent.click(julyExpand);
+    const julySchedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(julySchedule).getByRole("button", { name: "Expand schedule" }));
+    fireEvent.click(await within(julySchedule).findByRole("button", { name: "Generate schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/schedule/draft/generate",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    const augustSchedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(augustSchedule).getByRole("button", { name: "Expand schedule" }));
+    expect(await within(augustSchedule).findByText("No schedule available.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      9,
+      "/api/v1/seasons/season-2/schedule?view=published",
+      expect.objectContaining({ credentials: "include" })
+    );
+
+    await act(async () => {
+      resolveGenerate(upcomingDraftScheduleResponse());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(augustSchedule).queryByText("commish vs embermage")).toBeNull();
+    expect(screen.queryByText("Schedule generated.")).toBeNull();
+    expect(within(augustSchedule).getByText("No schedule available.")).toBeTruthy();
+    expect(within(augustSchedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
+    expect(within(augustSchedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("does not offer Generate schedule to a user who can read but not write schedules", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.read"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
+      .mockResolvedValueOnce(scheduleNotFoundResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await screen.findAllByText("Upcoming Seasons");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+
+    expect(await within(schedule).findByText("No schedule available.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
   });
 
   it("loads an upcoming draft schedule and confirms shuffle changes", async () => {

@@ -10,9 +10,11 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
+import { useAuthSession } from "../../app/AuthSessionContext";
+import { hasPermission } from "../../auth/permissions";
 import {
   SeasonDetail,
   SeasonInviteCandidate,
@@ -96,6 +98,17 @@ export function UpcomingSeasonsPage() {
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const session = useAuthSession();
+  // Matches the backend: the Admin role bypasses permission checks.
+  const canWriteSchedule =
+    session.status === "authenticated" &&
+    (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "schedule.write"));
+  // Live selection for async handlers, whose closures keep the season they started with.
+  const selectedSeasonIdRef = useRef(selectedSeasonId);
+
+  useEffect(() => {
+    selectedSeasonIdRef.current = selectedSeasonId;
+  }, [selectedSeasonId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -375,18 +388,28 @@ export function UpcomingSeasonsPage() {
     if (!selectedSeason) {
       return;
     }
+    const seasonId = selectedSeason.id;
+    // The commissioner may open another season while this runs; its panel must keep its own state.
+    const isStillSelected = () => selectedSeasonIdRef.current === seasonId;
     setIsScheduleMutating(true);
     setNotice(null);
     setError(null);
     try {
-      const generatedSchedule = await generateDraftSchedule(selectedSeason.id, false);
+      const generatedSchedule = await generateDraftSchedule(seasonId, false);
+      if (!isStillSelected()) {
+        return;
+      }
       setSchedule(generatedSchedule);
       setSchedulePageIndex(0);
       setNotice("Schedule generated.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "Schedule could not be generated."));
+      if (isStillSelected()) {
+        setError(safeSeasonError(caught, "Schedule could not be generated."));
+      }
     } finally {
-      setIsScheduleMutating(false);
+      if (isStillSelected()) {
+        setIsScheduleMutating(false);
+      }
     }
   }
 
@@ -1057,7 +1080,7 @@ export function UpcomingSeasonsPage() {
                       {!isScheduleLoading && hasLoadedSchedule && !schedule ? (
                         <p>No schedule available.</p>
                       ) : null}
-                      {!isScheduleLoading && hasLoadedSchedule && !schedule && canGenerateSchedule ? (
+                      {!isScheduleLoading && hasLoadedSchedule && !schedule && canGenerateSchedule && canWriteSchedule ? (
                         <button
                           className="button psl-vault-action-button"
                           disabled={isScheduleMutating}
