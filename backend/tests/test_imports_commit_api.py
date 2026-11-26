@@ -279,8 +279,9 @@ def test_an_empty_import_is_rejected(vault: Vault) -> None:
     _assert_rejected(vault, _commit(), before, code="import_no_rows")
 
 
+@pytest.mark.parametrize("valid_rows", [True, False], ids=["valid_rows", "empty_objects"])
 def test_more_rows_than_the_import_limit_are_rejected_before_the_service_runs(
-    vault: Vault, monkeypatch: pytest.MonkeyPatch
+    vault: Vault, monkeypatch: pytest.MonkeyPatch, valid_rows: bool
 ) -> None:
     calls: list[object] = []
 
@@ -289,15 +290,17 @@ def test_more_rows_than_the_import_limit_are_rejected_before_the_service_runs(
 
     monkeypatch.setattr(limits, "MAX_ROWS", 2)
     monkeypatch.setattr("app.modules.vault.profile_vault.import_profile_vault", record)
-    opt = vault.printings["opt"]
+    row = _row(vault.printings["opt"], 1) if valid_rows else {}
     before = _quantities(vault.session)
 
-    response = _commit(_row(opt, 1), _row(opt, 1), _row(opt, 1))
+    response = _commit(row, row, row)
 
     assert response.status_code == 422, response.text
     error = response.json()["error"]
     assert error["code"] == "import_row_limit_exceeded"
     assert error["message"] == f"Import must have 2 rows or fewer. {NO_CHANGES}"
+    # The count is checked before any row is validated, so no row errors come back.
+    assert "details" not in error
     assert calls == []
     assert _quantities(vault.session) == before
     assert _audits(vault.session) == []
@@ -368,6 +371,29 @@ def test_a_streamed_body_over_the_cap_stops_at_the_chunk_that_crosses_it(vault: 
     # The opening chunk, then four padding chunks.
     assert (status, body["error"]["code"], pulled) == (413, "import_too_large", 5)
     assert _audits(vault.session) == []
+
+
+def test_an_understated_length_still_stops_at_the_chunk_that_crosses_the_cap(
+    vault: Vault,
+) -> None:
+    chunk = b" " * (limits.MAX_FILE_BYTES // 4 + 1)
+
+    status, body, pulled = _raw_post([b'{"rows": [', *[chunk] * 6, b"]}"], content_length=10)
+
+    assert (status, body["error"]["code"], pulled) == (413, "import_too_large", 5)
+    assert _audits(vault.session) == []
+
+
+def test_a_body_streamed_in_chunks_under_the_cap_is_replayed_and_committed(vault: Vault) -> None:
+    opt = vault.printings["opt"]
+    row = json.dumps(_row(opt, 3)).encode()
+
+    status, body, pulled = _raw_post([b'{"rows": [', row[:20], row[20:], b"]}"])
+
+    assert (status, pulled) == (200, 4)
+    totals = {item["card"]["id"]: item["personal_quantity"] for item in body["vault"]["items"]}
+    assert totals[str(opt.id)] == 5
+    assert _quantities(vault.session)[(vault.user.id, opt.id)] == (5, 4)
 
 
 def test_one_row_with_a_huge_ignored_field_over_the_cap_is_rejected(vault: Vault) -> None:

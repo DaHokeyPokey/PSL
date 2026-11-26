@@ -9,6 +9,7 @@ own Profile Vault, all of them or none. Request bodies are never logged.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -85,8 +86,11 @@ class _CappedBodyRoute(APIRoute):
     """Reads the body under the import byte cap before FastAPI parses it (AID-060).
 
     FastAPI still parses and documents the JSON body itself; it only ever sees a body
-    that passed the cap.
+    that passed the cap and `check_body`.
     """
+
+    def check_body(self, body: bytes) -> None:
+        """Check the capped bytes before FastAPI parses them; nothing by default."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
@@ -97,9 +101,9 @@ class _CappedBodyRoute(APIRoute):
             except ValueError:
                 declared = 0  # No usable length; the streaming check still applies.
             limits.check_source_size(declared, limit=limits.MAX_FILE_BYTES)
-            pending: list[Message] = [
-                {"type": "http.request", "body": await _read_import_body(request)}
-            ]
+            body = await _read_import_body(request)
+            self.check_body(body)
+            pending: list[Message] = [{"type": "http.request", "body": body}]
 
             async def replay() -> Message:
                 # The read body once, then the real channel (for a disconnect).
@@ -108,6 +112,28 @@ class _CappedBodyRoute(APIRoute):
             return await handler(Request(request.scope, replay))
 
         return capped_handler
+
+
+class _ProfileVaultCommitRoute(_CappedBodyRoute):
+    def check_body(self, body: bytes) -> None:
+        # Count the rows before FastAPI validates each one (AID-063). Malformed JSON or
+        # another shape is left to FastAPI's own error response.
+        try:
+            document = json.loads(body)
+        except ValueError, RecursionError:
+            return
+        rows = document.get("rows") if isinstance(document, dict) else None
+        if isinstance(rows, list):
+            try:
+                profile_vault.check_import_row_count(len(rows))
+            except profile_vault.ProfileVaultServiceError as exc:
+                raise _api_error(exc) from exc
+
+
+def _api_error(exc: profile_vault.ProfileVaultServiceError) -> ApiError:
+    return ApiError(
+        status_code=exc.status_code, code=exc.code, message=exc.message, details=exc.details
+    )
 
 
 async def commit_profile_vault_import(
@@ -129,12 +155,7 @@ async def commit_profile_vault_import(
             request_id=request_id_from_request(request),
         )
     except profile_vault.ProfileVaultServiceError as exc:
-        raise ApiError(
-            status_code=exc.status_code,
-            code=exc.code,
-            message=exc.message,
-            details=exc.details,
-        ) from exc
+        raise _api_error(exc) from exc
     return ProfileVaultEnvelope.from_result(result)
 
 
@@ -144,7 +165,7 @@ router.add_api_route(
     commit_profile_vault_import,
     methods=["POST"],
     response_model=ProfileVaultEnvelope,
-    route_class_override=_CappedBodyRoute,
+    route_class_override=_ProfileVaultCommitRoute,
 )
 
 
