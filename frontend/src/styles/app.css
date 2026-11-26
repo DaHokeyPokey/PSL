@@ -8844,6 +8844,84 @@ html.psl-document-vault {
   border: 0;
 }
 
+/* Six review columns need more room than the source form; the table still scrolls sideways on phones. */
+.psl-vault-modal:has(.psl-import-review) {
+  width: min(64rem, 100%);
+  /* A shrinkable track, so the wide table scrolls inside its container instead of widening the dialog. */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.psl-import-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.psl-import-summary dt {
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+}
+
+.psl-import-summary dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.psl-import-filters,
+.psl-import-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.psl-import-filters .button[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  background: var(--psl-gold-soft);
+}
+
+.psl-import-pager .button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.psl-import-review-table td {
+  overflow-wrap: anywhere;
+}
+
+.psl-import-status {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.psl-import-status-exact {
+  background: var(--psl-green-soft);
+}
+
+.psl-import-status-inferred {
+  background: var(--psl-blue-soft);
+}
+
+.psl-import-status-ambiguous {
+  background: var(--psl-gold-soft);
+}
+
+.psl-import-status-unresolved,
+.psl-import-status-parse_error {
+  background: var(--psl-red-soft);
+}
+
+/* A section the destination skips, not a missing card: outlined and muted instead of the error fill. */
+.psl-import-status-unsupported {
+  border: 1px dashed var(--psl-border-soft);
+  color: var(--psl-text-muted);
+}
+
 @keyframes floatCard {
   0%,
   100% {
