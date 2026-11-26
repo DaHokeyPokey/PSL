@@ -140,6 +140,15 @@ describe("Profile import wizard source step", () => {
     );
     expectNoCommitRequest(fetchMock);
 
+    // Tab order follows the page from the focused step heading: forward to Back, back to the header close.
+    const readyHeading = within(dialog).getByRole("heading", { name: "Preview ready" });
+    expect(document.activeElement).toBe(readyHeading);
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Back" }));
+    readyHeading.focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close import" }));
+
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
     expect((within(dialog).getByRole("textbox", { name: "Card list" }) as HTMLTextAreaElement).value).toBe(
       "4 Lightning Bolt"
@@ -288,6 +297,8 @@ describe("Profile import wizard source step", () => {
     const heading = await within(dialog).findByRole("heading", { name: "Choose a worksheet" });
     expect(document.activeElement).toBe(heading);
     expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Main", "Sideboard"]);
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Back" }));
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
     expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
     expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
@@ -307,6 +318,33 @@ describe("Profile import wizard source step", () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     await user.tab({ shift: true });
     expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("keeps keyboard focus inside the dialog after a pending preview fails", async () => {
+    const user = userEvent.setup();
+    const { dialog, resolvePreview } = await startPendingFilePreview(user);
+
+    resolvePreview(
+      jsonResponse(
+        {
+          error: {
+            code: "import_unsupported_format",
+            message: "Upload a .txt, .csv, .tsv or .xlsx file whose content matches its type."
+          }
+        },
+        { status: 422 }
+      )
+    );
+    await within(dialog).findByRole("alert");
+    expect(previewButton(dialog).disabled).toBe(false);
+
+    // Focus is still parked on the dialog itself, so both directions must land on its edges.
+    expect(document.activeElement).toBe(dialog);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(previewButton(dialog));
+    dialog.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close import" }));
   });
 
   it("stays on the source step with a neutral error when the preview fails", async () => {

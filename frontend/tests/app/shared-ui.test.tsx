@@ -73,6 +73,22 @@ describe("ConfirmationDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("moves focus from the dialog itself to its edges instead of out of the dialog", async () => {
+    const user = userEvent.setup();
+    render(<DialogHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Open confirmation" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm action" });
+
+    dialog.focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Confirm" }));
+
+    dialog.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close confirmation" }));
+  });
+
   it("wraps focus at each radio group's tab stop and skips controls in a disabled fieldset", async () => {
     const user = userEvent.setup();
     render(

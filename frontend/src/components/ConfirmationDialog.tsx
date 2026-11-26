@@ -61,10 +61,21 @@ export function ConfirmationDialog({
 
     const first = focusable[0];
     const last = focusable.at(-1)!;
-    if (event.shiftKey && document.activeElement === first) {
+    const active = document.activeElement;
+    // From the dialog itself or a tabIndex=-1 element in it, native Tab could leave the dialog,
+    // so move to the neighbouring candidate in document order, wrapping at the edges.
+    if (!focusable.includes(active as HTMLElement)) {
+      event.preventDefault();
+      const neighbour =
+        active && dialogRef.current?.contains(active) ? adjacentCandidate(focusable, active, event.shiftKey) : undefined;
+      (neighbour ?? (event.shiftKey ? last : first)).focus();
+      return;
+    }
+
+    if (event.shiftKey && active === first) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && active === last) {
       event.preventDefault();
       first.focus();
     }
@@ -99,6 +110,19 @@ export function ConfirmationDialog({
       </section>
     </div>
   );
+}
+
+function adjacentCandidate(focusable: HTMLElement[], from: Element, backwards: boolean): HTMLElement | undefined {
+  if (!backwards) {
+    // Descendants count as following, so from the dialog root this is the first candidate.
+    return focusable.find((candidate) => (from.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  }
+  return focusable
+    .filter((candidate) => {
+      const position = from.compareDocumentPosition(candidate);
+      return (position & Node.DOCUMENT_POSITION_PRECEDING) !== 0 && (position & Node.DOCUMENT_POSITION_CONTAINS) === 0;
+    })
+    .at(-1);
 }
 
 function getFocusableElements(dialog: HTMLElement | null): HTMLElement[] {
