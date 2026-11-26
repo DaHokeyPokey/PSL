@@ -92,8 +92,11 @@ test("previews only the chosen worksheet of a multi-sheet workbook and closes wi
     await expect(sheets.nth(index)).not.toBeChecked();
   }
 
+  const continueButton = dialog.getByRole("button", { name: "Continue" });
+  await expect(continueButton).toBeDisabled();
   await dialog.getByRole("radio", { name: "Collection", exact: true }).check();
-  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(continueButton).toBeEnabled();
+  await continueButton.click();
   await expectPreviewOf(dialog, collectionCards, [...deckNames, ...wishlistCards]);
 
   // Back keeps the chosen sheet (#119); another sheet previews on its own.
@@ -101,7 +104,7 @@ test("previews only the chosen worksheet of a multi-sheet workbook and closes wi
   await expect(dialog.getByRole("heading", { name: "Choose a worksheet" })).toBeVisible();
   await expect(dialog.getByRole("radio", { name: "Collection", exact: true })).toBeChecked();
   await dialog.getByRole("radio", { name: "Decks", exact: true }).check();
-  await dialog.getByRole("button", { name: "Continue" }).click();
+  await continueButton.click();
   await expectPreviewOf(dialog, deckNames, [...collectionCards, ...wishlistCards]);
 
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
@@ -115,7 +118,9 @@ test("previews only the chosen worksheet of a multi-sheet workbook and closes wi
   for (const request of previews) {
     expect(new URL(request.url()).searchParams.get("filename")).toBe(workbookName);
     expect(decodeURIComponent(request.url())).not.toContain(workbookDir);
-    expect(Object.values(await request.allHeaders()).join("\n")).not.toContain(workbookDir);
+    // A boolean, so a failure never prints the headers (the session cookie) into CI logs.
+    const headers = Object.values(await request.allHeaders());
+    expect(headers.some((value) => value.includes(workbookDir)), "no request header carries the local directory").toBe(false);
   }
 
   await page.reload();
