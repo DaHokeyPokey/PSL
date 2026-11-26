@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClientError } from "../../src/api/client";
-import { loadSandboxStatus, switchSandboxUser, updateSandboxClock } from "../../src/api/sandbox";
+import {
+  completeSandboxWeek,
+  loadSandboxStatus,
+  switchSandboxUser,
+  updateSandboxClock
+} from "../../src/api/sandbox";
 
 vi.unmock("../../src/api/sandbox");
 
@@ -187,5 +192,83 @@ describe("switchSandboxUser", () => {
       "/api/v1/sandbox/switch-user",
       expect.objectContaining({ body: JSON.stringify({ user_id: "user-2" }), method: "POST" })
     );
+  });
+});
+
+describe("completeSandboxWeek", () => {
+  it("posts include_current_user for the season and normalizes the summary to camelCase", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        phase: "regular_season",
+        week_completed: 2,
+        sandbox_date: "2026-06-09",
+        clock_advanced: true,
+        playoffs_finalized: false,
+        players: [
+          {
+            user_id: "user-2",
+            username: "commish",
+            cards_added: 5,
+            remaining_allowance: 0,
+            deck_card_count: 45,
+            matches_reported: 1,
+            errors: []
+          }
+        ],
+        open_matches: [{ match_id: "match-1", reason: "excluded_player", error_code: null }]
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await completeSandboxWeek("season-1", true);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/sandbox/seasons/season-1/complete-week",
+      expect.objectContaining({ body: JSON.stringify({ include_current_user: true }), method: "POST" })
+    );
+    expect(result).toEqual({
+      phase: "regular_season",
+      weekCompleted: 2,
+      sandboxDate: "2026-06-09",
+      clockAdvanced: true,
+      playoffsFinalized: false,
+      players: [
+        {
+          userId: "user-2",
+          username: "commish",
+          cardsAdded: 5,
+          remainingAllowance: 0,
+          deckCardCount: 45,
+          matchesReported: 1,
+          errors: []
+        }
+      ],
+      openMatches: [{ matchId: "match-1", reason: "excluded_player", errorCode: null }]
+    });
+  });
+
+  it("rejects with the server's guidance when the week is not available (409)", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        {
+          error: {
+            code: "sandbox_week_not_available",
+            message: "Generate and publish the playoff bracket, then jump to Playoffs start."
+          }
+        },
+        { status: 409 }
+      )
+    ) as unknown as typeof fetch;
+
+    await expect(completeSandboxWeek("season-1", false)).rejects.toMatchObject({
+      code: "sandbox_week_not_available",
+      userMessage: "Generate and publish the playoff bracket, then jump to Playoffs start."
+    });
+  });
+
+  it("rejects a malformed summary", async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ phase: "regular_season" })) as unknown as typeof fetch;
+
+    await expect(completeSandboxWeek("season-1", false)).rejects.toThrow("Invalid sandbox week response.");
   });
 });

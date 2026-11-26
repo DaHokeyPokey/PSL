@@ -5850,6 +5850,69 @@ html.psl-document-vault {
   min-height: 0;
 }
 
+/* Season sandbox toolbar (test-only): in normal flow below the sticky navbar, never over it. */
+.psl-sandbox-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid var(--accent-gold);
+  background: rgba(50, 38, 24, 0.92);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.psl-sandbox-toolbar-row,
+.psl-sandbox-toolbar-tools,
+.psl-sandbox-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.psl-sandbox-toolbar-tools {
+  gap: 0.5rem 1.25rem;
+}
+
+/* A long option label (name, username and role marks) must not widen the page on a narrow screen. */
+.psl-sandbox-toolbar,
+.psl-sandbox-toolbar-group,
+.psl-sandbox-toolbar .select,
+.psl-sandbox-toolbar select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.psl-sandbox-toolbar-date {
+  font-weight: 700;
+}
+
+.psl-sandbox-toolbar-date-input {
+  width: auto;
+}
+
+.psl-sandbox-toolbar-summary {
+  flex-basis: 100%;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-sandbox-toolbar-summary ul {
+  margin: 0.25rem 0 0.4rem 1.25rem;
+  list-style: disc;
+}
+
+.psl-app.psl-app-vault:has(> .psl-sandbox-toolbar) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+/* The vault page has a fixed height, so a long week summary scrolls inside the toolbar. */
+.psl-app.psl-app-vault > .psl-sandbox-toolbar {
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+
 .league-title,
 .login-button,
 .psl-brand,

@@ -5,6 +5,7 @@ import type { SeasonStatus } from "./seasons";
 
 const INVALID_STATUS = "Invalid sandbox status response.";
 const INVALID_CLOCK = "Invalid sandbox clock response.";
+const INVALID_WEEK = "Invalid sandbox week response.";
 // Mirrors the server's MAX_CLOCK_OFFSET (3653 days) in backend/app/modules/sandbox/services.py.
 const MAX_SANDBOX_OFFSET_SECONDS = 3653 * 86_400;
 
@@ -53,6 +54,36 @@ export interface SandboxStatus {
   users: SandboxUserSummary[];
 }
 
+export interface SandboxCompletedPlayer {
+  userId: string;
+  username: string;
+  cardsAdded: number;
+  // Null in the playoffs.
+  remainingAllowance: number | null;
+  // Null when no Sandbox Deck was saved (see errors).
+  deckCardCount: number | null;
+  matchesReported: number;
+  errors: string[];
+}
+
+export interface SandboxOpenMatch {
+  matchId: string;
+  reason: "excluded_player" | "no_sandbox_deck" | "disputed" | "error";
+  errorCode: string | null;
+}
+
+export interface SandboxCompleteWeekResult {
+  phase: string;
+  // Null in the playoffs.
+  weekCompleted: number | null;
+  sandboxDate: string;
+  // False when failed work held the clock; a retry runs the same week.
+  clockAdvanced: boolean;
+  playoffsFinalized: boolean;
+  players: SandboxCompletedPlayer[];
+  openMatches: SandboxOpenMatch[];
+}
+
 // The backend takes exactly one of these.
 export type SandboxClockUpdate =
   | { reset: true }
@@ -87,6 +118,49 @@ export async function switchSandboxUser(userId: string): Promise<void> {
     body: { user_id: userId },
     method: "POST"
   });
+}
+
+// A 409 (sandbox_week_not_available) carries the next step as its message.
+export async function completeSandboxWeek(
+  seasonId: string,
+  includeCurrentUser: boolean
+): Promise<SandboxCompleteWeekResult> {
+  const response = await apiFetch<unknown>(`/sandbox/seasons/${encodeURIComponent(seasonId)}/complete-week`, {
+    body: { include_current_user: includeCurrentUser },
+    method: "POST"
+  });
+  return normalizeCompleteWeek(response);
+}
+
+function normalizeCompleteWeek(value: unknown): SandboxCompleteWeekResult {
+  const result = requireRecord(value, INVALID_WEEK);
+  return {
+    phase: readString(result, "phase", INVALID_WEEK),
+    weekCompleted: typeof result.week_completed === "number" ? result.week_completed : null,
+    sandboxDate: readString(result, "sandbox_date", INVALID_WEEK),
+    clockAdvanced: result.clock_advanced === true,
+    playoffsFinalized: result.playoffs_finalized === true,
+    players: readArray(result, "players").map((item) => {
+      const player = requireRecord(item, INVALID_WEEK);
+      return {
+        userId: readString(player, "user_id", INVALID_WEEK),
+        username: readString(player, "username", INVALID_WEEK),
+        cardsAdded: readNumber(player, "cards_added", INVALID_WEEK),
+        remainingAllowance: typeof player.remaining_allowance === "number" ? player.remaining_allowance : null,
+        deckCardCount: typeof player.deck_card_count === "number" ? player.deck_card_count : null,
+        matchesReported: readNumber(player, "matches_reported", INVALID_WEEK),
+        errors: readArray(player, "errors").filter((error): error is string => typeof error === "string")
+      };
+    }),
+    openMatches: readArray(result, "open_matches").map((item) => {
+      const match = requireRecord(item, INVALID_WEEK);
+      return {
+        matchId: readString(match, "match_id", INVALID_WEEK),
+        reason: readString(match, "reason", INVALID_WEEK) as SandboxOpenMatch["reason"],
+        errorCode: readNullableString(match, "error_code")
+      };
+    })
+  };
 }
 
 function clockUpdateBody(update: SandboxClockUpdate): Record<string, unknown> {

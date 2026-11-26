@@ -1,4 +1,4 @@
-import { isValidSandboxOffsetSeconds, loadSandboxStatus } from "../api/sandbox";
+import { isValidSandboxOffsetSeconds, loadSandboxStatus, type SandboxStatus } from "../api/sandbox";
 
 // The one place allowed to read the browser clock (see eslint.config.js); everything else calls appNow().
 export const SANDBOX_OFFSET_STORAGE_KEY = "psl.sandbox.clockOffsetSeconds";
@@ -13,20 +13,28 @@ export function appDate(): Date {
 
 // Called once per sign-in. Errors other than the sandbox-off 404 leave the stored offset alone, and an
 // answer that arrives once isCurrent() is false (the user signed out or in again) changes nothing.
-export async function syncSandboxClock(isCurrent: () => boolean = () => true): Promise<void> {
+// Resolves to the status while the sandbox is on, else null, so the toolbar needs no second request.
+export async function syncSandboxClock(isCurrent: () => boolean = () => true): Promise<SandboxStatus | null> {
   const status = await loadSandboxStatus().catch(() => undefined);
   if (status === undefined || !isCurrent()) {
-    return;
+    return null;
   }
   if (status === null) {
     writeStoredOffset(null);
-    return;
+    return null;
   }
   const offsetSeconds = status.clock?.offsetSeconds ?? 0;
   // Reload only when the new offset was really stored, so blocked storage cannot loop.
   if (offsetSeconds !== readStoredOffsetSeconds() && writeStoredOffset(String(offsetSeconds))) {
     window.location.reload();
   }
+  return status;
+}
+
+// After a clock change: storing the new offset first leaves the sign-in sync nothing to reload for.
+export function reloadWithSandboxOffset(offsetSeconds: number): void {
+  writeStoredOffset(String(offsetSeconds));
+  window.location.reload();
 }
 
 // Kept in storage so the first render after a reload already uses the sandbox date.
