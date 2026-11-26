@@ -535,7 +535,8 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
             )
             previewed = len(statements)
             rows = _preview_rows(preview)
-            # Every row of the batch, each resolved to its own printing and quantity.
+            # Every row of the batch once, each resolved to its own printing and quantity.
+            assert len(preview.json()["preview"]["rows"]) == len(batch)
             assert len(rows) == len(batch)
             assert {row["status"] for row in rows.values()} == {"exact"}
             assert {row["printing"]["id"]: row["quantity"] for row in rows.values()} == {
