@@ -10,6 +10,7 @@ import {
 } from "../../api/imports";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ImportPreviewReview } from "./ImportPreviewReview";
+import { initialRowStates, type ImportRowState } from "./importReconciliation";
 import { safeVaultPersistenceError } from "./VaultCardPresentation";
 
 type ImportSource = "text" | "file";
@@ -41,6 +42,8 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
   const [worksheet, setWorksheet] = useState<number | null>(null);
   // The worksheet step a ready preview came from, so Back can return to it without another request.
   const [worksheetStep, setWorksheetStep] = useState<ImportPreview | null>(null);
+  // One entry per row of the shown preview, for the commit step (#121) to build its rows from.
+  const [rowStates, setRowStates] = useState<ImportRowState[]>([]);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -86,7 +89,11 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
 
   // Render the step now so focus can move to its heading instead of falling out of the dialog.
   function showStep(next: ImportPreview | null) {
-    flushSync(() => setPreview(next));
+    // Every step starts its rows from the backend's states, in the same render as the preview.
+    flushSync(() => {
+      setPreview(next);
+      setRowStates(next ? initialRowStates(next) : []);
+    });
     stepHeadingRef.current?.focus();
   }
 
@@ -196,7 +203,7 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
         <button className="button psl-vault-action-button" onClick={onClose} type="button">
           Close
         </button>
-        {/* Choosing printings and committing arrive in #120 and #121. */}
+        {/* The commit step (#121) enables this from the row states' readiness. */}
         <button className="button psl-vault-action-button" disabled type="button">
           Continue
         </button>
@@ -206,7 +213,9 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
       <ImportPreviewReview
         destinationLabel={DESTINATIONS.find((option) => option.value === preview.destination)?.label}
         headingRef={stepHeadingRef}
+        onRowStatesChange={setRowStates}
         preview={preview}
+        rowStates={rowStates}
       />
     );
   } else {

@@ -1,11 +1,12 @@
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { previewImportText } from "../../src/api/imports";
+import { previewImportText, type ImportPreview } from "../../src/api/imports";
 import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewReview";
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
+import { initialRowStates } from "../../src/features/vault/importReconciliation";
 import {
   jsonResponse,
   normalizedAppStyles,
@@ -161,12 +162,23 @@ const MIXED_ROWS = [
     section: "mainboard",
     printing: printing("Magic 2010", "m10", "146")
   }),
-  previewRow(2, "inferred", { quantity: 2, card_name: "Counterspell", printing: printing("Limited Edition Alpha", "lea", "54") }),
+  // An inferred row keeps its candidates, and its printing is the first of them.
+  previewRow(2, "inferred", {
+    quantity: 2,
+    card_name: "Counterspell",
+    printing: printing("Limited Edition Alpha", "lea", "54"),
+    candidate_count: 2,
+    candidates: [printing("Limited Edition Alpha", "lea", "54"), printing("Limited Edition Beta", "leb", "55")]
+  }),
+  // The backend lists at most 20 candidates, so the count can be larger than the list.
   previewRow(3, "ambiguous", {
     card_name: "Forest",
     section: "mainboard",
     candidate_count: 12,
-    candidates: [printing("Limited Edition Alpha", "lea", "294"), printing("Limited Edition Beta", "leb", "295")]
+    candidates: [
+      printing("Limited Edition Alpha", "lea", "294"),
+      { ...printing("Limited Edition Beta", "leb", "295"), rarity: null, finishes: ["nonfoil", "foil"] }
+    ]
   }),
   previewRow(4, "unresolved", {
     card_name: null,
@@ -191,6 +203,16 @@ const MIXED_PREVIEW = previewEnvelope({
   counts: { exact: 1, inferred: 1, ambiguous: 1, unresolved: 1, unsupported: 1, parse_error: 1 },
   rows: MIXED_ROWS
 });
+const MIXED_DECK_PREVIEW = previewEnvelope({
+  destination: "profile_deck",
+  total_rows: 6,
+  counts: { exact: 1, inferred: 1, ambiguous: 1, unresolved: 1, unsupported: 1, parse_error: 1 },
+  rows: MIXED_ROWS
+});
+const ALPHA_COUNTERSPELL = "Limited Edition Alpha (LEA) #54 · common · nonfoil";
+const BETA_COUNTERSPELL = "Limited Edition Beta (LEB) #55 · common · nonfoil";
+const ALPHA_FOREST = "Limited Edition Alpha (LEA) #294 · common · nonfoil";
+const BETA_FOREST = "Limited Edition Beta (LEB) #295 · nonfoil, foil";
 
 // A ready preview whose rows come in status blocks, in the order given, with matching counts.
 function previewOf(statusCounts: Partial<Record<keyof typeof NO_COUNTS, number>>, overrides: Record<string, unknown> = {}) {
@@ -249,6 +271,42 @@ function lineNumbers(dialog: HTMLElement): string[] {
 
 function rangeText(dialog: HTMLElement): string | null {
   return within(dialog).getByText(/^Showing /).textContent;
+}
+
+// A row's label in its control names, such as "Forest, line 3".
+function printingSelect(container: HTMLElement, rowLabel: string): HTMLSelectElement {
+  return within(container).getByRole("combobox", { name: `Printing for ${rowLabel}` }) as HTMLSelectElement;
+}
+
+function includeBox(container: HTMLElement, rowLabel: string): HTMLInputElement {
+  return within(container).getByRole("checkbox", { name: `Include ${rowLabel}` }) as HTMLInputElement;
+}
+
+function selectedPrinting(select: HTMLSelectElement): string | null | undefined {
+  return select.selectedOptions[0]?.textContent;
+}
+
+function tableRowOf(control: HTMLElement): HTMLElement {
+  const row = control.closest("tr");
+  if (!row) {
+    throw new Error("The control is not in a table row.");
+  }
+  return row;
+}
+
+function readinessText(container: HTMLElement): string | null {
+  return within(container).getByText(/^(Ready|Not ready):/).textContent;
+}
+
+function includedStates(dialog: HTMLElement): boolean[] {
+  return (within(previewTable(dialog)).getAllByRole("checkbox") as HTMLInputElement[]).map((box) => box.checked);
+}
+
+// A cell's text without a selector's option list, which the selector checks cover.
+function visibleText(cell: HTMLElement): string | null {
+  const copy = cell.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("select").forEach((select) => select.remove());
+  return copy.textContent;
 }
 
 describe("Profile import wizard entry", () => {
@@ -905,19 +963,20 @@ describe("Profile import wizard review step", () => {
       ["Card", "col"],
       ["Section", "col"],
       ["Status", "col"],
-      ["Printing or details", "col"]
+      ["Printing or details", "col"],
+      ["Include", "col"]
     ]);
     const cells = within(table)
       .getAllByRole("row")
       .slice(1)
-      .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
+      .map((row) => within(row).getAllByRole("cell").map(visibleText));
     expect(cells).toEqual([
-      ["1", "4", "Lightning Bolt", "mainboard", "✓ Exact", "Magic 2010 (M10) #146"],
-      ["2", "2", "Counterspell", "", "~ Inferred", "Limited Edition Alpha (LEA) #54"],
-      ["3", "1", "Forest", "mainboard", "⚠ Needs review", "12 printings match"],
-      ["4", "1", "1 ??? (ZZZ) 999", "", "✕ Not found", "No card matches this row."],
-      ["5", "1", "Sol Ring", "maybeboard", "⊘ Unsupported section", "Maybeboard cards are not imported."],
-      ["6", "", "", "", "✕ Parse error", "Line 6 has no valid quantity."]
+      ["1", "4", "Lightning Bolt", "mainboard", "✓ Exact", "Magic 2010 (M10) #146", ""],
+      ["2", "2", "Counterspell", "", "~ Inferred", "Suggested by PSL", ""],
+      ["3", "1", "Forest", "mainboard", "⚠ Needs review", "12 printings match", ""],
+      ["4", "1", "1 ??? (ZZZ) 999", "", "✕ Not found", "No card matches this row.", ""],
+      ["5", "1", "Sol Ring", "maybeboard", "⊘ Unsupported section", "Maybeboard cards are not imported.", "Excluded"],
+      ["6", "", "", "", "✕ Parse error", "Line 6 has no valid quantity.", ""]
     ]);
 
     // Each status has its own class, and an unsupported section is styled apart from a card that was not found.
@@ -929,13 +988,13 @@ describe("Profile import wizard review step", () => {
       /\.psl-vault-modal:has\(\.psl-import-review\) \{\n {2}width: min\(64rem, 100%\);\n.*\n {2}grid-template-columns: minmax\(0, 1fr\);/
     );
 
-    // Ambiguous rows only count their matches; choosing a printing is a later step.
+    // Rows hold only their printing selectors and include checkboxes.
     expect(within(table).queryAllByRole("button")).toEqual([]);
     expect(within(table).queryAllByRole("radio")).toEqual([]);
-    expect(within(table).queryByText(/Limited Edition Beta/)).toBeNull();
 
+    // Continue is wired to readiness by the commit step (#121).
     expect(continueButton(dialog).disabled).toBe(true);
-    expect(within(dialog).getByText("Choosing printings and importing come in a later step.")).toBeTruthy();
+    expect(within(dialog).getByText("Importing comes in a later step.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expectNoCommitRequest(fetchMock);
   });
@@ -950,7 +1009,7 @@ describe("Profile import wizard review step", () => {
       ["Inferred (1)", "false"],
       ["Needs review (1)", "false"],
       ["Unresolved (1)", "false"],
-      ["Unsupported (1)", "false"],
+      ["Excluded/Unsupported (1)", "false"],
       ["Errors (1)", "false"]
     ]);
     expect(lineNumbers(dialog)).toEqual(["1", "2", "3", "4", "5", "6"]);
@@ -960,7 +1019,7 @@ describe("Profile import wizard review step", () => {
       ["Inferred (1)", ["2"]],
       ["Needs review (1)", ["3"]],
       ["Unresolved (1)", ["4"]],
-      ["Unsupported (1)", ["5"]],
+      ["Excluded/Unsupported (1)", ["5"]],
       ["Errors (1)", ["6"]],
       ["All (6)", ["1", "2", "3", "4", "5", "6"]]
     ];
@@ -1059,10 +1118,219 @@ describe("Profile import wizard review step", () => {
     expect(rangeText(dialog)).toBe("Showing 1–100 of 200");
     expect(lineNumbers(dialog)[0]).toBe("9801");
 
-    await user.click(filterButton(dialog, "Unsupported (0)"));
+    await user.click(filterButton(dialog, "Excluded/Unsupported (0)"));
     expect(within(dialog).queryByRole("table")).toBeNull();
     expect(within(dialog).getByText("No rows match this filter.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+});
+
+describe("Profile import wizard row reconciliation", () => {
+  it("starts every status in its own state and offers a printing choice only for ambiguous and inferred rows", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+    const table = previewTable(dialog);
+
+    // Exact, unresolved, parse-error and unsupported rows get no selector, so no printing can be invented.
+    expect(within(table).getAllByRole("combobox").map((select) => select.getAttribute("aria-label"))).toEqual([
+      "Printing for Counterspell, line 2",
+      "Printing for Forest, line 3"
+    ]);
+    const forest = printingSelect(dialog, "Forest, line 3");
+    expect(within(forest).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Choose a printing",
+      ALPHA_FOREST,
+      BETA_FOREST
+    ]);
+    expect(forest.value).toBe("");
+    const counterspell = printingSelect(dialog, "Counterspell, line 2");
+    expect(within(counterspell).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      ALPHA_COUNTERSPELL,
+      BETA_COUNTERSPELL
+    ]);
+    expect(selectedPrinting(counterspell)).toBe(ALPHA_COUNTERSPELL);
+    expect(within(tableRowOf(counterspell)).getByText("Suggested by PSL")).toBeTruthy();
+
+    const boxes = within(table).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((box) => [box.getAttribute("aria-label"), box.checked, box.disabled])).toEqual([
+      ["Include Lightning Bolt, line 1", true, false],
+      ["Include Counterspell, line 2", true, false],
+      ["Include Forest, line 3", true, false],
+      ["Include 1 ??? (ZZZ) 999, line 4", true, false],
+      ["Include Sol Ring, line 5", false, true],
+      ["Include line 6", true, false]
+    ]);
+    // The unsupported row says it is excluded in text, beside the reason, not only by its muted style.
+    const solRing = tableRowOf(includeBox(dialog, "Sol Ring, line 5"));
+    expect(solRing.classList.contains("psl-import-row-excluded")).toBe(true);
+    expect(within(solRing).getByText("Excluded")).toBeTruthy();
+    expect(within(solRing).getByText("Maybeboard cards are not imported.")).toBeTruthy();
+    expect(within(table).getAllByText("Excluded")).toHaveLength(1);
+    expect(normalizedAppStyles).toMatch(/\.psl-import-row-excluded td \{\n {2}color: var\(--psl-text-muted\);/);
+
+    // The Vault takes no suggested printing on trust, so the inferred row also waits for a choice.
+    expect(readinessText(dialog)).toBe("Not ready: 4 rows to resolve. Choose a printing or exclude each one.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("chooses a backend candidate for an ambiguous row with the keyboard and names the choice in text", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+    const forest = printingSelect(dialog, "Forest, line 3");
+
+    for (let presses = 0; presses < 30 && document.activeElement !== forest; presses += 1) {
+      await user.tab();
+    }
+    expect(document.activeElement).toBe(forest);
+    // Arrow keys inside a native select are browser behavior that jsdom lacks, so pick the option directly.
+    await user.selectOptions(forest, BETA_FOREST);
+    expect(selectedPrinting(forest)).toBe(BETA_FOREST);
+    const row = tableRowOf(forest);
+    expect(within(row).getByText("Chosen by you")).toBeTruthy();
+    expect(within(row).getByText("Needs review", { exact: false })).toBeTruthy();
+
+    await user.tab();
+    expect(document.activeElement).toBe(includeBox(dialog, "Forest, line 3"));
+    await user.keyboard(" ");
+    expect(includeBox(dialog, "Forest, line 3").checked).toBe(false);
+    await user.keyboard(" ");
+    expect(includeBox(dialog, "Forest, line 3").checked).toBe(true);
+    expect(selectedPrinting(forest)).toBe(BETA_FOREST);
+
+    // Clearing the choice puts the row back to needing one.
+    await user.selectOptions(forest, "Choose a printing");
+    expect(forest.value).toBe("");
+    expect(within(row).queryByText("Chosen by you")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("overrides an inferred deck printing with another candidate and keeps the row labelled inferred", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_DECK_PREVIEW);
+    const counterspell = printingSelect(dialog, "Counterspell, line 2");
+    const row = tableRowOf(counterspell);
+
+    await user.selectOptions(counterspell, BETA_COUNTERSPELL);
+    expect(selectedPrinting(counterspell)).toBe(BETA_COUNTERSPELL);
+    expect(within(row).getByText("Changed by you")).toBeTruthy();
+    expect(within(row).queryByText("Suggested by PSL")).toBeNull();
+    expect(within(row).getByText("Inferred", { exact: false })).toBeTruthy();
+
+    await user.selectOptions(counterspell, ALPHA_COUNTERSPELL);
+    expect(within(row).getByText("Suggested by PSL")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("excludes and restores a row, keeping its earlier choice and everything else about it", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+    const forest = printingSelect(dialog, "Forest, line 3");
+    const forestRow = tableRowOf(forest);
+
+    await user.selectOptions(forest, ALPHA_FOREST);
+    await user.click(includeBox(dialog, "Forest, line 3"));
+    expect(forestRow.classList.contains("psl-import-row-excluded")).toBe(true);
+    expect(within(forestRow).getByText("Excluded")).toBeTruthy();
+    await user.click(includeBox(dialog, "Forest, line 3"));
+    expect(forestRow.classList.contains("psl-import-row-excluded")).toBe(false);
+    expect(within(forestRow).queryByText("Excluded")).toBeNull();
+    expect(selectedPrinting(forest)).toBe(ALPHA_FOREST);
+    expect(within(forestRow).getByText("Chosen by you")).toBeTruthy();
+
+    // An exact row has nothing to choose, and excluding and restoring it changes nothing else.
+    const boltRow = tableRowOf(includeBox(dialog, "Lightning Bolt, line 1"));
+    const boltCells = () => within(boltRow).getAllByRole("cell").map(visibleText);
+    const before = boltCells();
+    await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
+    expect(boltCells()).toEqual([...before.slice(0, -1), "Excluded"]);
+    await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
+    expect(boltCells()).toEqual(before);
+
+    // Unresolved and parse-error rows can only be excluded.
+    await user.click(includeBox(dialog, "1 ??? (ZZZ) 999, line 4"));
+    await user.click(includeBox(dialog, "line 6"));
+    expect(includedStates(dialog)).toEqual([true, true, true, false, false, false]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("imports resolved rows only by excluding every blocking row, says how many, and lets each come back", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_DECK_PREVIEW);
+
+    // A deck imports the suggested printing, so only the ambiguous, unresolved and parse-error rows block.
+    expect(readinessText(dialog)).toBe("Not ready: 3 rows to resolve. Choose a printing or exclude each one.");
+    await user.click(within(dialog).getByRole("button", { name: "Import resolved rows only" }));
+    expect(
+      within(dialog).getByText("Excluded 3 rows that could not be imported yet. Use the Include checkbox to restore a row.")
+    ).toBeTruthy();
+    expect(includedStates(dialog)).toEqual([true, true, false, false, false, false]);
+    expect(readinessText(dialog)).toBe("Ready: 2 rows to import.");
+    // Nothing is dropped silently: every row is still listed.
+    expect(lineNumbers(dialog)).toEqual(["1", "2", "3", "4", "5", "6"]);
+
+    await user.click(includeBox(dialog, "1 ??? (ZZZ) 999, line 4"));
+    expect(readinessText(dialog)).toBe("Not ready: 1 row to resolve. Choose a printing or exclude each one.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("needs a printing for every included Vault row and at least one included row", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+
+    await user.click(includeBox(dialog, "1 ??? (ZZZ) 999, line 4"));
+    await user.click(includeBox(dialog, "line 6"));
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    expect(readinessText(dialog)).toBe("Not ready: 1 row to resolve. Choose a printing or exclude each one.");
+    await user.selectOptions(printingSelect(dialog, "Counterspell, line 2"), BETA_COUNTERSPELL);
+    expect(readinessText(dialog)).toBe("Ready: 3 rows to import.");
+
+    for (const label of ["Lightning Bolt, line 1", "Counterspell, line 2", "Forest, line 3"]) {
+      await user.click(includeBox(dialog, label));
+    }
+    expect(readinessText(dialog)).toBe("Not ready: include at least one row.");
+  });
+
+  it("lists excluded rows under Excluded/Unsupported with a live count and keeps every row's state across filters", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
+    await user.click(filterButton(dialog, "Excluded/Unsupported (2)"));
+    expect(lineNumbers(dialog)).toEqual(["1", "5"]);
+
+    await user.click(filterButton(dialog, "Needs review (1)"));
+    expect(selectedPrinting(printingSelect(dialog, "Forest, line 3"))).toBe(BETA_FOREST);
+
+    // Restoring a row drops it from this filter, so focus moves to the filter instead of out of the dialog.
+    await user.click(filterButton(dialog, "Excluded/Unsupported (2)"));
+    await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
+    expect(lineNumbers(dialog)).toEqual(["5"]);
+    expect(document.activeElement).toBe(filterButton(dialog, "Excluded/Unsupported (1)"));
+    await user.click(filterButton(dialog, "All (6)"));
+    expect(includedStates(dialog)).toEqual([true, true, true, true, false, true]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("starts every new preview from the backend's states", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
+
+    await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+
+    expect(includedStates(dialog)).toEqual([true, true, true, true, false, true]);
+    expect(printingSelect(dialog, "Forest, line 3").value).toBe("");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expectNoCommitRequest(fetchMock);
   });
 });
@@ -1076,8 +1344,22 @@ function deepFreeze<Value>(value: Value): Value {
   return value;
 }
 
+// The review step with its row states held the way the wizard holds them.
+function ReviewWithRowStates({ preview }: { preview: ImportPreview }) {
+  const [rowStates, setRowStates] = useState(() => initialRowStates(preview));
+  return (
+    <ImportPreviewReview
+      destinationLabel="My Vault"
+      headingRef={createRef()}
+      onRowStatesChange={setRowStates}
+      preview={preview}
+      rowStates={rowStates}
+    />
+  );
+}
+
 describe("Import preview review data", () => {
-  it("never changes the preview while filtering and paging", async () => {
+  it("never changes the preview while filtering, paging, choosing printings and excluding rows", async () => {
     // Every status with its printing, candidates, issue and metadata, over more than one page.
     const rows = Array.from({ length: 120 }, (_, index) => ({
       ...MIXED_ROWS[index % MIXED_ROWS.length],
@@ -1101,13 +1383,19 @@ describe("Import preview review data", () => {
     const recordError = (event: ErrorEvent) => errors.push(event.error);
     window.addEventListener("error", recordError);
     const user = userEvent.setup();
-    const { container } = render(
-      <ImportPreviewReview destinationLabel="My Vault" headingRef={createRef()} preview={preview} />
-    );
+    const { container } = render(<ReviewWithRowStates preview={preview} />);
 
+    await user.selectOptions(printingSelect(container, "Forest, line 3"), BETA_FOREST);
+    await user.selectOptions(printingSelect(container, "Counterspell, line 2"), BETA_COUNTERSPELL);
+    await user.click(includeBox(container, "Lightning Bolt, line 1"));
     await user.click(within(container).getByRole("button", { name: "Next" }));
     expect(lineNumbers(container)[0]).toBe("101");
+    await user.click(within(container).getByRole("button", { name: "Import resolved rows only" }));
     await user.click(within(container).getByRole("button", { name: "Previous" }));
+    // Paging keeps each row's state.
+    expect(includeBox(container, "Lightning Bolt, line 1").checked).toBe(false);
+    expect(selectedPrinting(printingSelect(container, "Forest, line 3"))).toBe(BETA_FOREST);
+    await user.click(includeBox(container, "Lightning Bolt, line 1"));
     for (const button of filterButtons(container)) {
       await user.click(button);
     }
