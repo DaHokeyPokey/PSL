@@ -1,16 +1,23 @@
-"""Import preview API (#111, AID-051).
+"""Import preview and commit API (#111, AID-051; #112, AID-056).
 
-Parses and resolves pasted text or an uploaded file for a destination and returns
-the result. It never writes: no Vault, deck, pool, import-session or audit rows.
-Request bodies are never logged.
+The preview routes parse and resolve pasted text or an uploaded file for a
+destination and return the result. They never write: no Vault, deck, pool,
+import-session or audit rows. The commit route adds reviewed rows to the caller's
+own Profile Vault, all of them or none. Request bodies are never logged.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import Callable, Coroutine
+from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.routing import APIRoute
+from starlette.types import Message
 
+from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
 from app.modules.auth.dependencies import require_permission, require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
@@ -20,12 +27,15 @@ from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportDestination, ImportKind
 from app.modules.imports.resolution import resolve_for_destination
 from app.modules.imports.schemas import (
+    ImportCommitRequest,
     ImportPreviewEnvelope,
     ImportPreviewResponse,
     ImportSourceFormat,
     ImportTextPreviewRequest,
 )
 from app.modules.imports.xlsx_parser import SheetChoice
+from app.modules.profile.schemas import ProfileVaultEnvelope
+from app.modules.vault import profile_vault
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
@@ -70,6 +80,93 @@ async def preview_file_import(
     await require_permission(_WRITE_PERMISSIONS[destination])(context)
     data = await _read_import_body(request)
     return await _preview(db, destination, data=data, filename=filename, worksheet=worksheet)
+
+
+class _CappedBodyRoute(APIRoute):
+    """Reads the body under the import byte cap before FastAPI parses it (AID-060).
+
+    FastAPI still parses and documents the JSON body itself; it only ever sees a body
+    that passed the cap and `check_body`.
+    """
+
+    def check_body(self, body: bytes) -> None:
+        """Check the capped bytes before FastAPI parses them; nothing by default."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def capped_handler(request: Request) -> Response:
+            try:
+                declared = int(request.headers.get("content-length", ""))
+            except ValueError:
+                declared = 0  # No usable length; the streaming check still applies.
+            limits.check_source_size(declared, limit=limits.MAX_FILE_BYTES)
+            body = await _read_import_body(request)
+            self.check_body(body)
+            pending: list[Message] = [{"type": "http.request", "body": body}]
+
+            async def replay() -> Message:
+                # The read body once, then the real channel (for a disconnect).
+                return pending.pop() if pending else await request.receive()
+
+            return await handler(Request(request.scope, replay))
+
+        return capped_handler
+
+
+class _ProfileVaultCommitRoute(_CappedBodyRoute):
+    def check_body(self, body: bytes) -> None:
+        # Count the rows before FastAPI validates each one (AID-063). Malformed JSON or
+        # another shape is left to FastAPI's own error response.
+        try:
+            document = json.loads(body)
+        except ValueError, RecursionError:
+            return
+        rows = document.get("rows") if isinstance(document, dict) else None
+        if isinstance(rows, list):
+            try:
+                profile_vault.check_import_row_count(len(rows))
+            except profile_vault.ProfileVaultServiceError as exc:
+                raise _api_error(exc) from exc
+
+
+def _api_error(exc: profile_vault.ProfileVaultServiceError) -> ApiError:
+    return ApiError(
+        status_code=exc.status_code, code=exc.code, message=exc.message, details=exc.details
+    )
+
+
+async def commit_profile_vault_import(
+    payload: ImportCommitRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(
+        require_permission(_WRITE_PERMISSIONS[ImportDestination.PROFILE_VAULT])
+    ),
+    db: profile_vault.ProfileVaultDbSession = Depends(get_db_session),
+) -> ProfileVaultEnvelope:
+    """Add reviewed rows to the caller's own Profile Vault: every row, or none."""
+    try:
+        # Before a service item is built for every row; the service checks again.
+        profile_vault.check_import_row_count(len(payload.rows))
+        result = await profile_vault.import_profile_vault(
+            db,
+            user_id=context.user.id,
+            items=[row.to_service_item() for row in payload.rows],
+            request_id=request_id_from_request(request),
+        )
+    except profile_vault.ProfileVaultServiceError as exc:
+        raise _api_error(exc) from exc
+    return ProfileVaultEnvelope.from_result(result)
+
+
+# `router.post` takes no route class, so this one route is added with its own.
+router.add_api_route(
+    "/commit/profile-vault",
+    commit_profile_vault_import,
+    methods=["POST"],
+    response_model=ProfileVaultEnvelope,
+    route_class_override=_ProfileVaultCommitRoute,
+)
 
 
 async def _read_import_body(request: Request) -> bytes:
