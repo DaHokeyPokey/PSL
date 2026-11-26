@@ -125,7 +125,7 @@ Why these dates:
 
 1. In the toolbar, under **Switch user**, pick `psl_commissioner` and select **Switch**.
 2. Open the Commissioner portal, then **Create a Season** (`/commissioner/create-season`).
-3. Enter a **Season name**, pick a **Primary deck set** from the synced sets, and fill in the dates above. Keep **Participant limit** at 8 and **Include Commissioner as Member** on.
+3. Enter a **Season name**, pick a **Primary deck set** from the synced sets, and fill in the dates above. Keep **Participant limit** at 8 and **Include Commissioner as Member** on. If the default **Season start date** is today (today is a Saturday), change it to the following Saturday and work the other dates out from that. A season that starts today is current as soon as it is published, and Upcoming Seasons, where you invite the players, lists only seasons that have not started yet.
 4. Select **Save and publish**.
 5. Reload the page. The toolbar reads its season list when a page loads, and lists only published seasons that are not archived.
 
@@ -141,26 +141,24 @@ Accept every invite before you move the clock: an invite expires seven days afte
 
 ### Generate and publish the schedule
 
-The UI has no button that creates the first regular-season schedule. Upcoming Seasons can only shuffle a schedule that already exists, and the Commissioner dashboard only offers **Regenerate schedule** after the player list changes. Create and publish it through the API instead. Signed in as `psl_commissioner`, open the browser's developer console on any PSL page and run:
+Generate the schedule after every invite is accepted. A draft made earlier no longer matches the player list, and the Dashboard then offers **Regenerate schedule** instead of publishing it.
 
-```js
-const { seasons } = await (await fetch("/api/v1/sandbox/status")).json();
-const seasonId = seasons.find((season) => season.name === "<your season name>").id;
-const post = { method: "POST", headers: { "Content-Type": "application/json" } };
-(await fetch(`/api/v1/seasons/${seasonId}/schedule/draft/generate`, { ...post, body: JSON.stringify({ replace_existing: true }) })).status;
-(await fetch(`/api/v1/seasons/${seasonId}/schedule/publish`, post)).status;
-```
+1. As `psl_commissioner`, on **Upcoming Seasons**, open your season, then open **Schedule**. It shows "No schedule available." and **Generate schedule**.
+2. Select **Generate schedule**. The draft appears one week at a time, and **Shuffle schedule** now works if you want other pairings.
 
-The first call answers `201` and the second `200`. These are the app's own commissioner endpoints, called from the page the way the app calls them. Publishing closes the roster: pending invites are canceled and new invites can no longer be accepted.
+The draft is published when you open the Commissioner portal **Dashboard** while the season is current, which starts on the season start date. You do that right after the **Season start** jump below. Publishing closes the roster: pending invites are canceled and new invites can no longer be accepted.
+
+Upcoming Seasons lists a season only before its start date. Once the season is current, generate the schedule from the **Dashboard** instead: its **Schedule** card shows "This season has no schedule yet." and **Generate schedule**, which generates and publishes the schedule in one step.
 
 ### Play the regular season
 
-1. In the toolbar, check that **Season** shows your season, and select **Season start**. The page reloads, and the toolbar shows `regular season · week 1`.
-2. Play your own week by hand as `psl_commissioner`. From your season page (the current-season card on Home), open **Season Vault / Decks**, add this week's cards with **Weekly Add** and **Save Weekly Add**, build and save a season deck of at least 40 cards, then open your match and select **Submit result**.
-3. Close your match. While **Include me** is off, Complete this week leaves every match you play in open, even when your side is already in, and the playoffs cannot be generated while any regular-season match is open. Either switch to your opponent and submit the same score, or tick **Include me**: it submits the missing side with your score, and also fills the rest of your weekly adds and saves you a "Sandbox Deck".
-4. Select **Complete this week**. For every other player it adds the week's cards up to their allowance, keeps a "Sandbox Deck" at the season's minimum size, and reports their matches with random best-of-three scores. Then it moves the clock to the next week's start.
-5. Read the week summary, then select **Reload page**.
-6. For weeks 2 to 7, tick **Include me** and repeat steps 4 and 5, or play your own week by hand first.
+1. In the toolbar, check that **Season** shows your season. Select **Season start** if the toolbar offers it: the page reloads, and the toolbar shows `regular season · week 1`. If the toolbar already shows `regular season · week 1`, the season starts today, so there is no jump to make.
+2. Open the Commissioner portal **Dashboard** (`/commissioner`). This publishes the draft, and the **Schedule** card shows the first week's matches. If the card shows **Generate schedule** instead, select it.
+3. Play your own week by hand as `psl_commissioner`. From your season page (the current-season card on Home), open **Season Vault / Decks**, add this week's cards with **Weekly Add** and **Save Weekly Add**, build and save a season deck of at least 40 cards, then open your match and select **Submit result**.
+4. Close your match. While **Include me** is off, Complete this week leaves every match you play in open, even when your side is already in, and the playoffs cannot be generated while any regular-season match is open. Either switch to your opponent and submit the same score, or tick **Include me**: it submits the missing side with your score, and also fills the rest of your weekly adds and saves you a "Sandbox Deck".
+5. Select **Complete this week**. For every other player it adds the week's cards up to their allowance, keeps a "Sandbox Deck" at the season's minimum size, and reports their matches with random best-of-three scores. Then it moves the clock to the next week's start.
+6. Read the week summary, then select **Reload page**.
+7. For weeks 2 to 7, tick **Include me** and repeat steps 5 and 6, or play your own week by hand first.
 
 After week 7 the clock moves to the day after the regular season end date, and the toolbar shows `pre playoffs`.
 
@@ -246,4 +244,3 @@ An open page picks up a clock change made from the CLI only when it loads. Reloa
 - **The login rate limit.** Every sign-in attempt counts, by default 10 per minute from one address, timed by the database's real clock. Signing out and in for each player soon returns "Too many requests. Please try again later." Use **Switch user**. It has its own budget under the same settings.
 - **Other work runs on real time.** CLI commands other than the clock, and jobs, do not see the sandbox clock.
 - **The browser cookie runs on real time.** A forward jump extends every server-side session by the same amount, but the session cookie's 14-day lifetime counts real time. Extensions stay after a reset.
-- **The first schedule needs the API.** See [Generate and publish the schedule](#generate-and-publish-the-schedule).
