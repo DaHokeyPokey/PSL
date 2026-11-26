@@ -28,10 +28,11 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.imports import limits
+from app.modules.imports import limits, routes
 from app.modules.users.models import User
 from app.modules.vault import profile_vault
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
+from tests.support.import_fakes import FakeImportRateLimiter
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
@@ -102,6 +103,8 @@ def _entry(user: User, printing: CardPrinting, personal: int, floor: int = 0) ->
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
+    limiter = FakeImportRateLimiter()
+    app.dependency_overrides[routes.get_import_rate_limiter] = lambda: limiter
     yield
     app.dependency_overrides.clear()
 

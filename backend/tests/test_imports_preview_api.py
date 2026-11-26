@@ -31,6 +31,7 @@ from app.modules.imports import limits, routes
 from app.modules.imports.domain import ImportDestination
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.fixtures.imports.xlsx import workbooks
+from tests.support.import_fakes import FakeImportRateLimiter
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
@@ -83,6 +84,8 @@ def _printing(set_id: uuid.UUID, collector_number: str, name: str) -> CardPrinti
 @pytest.fixture(autouse=True)
 def clear_dependency_overrides() -> Generator[None]:
     app.dependency_overrides.clear()
+    limiter = FakeImportRateLimiter()
+    app.dependency_overrides[routes.get_import_rate_limiter] = lambda: limiter
     yield
     app.dependency_overrides.clear()
 
@@ -511,7 +514,9 @@ def test_preview_never_changes_the_vault_decks_or_season_pools(catalog: Catalog)
     assert catalog.statements
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in catalog.statements)
     assert catalog.db.added == []
-    assert catalog.db.commit_count == 0
+    # One commit per request: the limiter ending auth's read transaction (AID-077), with
+    # nothing added or flushed to commit.
+    assert catalog.db.commit_count == 6
     assert catalog.db.flush_count == 0
     assert _snapshot(session) == before
     assert all(before[table] for table in WRITE_TABLES)
