@@ -103,7 +103,8 @@ function camelCaseKeys(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key.replace(/_([a-z0-9])/g, (_match, letter: string) => letter.toUpperCase()),
-      camelCaseKeys(item)
+      // Its keys are source labels (data), not schema fields, so they stay as sent.
+      key === "source_metadata" ? item : camelCaseKeys(item)
     ])
   );
 }

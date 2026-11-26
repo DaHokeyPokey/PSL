@@ -4,6 +4,7 @@ import { ApiClientError } from "../../src/api/client";
 import {
   commitImportToProfileDeck,
   commitImportToProfileVault,
+  type ImportPreview,
   previewImportFile,
   previewImportText
 } from "../../src/api/imports";
@@ -113,6 +114,30 @@ describe("imports API", () => {
       }
     });
     expect(preview.rows[0]?.candidates[0]?.set.releasedAt).toBe("2024-11-15");
+  });
+
+  it("keeps source metadata keys as the server sent them", async () => {
+    const envelope = previewEnvelope() as { preview: { rows: Record<string, unknown>[] } };
+    envelope.preview.rows[0] = {
+      ...envelope.preview.rows[0],
+      source_metadata: { vendor_key: "A", vendorKey: "B", section: "Sideboard" }
+    };
+    mockFetch(() => jsonResponse(envelope));
+
+    const preview = await previewImportText("profile_deck", "1 Helpful Hunter");
+
+    // Typed so the check fails to compile unless sourceMetadata is a string-keyed record of strings.
+    const sentMetadata: ImportPreview["rows"][number]["sourceMetadata"] = {
+      vendor_key: "A",
+      vendorKey: "B",
+      section: "Sideboard"
+    };
+    expect(preview.rows[0]?.sourceMetadata).toEqual(sentMetadata);
+    expect(preview.rows[0]).toMatchObject({
+      lineNumber: 1,
+      cardName: "Helpful Hunter",
+      printing: { collectorNumber: "16", set: { releasedAt: "2024-11-15" } }
+    });
   });
 
   it("previews an uploaded file as its raw bytes with the filename and destination", async () => {
