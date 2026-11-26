@@ -370,6 +370,14 @@ def _import_rejected(
     )
 
 
+def check_import_row_count(count: int) -> None:
+    # Commit re-checks the import limits instead of trusting the preview.
+    if count > limits.MAX_ROWS:
+        raise _import_rejected(
+            "import_row_limit_exceeded", f"Import must have {limits.MAX_ROWS:,} rows or fewer."
+        )
+
+
 async def import_profile_vault(
     db: ProfileVaultDbSession,
     *,
@@ -386,11 +394,7 @@ async def import_profile_vault(
     """
     timestamp = now or utc_now()
     try:
-        # Commit re-checks the import limits instead of trusting the preview.
-        if len(items) > limits.MAX_ROWS:
-            raise _import_rejected(
-                "import_row_limit_exceeded", f"Import must have {limits.MAX_ROWS:,} rows or fewer."
-            )
+        check_import_row_count(len(items))
         if not items:
             raise _import_rejected("import_no_rows", "The import has no rows to add.")
         bad_quantities = [
@@ -528,6 +532,7 @@ __all__ = [
     "ProfileVaultSaveItem",
     "ProfileVaultServiceError",
     "ProfileVaultValidationError",
+    "check_import_row_count",
     "get_profile_vault",
     "import_profile_vault",
     "profile_vault_total_quantity",

@@ -7,6 +7,8 @@ concurrent commits, rollback of flushed writes) is in tests/integration/test_pos
 
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from starlette.types import Message
 
 from app.db.session import get_db_session
 from app.main import app
@@ -276,16 +279,139 @@ def test_an_empty_import_is_rejected(vault: Vault) -> None:
     _assert_rejected(vault, _commit(), before, code="import_no_rows")
 
 
-def test_more_rows_than_the_import_limit_reject_the_import(
+def test_more_rows_than_the_import_limit_are_rejected_before_the_service_runs(
     vault: Vault, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    calls: list[object] = []
+
+    async def record(*args: Any, **kwargs: Any) -> None:
+        calls.append(kwargs)
+
     monkeypatch.setattr(limits, "MAX_ROWS", 2)
+    monkeypatch.setattr("app.modules.vault.profile_vault.import_profile_vault", record)
     opt = vault.printings["opt"]
     before = _quantities(vault.session)
 
     response = _commit(_row(opt, 1), _row(opt, 1), _row(opt, 1))
 
-    _assert_rejected(vault, response, before, code="import_row_limit_exceeded")
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "import_row_limit_exceeded"
+    assert error["message"] == f"Import must have 2 rows or fewer. {NO_CHANGES}"
+    assert calls == []
+    assert _quantities(vault.session) == before
+    assert _audits(vault.session) == []
+
+
+def _raw_post(chunks: list[bytes], *, content_length: int | None = None) -> tuple[int, Any, int]:
+    """Drive the app with these body chunks; TestClient would buffer the whole body first.
+
+    Returns the status, the JSON body and how many chunks the app pulled.
+    """
+    pulled = 0
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        nonlocal pulled
+        if pulled == len(chunks):
+            return {"type": "http.disconnect"}
+        pulled += 1
+        return {
+            "type": "http.request",
+            "body": chunks[pulled - 1],
+            "more_body": pulled < len(chunks),
+        }
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    headers = [(b"host", b"testserver"), (b"content-type", b"application/json")]
+    if content_length is not None:
+        headers.append((b"content-length", str(content_length).encode()))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": URL,
+        "raw_path": URL.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": headers,
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+    }
+    asyncio.run(app(scope, receive, send))
+    status = next(message["status"] for message in sent if message["type"] == "http.response.start")
+    body = b"".join(
+        message.get("body", b"") for message in sent if message["type"] == "http.response.body"
+    )
+    return status, json.loads(body), pulled
+
+
+def test_a_declared_length_over_the_cap_is_rejected_before_reading(vault: Vault) -> None:
+    before = _quantities(vault.session)
+
+    status, body, pulled = _raw_post([b'{"rows": []}'], content_length=limits.MAX_FILE_BYTES + 1)
+
+    assert (status, body["error"]["code"], pulled) == (413, "import_too_large", 0)
+    assert _quantities(vault.session) == before
+    assert _audits(vault.session) == []
+
+
+def test_a_streamed_body_over_the_cap_stops_at_the_chunk_that_crosses_it(vault: Vault) -> None:
+    chunk = b" " * (limits.MAX_FILE_BYTES // 4 + 1)  # each under the cap; the fourth crosses it
+
+    status, body, pulled = _raw_post([b'{"rows": [', *[chunk] * 6, b"]}"])
+
+    # The opening chunk, then four padding chunks.
+    assert (status, body["error"]["code"], pulled) == (413, "import_too_large", 5)
+    assert _audits(vault.session) == []
+
+
+def test_one_row_with_a_huge_ignored_field_over_the_cap_is_rejected(vault: Vault) -> None:
+    row = {**_row(vault.printings["opt"], 1), "note": "x" * limits.MAX_FILE_BYTES}
+
+    response = _commit(row)
+
+    assert response.status_code == 413, response.text
+    assert response.json()["error"]["code"] == "import_too_large"
+    assert _audits(vault.session) == []
+
+
+def test_a_full_pretty_printed_import_fits_under_the_cap(vault: Vault) -> None:
+    opt = vault.printings["opt"]
+    rows = [_row(opt, 1, line_number=line) for line in range(1, limits.MAX_ROWS + 1)]
+    body = json.dumps({"rows": rows}, indent=4).encode()
+    assert len(body) <= limits.MAX_FILE_BYTES
+
+    response = TestClient(app).post(URL, content=body, headers={"content-type": "application/json"})
+
+    assert response.status_code == 200, response.text
+    assert _quantities(vault.session)[(vault.user.id, opt.id)] == (2 + limits.MAX_ROWS, 4)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"rows": [',
+        b'{"rows": "all of them"}',
+        b"{}",
+        b'{"rows": [{"card_printing_id": "not-a-uuid", "quantity": 1}]}',
+        b'{"rows": [{"card_printing_id": "00000000-0000-0000-0000-000000000001", "quantity": "x"}]}',
+    ],
+    ids=["malformed", "rows_not_a_list", "no_rows", "bad_printing_id", "bad_quantity"],
+)
+def test_a_malformed_or_invalid_body_is_a_safe_validation_error(vault: Vault, body: bytes) -> None:
+    before = _quantities(vault.session)
+
+    response = TestClient(app).post(URL, content=body, headers={"content-type": "application/json"})
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert _quantities(vault.session) == before
+    assert _audits(vault.session) == []
 
 
 @pytest.mark.parametrize("quantity", [0, -1, limits.MAX_ROW_QUANTITY + 1])

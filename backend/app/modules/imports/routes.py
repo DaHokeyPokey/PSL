@@ -9,8 +9,12 @@ own Profile Vault, all of them or none. Request bodies are never logged.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Coroutine
+from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.routing import APIRoute
+from starlette.types import Message
 
 from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
@@ -77,7 +81,35 @@ async def preview_file_import(
     return await _preview(db, destination, data=data, filename=filename, worksheet=worksheet)
 
 
-@router.post("/commit/profile-vault", response_model=ProfileVaultEnvelope)
+class _CappedBodyRoute(APIRoute):
+    """Reads the body under the import byte cap before FastAPI parses it (AID-060).
+
+    FastAPI still parses and documents the JSON body itself; it only ever sees a body
+    that passed the cap.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def capped_handler(request: Request) -> Response:
+            try:
+                declared = int(request.headers.get("content-length", ""))
+            except ValueError:
+                declared = 0  # No usable length; the streaming check still applies.
+            limits.check_source_size(declared, limit=limits.MAX_FILE_BYTES)
+            pending: list[Message] = [
+                {"type": "http.request", "body": await _read_import_body(request)}
+            ]
+
+            async def replay() -> Message:
+                # The read body once, then the real channel (for a disconnect).
+                return pending.pop() if pending else await request.receive()
+
+            return await handler(Request(request.scope, replay))
+
+        return capped_handler
+
+
 async def commit_profile_vault_import(
     payload: ImportCommitRequest,
     request: Request,
@@ -88,6 +120,8 @@ async def commit_profile_vault_import(
 ) -> ProfileVaultEnvelope:
     """Add reviewed rows to the caller's own Profile Vault: every row, or none."""
     try:
+        # Before a service item is built for every row; the service checks again.
+        profile_vault.check_import_row_count(len(payload.rows))
         result = await profile_vault.import_profile_vault(
             db,
             user_id=context.user.id,
@@ -102,6 +136,16 @@ async def commit_profile_vault_import(
             details=exc.details,
         ) from exc
     return ProfileVaultEnvelope.from_result(result)
+
+
+# `router.post` takes no route class, so this one route is added with its own.
+router.add_api_route(
+    "/commit/profile-vault",
+    commit_profile_vault_import,
+    methods=["POST"],
+    response_model=ProfileVaultEnvelope,
+    route_class_override=_CappedBodyRoute,
+)
 
 
 async def _read_import_body(request: Request) -> bytes:
