@@ -106,9 +106,20 @@ function getFocusableElements(dialog: HTMLElement | null): HTMLElement[] {
     return [];
   }
 
-  return Array.from(
-    dialog.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-  );
+  // `:disabled` also covers controls inside a disabled fieldset, which have no `disabled` attribute.
+  const enabled = Array.from(
+    dialog.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+  ).filter((element) => !element.matches(":disabled"));
+
+  // Tab stops once per radio group, on its checked radio (or its first one when none is checked).
+  return enabled.filter((element) => {
+    if (!(element instanceof HTMLInputElement) || element.type !== "radio" || !element.name) {
+      return true;
+    }
+    const group = enabled.filter(
+      (other): other is HTMLInputElement =>
+        other instanceof HTMLInputElement && other.type === "radio" && other.name === element.name
+    );
+    return element === (group.find((radio) => radio.checked) ?? group[0]);
+  });
 }

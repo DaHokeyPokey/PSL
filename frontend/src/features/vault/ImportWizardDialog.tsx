@@ -69,7 +69,9 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
 
   function handleDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
-    selectFile(event.dataTransfer.files[0]);
+    if (!isPending) {
+      selectFile(event.dataTransfer.files[0]);
+    }
   }
 
   function removeFile() {
@@ -88,6 +90,8 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
     if (isPending || destination === null || !hasSource) {
       return;
     }
+    // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
+    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
     setIsPending(true);
     setPreviewError(null);
     try {
@@ -161,95 +165,98 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
       </>
     );
     content = (
-      <form className="psl-import-wizard" id="import-source-form" onSubmit={(event) => void handlePreview(event)}>
-        <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-          Choose a source and destination
-        </h3>
-        <fieldset className="psl-import-fieldset" role="radiogroup">
-          <legend className="label">Source</legend>
-          <label className="radio">
-            <input checked={source === "text"} name="import-source" onChange={() => chooseSource("text")} type="radio" />
-            <span>Paste text</span>
-          </label>
-          <label className="radio">
-            <input checked={source === "file"} name="import-source" onChange={() => chooseSource("file")} type="radio" />
-            <span>Upload a file</span>
-          </label>
-        </fieldset>
-        {source === "text" ? (
-          <div className="field">
-            <label className="label" htmlFor="import-text">
-              Card list
+      <form id="import-source-form" onSubmit={(event) => void handlePreview(event)}>
+        {/* Frozen while pending: the request in flight was built from these inputs. */}
+        <fieldset className="psl-import-wizard" disabled={isPending}>
+          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+            Choose a source and destination
+          </h3>
+          <fieldset className="psl-import-fieldset" role="radiogroup">
+            <legend className="label">Source</legend>
+            <label className="radio">
+              <input checked={source === "text"} name="import-source" onChange={() => chooseSource("text")} type="radio" />
+              <span>Paste text</span>
             </label>
-            <textarea
-              aria-describedby="import-text-help"
-              className="textarea"
-              id="import-text"
-              onChange={(event) => setText(event.target.value)}
-              rows={6}
-              value={text}
-            />
-            <p className="help" id="import-text-help">
-              Paste one card per line, such as 4 Lightning Bolt.
-            </p>
-          </div>
-        ) : file ? (
-          <div className="psl-import-selected-file">
-            <span>Selected file: {file.name}</span>
-            <button className="button psl-vault-toolbar-button" onClick={removeFile} type="button">
-              Remove file
-            </button>
-          </div>
-        ) : (
-          // Drag and drop is an extra; the labelled input below is the full keyboard path.
-          <div
-            aria-label="File upload"
-            className="psl-import-drop-zone"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={handleDrop}
-            role="group"
-          >
-            <p>Drag and drop a file here, or choose one.</p>
-            <label className="label" htmlFor="import-file">
-              Choose a file
+            <label className="radio">
+              <input checked={source === "file"} name="import-source" onChange={() => chooseSource("file")} type="radio" />
+              <span>Upload a file</span>
             </label>
-            <input
-              accept={SUPPORTED_EXTENSIONS.join(",")}
-              aria-describedby="import-file-help"
-              id="import-file"
-              onChange={handleFileChange}
-              ref={fileInputRef}
-              type="file"
-            />
-            <p className="help" id="import-file-help">
-              Supported files: {SUPPORTED_EXTENSIONS.join(", ")}
-            </p>
-          </div>
-        )}
-        {fileError ? (
-          <p className="help is-danger" role="alert">
-            {fileError}
-          </p>
-        ) : null}
-        <fieldset aria-required="true" className="psl-import-fieldset" role="radiogroup">
-          <legend className="label">Destination</legend>
-          {DESTINATIONS.map((option) => (
-            <label className="radio" key={option.value}>
-              <input
-                checked={destination === option.value}
-                name="import-destination"
-                onChange={() => setDestination(option.value)}
-                type="radio"
+          </fieldset>
+          {source === "text" ? (
+            <div className="field">
+              <label className="label" htmlFor="import-text">
+                Card list
+              </label>
+              <textarea
+                aria-describedby="import-text-help"
+                className="textarea"
+                id="import-text"
+                onChange={(event) => setText(event.target.value)}
+                rows={6}
+                value={text}
               />
-              <span>{option.label}</span>
-            </label>
-          ))}
+              <p className="help" id="import-text-help">
+                Paste one card per line, such as 4 Lightning Bolt.
+              </p>
+            </div>
+          ) : file ? (
+            <div className="psl-import-selected-file">
+              <span>Selected file: {file.name}</span>
+              <button className="button psl-vault-toolbar-button" onClick={removeFile} type="button">
+                Remove file
+              </button>
+            </div>
+          ) : (
+            // Drag and drop is an extra; the labelled input below is the full keyboard path.
+            <div
+              aria-label="File upload"
+              className="psl-import-drop-zone"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={handleDrop}
+              role="group"
+            >
+              <p>Drag and drop a file here, or choose one.</p>
+              <label className="label" htmlFor="import-file">
+                Choose a file
+              </label>
+              <input
+                accept={SUPPORTED_EXTENSIONS.join(",")}
+                aria-describedby="import-file-help"
+                id="import-file"
+                onChange={handleFileChange}
+                ref={fileInputRef}
+                type="file"
+              />
+              <p className="help" id="import-file-help">
+                Supported files: {SUPPORTED_EXTENSIONS.join(", ")}
+              </p>
+            </div>
+          )}
+          {fileError ? (
+            <p className="help is-danger" role="alert">
+              {fileError}
+            </p>
+          ) : null}
+          <fieldset aria-required="true" className="psl-import-fieldset" role="radiogroup">
+            <legend className="label">Destination</legend>
+            {DESTINATIONS.map((option) => (
+              <label className="radio" key={option.value}>
+                <input
+                  checked={destination === option.value}
+                  name="import-destination"
+                  onChange={() => setDestination(option.value)}
+                  type="radio"
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </fieldset>
+          {previewError ? (
+            <div className="notification is-warning is-light" role="alert">
+              {previewError}
+            </div>
+          ) : null}
         </fieldset>
-        {previewError ? (
-          <div className="notification is-warning is-light" role="alert">
-            {previewError}
-          </div>
-        ) : null}
       </form>
     );
   }

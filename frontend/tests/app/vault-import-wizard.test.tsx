@@ -46,8 +46,31 @@ function expectNoCommitRequest(fetchMock: FetchMock) {
 }
 
 function renderWizard() {
-  render(<ImportWizardDialog onClose={vi.fn()} />);
+  render(
+    <>
+      <ImportWizardDialog onClose={vi.fn()} />
+      {/* A page control after the dialog, so a focus-trap leak has somewhere to go. */}
+      <button type="button">Outside the dialog</button>
+    </>
+  );
   return screen.getByRole("dialog", { name: "Import cards" });
+}
+
+// Starts an XLSX preview to My Vault whose response waits until the test resolves it.
+async function startPendingFilePreview(user: ReturnType<typeof userEvent.setup>) {
+  let resolvePreview: (response: Response) => void = () => undefined;
+  const fetchMock = mockPreviewFetch(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolvePreview = resolve;
+      })
+  );
+  const dialog = renderWizard();
+  await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+  await user.upload(within(dialog).getByLabelText("Choose a file"), new File(["x"], "book.xlsx"));
+  await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
+  await user.click(previewButton(dialog));
+  return { dialog, fetchMock, resolvePreview: (response: Response) => resolvePreview(response) };
 }
 
 function previewButton(dialog: HTMLElement): HTMLButtonElement {
@@ -225,21 +248,9 @@ describe("Profile import wizard source step", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(file);
   });
 
-  it("blocks duplicate previews while loading, then shows the worksheet step", async () => {
-    let resolvePreview: (response: Response) => void = () => undefined;
-    const fetchMock = mockPreviewFetch(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolvePreview = resolve;
-        })
-    );
+  it("blocks duplicate previews and freezes the inputs while loading, then shows the worksheet step", async () => {
     const user = userEvent.setup();
-    const dialog = renderWizard();
-
-    await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
-    await user.upload(within(dialog).getByLabelText("Choose a file"), new File(["x"], "book.xlsx"));
-    await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
-    await user.click(previewButton(dialog));
+    const { dialog, fetchMock, resolvePreview } = await startPendingFilePreview(user);
 
     const pendingButton = within(dialog).getByRole("button", { name: "Previewing" }) as HTMLButtonElement;
     expect(pendingButton.disabled).toBe(true);
@@ -247,6 +258,17 @@ describe("Profile import wizard source step", () => {
     expect(dialog.getAttribute("aria-busy")).toBe("true");
     await user.click(pendingButton);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // The pending request was built from these inputs, so none of them may change under it.
+    const sourceAndDestinationRadios = within(dialog).getAllByRole("radio");
+    expect(sourceAndDestinationRadios.map((radio) => radio.matches(":disabled"))).toEqual([true, true, true, true]);
+    await user.click(within(dialog).getByRole("radio", { name: "New Profile Deck" }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove file" }));
+    fireEvent.drop(dialog, { dataTransfer: { files: [new File(["x"], "other.csv")] } });
+    expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole("radio", { name: "New Profile Deck" }) as HTMLInputElement).checked).toBe(false);
+    expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
+    expect(within(dialog).queryByRole("group", { name: "File upload" })).toBeNull();
 
     resolvePreview(
       jsonResponse(
@@ -268,7 +290,23 @@ describe("Profile import wizard source step", () => {
     expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Main", "Sideboard"]);
     await user.click(within(dialog).getByRole("button", { name: "Back" }));
     expect(within(dialog).getByText("Selected file: book.xlsx")).toBeTruthy();
+    expect((within(dialog).getByRole("radio", { name: "My Vault" }) as HTMLInputElement).checked).toBe(true);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "/api/v1/imports/preview/file?destination=profile_vault&filename=book.xlsx"
+    );
     expectNoCommitRequest(fetchMock);
+  });
+
+  it("keeps keyboard focus inside the dialog while a preview is pending", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await startPendingFilePreview(user);
+
+    // The submit button is now disabled, so focus must not stay on it or drop to the page.
+    expect(document.activeElement).toBe(dialog);
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 
   it("stays on the source step with a neutral error when the preview fails", async () => {

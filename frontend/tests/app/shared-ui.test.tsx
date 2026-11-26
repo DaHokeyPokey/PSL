@@ -72,4 +72,50 @@ describe("ConfirmationDialog", () => {
     expect(screen.getByRole("dialog", { name: "Confirm action" })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("wraps focus at each radio group's tab stop and skips controls in a disabled fieldset", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <ConfirmationDialog
+          actions={
+            <fieldset disabled>
+              <button type="button">Unavailable</button>
+            </fieldset>
+          }
+          headingId="radio-dialog-heading"
+          isOpen
+          title="Pick options"
+        >
+          <label>
+            <input name="size" type="radio" />
+            Small
+          </label>
+          <label>
+            <input defaultChecked name="size" type="radio" />
+            Large
+          </label>
+          <button type="button">Middle</button>
+          <label>
+            <input defaultChecked name="color" type="radio" />
+            Red
+          </label>
+          <label>
+            <input name="color" type="radio" />
+            Blue
+          </label>
+        </ConfirmationDialog>
+        <button type="button">After dialog</button>
+      </>
+    );
+
+    // Native Tab reaches only the checked radio of a group, so that radio is the trap's boundary.
+    const large = screen.getByRole("radio", { name: "Large" });
+    const red = screen.getByRole("radio", { name: "Red" });
+    expect(document.activeElement).toBe(large);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(red);
+    await user.tab();
+    expect(document.activeElement).toBe(large);
+  });
 });
