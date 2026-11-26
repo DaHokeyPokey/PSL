@@ -4,6 +4,7 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   WalletCards
 } from "lucide-react";
 import type {
@@ -174,6 +175,7 @@ export interface VaultWorkspaceRendererModel {
   openDeckFilter: VaultFilterName;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
   openDeleteSelectedDeckCardsDialog: () => void;
+  openImportWizard: () => void;
   openPaneModule: (pane: VaultPane, module: VaultModule) => void;
   ownedCards: OwnedVaultCard[];
   paginatedDeckCardStacks: DeckCardStack[];
@@ -281,7 +283,7 @@ export interface VaultWorkspaceRendererModel {
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {
-  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, filteredOwnedCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedOwnedCards, paginatedSearchCards, paneModule, profileVaultError, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
+  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, filteredOwnedCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedOwnedCards, paginatedSearchCards, paneModule, profileVaultError, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
     searchExpandedSetGroups, searchOpenFilter, searchOrder, searchPageSize, searchPagination,
     searchSelectedCardIds, searchSelectedManaColors, searchSelectedManaValues, searchSelectedRarities,
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
@@ -411,6 +413,10 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   >
                     <Trash2 aria-hidden="true" size={15} />
                     <span>Bulk Delete</span>
+                  </button>
+                  <button className="button psl-vault-toolbar-button" onClick={openImportWizard} type="button">
+                    <Upload aria-hidden="true" size={15} />
+                    <span>Import</span>
                   </button>
                 </>
               ) : null}

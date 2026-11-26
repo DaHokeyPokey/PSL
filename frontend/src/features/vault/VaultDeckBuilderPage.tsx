@@ -35,6 +35,7 @@ import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFi
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
+import { ImportWizardDialog } from "./ImportWizardDialog";
 import { VaultCardInspector } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
@@ -214,6 +215,7 @@ export function VaultDeckBuilderPage({
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
+  const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
   const [deckPendingDelete, setDeckPendingDelete] = useState<VaultDeck | null>(null);
   const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
   const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
@@ -1304,6 +1306,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
+    openImportWizard: () => setIsImportWizardOpen(true),
     openPaneModule,
     ownedCards,
     paginatedDeckCardStacks,
@@ -1571,6 +1574,10 @@ return (
       </VaultConfirmationDialog>
       {selectedCard ? (
         <VaultCardInspector card={selectedCard} onClose={() => setSelectedCard(null)} />
+      ) : null}
+      {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
+      {isImportWizardOpen ? (
+        <ImportWizardDialog onClose={() => setIsImportWizardOpen(false)} />
       ) : null}
     </section>
   );
