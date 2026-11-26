@@ -1638,6 +1638,71 @@
         "title": "ImportCommitRow",
         "type": "object"
       },
+      "ImportDeckCommitRequest": {
+        "description": "A new Profile Deck's name and minimum size, as for any new deck, and its rows.",
+        "properties": {
+          "minimum_legal_card_count": {
+            "minimum": 1.0,
+            "title": "Minimum Legal Card Count",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ImportDeckCommitRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "minimum_legal_card_count",
+          "rows"
+        ],
+        "title": "ImportDeckCommitRequest",
+        "type": "object"
+      },
+      "ImportDeckCommitRow": {
+        "description": "A reviewed deck row: the PSL printing, how many copies, and its source section.\n\nThe section only decides inclusion; card details are never read from the client.",
+        "properties": {
+          "card_printing_id": {
+            "format": "uuid",
+            "title": "Card Printing Id",
+            "type": "string"
+          },
+          "line_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Number"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "section": {
+            "$ref": "#/components/schemas/SourceSection"
+          }
+        },
+        "required": [
+          "card_printing_id",
+          "quantity",
+          "section"
+        ],
+        "title": "ImportDeckCommitRow",
+        "type": "object"
+      },
       "ImportDestination": {
         "description": "Where resolved rows are headed; it sets the printing policy (#110, AID-048).",
         "enum": [
@@ -11012,6 +11077,148 @@
         "summary": "Search Sets",
         "tags": [
           "cards"
+        ]
+      }
+    },
+    "/api/v1/imports/commit/profile-deck": {
+      "post": {
+        "description": "Create one Profile Deck for the caller from reviewed rows: the deck and every card, or none.",
+        "operationId": "commit_profile_deck_import_api_v1_imports_commit_profile_deck_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDeckCommitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDeckEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Commit Profile Deck Import",
+        "tags": [
+          "imports"
         ]
       }
     },

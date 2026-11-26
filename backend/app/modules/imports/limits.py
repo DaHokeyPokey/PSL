@@ -8,9 +8,10 @@ import limits, these are code constants: change them here. The network bounds of
 provider-URL fetches (timeouts, retries, response bytes) are in `providers/fetch.py`.
 
 Error codes: `import_too_large` (413, also for the XLSX central directory, entry
-count, expanded size, XML element count and metadata parts), `import_row_limit_exceeded` (422) and
+count, expanded size, XML element count and metadata parts), `import_row_limit_exceeded` (422),
 `import_workbook_limit_exceeded` (422, XLSX worksheets, columns, cell length and
-the shared-string table) are fatal for the whole import. Row-level quantity and field limits are recoverable
+the shared-string table) and `import_deck_too_large` (422, a Profile Deck commit's
+summed card total) are fatal for the whole import. Row-level quantity and field limits are recoverable
 row issues (see `domain.normalize_row`). Error details never include source
 content.
 """
@@ -25,6 +26,9 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
 MAX_ROWS = 10_000
 MAX_ROW_QUANTITY = 10_000
+# A Profile Deck import's card total after duplicate rows are summed (#113, AID-067):
+# each copy is one deck-card row.
+MAX_DECK_CARDS = 10_000
 MAX_FIELD_CHARS = 200
 # Longer diagnostic strings (source text, provider metadata) are truncated, not rejected.
 MAX_DIAGNOSTIC_CHARS = 500

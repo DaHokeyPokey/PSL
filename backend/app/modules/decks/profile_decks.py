@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
@@ -22,11 +23,15 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
+from app.modules.imports import limits
+from app.modules.imports.domain import SourceSection
 from app.modules.vault.models import ProfileVaultEntry
 
 DECK_NAME_MAX_LENGTH = 120
 PROFILE_DECK_COPY_SUFFIX = " (Copy)"
 _COLLECTOR_NUMBER_RE = re.compile(r"^(\d+)(.*)$")
+# PSL has no commander zone, so commander rows count toward the deck (#113).
+_IMPORT_DECK_SECTIONS = frozenset({SourceSection.MAINBOARD, SourceSection.COMMANDER})
 
 
 class DeckDbSession(Protocol):
@@ -53,6 +58,15 @@ ProfileDeckDbSession = DeckDbSession
 class ProfileDeckSaveCard:
     selected_card_id: uuid.UUID | None
     card_printing_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ProfileDeckImportItem:
+    card_printing_id: uuid.UUID
+    quantity: int
+    section: SourceSection
+    # Only names the source row in errors.
+    line_number: int | None = None
 
 
 @dataclass(frozen=True)
@@ -98,11 +112,19 @@ class ProfileDeckResult:
 
 
 class ProfileDeckServiceError(Exception):
-    def __init__(self, *, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        code: str,
+        message: str,
+        details: dict[str, object] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.details = details
 
 
 class ProfileDeckNotFoundError(ProfileDeckServiceError):
@@ -115,8 +137,10 @@ class ProfileDeckNotFoundError(ProfileDeckServiceError):
 
 
 class ProfileDeckValidationError(ProfileDeckServiceError):
-    def __init__(self, *, code: str, message: str) -> None:
-        super().__init__(status_code=422, code=code, message=message)
+    def __init__(
+        self, *, code: str, message: str, details: dict[str, object] | None = None
+    ) -> None:
+        super().__init__(status_code=422, code=code, message=message, details=details)
 
 
 def _normalize_deck_name(value: str) -> str:
@@ -524,7 +548,8 @@ async def _write_profile_deck_save_failure_audit(
     db: DeckDbSession,
     *,
     user_id: uuid.UUID,
-    deck_id: uuid.UUID,
+    # None when the deck was never made (a rejected import).
+    deck_id: uuid.UUID | None,
     request_id: str | None,
     reason: str,
     card_count: int,
@@ -541,6 +566,52 @@ async def _write_profile_deck_save_failure_audit(
     )
 
 
+async def _add_profile_deck(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    name: str,
+    minimum_legal_card_count: int,
+    request_id: str | None,
+    timestamp: datetime,
+) -> ProfileDeck:
+    """Validate and add one empty profile deck with its create audit; the caller commits."""
+    normalized_name = _normalize_profile_deck_name(name)
+    _validate_minimum_legal_card_count(minimum_legal_card_count)
+    if await _load_profile_deck_by_name(db, user_id=user_id, name=normalized_name) is not None:
+        raise ProfileDeckValidationError(
+            code="profile_deck_name_exists",
+            message="Deck name already exists.",
+        )
+
+    deck = ProfileDeck(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        name=normalized_name,
+        minimum_legal_card_count=minimum_legal_card_count,
+        sort_order=await _next_profile_sort_order(db, user_id=user_id),
+        created_at=timestamp,
+        updated_at=timestamp,
+    )
+    db.add(deck)
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="deck.create",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=user_id,
+        resource_type="profile_deck",
+        resource_id=deck.id,
+        request_id=request_id,
+        metadata={
+            "name": deck.name,
+            "minimum_legal_card_count": deck.minimum_legal_card_count,
+            "sort_order": deck.sort_order,
+        },
+    )
+    return deck
+
+
 async def create_profile_deck(
     db: DeckDbSession,
     *,
@@ -550,47 +621,17 @@ async def create_profile_deck(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileDeckResult:
-    timestamp = now or utc_now()
-    normalized_name = _normalize_profile_deck_name(name)
-    _validate_minimum_legal_card_count(minimum_legal_card_count)
-
     try:
-        if await _load_profile_deck_by_name(db, user_id=user_id, name=normalized_name) is not None:
-            raise ProfileDeckValidationError(
-                code="profile_deck_name_exists",
-                message="Deck name already exists.",
-            )
-
-        deck = ProfileDeck(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            name=normalized_name,
-            minimum_legal_card_count=minimum_legal_card_count,
-            sort_order=await _next_profile_sort_order(db, user_id=user_id),
-            created_at=timestamp,
-            updated_at=timestamp,
-        )
-        db.add(deck)
-        await db.flush()
-        await write_audit_event(
+        deck = await _add_profile_deck(
             db,
-            action="deck.create",
-            outcome=AuditOutcome.SUCCEEDED,
-            actor_user_id=user_id,
-            resource_type="profile_deck",
-            resource_id=deck.id,
+            user_id=user_id,
+            name=name,
+            minimum_legal_card_count=minimum_legal_card_count,
             request_id=request_id,
-            metadata={
-                "name": deck.name,
-                "minimum_legal_card_count": deck.minimum_legal_card_count,
-                "sort_order": deck.sort_order,
-            },
+            timestamp=now or utc_now(),
         )
         await db.commit()
         return _summary_result(deck, card_count=0)
-    except ProfileDeckServiceError:
-        await db.rollback()
-        raise
     except Exception:
         await db.rollback()
         raise
@@ -635,6 +676,119 @@ async def get_profile_deck(
     return _build_profile_deck_result(deck, detail_rows=detail_rows, vault_entries=vault_entries)
 
 
+async def _write_profile_deck_cards(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    cards: list[ProfileDeckSaveCard],
+    request_id: str | None,
+    timestamp: datetime,
+) -> ProfileDeckResult:
+    """Validate and write a deck's full card list with its save audit; the caller commits."""
+    deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id)
+    if deck is None:
+        raise ProfileDeckNotFoundError()
+
+    existing_rows = await _load_profile_deck_card_rows(db, deck_id=deck.id)
+    existing_by_selected_card_id = {
+        selected_card.id: (selected_card, card, set_record)
+        for selected_card, card, set_record in existing_rows
+    }
+
+    seen_selected_card_ids: set[uuid.UUID] = set()
+    new_card_printing_ids = {
+        item.card_printing_id for item in cards if item.selected_card_id is None
+    }
+    for item in cards:
+        if item.selected_card_id is None:
+            continue
+        if item.selected_card_id in seen_selected_card_ids:
+            raise ProfileDeckValidationError(
+                code="duplicate_profile_deck_selected_card",
+                message="Selected card appears more than once in the save payload.",
+            )
+        existing = existing_by_selected_card_id.get(item.selected_card_id)
+        if existing is None:
+            raise ProfileDeckValidationError(
+                code="unknown_profile_deck_selected_card",
+                message="Selected card does not belong to this deck.",
+            )
+        if existing[0].card_printing_id != item.card_printing_id:
+            raise ProfileDeckValidationError(
+                code="profile_deck_selected_card_mismatch",
+                message="Selected card does not match the provided card printing.",
+            )
+        seen_selected_card_ids.add(item.selected_card_id)
+
+    loaded_new_cards = await _load_card_printings(
+        db,
+        card_printing_ids=new_card_printing_ids,
+    )
+    missing_new_card_ids = sorted(new_card_printing_ids - loaded_new_cards.keys(), key=str)
+    if missing_new_card_ids:
+        raise ProfileDeckValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+
+    final_rows: list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]] = []
+    for item in cards:
+        if item.selected_card_id is not None:
+            final_rows.append(existing_by_selected_card_id[item.selected_card_id])
+            continue
+
+        card, set_record = loaded_new_cards[item.card_printing_id]
+        selected_card = ProfileDeckCard(
+            id=uuid.uuid4(),
+            profile_deck_id=deck.id,
+            card_printing_id=card.id,
+            created_at=timestamp,
+        )
+        db.add(selected_card)
+        final_rows.append((selected_card, card, set_record))
+
+    removed_selected_card_ids = [
+        selected_card_id
+        for selected_card_id in existing_by_selected_card_id
+        if selected_card_id not in seen_selected_card_ids
+    ]
+    if removed_selected_card_ids:
+        await db.execute(
+            delete(ProfileDeckCard).where(ProfileDeckCard.id.in_(removed_selected_card_ids))
+        )
+
+    deck.updated_at = timestamp
+    await db.flush()
+
+    vault_entries = await _load_profile_vault_entries(
+        db,
+        user_id=user_id,
+        card_printing_ids={card.id for _, card, _ in final_rows},
+    )
+    result = _build_profile_deck_result(
+        deck,
+        detail_rows=final_rows,
+        vault_entries=vault_entries,
+    )
+    await write_audit_event(
+        db,
+        action="deck.save",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=user_id,
+        resource_type="profile_deck",
+        resource_id=deck.id,
+        request_id=request_id,
+        metadata={
+            "card_count": result.card_count,
+            "group_count": len(result.groups),
+            "has_ownership_warnings": result.has_ownership_warnings,
+            "removed_selected_card_ids": [str(value) for value in removed_selected_card_ids],
+        },
+    )
+    return result
+
+
 async def save_profile_deck_cards(
     db: DeckDbSession,
     *,
@@ -644,108 +798,14 @@ async def save_profile_deck_cards(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileDeckResult:
-    timestamp = now or utc_now()
-
     try:
-        deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id)
-        if deck is None:
-            raise ProfileDeckNotFoundError()
-
-        existing_rows = await _load_profile_deck_card_rows(db, deck_id=deck.id)
-        existing_by_selected_card_id = {
-            selected_card.id: (selected_card, card, set_record)
-            for selected_card, card, set_record in existing_rows
-        }
-
-        seen_selected_card_ids: set[uuid.UUID] = set()
-        new_card_printing_ids = {
-            item.card_printing_id for item in cards if item.selected_card_id is None
-        }
-        for item in cards:
-            if item.selected_card_id is None:
-                continue
-            if item.selected_card_id in seen_selected_card_ids:
-                raise ProfileDeckValidationError(
-                    code="duplicate_profile_deck_selected_card",
-                    message="Selected card appears more than once in the save payload.",
-                )
-            existing = existing_by_selected_card_id.get(item.selected_card_id)
-            if existing is None:
-                raise ProfileDeckValidationError(
-                    code="unknown_profile_deck_selected_card",
-                    message="Selected card does not belong to this deck.",
-                )
-            if existing[0].card_printing_id != item.card_printing_id:
-                raise ProfileDeckValidationError(
-                    code="profile_deck_selected_card_mismatch",
-                    message="Selected card does not match the provided card printing.",
-                )
-            seen_selected_card_ids.add(item.selected_card_id)
-
-        loaded_new_cards = await _load_card_printings(
-            db,
-            card_printing_ids=new_card_printing_ids,
-        )
-        missing_new_card_ids = sorted(new_card_printing_ids - loaded_new_cards.keys(), key=str)
-        if missing_new_card_ids:
-            raise ProfileDeckValidationError(
-                code="card_printing_not_available",
-                message="Card printing is not available.",
-            )
-
-        final_rows: list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]] = []
-        for item in cards:
-            if item.selected_card_id is not None:
-                final_rows.append(existing_by_selected_card_id[item.selected_card_id])
-                continue
-
-            card, set_record = loaded_new_cards[item.card_printing_id]
-            selected_card = ProfileDeckCard(
-                id=uuid.uuid4(),
-                profile_deck_id=deck.id,
-                card_printing_id=card.id,
-                created_at=timestamp,
-            )
-            db.add(selected_card)
-            final_rows.append((selected_card, card, set_record))
-
-        removed_selected_card_ids = [
-            selected_card_id
-            for selected_card_id in existing_by_selected_card_id
-            if selected_card_id not in seen_selected_card_ids
-        ]
-        if removed_selected_card_ids:
-            await db.execute(
-                delete(ProfileDeckCard).where(ProfileDeckCard.id.in_(removed_selected_card_ids))
-            )
-
-        deck.updated_at = timestamp
-        await db.flush()
-
-        vault_entries = await _load_profile_vault_entries(
+        result = await _write_profile_deck_cards(
             db,
             user_id=user_id,
-            card_printing_ids={card.id for _, card, _ in final_rows},
-        )
-        result = _build_profile_deck_result(
-            deck,
-            detail_rows=final_rows,
-            vault_entries=vault_entries,
-        )
-        await write_audit_event(
-            db,
-            action="deck.save",
-            outcome=AuditOutcome.SUCCEEDED,
-            actor_user_id=user_id,
-            resource_type="profile_deck",
-            resource_id=deck.id,
+            deck_id=deck_id,
+            cards=cards,
             request_id=request_id,
-            metadata={
-                "card_count": result.card_count,
-                "group_count": len(result.groups),
-                "has_ownership_warnings": result.has_ownership_warnings,
-                "removed_selected_card_ids": [str(value) for value in removed_selected_card_ids],
-            },
+            timestamp=now or utc_now(),
         )
         await db.commit()
         return result
@@ -758,6 +818,121 @@ async def save_profile_deck_cards(
             request_id=request_id,
             reason=exc.code,
             card_count=len(cards),
+        )
+        await db.commit()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
+
+
+def check_import_row_count(count: int) -> None:
+    # Commit re-checks the import limits instead of trusting the preview.
+    if count > limits.MAX_ROWS:
+        raise _import_rejected(
+            "import_row_limit_exceeded", f"Import must have {limits.MAX_ROWS:,} rows or fewer."
+        )
+
+
+def _import_rejected(
+    code: str, message: str, items: Iterable[ProfileDeckImportItem] = ()
+) -> ProfileDeckValidationError:
+    line_numbers = sorted({item.line_number for item in items if item.line_number is not None})
+    return ProfileDeckValidationError(
+        code=code,
+        message=f"{message} No changes were made.",
+        details={"line_numbers": line_numbers} if line_numbers else None,
+    )
+
+
+async def import_profile_deck(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    name: str,
+    minimum_legal_card_count: int,
+    items: list[ProfileDeckImportItem],
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> ProfileDeckResult:
+    """Create one profile deck from reviewed import rows: the deck and every card, or nothing (#113).
+
+    Mainboard and commander rows go into the deck; a row from any other section rejects
+    the import. Rows for one printing are summed. The deck uses the same name, size,
+    position and card rules as a deck made and saved by hand; the Vault is never changed.
+    """
+    timestamp = now or utc_now()
+    try:
+        check_import_row_count(len(items))
+        if not items:
+            raise _import_rejected("import_no_rows", "The import has no rows to add.")
+        excluded = [item for item in items if item.section not in _IMPORT_DECK_SECTIONS]
+        if excluded:
+            raise _import_rejected(
+                "import_section_not_supported",
+                "Only mainboard and commander rows can be added to a deck.",
+                excluded,
+            )
+        bad_quantities = [
+            item for item in items if not 0 < item.quantity <= limits.MAX_ROW_QUANTITY
+        ]
+        if bad_quantities:
+            raise _import_rejected(
+                "import_invalid_quantity",
+                f"Each row must add 1 to {limits.MAX_ROW_QUANTITY:,} copies.",
+                bad_quantities,
+            )
+
+        quantities: Counter[uuid.UUID] = Counter()
+        for item in items:
+            quantities[item.card_printing_id] += item.quantity
+        if quantities.total() > limits.MAX_DECK_CARDS:
+            raise _import_rejected(
+                "import_deck_too_large",
+                f"The deck must have {limits.MAX_DECK_CARDS:,} cards or fewer.",
+            )
+        # The card save checks these again; checking here first names the rejected rows.
+        available = await _load_card_printings(db, card_printing_ids=set(quantities))
+        unavailable = [item for item in items if item.card_printing_id not in available]
+        if unavailable:
+            raise _import_rejected(
+                "import_printing_not_available",
+                "A card printing in the import is not available in PSL.",
+                unavailable,
+            )
+
+        deck = await _add_profile_deck(
+            db,
+            user_id=user_id,
+            name=name,
+            minimum_legal_card_count=minimum_legal_card_count,
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        result = await _write_profile_deck_cards(
+            db,
+            user_id=user_id,
+            deck_id=deck.id,
+            # One exact-printing deck card per copy, in first-row order.
+            cards=[
+                ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id)
+                for card_id, quantity in quantities.items()
+                for _ in range(quantity)
+            ],
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await db.commit()
+        return result
+    except ProfileDeckServiceError as exc:
+        await db.rollback()
+        await _write_profile_deck_save_failure_audit(
+            db,
+            user_id=user_id,
+            deck_id=None,
+            request_id=request_id,
+            reason=exc.code,
+            card_count=len(items),
         )
         await db.commit()
         raise
@@ -942,15 +1117,18 @@ __all__ = [
     "ProfileDeckCardGroupResult",
     "ProfileDeckCardResult",
     "ProfileDeckDbSession",
+    "ProfileDeckImportItem",
     "ProfileDeckNotFoundError",
     "ProfileDeckResult",
     "ProfileDeckSaveCard",
     "ProfileDeckServiceError",
     "ProfileDeckValidationError",
+    "check_import_row_count",
     "copy_profile_deck",
     "create_profile_deck",
     "delete_profile_deck",
     "get_profile_deck",
+    "import_profile_deck",
     "list_profile_decks",
     "reorder_profile_decks",
     "save_profile_deck_cards",
