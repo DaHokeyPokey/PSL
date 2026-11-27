@@ -174,6 +174,7 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   const vaultAfter = await readVault(page);
   for (const { printing: key, quantity } of added) {
     const before = quantitiesOf(vaultBefore, key);
+    expect(before.total, `${key} baseline total includes the floor`).toBe(before.personal + before.floor);
     expect(quantitiesOf(vaultAfter, key), key).toEqual({
       personal: before.personal + quantity,
       floor: before.floor,
