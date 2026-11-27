@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 export type E2EUser = {
   email: string;
@@ -23,7 +23,7 @@ export function e2ePassword(): string {
   return password;
 }
 
-export async function loginAs(page: Page, user: E2EUser): Promise<void> {
+async function submitLogin(page: Page, user: E2EUser): Promise<void> {
   await page.goto("/login");
   await page.getByLabel("Username or email").fill(user.email);
   await page.getByLabel("Password").fill(e2ePassword());
@@ -32,17 +32,17 @@ export async function loginAs(page: Page, user: E2EUser): Promise<void> {
   await expect(page.getByRole("navigation", { name: "main navigation" })).toBeVisible();
 }
 
-// The suite's earlier logins can fill the backend's 10-per-60-second login window, so wait it out once.
-// A test that calls this needs room for the 61-second wait in its timeout.
-export async function signIn(page: Page, user: E2EUser): Promise<void> {
+// The suite's logins can fill the backend's 10-per-60-second login window, so wait it out once.
+export async function loginAs(page: Page, user: E2EUser): Promise<void> {
   try {
-    await loginAs(page, user);
+    await submitLogin(page, user);
   } catch (error) {
     if (!(await page.getByRole("alert").filter({ hasText: "Too many requests" }).isVisible())) {
       throw error;
     }
+    test.info().setTimeout(test.info().timeout + 65_000);
     await page.waitForTimeout(61_000);
-    await loginAs(page, user);
+    await submitLogin(page, user);
   }
 }
 

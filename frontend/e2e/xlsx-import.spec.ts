@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
-import { signIn, users } from "./helpers";
+import { loginAs, users } from "./helpers";
 
 // `three_sheets()` in backend/tests/fixtures/imports/xlsx/workbooks.py; a parser test keeps this copy in step.
 const workbookPath = fileURLToPath(
@@ -41,8 +41,7 @@ async function expectPreviewOf(dialog: Locator, shown: string[], hidden: string[
 }
 
 test("previews only the chosen worksheet of a multi-sheet workbook and closes without importing", async ({ page }) => {
-  test.setTimeout(150_000); // room for signIn's 61-second wait
-  await signIn(page, users.member);
+  await loginAs(page, users.member);
   const before = await vaultAndDecks(page);
 
   const importRequests: Request[] = [];

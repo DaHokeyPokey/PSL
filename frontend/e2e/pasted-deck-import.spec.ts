@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn, users } from "./helpers";
+import { loginAs, users } from "./helpers";
 
 // The catalog seeded by backend/scripts/seed_e2e.py (`E2E_CATALOG_CARDS`): Ember Scout is only in
 // Set A, Twin Herald is in Set A (#2) and the newer Set B (#1), and Ward Keeper is only in Set B.
@@ -33,8 +33,7 @@ async function readApi<T>(page: Page, path: string): Promise<T> {
 test("imports a pasted deck list into a new Profile Deck with a changed printing and the sideboard left out", async ({
   page
 }) => {
-  test.setTimeout(150_000); // room for signIn's 61-second wait
-  await signIn(page, users.deckImporter);
+  await loginAs(page, users.deckImporter);
   const decksBefore = await readApi<DeckList>(page, "/api/v1/profile/me/decks");
   const vaultBefore = await readApi<unknown>(page, "/api/v1/profile/me/vault");
   // A Playwright retry gets a new name, so it never meets the deck an earlier attempt created.
