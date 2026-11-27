@@ -8,14 +8,19 @@ import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewRevie
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
 import { initialRowStates } from "../../src/features/vault/importReconciliation";
 import {
+  addSearchCardToVault,
+  BASE_LIGHTNING_BOLT_CARD,
   jsonResponse,
   normalizedAppStyles,
   openSourceFromHome,
+  PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
   profileDeckDetailEnvelope,
   profileDeckEnvelope,
   profileVaultEnvelope,
   renderSeasonVaultRoute,
   renderVaultRoute,
+  requestUrl,
   vaultRouteFetch
 } from "./vault-test-support";
 
@@ -1499,6 +1504,22 @@ async function openVaultConfirmation(
   return opened;
 }
 
+// Opens the deck confirmation step with a deck name typed in.
+async function openDeckConfirmation(
+  user: ReturnType<typeof userEvent.setup>,
+  options: WizardProps & { commits?: CommitResponse[] } = {}
+) {
+  const opened = await openReviewStep(user, DECK_READY_PREVIEW, options);
+  await continueToConfirmation(user, opened.dialog, DECK_CONFIRM_HEADING);
+  await user.type(within(opened.dialog).getByRole("textbox", { name: "Deck name" }), "Burn");
+  return opened;
+}
+
+// A response the API client cannot read: JSON by its header, not by its body.
+function unreadableJson(status: number): CommitResponse {
+  return () => new Response("{not json", { headers: { "Content-Type": "application/json" }, status });
+}
+
 describe("Profile import wizard confirmation step", () => {
   it("opens only from a ready review and summarizes an additive Vault import before anything is sent", async () => {
     const user = userEvent.setup();
@@ -1740,20 +1761,30 @@ describe("Profile import wizard confirmation step", () => {
     expect(JSON.parse(String(commitCalls(fetchMock)[1]?.[1]?.body)).name).toBe("Burn 2");
   });
 
+  // Only a structured backend error body vouches for the rollback (AID-098).
   it.each([
-    ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a server error without an error body", () => new Response("Internal Server Error", { status: 500 })]
-  ])("never claims nothing changed after %s and offers a reload instead of a retry", async (_label, commit) => {
+    ["a network failure", openVaultConfirmation, "Add to My Vault", () => Promise.reject(new TypeError("Failed to fetch"))],
+    [
+      "a server error without an error body",
+      openVaultConfirmation,
+      "Add to My Vault",
+      () => new Response("Internal Server Error", { status: 500 })
+    ],
+    ["a rejection without an error body", openVaultConfirmation, "Add to My Vault", () => new Response(null, { status: 413 })],
+    // The commit may have happened: a retry would add the Vault quantities twice.
+    ["a Vault 200 whose body can't be read", openVaultConfirmation, "Add to My Vault", unreadableJson(200)],
+    ["a deck 201 whose body can't be read", openDeckConfirmation, "Create Profile Deck", unreadableJson(201)]
+  ] as const)("never claims nothing changed after %s and offers a reload instead of a retry", async (_label, open, action, commit) => {
     const user = userEvent.setup();
-    const { dialog, fetchMock } = await openVaultConfirmation(user, { commits: [commit] });
+    const { dialog, fetchMock } = await open(user, { commits: [commit] });
 
-    await user.click(namedButton(dialog, "Add to My Vault"));
+    await user.click(namedButton(dialog, action));
     const alert = await within(dialog).findByRole("alert");
     expect(document.activeElement).toBe(alert);
     expect(alert.textContent).toBe(OUTCOME_UNKNOWN);
     expect(dialog.textContent).not.toContain("No changes were made");
     expect(namedButton(dialog, "Reload page")).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: "Add to My Vault" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: action })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Back" })).toBeNull();
     expect(commitCalls(fetchMock)).toHaveLength(1);
   });
@@ -1778,9 +1809,9 @@ describe("Profile import wizard on the Vault page", () => {
   async function importFromVaultPanel(
     user: ReturnType<typeof userEvent.setup>,
     destination: ImportPreview["destination"],
-    commit: () => Response
+    commit: () => Response,
+    pageFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = vaultRouteFetch()
   ) {
-    const pageFetch = vaultRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/imports/preview")) {
@@ -1820,6 +1851,57 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true);
+  });
+
+  it("keeps the earlier cards, the imported quantities and a later edit in the next full Vault save", async () => {
+    const savedBodies: unknown[] = [];
+    const routeFetch = vaultRouteFetch();
+    const pageFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+        return routeFetch(input, init);
+      }
+      if (init?.method === "PUT") {
+        savedBodies.push(JSON.parse(String(init.body)));
+      }
+      // Before the import the Vault holds one Serra Angel.
+      return jsonResponse(
+        profileVaultEnvelope({ items: [{ card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }] })
+      );
+    };
+    const user = userEvent.setup();
+    const { dialog, vaultPanel } = await importFromVaultPanel(
+      user,
+      "profile_vault",
+      // The import added 4 Lightning Bolt to it.
+      () =>
+        jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 4, seasonFloorQuantity: 0 },
+              { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+            ]
+          })
+        ),
+      pageFetch
+    );
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    await user.click(await within(dialog).findByRole("button", { name: "Open Vault" }));
+
+    // One more Lightning Bolt from Card Search, then the full-replacement save.
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(namedButton(vaultPanel, "Save Vault"));
+
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    const savedItems = (savedBodies[0] as { items: unknown[] }).items;
+    expect(savedItems).toHaveLength(2);
+    expect(savedItems).toEqual(
+      expect.arrayContaining([
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+      ])
+    );
   });
 
   it("adds the imported deck to the page and opens it from the result", async () => {
