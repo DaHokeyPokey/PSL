@@ -8870,6 +8870,7 @@ html.psl-document-vault {
 }
 
 .psl-import-filters,
+.psl-import-readiness,
 .psl-import-pager {
   display: flex;
   flex-wrap: wrap;
@@ -8920,6 +8921,25 @@ html.psl-document-vault {
 .psl-import-status-unsupported {
   border: 1px dashed var(--psl-border-soft);
   color: var(--psl-text-muted);
+}
+
+.psl-import-row-note {
+  display: block;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+}
+
+/* Muted, with an "Excluded" badge, so the state is never color alone. */
+.psl-import-row-excluded td {
+  color: var(--psl-text-muted);
+}
+
+.psl-import-excluded {
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border: 1px dashed var(--psl-border-soft);
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 @keyframes floatCard {

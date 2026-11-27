@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+
+import type { ImportDestination, ImportPreview } from "../../../src/api/imports";
+import {
+  importReadiness,
+  initialRowStates,
+  type ImportRowState
+} from "../../../src/features/vault/importReconciliation";
+
+type PreviewRow = ImportPreview["rows"][number];
+
+function printing(id: string): NonNullable<PreviewRow["printing"]> {
+  return {
+    id,
+    name: "Printing",
+    collectorNumber: "1",
+    finishes: ["nonfoil"],
+    rarity: "common",
+    set: { id: "set-m10", code: "m10", name: "Magic 2010", releasedAt: null }
+  };
+}
+
+function row(status: PreviewRow["status"], overrides: Partial<PreviewRow> = {}): PreviewRow {
+  return {
+    lineNumber: 1,
+    status,
+    issue: null,
+    sourceText: "1 Card",
+    quantity: 1,
+    cardName: "Card",
+    section: null,
+    setCode: null,
+    collectorNumber: null,
+    scryfallId: null,
+    finishHint: null,
+    sourceMetadata: {},
+    printing: null,
+    candidates: [],
+    candidateCount: 0,
+    ...overrides
+  };
+}
+
+function preview(rows: PreviewRow[], destination: ImportDestination = "profile_vault"): ImportPreview {
+  return {
+    destination,
+    sourceFormat: "text",
+    filename: null,
+    providerHint: null,
+    status: "ready",
+    selectedWorksheet: null,
+    worksheets: [],
+    totalRows: rows.length,
+    counts: { exact: 0, inferred: 0, ambiguous: 0, unresolved: 0, unsupported: 0, parseError: 0 },
+    rows
+  };
+}
+
+const EXACT = row("exact", { printing: printing("exact-1") });
+const INFERRED = row("inferred", {
+  printing: printing("inferred-1"),
+  candidates: [printing("inferred-1"), printing("inferred-2")],
+  candidateCount: 2
+});
+const AMBIGUOUS = row("ambiguous", { candidates: [printing("ambiguous-1"), printing("ambiguous-2")], candidateCount: 2 });
+const UNRESOLVED = row("unresolved");
+// A backend printing on a row that cannot import must never become a choice.
+const UNSUPPORTED = row("unsupported", { printing: printing("unsupported-1") });
+const PARSE_ERROR = row("parse_error");
+
+const included = (printingId: string | null): ImportRowState => ({ excluded: false, printingId });
+const excluded = (printingId: string | null): ImportRowState => ({ excluded: true, printingId });
+
+describe("import row reconciliation", () => {
+  it("starts exact and inferred rows on the backend printing, ambiguous rows unchosen, and unsupported rows excluded", () => {
+    expect(initialRowStates(preview([EXACT, INFERRED, AMBIGUOUS, UNRESOLVED, UNSUPPORTED, PARSE_ERROR]))).toEqual([
+      included("exact-1"),
+      included("inferred-1"),
+      included(null),
+      included(null),
+      excluded(null),
+      included(null)
+    ]);
+  });
+
+  it("is ready only when some row is included and every included row has a printing it can import", () => {
+    const rows = [EXACT, AMBIGUOUS, UNRESOLVED, UNSUPPORTED, PARSE_ERROR];
+
+    expect(importReadiness(preview(rows), initialRowStates(preview(rows)))).toEqual({
+      ready: false,
+      included: 4,
+      blocking: 3
+    });
+    expect(
+      importReadiness(preview(rows), [
+        included("exact-1"),
+        included("ambiguous-2"),
+        excluded(null),
+        excluded(null),
+        excluded(null)
+      ])
+    ).toEqual({ ready: true, included: 2, blocking: 0 });
+    // Nothing included is never ready, even though nothing blocks.
+    expect(importReadiness(preview([EXACT]), [excluded("exact-1")])).toEqual({ ready: false, included: 0, blocking: 0 });
+  });
+
+  it("blocks an included unsupported, unresolved or parse-error row even when it carries a printing id", () => {
+    const rows = [UNSUPPORTED, UNRESOLVED, PARSE_ERROR];
+
+    expect(importReadiness(preview(rows), [included("unsupported-1"), included("x"), included("y")])).toEqual({
+      ready: false,
+      included: 3,
+      blocking: 3
+    });
+  });
+
+  it("lets a deck import a suggested printing but makes the Vault ask the user to choose one", () => {
+    const rows = [EXACT, INFERRED];
+    const suggested = [included("exact-1"), included("inferred-1")];
+    const changed = [included("exact-1"), included("inferred-2")];
+
+    expect(importReadiness(preview(rows, "profile_deck"), suggested).ready).toBe(true);
+    expect(importReadiness(preview(rows, "profile_deck"), changed).ready).toBe(true);
+    expect(importReadiness(preview(rows, "profile_vault"), suggested)).toEqual({ ready: false, included: 2, blocking: 1 });
+    expect(importReadiness(preview(rows, "profile_vault"), changed).ready).toBe(true);
+  });
+});

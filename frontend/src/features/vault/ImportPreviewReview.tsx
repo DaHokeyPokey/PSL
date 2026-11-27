@@ -1,9 +1,12 @@
-import { useState, type Ref } from "react";
+import { useRef, useState, type ChangeEvent, type Ref } from "react";
+import { flushSync } from "react-dom";
 
 import type { ImportPreview } from "../../api/imports";
+import { importReadiness, rowBlocksImport, type ImportRowState } from "./importReconciliation";
 
 type PreviewRow = ImportPreview["rows"][number];
 type RowStatus = PreviewRow["status"];
+type Printing = NonNullable<PreviewRow["printing"]>;
 
 const PAGE_SIZE = 100;
 
@@ -13,7 +16,8 @@ const STATUSES: Record<RowStatus, { count: keyof ImportPreview["counts"]; symbol
   inferred: { count: "inferred", symbol: "~", label: "Inferred", filter: "Inferred" },
   ambiguous: { count: "ambiguous", symbol: "⚠", label: "Needs review", filter: "Needs review" },
   unresolved: { count: "unresolved", symbol: "✕", label: "Not found", filter: "Unresolved" },
-  unsupported: { count: "unsupported", symbol: "⊘", label: "Unsupported section", filter: "Unsupported" },
+  // This filter also lists every row the user excluded.
+  unsupported: { count: "unsupported", symbol: "⊘", label: "Unsupported section", filter: "Excluded/Unsupported" },
   parse_error: { count: "parseError", symbol: "✕", label: "Parse error", filter: "Errors" }
 };
 const STATUS_ORDER = Object.keys(STATUSES) as RowStatus[];
@@ -26,30 +30,68 @@ function StatusLabel({ status }: { status: RowStatus }) {
   );
 }
 
+function printingName({ collectorNumber, set }: Printing): string {
+  return `${set.name} (${set.code.toUpperCase()}) #${collectorNumber}`;
+}
+
+function printingOption(printing: Printing): string {
+  return [printingName(printing), printing.rarity, printing.finishes.join(", ")].filter(Boolean).join(" · ");
+}
+
 function rowDetails(row: PreviewRow): string {
   if (row.printing) {
-    const { collectorNumber, set } = row.printing;
-    return `${set.name} (${set.code.toUpperCase()}) #${collectorNumber}`;
+    return printingName(row.printing);
   }
   return row.status === "ambiguous" ? `${row.candidateCount} printings match` : (row.issue?.message ?? "");
 }
 
-// Read-only review of a ready preview: filters and pages are local, so nothing here calls the API.
+// Names a row's controls, such as "Forest, line 3"; a parse error may have only its line.
+function rowLabel(row: PreviewRow): string {
+  const name = row.cardName ?? row.sourceText;
+  return name ? `${name}, line ${row.lineNumber}` : `line ${row.lineNumber}`;
+}
+
+// Says who picked the printing, so a choice never passes for one the source supplied.
+function choiceNote(row: PreviewRow, state: ImportRowState): string | null {
+  if (row.status === "inferred") {
+    return state.printingId === row.printing?.id ? "Suggested by PSL" : "Changed by you";
+  }
+  return row.status === "ambiguous" && state.printingId !== null ? "Chosen by you" : null;
+}
+
+function rowCount(count: number): string {
+  return `${count} ${count === 1 ? "row" : "rows"}`;
+}
+
+// Review of a ready preview: filters, pages, printing choices and exclusions are local, so nothing here calls the API.
 export function ImportPreviewReview({
   destinationLabel,
   headingRef,
-  preview
+  onRowStatesChange,
+  preview,
+  rowStates
 }: {
   destinationLabel: string | undefined;
   headingRef: Ref<HTMLHeadingElement>;
+  onRowStatesChange: (next: ImportRowState[]) => void;
   preview: ImportPreview;
+  rowStates: ImportRowState[];
 }) {
   const [filter, setFilter] = useState<RowStatus | "all">("all");
   const [page, setPage] = useState(0);
+  const [bulkMessage, setBulkMessage] = useState("");
+  const activeFilterRef = useRef<HTMLButtonElement>(null);
 
-  const rows = filter === "all" ? preview.rows : preview.rows.filter((row) => row.status === filter);
+  // Rows can share a line number, so a row is its position in the preview.
+  const entries = preview.rows.map((row, position) => ({ row, position, state: rowStates[position] }));
+  // The Excluded/Unsupported filter follows the user's exclusions; the others follow the backend status.
+  const matches = (entry: (typeof entries)[number], status: RowStatus) =>
+    entry.row.status === status || (status === "unsupported" && entry.state.excluded);
+  const rows = filter === "all" ? entries : entries.filter((entry) => matches(entry, filter));
   const pageCount = Math.ceil(rows.length / PAGE_SIZE);
-  const first = page * PAGE_SIZE;
+  // Restoring rows can shrink the Excluded/Unsupported filter below the current page.
+  const currentPage = Math.min(page, Math.max(pageCount - 1, 0));
+  const first = currentPage * PAGE_SIZE;
   const pageRows = rows.slice(first, first + PAGE_SIZE);
   const worksheetName = preview.worksheets.find((sheet) => sheet.index === preview.selectedWorksheet)?.name;
   const filters = [
@@ -57,13 +99,47 @@ export function ImportPreviewReview({
     ...STATUS_ORDER.map((status) => ({
       value: status,
       label: STATUSES[status].filter,
-      count: preview.counts[STATUSES[status].count]
+      count:
+        status === "unsupported"
+          ? entries.filter((entry) => matches(entry, status)).length
+          : preview.counts[STATUSES[status].count]
     }))
   ];
+  const readiness = importReadiness(preview, rowStates);
+  let readinessText = `Ready: ${rowCount(readiness.included)} to import.`;
+  if (readiness.included === 0) {
+    readinessText = "Not ready: include at least one row.";
+  } else if (!readiness.ready) {
+    readinessText = `Not ready: ${rowCount(readiness.blocking)} to resolve. Choose a printing or exclude each one.`;
+  }
 
   function chooseFilter(next: RowStatus | "all") {
     setFilter(next);
     setPage(0);
+  }
+
+  // Changes stay in the wizard's row states; the preview itself is never written.
+  function updateRow(position: number, change: Partial<ImportRowState>) {
+    onRowStatesChange(rowStates.map((state, index) => (index === position ? { ...state, ...change } : state)));
+  }
+
+  function setIncluded(event: ChangeEvent<HTMLInputElement>, position: number) {
+    const box = event.currentTarget;
+    flushSync(() => updateRow(position, { excluded: !box.checked }));
+    // A restored row can leave the Excluded/Unsupported filter; keep focus in the dialog.
+    if (!box.isConnected) {
+      activeFilterRef.current?.focus();
+    }
+  }
+
+  // Excludes the rows that block readiness; each stays listed and can be included again.
+  function excludeBlockingRows() {
+    const next = rowStates.map((state, position) =>
+      rowBlocksImport(preview.rows[position], state, preview.destination) ? { ...state, excluded: true } : state
+    );
+    const count = next.filter((state, position) => state !== rowStates[position]).length;
+    onRowStatesChange(next);
+    setBulkMessage(`Excluded ${rowCount(count)} that could not be imported yet. Use the Include checkbox to restore a row.`);
   }
 
   return (
@@ -116,11 +192,19 @@ export function ImportPreviewReview({
             className="button psl-vault-toolbar-button"
             key={option.value}
             onClick={() => chooseFilter(option.value)}
+            ref={filter === option.value ? activeFilterRef : undefined}
             type="button"
           >
             {`${option.label} (${option.count})`}
           </button>
         ))}
+      </div>
+      <div className="psl-import-readiness">
+        <p aria-live="polite">{readinessText}</p>
+        <button className="button psl-vault-toolbar-button" onClick={excludeBlockingRows} type="button">
+          Import resolved rows only
+        </button>
+        <p role="status">{bulkMessage}</p>
       </div>
       {rows.length === 0 ? (
         <p>No rows match this filter.</p>
@@ -130,7 +214,7 @@ export function ImportPreviewReview({
             <table aria-label="Preview rows" className="table is-fullwidth is-narrow psl-import-review-table">
               <thead>
                 <tr>
-                  {["Line", "Qty", "Card", "Section", "Status", "Printing or details"].map((header) => (
+                  {["Line", "Qty", "Card", "Section", "Status", "Printing or details", "Include"].map((header) => (
                     <th key={header} scope="col">
                       {header}
                     </th>
@@ -138,19 +222,56 @@ export function ImportPreviewReview({
                 </tr>
               </thead>
               <tbody>
-                {/* Rows can share a line number, so key by position in the filtered list. */}
-                {pageRows.map((row, index) => (
-                  <tr key={first + index}>
-                    <td>{row.lineNumber}</td>
-                    <td>{row.quantity}</td>
-                    <td>{row.cardName ?? row.sourceText}</td>
-                    <td>{row.section}</td>
-                    <td>
-                      <StatusLabel status={row.status} />
-                    </td>
-                    <td>{rowDetails(row)}</td>
-                  </tr>
-                ))}
+                {pageRows.map(({ row, position, state }) => {
+                  const label = rowLabel(row);
+                  // Only backend candidates can be chosen, so no other row can get an invented printing.
+                  const canChoose = (row.status === "ambiguous" || row.status === "inferred") && row.candidates.length > 0;
+                  return (
+                    <tr className={state.excluded ? "psl-import-row-excluded" : undefined} key={position}>
+                      <td>{row.lineNumber}</td>
+                      <td>{row.quantity}</td>
+                      <td>{row.cardName ?? row.sourceText}</td>
+                      <td>{row.section}</td>
+                      <td>
+                        <StatusLabel status={row.status} />
+                      </td>
+                      <td>
+                        {canChoose ? (
+                          <>
+                            <span className="select is-small">
+                              <select
+                                aria-label={`Printing for ${label}`}
+                                onChange={(event) => updateRow(position, { printingId: event.target.value || null })}
+                                value={state.printingId ?? ""}
+                              >
+                                {row.status === "ambiguous" ? <option value="">Choose a printing</option> : null}
+                                {row.candidates.map((candidate) => (
+                                  <option key={candidate.id} value={candidate.id}>
+                                    {printingOption(candidate)}
+                                  </option>
+                                ))}
+                              </select>
+                            </span>
+                            <span className="psl-import-row-note">{choiceNote(row, state) ?? rowDetails(row)}</span>
+                          </>
+                        ) : (
+                          rowDetails(row)
+                        )}
+                      </td>
+                      <td>
+                        {/* An unsupported section never imports, so it stays excluded; its reason is in this row. */}
+                        <input
+                          aria-label={`Include ${label}`}
+                          checked={!state.excluded}
+                          disabled={row.status === "unsupported"}
+                          onChange={(event) => setIncluded(event, position)}
+                          type="checkbox"
+                        />
+                        {state.excluded ? <span className="psl-import-excluded">Excluded</span> : null}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -160,17 +281,17 @@ export function ImportPreviewReview({
             {pageCount > 1 ? (
               <>
                 <button
-                  aria-disabled={page === 0}
+                  aria-disabled={currentPage === 0}
                   className="button psl-vault-toolbar-button"
-                  onClick={() => setPage(Math.max(page - 1, 0))}
+                  onClick={() => setPage(Math.max(currentPage - 1, 0))}
                   type="button"
                 >
                   Previous
                 </button>
                 <button
-                  aria-disabled={page === pageCount - 1}
+                  aria-disabled={currentPage === pageCount - 1}
                   className="button psl-vault-toolbar-button"
-                  onClick={() => setPage(Math.min(page + 1, pageCount - 1))}
+                  onClick={() => setPage(Math.min(currentPage + 1, pageCount - 1))}
                   type="button"
                 >
                   Next
@@ -180,7 +301,7 @@ export function ImportPreviewReview({
           </div>
         </>
       )}
-      <p>Choosing printings and importing come in a later step.</p>
+      <p>Importing comes in a later step.</p>
     </div>
   );
 }
