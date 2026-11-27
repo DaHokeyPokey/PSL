@@ -14,6 +14,8 @@ export const users = {
   member: { email: "psl_member_01@example.test", username: "psl_member_01" },
   // Only the pasted-deck import journey signs in as this member, so no other spec sees its decks.
   deckImporter: { email: "psl_member_02@example.test", username: "psl_member_02" },
+  // Only the CSV Vault import journey signs in as this member; seed_e2e.py resets its catalog Vault entries.
+  vaultImporter: { email: "psl_member_03@example.test", username: "psl_member_03" },
   pending: { email: "psl_pending@example.test", username: "psl_pending" },
 } satisfies Record<string, E2EUser>;
 
