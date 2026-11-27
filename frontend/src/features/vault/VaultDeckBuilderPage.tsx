@@ -14,9 +14,10 @@ import {
   loadSeasonDeck,
   loadSeasonDecks,
   saveProfileDeckCards,
-  saveSeasonDeckCards
+  saveSeasonDeckCards,
+  type ProfileDeckSummary
 } from "../../api/decks";
-import { loadProfileVault } from "../../api/profile";
+import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { loadCompleteCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { Save } from "lucide-react";
@@ -499,6 +500,31 @@ export function VaultDeckBuilderPage({
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
     void ensureDeckDetailLoaded(deckId);
+  }
+
+  // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
+  // keeps the next full-replacement save from dropping the imported cards.
+  function takeImportedVault(vault: ProfileVaultDetail) {
+    const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
+    setSavedOwnedCards(nextOwnedCards);
+    setOwnedCards(nextOwnedCards);
+    setIsWorkspaceVaultLoaded(true);
+    setProfileVaultError(null);
+  }
+
+  // Unlike createDeck, the deck list stays unloaded if it was: the wizard opens from the Vault pane before
+  // the Decks pane ever loads, and that load merges this deck in by id.
+  function addImportedDeck(summary: ProfileDeckSummary) {
+    setDecks((currentDecks) => [...currentDecks, profileVaultDeckFromSummary(summary)]);
+  }
+
+  function openImportedDeck(deckId: string) {
+    setIsImportWizardOpen(false);
+    // The wizard opens from the Vault pane, so the deck takes the other pane unless one already shows Decks.
+    if (leftPaneModule !== "Deck" && rightPaneModule !== "Deck") {
+      openPaneModule(leftPaneModule === "Vault" ? "right" : "left", "Deck");
+    }
+    openDeck(deckId);
   }
 
   function paneModule(pane: VaultPane): VaultModule | null {
@@ -1577,7 +1603,13 @@ return (
       ) : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (
-        <ImportWizardDialog onClose={() => setIsImportWizardOpen(false)} />
+        <ImportWizardDialog
+          onClose={() => setIsImportWizardOpen(false)}
+          onDeckImported={addImportedDeck}
+          onOpenDeck={openImportedDeck}
+          onVaultImported={takeImportedVault}
+          vaultIsDirty={vaultIsDirty}
+        />
       ) : null}
     </section>
   );

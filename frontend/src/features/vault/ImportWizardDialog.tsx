@@ -2,18 +2,34 @@ import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } fr
 import { flushSync } from "react-dom";
 
 import { ApiClientError } from "../../api/client";
+import type { ProfileDeckSummary } from "../../api/decks";
 import {
+  commitImportToProfileDeck,
+  commitImportToProfileVault,
   previewImportFile,
   previewImportText,
   type ImportDestination,
   type ImportPreview
 } from "../../api/imports";
+import type { ProfileVaultDetail } from "../../api/profile";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ImportPreviewReview } from "./ImportPreviewReview";
-import { initialRowStates, type ImportRowState } from "./importReconciliation";
+import {
+  importCommitRows,
+  importReadiness,
+  initialRowStates,
+  sectionExclusionReason,
+  type ImportRowState
+} from "./importReconciliation";
 import { safeVaultPersistenceError } from "./VaultCardPresentation";
+import { VAULT_DECK_SIZE_OPTIONS, type VaultDeckSize } from "./vaultDeckBuilderTypes";
 
 type ImportSource = "text" | "file";
+type ImportResult =
+  | { destination: "profile_vault"; rows: number; quantity: number }
+  | { destination: "profile_deck"; deck: ProfileDeckSummary };
+// `outcomeUnknown` when no backend error body vouches for the rollback, so a retry could import twice (AID-097).
+type CommitError = { messages: string[]; outcomeUnknown: boolean };
 
 const SUPPORTED_EXTENSIONS = [".txt", ".csv", ".tsv", ".xlsx"];
 const DESTINATIONS: { label: string; value: ImportDestination }[] = [
@@ -28,7 +44,48 @@ function safeImportPreviewError(error: unknown): string {
   return message || safeVaultPersistenceError(error, PREVIEW_FAILED);
 }
 
-export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
+const NOTHING_CHANGED = "Import could not be completed. No changes were made.";
+const OUTCOME_UNKNOWN =
+  "We couldn't confirm whether the import finished. Reload the page to see your current Vault and decks before importing again.";
+// Commit codes whose messages were written for the user, like the preview's `import_*` errors.
+const DECK_NAME_CODES = ["invalid_profile_deck_name", "profile_deck_name_exists"];
+
+// Every backend error response rolls the whole import back (AID-095); without one, nobody knows (AID-097).
+function commitFailure(error: unknown): CommitError {
+  if (!(error instanceof ApiClientError) || error.status === null || (error.status >= 500 && error.error === null)) {
+    return { messages: [OUTCOME_UNKNOWN], outcomeUnknown: true };
+  }
+  const isDesigned = error.code?.startsWith("import_") || DECK_NAME_CODES.includes(error.code ?? "");
+  // Import messages end with the same sentence the first line already says.
+  const message = isDesigned ? error.error?.message.replace(/\s*No changes were made\.$/, "").trim() : "";
+  const details = error.error?.details;
+  const lines =
+    typeof details === "object" && details !== null && "line_numbers" in details && Array.isArray(details.line_numbers)
+      ? details.line_numbers
+      : [];
+  const lineMessages = lines.length > 0 ? [`Affected lines: ${lines.join(", ")}.`] : [];
+  return { messages: [NOTHING_CHANGED, message || error.userMessage, ...lineMessages], outcomeUnknown: false };
+}
+
+function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+export function ImportWizardDialog({
+  onClose,
+  onDeckImported,
+  onOpenDeck,
+  onVaultImported,
+  vaultIsDirty
+}: {
+  onClose: () => void;
+  // The page takes what a commit returned, so it never shows or saves a stale Vault or deck list (AID-097).
+  onDeckImported: (deck: ProfileDeckSummary) => void;
+  onOpenDeck: (deckId: string) => void;
+  onVaultImported: (vault: ProfileVaultDetail) => void;
+  // A Vault save replaces the whole Vault, so a Vault import waits until unsaved edits are saved.
+  vaultIsDirty: boolean;
+}) {
   const [source, setSource] = useState<ImportSource>("text");
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -42,12 +99,25 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
   const [worksheet, setWorksheet] = useState<number | null>(null);
   // The worksheet step a ready preview came from, so Back can return to it without another request.
   const [worksheetStep, setWorksheetStep] = useState<ImportPreview | null>(null);
-  // One entry per row of the shown preview, for the commit step (#121) to build its rows from.
+  // One entry per row of the shown preview, for the confirmation step to build its commit rows from.
   const [rowStates, setRowStates] = useState<ImportRowState[]>([]);
+  // The confirmation step of a ready preview; Back returns to its review with the row states kept.
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [deckName, setDeckName] = useState("");
+  const [deckSize, setDeckSize] = useState<VaultDeckSize>(40);
+  const [commitError, setCommitError] = useState<CommitError | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const commitAlertRef = useRef<HTMLDivElement>(null);
 
   const hasSource = source === "text" ? text.trim().length > 0 : file !== null;
+  const destinationLabel = DESTINATIONS.find((option) => option.value === preview?.destination)?.label;
+  const isReady = preview !== null && importReadiness(preview, rowStates).ready;
+  const commitRows = preview ? importCommitRows(preview, rowStates) : [];
+  const isVaultImport = preview?.destination === "profile_vault";
+  const canCommit =
+    isReady && !commitError?.outcomeUnknown && (isVaultImport ? !vaultIsDirty : deckName.trim().length > 0);
 
   function chooseSource(next: ImportSource) {
     // One source at a time, so a preview can never send stale input from the other one.
@@ -134,6 +204,52 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
     showStep(null);
   }
 
+  // Moves between the review and the confirmation of the same preview; the row states stay as they are.
+  function showConfirmation(next: boolean) {
+    flushSync(() => {
+      setIsConfirming(next);
+      setCommitError(null);
+    });
+    stepHeadingRef.current?.focus();
+  }
+
+  async function handleCommit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isPending || !preview || !canCommit) {
+      return;
+    }
+    // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
+    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+    setIsPending(true);
+    setCommitError(null);
+    try {
+      let next: ImportResult;
+      if (preview.destination === "profile_vault") {
+        onVaultImported(await commitImportToProfileVault(commitRows));
+        next = {
+          destination: "profile_vault",
+          rows: commitRows.length,
+          quantity: commitRows.reduce((total, row) => total + row.quantity, 0)
+        };
+      } else {
+        const deck = await commitImportToProfileDeck({
+          minimumLegalCardCount: deckSize,
+          name: deckName.trim(),
+          rows: commitRows
+        });
+        onDeckImported(deck);
+        next = { destination: "profile_deck", deck };
+      }
+      flushSync(() => setResult(next));
+      stepHeadingRef.current?.focus();
+    } catch (error) {
+      flushSync(() => setCommitError(commitFailure(error)));
+      commitAlertRef.current?.focus();
+    } finally {
+      setIsPending(false);
+    }
+  }
+
   const previewAlert = previewError ? (
     <div className="notification is-warning is-light" role="alert">
       {previewError}
@@ -151,7 +267,37 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
 
   let content;
   let actions;
-  if (preview?.status === "worksheet_required") {
+  if (result) {
+    actions = (
+      <>
+        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+          Close
+        </button>
+        {result.destination === "profile_vault" ? (
+          // The wizard opens from the Vault pane, so closing it shows the Vault with the imported cards.
+          <button className="button psl-vault-action-button" onClick={onClose} type="button">
+            Open Vault
+          </button>
+        ) : (
+          <button className="button psl-vault-action-button" onClick={() => onOpenDeck(result.deck.id)} type="button">
+            Open Deck
+          </button>
+        )}
+      </>
+    );
+    content = (
+      <div className="psl-import-wizard">
+        <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+          {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
+        </h3>
+        <p role="status">
+          {result.destination === "profile_vault"
+            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
+            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
+        </p>
+      </div>
+    );
+  } else if (preview?.status === "worksheet_required") {
     actions = (
       <>
         <button className="button psl-vault-action-button" disabled={isPending} onClick={backToSource} type="button">
@@ -194,6 +340,135 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
         </fieldset>
       </form>
     );
+  } else if (preview && isConfirming) {
+    const notImported = preview.rows.filter((_row, position) => rowStates[position]?.excluded);
+    const sectionCounts = new Map<string, number>();
+    notImported.forEach((row) => {
+      if (row.section) {
+        sectionCounts.set(row.section, (sectionCounts.get(row.section) ?? 0) + 1);
+      }
+    });
+    const sectionList = Array.from(sectionCounts, ([section, count]) => `${section} (${countOf(count, "row")})`).join(", ");
+    const summary = [
+      ["Destination", destinationLabel],
+      ["Source", preview.filename ?? "Pasted text"],
+      ["Rows to import", commitRows.length],
+      ["Total quantity", commitRows.reduce((total, row) => total + row.quantity, 0)],
+      ["Rows not imported", notImported.length],
+      ["Unresolved", notImported.filter((row) => row.status === "unresolved").length],
+      [
+        "Unsupported",
+        notImported.filter((row) => row.status === "unsupported" || sectionExclusionReason(row, preview.destination)).length
+      ]
+    ] as const;
+    actions = commitError?.outcomeUnknown ? (
+      <>
+        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+          Close
+        </button>
+        <button className="button psl-vault-action-button" onClick={() => window.location.reload()} type="button">
+          Reload page
+        </button>
+      </>
+    ) : (
+      <>
+        <button
+          className="button psl-vault-action-button"
+          disabled={isPending}
+          onClick={() => showConfirmation(false)}
+          type="button"
+        >
+          Back
+        </button>
+        <button className="button psl-vault-action-button" disabled={isPending} onClick={onClose} type="button">
+          Cancel
+        </button>
+        {/* Its own key, so React never reuses the review's Continue button: the click that opened this step would submit it. */}
+        <button
+          className="button psl-vault-action-button"
+          disabled={isPending || !canCommit}
+          form="import-confirm-form"
+          key="commit"
+          type="submit"
+        >
+          {isPending ? "Importing…" : isVaultImport ? "Add to My Vault" : "Create Profile Deck"}
+        </button>
+      </>
+    );
+    content = (
+      <form id="import-confirm-form" onSubmit={(event) => void handleCommit(event)}>
+        {/* Frozen while pending, and for good once the outcome is unknown, so nothing can resend the import. */}
+        <fieldset className="psl-import-wizard" disabled={isPending || commitError?.outcomeUnknown}>
+          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+            {isVaultImport ? "Add these quantities to My Vault" : "Create a Profile Deck"}
+          </h3>
+          {isVaultImport ? <p>These quantities are added to the cards already in My Vault.</p> : null}
+          <dl className="psl-import-summary">
+            {summary.map(([term, value]) => (
+              <div key={term}>
+                <dt>{term}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {notImported.length > 0 ? (
+            <div className="notification is-warning is-light">
+              <p>{`${countOf(notImported.length, "row")} will not be imported.`}</p>
+              {!isVaultImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
+            </div>
+          ) : null}
+          {isVaultImport && vaultIsDirty ? (
+            <p className="notification is-warning is-light">Save your Vault changes before importing into My Vault.</p>
+          ) : null}
+          {isVaultImport ? null : (
+            <>
+              <div className="field">
+                <label className="label" htmlFor="import-deck-name">
+                  Deck name
+                </label>
+                <div className="control">
+                  {/* The backend's DECK_NAME_MAX_LENGTH. */}
+                  <input
+                    className="input"
+                    id="import-deck-name"
+                    maxLength={120}
+                    onChange={(event) => setDeckName(event.target.value)}
+                    required
+                    type="text"
+                    value={deckName}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="import-deck-size">
+                  Deck size
+                </label>
+                <div className="select">
+                  <select
+                    id="import-deck-size"
+                    onChange={(event) => setDeckSize(Number(event.target.value) as VaultDeckSize)}
+                    value={deckSize}
+                  >
+                    {VAULT_DECK_SIZE_OPTIONS.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+          {commitError ? (
+            <div className="notification is-warning is-light" ref={commitAlertRef} role="alert" tabIndex={-1}>
+              {commitError.messages.map((message) => (
+                <p key={message}>{message}</p>
+              ))}
+            </div>
+          ) : null}
+        </fieldset>
+      </form>
+    );
   } else if (preview) {
     actions = (
       <>
@@ -203,15 +478,19 @@ export function ImportWizardDialog({ onClose }: { onClose: () => void }) {
         <button className="button psl-vault-action-button" onClick={onClose} type="button">
           Close
         </button>
-        {/* The commit step (#121) enables this from the row states' readiness. */}
-        <button className="button psl-vault-action-button" disabled type="button">
+        <button
+          className="button psl-vault-action-button"
+          disabled={!isReady}
+          onClick={() => showConfirmation(true)}
+          type="button"
+        >
           Continue
         </button>
       </>
     );
     content = (
       <ImportPreviewReview
-        destinationLabel={DESTINATIONS.find((option) => option.value === preview.destination)?.label}
+        destinationLabel={destinationLabel}
         headingRef={stepHeadingRef}
         onRowStatesChange={setRowStates}
         preview={preview}

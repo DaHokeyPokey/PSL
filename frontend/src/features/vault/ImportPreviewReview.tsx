@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import type { ImportPreview } from "../../api/imports";
-import { importReadiness, rowBlocksImport, type ImportRowState } from "./importReconciliation";
+import { importReadiness, rowBlocksImport, sectionExclusionReason, type ImportRowState } from "./importReconciliation";
 
 type PreviewRow = ImportPreview["rows"][number];
 type RowStatus = PreviewRow["status"];
@@ -224,8 +224,12 @@ export function ImportPreviewReview({
               <tbody>
                 {pageRows.map(({ row, position, state }) => {
                   const label = rowLabel(row);
+                  const sectionReason = sectionExclusionReason(row, preview.destination);
                   // Only backend candidates can be chosen, so no other row can get an invented printing.
-                  const canChoose = (row.status === "ambiguous" || row.status === "inferred") && row.candidates.length > 0;
+                  const canChoose =
+                    sectionReason === null &&
+                    (row.status === "ambiguous" || row.status === "inferred") &&
+                    row.candidates.length > 0;
                   return (
                     <tr className={state.excluded ? "psl-import-row-excluded" : undefined} key={position}>
                       <td>{row.lineNumber}</td>
@@ -255,7 +259,7 @@ export function ImportPreviewReview({
                             <span className="psl-import-row-note">{choiceNote(row, state) ?? rowDetails(row)}</span>
                           </>
                         ) : (
-                          rowDetails(row)
+                          (sectionReason ?? rowDetails(row))
                         )}
                       </td>
                       <td>
@@ -263,7 +267,7 @@ export function ImportPreviewReview({
                         <input
                           aria-label={`Include ${label}`}
                           checked={!state.excluded}
-                          disabled={row.status === "unsupported"}
+                          disabled={row.status === "unsupported" || sectionReason !== null}
                           onChange={(event) => setIncluded(event, position)}
                           type="checkbox"
                         />
@@ -301,7 +305,6 @@ export function ImportPreviewReview({
           </div>
         </>
       )}
-      <p>Importing comes in a later step.</p>
     </div>
   );
 }
