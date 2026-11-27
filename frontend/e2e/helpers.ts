@@ -12,6 +12,8 @@ export const users = {
     username: "psl_commissioner",
   },
   member: { email: "psl_member_01@example.test", username: "psl_member_01" },
+  // Only the pasted-deck import journey signs in as this member, so no other spec sees its decks.
+  deckImporter: { email: "psl_member_02@example.test", username: "psl_member_02" },
   pending: { email: "psl_pending@example.test", username: "psl_pending" },
 } satisfies Record<string, E2EUser>;
 
@@ -28,6 +30,20 @@ export async function loginAs(page: Page, user: E2EUser): Promise<void> {
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("navigation", { name: "main navigation" })).toBeVisible();
+}
+
+// The suite's earlier logins can fill the backend's 10-per-60-second login window, so wait it out once.
+// A test that calls this needs room for the 61-second wait in its timeout.
+export async function signIn(page: Page, user: E2EUser): Promise<void> {
+  try {
+    await loginAs(page, user);
+  } catch (error) {
+    if (!(await page.getByRole("alert").filter({ hasText: "Too many requests" }).isVisible())) {
+      throw error;
+    }
+    await page.waitForTimeout(61_000);
+    await loginAs(page, user);
+  }
 }
 
 export async function expectGridLayout(page: Page, selector: string): Promise<void> {

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
-import { loginAs, users } from "./helpers";
+import { signIn, users } from "./helpers";
 
 // `three_sheets()` in backend/tests/fixtures/imports/xlsx/workbooks.py; a parser test keeps this copy in step.
 const workbookPath = fileURLToPath(
@@ -40,22 +40,9 @@ async function expectPreviewOf(dialog: Locator, shown: string[], hidden: string[
   }
 }
 
-// The suite's earlier logins can fill the backend's 10-per-60-second login window, so wait it out once.
-async function signIn(page: Page): Promise<void> {
-  try {
-    await loginAs(page, users.member);
-  } catch (error) {
-    if (!(await page.getByRole("alert").filter({ hasText: "Too many requests" }).isVisible())) {
-      throw error;
-    }
-    await page.waitForTimeout(61_000);
-    await loginAs(page, users.member);
-  }
-}
-
 test("previews only the chosen worksheet of a multi-sheet workbook and closes without importing", async ({ page }) => {
   test.setTimeout(150_000); // room for signIn's 61-second wait
-  await signIn(page);
+  await signIn(page, users.member);
   const before = await vaultAndDecks(page);
 
   const importRequests: Request[] = [];
