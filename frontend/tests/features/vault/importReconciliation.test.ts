@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ImportDestination, ImportPreview } from "../../../src/api/imports";
 import {
+  importCommitRows,
   importReadiness,
   initialRowStates,
+  sectionExclusionReason,
   type ImportRowState
 } from "../../../src/features/vault/importReconciliation";
 
@@ -123,5 +125,48 @@ describe("import row reconciliation", () => {
     expect(importReadiness(preview(rows, "profile_deck"), changed).ready).toBe(true);
     expect(importReadiness(preview(rows, "profile_vault"), suggested)).toEqual({ ready: false, included: 2, blocking: 1 });
     expect(importReadiness(preview(rows, "profile_vault"), changed).ready).toBe(true);
+  });
+
+  it("starts deck rows outside the mainboard and commander excluded with a reason, but leaves Vault rows alone", () => {
+    const sections = ["mainboard", "commander", "sideboard", "maybeboard", "collection", "unknown"] as const;
+    const rows = [...sections.map((section) => ({ ...EXACT, section })), PARSE_ERROR];
+
+    expect(initialRowStates(preview(rows, "profile_deck")).map((state) => state.excluded)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      // A parse error has no section; it still blocks instead of starting excluded.
+      false
+    ]);
+    expect(rows.map((item) => sectionExclusionReason(item, "profile_deck"))).toEqual([
+      null,
+      null,
+      "Rows in the sideboard section aren't added to a Profile Deck.",
+      "Rows in the maybeboard section aren't added to a Profile Deck.",
+      "Rows in the collection section aren't added to a Profile Deck.",
+      "Rows in the unknown section aren't added to a Profile Deck.",
+      null
+    ]);
+    expect(initialRowStates(preview(rows, "profile_vault")).every((state) => !state.excluded)).toBe(true);
+    expect(rows.every((item) => sectionExclusionReason(item, "profile_vault") === null)).toBe(true);
+    // Included anyway, such a row blocks a deck import, because the deck commit rejects it.
+    const sideboard = { ...EXACT, section: "sideboard" as const };
+    expect(importReadiness(preview([sideboard], "profile_deck"), [included("exact-1")]).ready).toBe(false);
+  });
+
+  it("commits only included rows, each on the printing the user settled on, with its line, quantity and section", () => {
+    const rows = [
+      { ...EXACT, lineNumber: 1, quantity: 4, section: "mainboard" as const },
+      { ...AMBIGUOUS, lineNumber: 2, quantity: 2, section: "commander" as const },
+      { ...UNRESOLVED, lineNumber: 3 }
+    ];
+
+    expect(importCommitRows(preview(rows), [included("exact-1"), included("ambiguous-2"), excluded(null)])).toEqual([
+      { cardPrintingId: "exact-1", lineNumber: 1, quantity: 4, section: "mainboard" },
+      { cardPrintingId: "ambiguous-2", lineNumber: 2, quantity: 2, section: "commander" }
+    ]);
   });
 });

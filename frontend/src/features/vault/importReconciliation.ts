@@ -1,4 +1,4 @@
-import type { ImportDestination, ImportPreview } from "../../api/imports";
+import type { ImportDeckCommitPayload, ImportDestination, ImportPreview } from "../../api/imports";
 
 type PreviewRow = ImportPreview["rows"][number];
 
@@ -7,11 +7,23 @@ export type ImportRowState = { excluded: boolean; printingId: string | null };
 
 // Rows that can never import, whatever printing id they carry.
 const UNIMPORTABLE: readonly PreviewRow["status"][] = ["unresolved", "parse_error", "unsupported"];
+// The deck commit rejects the whole import for a row from any other section (AID-096).
+const DECK_SECTIONS: readonly (PreviewRow["section"] & string)[] = ["mainboard", "commander"];
 
-// Exact and inferred rows start on the backend printing, ambiguous rows unchosen, unsupported rows excluded.
+// Why a row can never import into this destination because of its section, or null when its section is fine.
+// A parse error has no section, and it already never imports.
+export function sectionExclusionReason(row: PreviewRow, destination: ImportDestination): string | null {
+  if (destination !== "profile_deck" || row.section === null || DECK_SECTIONS.includes(row.section)) {
+    return null;
+  }
+  return `Rows in the ${row.section} section aren't added to a Profile Deck.`;
+}
+
+// Exact and inferred rows start on the backend printing, ambiguous rows unchosen,
+// and unsupported rows, or rows from a section the destination rejects, excluded.
 export function initialRowStates(preview: ImportPreview): ImportRowState[] {
   return preview.rows.map((row) => ({
-    excluded: row.status === "unsupported",
+    excluded: row.status === "unsupported" || sectionExclusionReason(row, preview.destination) !== null,
     printingId: row.status === "exact" || row.status === "inferred" ? (row.printing?.id ?? null) : null
   }));
 }
@@ -21,7 +33,7 @@ export function rowBlocksImport(row: PreviewRow, state: ImportRowState, destinat
   if (state.excluded) {
     return false;
   }
-  if (state.printingId === null || UNIMPORTABLE.includes(row.status)) {
+  if (state.printingId === null || UNIMPORTABLE.includes(row.status) || sectionExclusionReason(row, destination)) {
     return true;
   }
   // The Vault records ownership, so it takes no suggested printing on trust: the user must pick one.
@@ -42,4 +54,26 @@ export function importReadiness(
     }
   });
   return { ready: included > 0 && blocking === 0, included, blocking };
+}
+
+// The rows a commit sends: included rows only, on the printing the user settled on. The Vault commit ignores `section`.
+export function importCommitRows(
+  preview: ImportPreview,
+  states: readonly ImportRowState[]
+): ImportDeckCommitPayload["rows"] {
+  return preview.rows.flatMap((row, position) => {
+    const state = states[position];
+    if (!state || state.excluded || state.printingId === null) {
+      return [];
+    }
+    // Only parse errors lack a quantity or section, and readiness never lets one through.
+    return [
+      {
+        cardPrintingId: state.printingId,
+        lineNumber: row.lineNumber,
+        quantity: row.quantity ?? 0,
+        section: row.section ?? "unknown"
+      }
+    ];
+  });
 }

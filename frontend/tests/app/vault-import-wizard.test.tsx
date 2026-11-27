@@ -1,4 +1,4 @@
-import { createRef, useState } from "react";
+import { createRef, useState, type ComponentProps } from "react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,11 +8,19 @@ import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewRevie
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
 import { initialRowStates } from "../../src/features/vault/importReconciliation";
 import {
+  addSearchCardToVault,
+  BASE_LIGHTNING_BOLT_CARD,
   jsonResponse,
   normalizedAppStyles,
   openSourceFromHome,
+  PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
+  profileDeckDetailEnvelope,
+  profileDeckEnvelope,
+  profileVaultEnvelope,
   renderSeasonVaultRoute,
   renderVaultRoute,
+  requestUrl,
   vaultRouteFetch
 } from "./vault-test-support";
 
@@ -49,10 +57,19 @@ function expectNoCommitRequest(fetchMock: FetchMock) {
   expect(commitRequests).toEqual([]);
 }
 
-function renderWizard() {
+type WizardProps = Partial<ComponentProps<typeof ImportWizardDialog>>;
+
+function renderWizard(props: WizardProps = {}) {
   render(
     <>
-      <ImportWizardDialog onClose={vi.fn()} />
+      <ImportWizardDialog
+        onClose={vi.fn()}
+        onDeckImported={vi.fn()}
+        onOpenDeck={vi.fn()}
+        onVaultImported={vi.fn()}
+        vaultIsDirty={false}
+        {...props}
+      />
       {/* A page control after the dialog, so a focus-trap leak has somewhere to go. */}
       <button type="button">Outside the dialog</button>
     </>
@@ -225,10 +242,19 @@ function previewOf(statusCounts: Partial<Record<keyof typeof NO_COUNTS, number>>
   });
 }
 
-// Previews pasted text to My Vault and waits for the review step.
-async function openReviewStep(user: ReturnType<typeof userEvent.setup>, envelope: unknown) {
-  const fetchMock = mockPreviewFetch(() => jsonResponse(envelope));
-  const dialog = renderWizard();
+type CommitResponse = () => Response | Promise<Response>;
+
+// Previews pasted text to My Vault and waits for the review step; each commit takes the next queued response.
+async function openReviewStep(
+  user: ReturnType<typeof userEvent.setup>,
+  envelope: unknown,
+  { commits = [], ...props }: WizardProps & { commits?: CommitResponse[] } = {}
+) {
+  const fetchMock: FetchMock = vi.fn(async (input: RequestInfo | URL) =>
+    String(input).includes("/imports/commit") ? (commits.shift()?.() ?? jsonResponse({})) : jsonResponse(envelope)
+  );
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const dialog = renderWizard(props);
   await user.type(within(dialog).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
   await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
   await user.click(previewButton(dialog));
@@ -992,9 +1018,10 @@ describe("Profile import wizard review step", () => {
     expect(within(table).queryAllByRole("button")).toEqual([]);
     expect(within(table).queryAllByRole("radio")).toEqual([]);
 
-    // Continue is wired to readiness by the commit step (#121).
+    // Rows still block the import, so the review offers no way forward and no generic Import button.
     expect(continueButton(dialog).disabled).toBe(true);
-    expect(within(dialog).getByText("Importing comes in a later step.")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Import" })).toBeNull();
+    expect(within(dialog).queryByText("Importing comes in a later step.")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expectNoCommitRequest(fetchMock);
   });
@@ -1406,6 +1433,489 @@ describe("Profile import wizard row reconciliation", () => {
     expect(printingSelect(dialog, "Forest, line 3").value).toBe("");
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expectNoCommitRequest(fetchMock);
+  });
+});
+
+const BOLT = printing("Magic 2010", "m10", "146");
+// Two exact Vault rows and one that blocks until it is excluded.
+const VAULT_READY_PREVIEW = previewEnvelope({
+  filename: "cards.csv",
+  source_format: "csv",
+  total_rows: 3,
+  counts: { ...NO_COUNTS, exact: 2, unresolved: 1 },
+  rows: [
+    previewRow(1, "exact", { quantity: 4, card_name: "Lightning Bolt", printing: BOLT }),
+    previewRow(2, "exact", { quantity: 3, card_name: "Forest", printing: printing("Limited Edition Alpha", "lea", "294") }),
+    previewRow(3, "unresolved", {
+      card_name: null,
+      source_text: "1 ??? (ZZZ) 999",
+      issue: { code: "card_not_found", message: "No card matches this row." }
+    })
+  ]
+});
+const VAULT_COMMIT_BODY = JSON.stringify({
+  rows: [
+    { card_printing_id: "printing-m10-146", line_number: 1, quantity: 4 },
+    { card_printing_id: "printing-lea-294", line_number: 2, quantity: 3 }
+  ]
+});
+// Exact rows in the mainboard, the commander zone and the sideboard, which a Profile Deck does not take.
+const DECK_READY_PREVIEW = previewEnvelope({
+  destination: "profile_deck",
+  total_rows: 3,
+  counts: { ...NO_COUNTS, exact: 3 },
+  rows: [
+    previewRow(1, "exact", { quantity: 4, card_name: "Lightning Bolt", section: "mainboard", printing: BOLT }),
+    previewRow(2, "exact", { quantity: 1, card_name: "Sol Ring", section: "commander", printing: printing("Commander", "cmd", "261") }),
+    previewRow(3, "exact", { quantity: 2, card_name: "Pyroblast", section: "sideboard", printing: printing("Ice Age", "ice", "213") })
+  ]
+});
+const VAULT_CONFIRM_HEADING = "Add these quantities to My Vault";
+const DECK_CONFIRM_HEADING = "Create a Profile Deck";
+const NOTHING_CHANGED = "Import could not be completed. No changes were made.";
+const OUTCOME_UNKNOWN =
+  "We couldn't confirm whether the import finished. Reload the page to see your current Vault and decks before importing again.";
+
+function namedButton(dialog: HTMLElement, name: string): HTMLButtonElement {
+  return within(dialog).getByRole("button", { name }) as HTMLButtonElement;
+}
+
+function commitCalls(fetchMock: FetchMock) {
+  return fetchMock.mock.calls.filter(([input]) => String(input).includes("/imports/commit"));
+}
+
+function alertParagraphs(alert: HTMLElement): (string | null)[] {
+  return Array.from(alert.querySelectorAll("p"), (paragraph) => paragraph.textContent);
+}
+
+async function continueToConfirmation(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, heading: string) {
+  await user.click(continueButton(dialog));
+  return within(dialog).getByRole("heading", { name: heading });
+}
+
+// Opens the Vault confirmation step with the blocking row excluded.
+async function openVaultConfirmation(
+  user: ReturnType<typeof userEvent.setup>,
+  options: WizardProps & { commits?: CommitResponse[] } = {}
+) {
+  const opened = await openReviewStep(user, VAULT_READY_PREVIEW, options);
+  await user.click(namedButton(opened.dialog, "Import resolved rows only"));
+  await continueToConfirmation(user, opened.dialog, VAULT_CONFIRM_HEADING);
+  return opened;
+}
+
+// Opens the deck confirmation step with a deck name typed in.
+async function openDeckConfirmation(
+  user: ReturnType<typeof userEvent.setup>,
+  options: WizardProps & { commits?: CommitResponse[] } = {}
+) {
+  const opened = await openReviewStep(user, DECK_READY_PREVIEW, options);
+  await continueToConfirmation(user, opened.dialog, DECK_CONFIRM_HEADING);
+  await user.type(within(opened.dialog).getByRole("textbox", { name: "Deck name" }), "Burn");
+  return opened;
+}
+
+// A response the API client cannot read: JSON by its header, not by its body.
+function unreadableJson(status: number): CommitResponse {
+  return () => new Response("{not json", { headers: { "Content-Type": "application/json" }, status });
+}
+
+describe("Profile import wizard confirmation step", () => {
+  it("opens only from a ready review and summarizes an additive Vault import before anything is sent", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, VAULT_READY_PREVIEW);
+
+    // The unresolved row blocks the import, so the review offers no way forward yet.
+    expect(continueButton(dialog).disabled).toBe(true);
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    expect(continueButton(dialog).disabled).toBe(false);
+    const heading = await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+
+    expect(document.activeElement).toBe(heading);
+    expect(summaryPairs(dialog)).toEqual([
+      ["Destination", "My Vault"],
+      ["Source", "cards.csv"],
+      ["Rows to import", "2"],
+      ["Total quantity", "7"],
+      ["Rows not imported", "1"],
+      ["Unresolved", "1"],
+      ["Unsupported", "0"]
+    ]);
+    expect(within(dialog).getByText("1 row will not be imported.")).toBeTruthy();
+    expect(within(dialog).getByText("These quantities are added to the cards already in My Vault.")).toBeTruthy();
+    // Additive only: nothing reads as a replacement, a sync or a league pool change.
+    expect(dialog.textContent).not.toMatch(/replac|sync|season|league|pool/i);
+    expect(within(dialog).queryByRole("button", { name: "Import" })).toBeNull();
+    expect(namedButton(dialog, "Add to My Vault").disabled).toBe(false);
+
+    // Back returns to the review with every row state kept.
+    await user.click(namedButton(dialog, "Back"));
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: REVIEW_HEADING }));
+    expect(includedStates(dialog)).toEqual([true, true, false]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("sends one Vault commit while pending, freezes the step, then shows the result and hands the page the new Vault", async () => {
+    let resolveCommit: (response: Response) => void = () => undefined;
+    const onClose = vi.fn();
+    const onVaultImported = vi.fn();
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openVaultConfirmation(user, {
+      commits: [
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveCommit = resolve;
+          })
+      ],
+      onClose,
+      onVaultImported
+    });
+
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    const pendingButton = namedButton(dialog, "Importing…");
+    expect(pendingButton.disabled).toBe(true);
+    expect(namedButton(dialog, "Back").disabled).toBe(true);
+    expect(namedButton(dialog, "Cancel").disabled).toBe(true);
+    expect(namedButton(dialog, "Close import").disabled).toBe(true);
+    expect(document.activeElement).toBe(dialog);
+    // Another press or Escape while pending sends nothing more and keeps the dialog open.
+    await user.click(pendingButton);
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(commitCalls(fetchMock)).toHaveLength(1);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/imports/commit/profile-vault",
+      expect.objectContaining({ body: VAULT_COMMIT_BODY, method: "POST" })
+    );
+
+    resolveCommit(jsonResponse(profileVaultEnvelope()));
+    const resultHeading = await within(dialog).findByRole("heading", { name: "Added to My Vault" });
+    expect(document.activeElement).toBe(resultHeading);
+    expect(within(dialog).getByRole("status").textContent).toBe("Added 2 rows, 7 cards in total, to My Vault.");
+    expect(onVaultImported).toHaveBeenCalledTimes(1);
+    expect(onVaultImported.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ items: [expect.anything()] }));
+    expect(namedButton(dialog, "Close")).toBeTruthy();
+    await user.click(namedButton(dialog, "Open Vault"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(commitCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("keeps a Vault import disabled while the Vault has unsaved changes", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openVaultConfirmation(user, { vaultIsDirty: true });
+
+    expect(within(dialog).getByText("Save your Vault changes before importing into My Vault.")).toBeTruthy();
+    expect(namedButton(dialog, "Add to My Vault").disabled).toBe(true);
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("collects a deck name and size, shows the excluded sideboard, and creates the deck from mainboard and commander rows", async () => {
+    const onDeckImported = vi.fn();
+    const onOpenDeck = vi.fn();
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, DECK_READY_PREVIEW, {
+      commits: [
+        () =>
+          jsonResponse(profileDeckEnvelope({ cardCount: 5, deckId: "deck-9", minimumLegalCardCount: 60, name: "Burn" }), {
+            status: 201
+          })
+      ],
+      onDeckImported,
+      onOpenDeck,
+      // Unsaved Vault edits never hold up a deck import.
+      vaultIsDirty: true
+    });
+
+    // The sideboard row starts excluded and locked, with its reason in the row.
+    const sideboardBox = includeBox(dialog, "Pyroblast, line 3");
+    expect(sideboardBox.checked).toBe(false);
+    expect(sideboardBox.disabled).toBe(true);
+    expect(within(tableRowOf(sideboardBox)).getByText("Rows in the sideboard section aren't added to a Profile Deck.")).toBeTruthy();
+    expect(filterButton(dialog, "Excluded/Unsupported (1)")).toBeTruthy();
+    expect(readinessText(dialog)).toBe("Ready: 2 rows to import.");
+
+    await continueToConfirmation(user, dialog, DECK_CONFIRM_HEADING);
+    expect(summaryPairs(dialog)).toEqual([
+      ["Destination", "New Profile Deck"],
+      ["Source", "Pasted text"],
+      ["Rows to import", "2"],
+      ["Total quantity", "5"],
+      ["Rows not imported", "1"],
+      ["Unresolved", "0"],
+      ["Unsupported", "1"]
+    ]);
+    expect(within(dialog).getByText("1 row will not be imported.")).toBeTruthy();
+    expect(within(dialog).getByText("Not imported by section: sideboard (1 row).")).toBeTruthy();
+    expect(within(dialog).queryByText(/Save your Vault changes/)).toBeNull();
+
+    const nameInput = within(dialog).getByRole("textbox", { name: "Deck name" }) as HTMLInputElement;
+    const sizeSelect = within(dialog).getByRole("combobox", { name: "Deck size" }) as HTMLSelectElement;
+    const createButton = namedButton(dialog, "Create Profile Deck");
+    expect(nameInput.maxLength).toBe(120);
+    expect(nameInput.required).toBe(true);
+    expect(Array.from(sizeSelect.options, (option) => option.value)).toEqual(["40", "60", "100"]);
+    expect(sizeSelect.value).toBe("40");
+    expect(createButton.disabled).toBe(true);
+    await user.type(nameInput, "   ");
+    expect(createButton.disabled).toBe(true);
+    await user.clear(nameInput);
+    await user.type(nameInput, "  Burn  ");
+    await user.selectOptions(sizeSelect, "60");
+    await user.click(createButton);
+
+    const resultHeading = await within(dialog).findByRole("heading", { name: "Profile Deck created" });
+    expect(document.activeElement).toBe(resultHeading);
+    expect(within(dialog).getByRole("status").textContent).toBe("Created Burn with 5 cards.");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/imports/commit/profile-deck",
+      expect.objectContaining({
+        body: JSON.stringify({
+          minimum_legal_card_count: 60,
+          name: "Burn",
+          rows: [
+            { card_printing_id: "printing-m10-146", line_number: 1, quantity: 4, section: "mainboard" },
+            { card_printing_id: "printing-cmd-261", line_number: 2, quantity: 1, section: "commander" }
+          ]
+        }),
+        method: "POST"
+      })
+    );
+    expect(onDeckImported).toHaveBeenCalledWith(expect.objectContaining({ id: "deck-9", name: "Burn" }));
+    await user.click(namedButton(dialog, "Open Deck"));
+    expect(onOpenDeck).toHaveBeenCalledWith("deck-9");
+  });
+
+  it("keeps the confirmation and its rows after a rejected commit, says nothing changed, names the lines, and retries", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openVaultConfirmation(user, {
+      commits: [
+        () =>
+          jsonResponse(
+            {
+              error: {
+                code: "import_printing_not_found",
+                message: "A printing in this import is no longer available. No changes were made.",
+                details: { line_numbers: [2] }
+              }
+            },
+            { status: 422 }
+          ),
+        () => jsonResponse(profileVaultEnvelope())
+      ]
+    });
+
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    const alert = await within(dialog).findByRole("alert");
+    expect(document.activeElement).toBe(alert);
+    expect(alertParagraphs(alert)).toEqual([
+      NOTHING_CHANGED,
+      "A printing in this import is no longer available.",
+      "Affected lines: 2."
+    ]);
+    expect(within(dialog).getByRole("heading", { name: VAULT_CONFIRM_HEADING })).toBeTruthy();
+
+    // Back keeps the reconciliation, and the retry sends the same rows again.
+    await user.click(namedButton(dialog, "Back"));
+    expect(includedStates(dialog)).toEqual([true, true, false]);
+    await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    expect(await within(dialog).findByRole("heading", { name: "Added to My Vault" })).toBeTruthy();
+    const commits = commitCalls(fetchMock);
+    expect(commits).toHaveLength(2);
+    expect(commits[1]?.[1]?.body).toBe(VAULT_COMMIT_BODY);
+  });
+
+  it("shows a deck name error from the server, lets the user rename and retry, and keeps other messages generic", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, DECK_READY_PREVIEW, {
+      commits: [
+        () =>
+          jsonResponse(
+            { error: { code: "profile_deck_name_exists", message: "You already have a deck named Burn." } },
+            { status: 409 }
+          ),
+        () => jsonResponse({ error: { code: "validation_error", message: "body.name: internal detail" } }, { status: 422 })
+      ]
+    });
+    await continueToConfirmation(user, dialog, DECK_CONFIRM_HEADING);
+    const nameInput = within(dialog).getByRole("textbox", { name: "Deck name" });
+    await user.type(nameInput, "Burn");
+    await user.click(namedButton(dialog, "Create Profile Deck"));
+
+    expect(alertParagraphs(await within(dialog).findByRole("alert"))).toEqual([
+      NOTHING_CHANGED,
+      "You already have a deck named Burn."
+    ]);
+    await user.clear(nameInput);
+    await user.type(nameInput, "Burn 2");
+    await user.click(namedButton(dialog, "Create Profile Deck"));
+
+    await waitFor(() => expect(commitCalls(fetchMock)).toHaveLength(2));
+    const alert = await within(dialog).findByRole("alert");
+    await waitFor(() =>
+      expect(alertParagraphs(alert)).toEqual([NOTHING_CHANGED, "Check the highlighted fields and try again."])
+    );
+    expect(alert.textContent).not.toContain("internal detail");
+    expect(JSON.parse(String(commitCalls(fetchMock)[1]?.[1]?.body)).name).toBe("Burn 2");
+  });
+
+  // Only a structured backend error body vouches for the rollback (AID-098).
+  it.each([
+    ["a network failure", openVaultConfirmation, "Add to My Vault", () => Promise.reject(new TypeError("Failed to fetch"))],
+    [
+      "a server error without an error body",
+      openVaultConfirmation,
+      "Add to My Vault",
+      () => new Response("Internal Server Error", { status: 500 })
+    ],
+    ["a rejection without an error body", openVaultConfirmation, "Add to My Vault", () => new Response(null, { status: 413 })],
+    // The commit may have happened: a retry would add the Vault quantities twice.
+    ["a Vault 200 whose body can't be read", openVaultConfirmation, "Add to My Vault", unreadableJson(200)],
+    ["a deck 201 whose body can't be read", openDeckConfirmation, "Create Profile Deck", unreadableJson(201)]
+  ] as const)("never claims nothing changed after %s and offers a reload instead of a retry", async (_label, open, action, commit) => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await open(user, { commits: [commit] });
+
+    await user.click(namedButton(dialog, action));
+    const alert = await within(dialog).findByRole("alert");
+    expect(document.activeElement).toBe(alert);
+    expect(alert.textContent).toBe(OUTCOME_UNKNOWN);
+    expect(dialog.textContent).not.toContain("No changes were made");
+    expect(namedButton(dialog, "Reload page")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: action })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Back" })).toBeNull();
+    expect(commitCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("sends nothing when the confirmation is cancelled, closed or escaped", async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openVaultConfirmation(user, { onClose });
+
+    await user.click(namedButton(dialog, "Cancel"));
+    await user.click(namedButton(dialog, "Close import"));
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expectNoCommitRequest(fetchMock);
+  });
+});
+
+describe("Profile import wizard on the Vault page", () => {
+  const ONE_ROW = [previewRow(1, "exact", { quantity: 4, card_name: "Lightning Bolt", section: "mainboard", printing: BOLT })];
+
+  // Opens the wizard from the Vault panel and moves a one-row preview to the confirmation step.
+  async function importFromVaultPanel(
+    user: ReturnType<typeof userEvent.setup>,
+    destination: ImportPreview["destination"],
+    commit: () => Response,
+    pageFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = vaultRouteFetch()
+  ) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/imports/preview")) {
+        return jsonResponse(previewEnvelope({ destination, total_rows: 1, counts: { ...NO_COUNTS, exact: 1 }, rows: ONE_ROW }));
+      }
+      if (url.includes("/imports/commit")) {
+        return commit();
+      }
+      if (url.endsWith("/profile/me/decks/deck-9")) {
+        return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-9", name: "Burn" }));
+      }
+      return pageFetch(input, init);
+    }) as unknown as typeof fetch;
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await user.click(within(vaultPanel).getByRole("button", { name: "Import" }));
+    const dialog = screen.getByRole("dialog", { name: "Import cards" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+    await user.click(within(dialog).getByRole("radio", { name: destination === "profile_vault" ? "My Vault" : "New Profile Deck" }));
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+    await user.click(continueButton(dialog));
+    return { dialog, vaultPanel };
+  }
+
+  it("shows the imported cards in the Vault as saved, so the next Vault save keeps them", async () => {
+    const user = userEvent.setup();
+    const { dialog, vaultPanel } = await importFromVaultPanel(user, "profile_vault", () =>
+      jsonResponse(profileVaultEnvelope())
+    );
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    await user.click(await within(dialog).findByRole("button", { name: "Open Vault" }));
+
+    expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
+    // The Vault started empty; it lists its cards once its search runs.
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true);
+  });
+
+  it("keeps the earlier cards, the imported quantities and a later edit in the next full Vault save", async () => {
+    const savedBodies: unknown[] = [];
+    const routeFetch = vaultRouteFetch();
+    const pageFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+        return routeFetch(input, init);
+      }
+      if (init?.method === "PUT") {
+        savedBodies.push(JSON.parse(String(init.body)));
+      }
+      // Before the import the Vault holds one Serra Angel.
+      return jsonResponse(
+        profileVaultEnvelope({ items: [{ card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }] })
+      );
+    };
+    const user = userEvent.setup();
+    const { dialog, vaultPanel } = await importFromVaultPanel(
+      user,
+      "profile_vault",
+      // The import added 4 Lightning Bolt to it.
+      () =>
+        jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 4, seasonFloorQuantity: 0 },
+              { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+            ]
+          })
+        ),
+      pageFetch
+    );
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    await user.click(await within(dialog).findByRole("button", { name: "Open Vault" }));
+
+    // One more Lightning Bolt from Card Search, then the full-replacement save.
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(namedButton(vaultPanel, "Save Vault"));
+
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    const savedItems = (savedBodies[0] as { items: unknown[] }).items;
+    expect(savedItems).toHaveLength(2);
+    expect(savedItems).toEqual(
+      expect.arrayContaining([
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+      ])
+    );
+  });
+
+  it("adds the imported deck to the page and opens it from the result", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await importFromVaultPanel(user, "profile_deck", () =>
+      jsonResponse(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" }), { status: 201 })
+    );
+
+    await user.type(within(dialog).getByRole("textbox", { name: "Deck name" }), "Burn");
+    await user.click(namedButton(dialog, "Create Profile Deck"));
+    await user.click(await within(dialog).findByRole("button", { name: "Open Deck" }));
+
+    expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
   });
 });
 
