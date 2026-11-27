@@ -33,7 +33,7 @@ For a scoped change, run the focused test files for that area under `tests/api/`
 
 ## Playwright E2E
 
-Playwright covers Chromium-first auth, route guards/RBAC, season detail and Commissioner draft actions, profile title persistence, vault/deck persistence, and unauthenticated deep links against real frontend/backend/PostgreSQL services.
+Playwright covers Chromium-first auth, route guards/RBAC, season detail and Commissioner draft actions, profile title persistence, vault/deck persistence, card imports, and unauthenticated deep links against real frontend/backend/PostgreSQL services.
 
 From a throwaway local PostgreSQL database, run from `backend/`:
 
@@ -57,7 +57,7 @@ npm.cmd run e2e:ui
 npm.cmd run e2e:debug
 ```
 
-`playwright.config.ts` starts FastAPI on `127.0.0.1:8000` and Vite on `127.0.0.1:5173`. The E2E seeder fails closed before opening a database connection unless `PSL_ENVIRONMENT=test`, `PSL_DATABASE_SCHEMA=psl_e2e`, and the PostgreSQL database name is `psl_e2e`. Use only a throwaway E2E database; re-running the seed resets the profile/deck fixtures. Failure traces, screenshots, and videos are written to `frontend/test-results` only when a test fails.
+`playwright.config.ts` starts FastAPI on `127.0.0.1:8000` and Vite on `127.0.0.1:5173`. The E2E seeder fails closed before opening a database connection unless `PSL_ENVIRONMENT=test`, `PSL_DATABASE_SCHEMA=psl_e2e`, and the PostgreSQL database name is `psl_e2e`. Use only a throwaway E2E database; re-running the seed resets the profile/deck fixtures. For the import journeys it also adds a small fixed card catalog (`E2E_CATALOG_SETS` and `E2E_CATALOG_CARDS` in `backend/scripts/seed_e2e.py`; missing rows are inserted, none are deleted) and resets `psl_member_03`'s Vault entries for those cards. Failure traces, screenshots, and videos are written to `frontend/test-results` only when a test fails.
 
 ## API Base Contract
 
