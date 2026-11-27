@@ -30,6 +30,7 @@ const decksPath = "/api/v1/profile/me/decks";
 const previewPath = "/api/v1/imports/preview/file";
 const commitPath = "/api/v1/imports/commit/profile-vault";
 
+// The raw snake_case fields of backend `ProfileVaultEntryResponse`, not the frontend's camelCased types.
 type VaultEntry = {
   card: { collector_number: string; set: { code: string } };
   personal_quantity: number;
@@ -59,10 +60,15 @@ async function readApi<T>(page: Page, path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+// `GET /profile/me/vault` wraps the Vault in an envelope (backend `ProfileVaultEnvelope`).
+async function readVault(page: Page): Promise<Vault> {
+  return (await readApi<{ vault: Vault }>(page, vaultPath)).vault;
+}
+
 test("adds an uploaded CSV to My Vault after a required printing choice, merging duplicate rows", async ({ page }) => {
   await loginAs(page, users.vaultImporter);
   // Expectations are this read plus the import, so a Playwright retry that sees an earlier attempt's import still passes.
-  const vaultBefore = await readApi<Vault>(page, vaultPath);
+  const vaultBefore = await readVault(page);
   const decksBefore = await readApi<unknown>(page, decksPath);
   expect(quantitiesOf(vaultBefore, "e2ea #1").floor, "seeded Ember Scout season floor").toBe(2);
 
@@ -108,7 +114,7 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
 
   // The preview alone changes nothing.
   expect(importPaths).toEqual([previewPath]);
-  expect(await readApi<Vault>(page, vaultPath)).toEqual(vaultBefore);
+  expect(await readVault(page)).toEqual(vaultBefore);
 
   const table = dialog.getByRole("table", { name: "Preview rows" });
   const rowOf = (name: string) => table.getByRole("row").filter({ hasText: name });
@@ -165,7 +171,7 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Vault / Deck Builder" })).toBeVisible();
-  const vaultAfter = await readApi<Vault>(page, vaultPath);
+  const vaultAfter = await readVault(page);
   for (const { printing: key, quantity } of added) {
     const before = quantitiesOf(vaultBefore, key);
     expect(quantitiesOf(vaultAfter, key), key).toEqual({
