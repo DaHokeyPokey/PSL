@@ -1318,6 +1318,80 @@ describe("Profile import wizard row reconciliation", () => {
     expectNoCommitRequest(fetchMock);
   });
 
+  it("keeps each row's choice, Include state and note apart when two rows share a source line", async () => {
+    // Row state is kept by position, so two rows from one source line never share a choice or an exclusion.
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(
+      user,
+      previewEnvelope({
+        total_rows: 2,
+        counts: { ...NO_COUNTS, ambiguous: 2 },
+        rows: [
+          { ...MIXED_ROWS[2], quantity: 2 },
+          previewRow(3, "ambiguous", {
+            quantity: 3,
+            card_name: "Island",
+            section: "sideboard",
+            candidate_count: 2,
+            candidates: [printing("Limited Edition Alpha", "lea", "288"), printing("Limited Edition Beta", "leb", "289")]
+          })
+        ]
+      })
+    );
+    const cells = (label: string) => within(tableRowOf(includeBox(dialog, label))).getAllByRole("cell").map(visibleText);
+    const forestCells = ["3", "2", "Forest", "mainboard", "⚠ Needs review", "Chosen by you", ""];
+    const islandCells = ["3", "3", "Island", "sideboard", "⚠ Needs review", "2 printings match"];
+
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    await user.click(includeBox(dialog, "Island, line 3"));
+    expect(cells("Forest, line 3")).toEqual(forestCells);
+    expect(cells("Island, line 3")).toEqual([...islandCells, "Excluded"]);
+    expect(printingSelect(dialog, "Island, line 3").value).toBe("");
+    expect(includedStates(dialog)).toEqual([true, false]);
+
+    await user.click(filterButton(dialog, "Excluded/Unsupported (1)"));
+    expect(within(dialog).queryByRole("checkbox", { name: "Include Forest, line 3" })).toBeNull();
+    expect(cells("Island, line 3")).toEqual([...islandCells, "Excluded"]);
+    await user.click(includeBox(dialog, "Island, line 3"));
+    expect(within(dialog).getByText("No rows match this filter.")).toBeTruthy();
+
+    await user.click(filterButton(dialog, "All (2)"));
+    expect(cells("Forest, line 3")).toEqual(forestCells);
+    expect(selectedPrinting(printingSelect(dialog, "Forest, line 3"))).toBe(BETA_FOREST);
+    expect(cells("Island, line 3")).toEqual([...islandCells, ""]);
+    expect(printingSelect(dialog, "Island, line 3").value).toBe("");
+    expect(includedStates(dialog)).toEqual([true, true]);
+    expect(readinessText(dialog)).toBe("Not ready: 1 row to resolve. Choose a printing or exclude each one.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
+  it("falls back to the first Excluded/Unsupported page and keeps focus on the filter when a later page's only row is restored", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openReviewStep(user, previewOf({ unresolved: 101 }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Import resolved rows only" }));
+    await user.click(filterButton(dialog, "Excluded/Unsupported (101)"));
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(rangeText(dialog)).toBe("Showing 101–101 of 101");
+    expect(lineNumbers(dialog)).toEqual(["101"]);
+
+    // Restoring the row empties page two, so the view clamps to page one and focus moves to the filter.
+    await user.click(includeBox(dialog, "Card 101, line 101"));
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 100");
+    expect(lineNumbers(dialog)).toEqual(Array.from({ length: 100 }, (_, index) => String(index + 1)));
+    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+    expect(document.activeElement).toBe(filterButton(dialog, "Excluded/Unsupported (100)"));
+
+    await user.click(filterButton(dialog, "All (101)"));
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(lineNumbers(dialog)).toEqual(["101"]);
+    expect(includeBox(dialog, "Card 101, line 101").checked).toBe(true);
+    expect(readinessText(dialog)).toBe("Not ready: 1 row to resolve. Choose a printing or exclude each one.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoCommitRequest(fetchMock);
+  });
+
   it("starts every new preview from the backend's states", async () => {
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
