@@ -7,7 +7,10 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import Delete
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BinaryExpression, BindParameter, BooleanClauseList
 
 from app.cli.admin import LOCAL_FALLBACK_SET_CODE
 from app.core.config import Settings
@@ -90,13 +93,27 @@ def test_seed_e2e_resets_the_reserved_member_vault_to_the_fixture() -> None:
 
     asyncio.run(seed_e2e._seed_starting_vault(cast(AsyncSession, session)))
 
-    lookup, reset = (statement.compile().params for statement in session.statements)
-    assert list(lookup.values()) == ["psl_member_03@example.test"]
+    lookup, reset = session.statements
+    assert list(lookup.compile().params.values()) == ["psl_member_03@example.test"]
     # Every catalog entry of that member goes first, so an earlier run's import never carries over.
-    assert session.statements[1].table.name == "profile_vault_entries"
-    reset_user_id, reset_card_ids = reset.values()
-    assert reset_user_id == member_id
-    assert set(reset_card_ids) == catalog_ids
+    assert isinstance(reset, Delete)
+    assert str(reset.table) == "profile_vault_entries"
+    # One AND of exactly these two predicates, in either order: an OR would delete other members' rows.
+    where = reset.whereclause
+    assert isinstance(where, BooleanClauseList)
+    assert where.operator is operators.and_
+    predicates: dict[tuple[str, object], object] = {}
+    for clause in where.clauses:
+        assert isinstance(clause, BinaryExpression)
+        assert isinstance(clause.right, BindParameter)
+        value = clause.right.value
+        predicates[(str(clause.left), clause.operator)] = (
+            set(value) if isinstance(value, list) else value
+        )
+    assert predicates == {
+        ("profile_vault_entries.user_id", operators.eq): member_id,
+        ("profile_vault_entries.card_printing_id", operators.in_op): catalog_ids,
+    }
     entries = [row for row in session.added if isinstance(row, ProfileVaultEntry)]
     assert entries
     assert all(
