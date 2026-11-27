@@ -265,6 +265,30 @@ def test_corpus_formula_cells_without_cached_values_are_row_issues() -> None:
     assert _issues(result) == [(3, "import_missing_card_identity"), (4, "import_invalid_quantity")]
 
 
+def test_corpus_saved_three_sheet_workbook_matches_its_builder() -> None:
+    # The Playwright journey (#125) uploads the saved copy, so it must stay the builder's.
+    saved = (CORPUS / "xlsx" / "three-sheets.xlsx").read_bytes()
+
+    def cells(data: bytes) -> dict[str, list[tuple[object, ...]]]:
+        workbook = load_workbook(io.BytesIO(data))
+        return {sheet.title: list(sheet.iter_rows(values_only=True)) for sheet in workbook}
+
+    assert cells(saved) == cells(workbooks.three_sheets())
+    assert parse_xlsx(saved, kind=ImportKind.COLLECTION) == SheetChoice(
+        sheets=((0, "Collection"), (1, "Decks"), (2, "Wishlist"))
+    )
+    collection = _parsed(saved, kind=ImportKind.COLLECTION, sheet=0)
+    assert collection.issues == ()
+    assert [(row.card_name, row.quantity) for row in collection.rows] == [
+        ("Lightning Bolt", 4),
+        ("Counterspell", 2),
+        ("Llanowar Elves", 3),
+    ]
+    # The journey's second sheet previews too, with rows that match no card.
+    decks = _parsed(saved, kind=ImportKind.COLLECTION, sheet=1)
+    assert [row.card_name for row in decks.rows] == ["Mono-Red Burn", "Elf Tribal"]
+
+
 @pytest.mark.parametrize("sheet", [-1, 3])
 def test_missing_sheet_index_is_fatal(sheet: int) -> None:
     data = _workbook(("Deck", [["Card", "Qty"]]), ("B", []), ("C", []))

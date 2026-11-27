@@ -95,3 +95,32 @@ def formula_cells() -> bytes:
             ],
         )
     )
+
+
+def three_sheets() -> bytes:
+    """Three data sheets, so the import asks; only `Collection` holds card rows.
+
+    Saved as `three-sheets.xlsx` for the Playwright journey (#125). `Decks` lists deck
+    names whose Name and Count headers still parse, so its preview finds no cards;
+    `Wishlist` has no Quantity column. No formulas.
+    """
+    return _save(
+        (
+            "Collection",
+            [
+                ["Card Name", "Qty"],
+                ["Lightning Bolt", 4],
+                ["Counterspell", 2],
+                ["Llanowar Elves", 3],
+            ],
+        ),
+        (
+            "Decks",
+            [
+                ["Name", "Format", "Count"],
+                ["Mono-Red Burn", "Modern", 60],
+                ["Elf Tribal", "Pauper", 60],
+            ],
+        ),
+        ("Wishlist", [["Wanted", "Priority"], ["Force of Will", "High"]]),
+    )
