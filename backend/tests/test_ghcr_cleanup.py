@@ -86,13 +86,13 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_twenty() -> None:
-    history = [version(index, index) for index in range(1, 22)]
+def test_default_retention_count_is_five() -> None:
+    history = [version(index, index) for index in range(1, 7)]
 
     plan = classify_versions(history)
 
-    assert DEFAULT_RETENTION_COUNT == 20
-    assert len(plan.historical_retained) == 20
+    assert DEFAULT_RETENTION_COUNT == 5
+    assert len(plan.historical_retained) == 5
     assert len(plan.deletion_candidates) == 1
     assert plan.deletion_candidates[0].id == 1
 
@@ -790,7 +790,10 @@ def scheduled_run_fakes(
     *,
     file_deployed: frozenset[str] = frozenset(),
     latest: str | None = None,
+    beta: str | None = None,
 ) -> None:
+    moving_tags = {"beta": beta, "latest": latest}
+
     def snapshot(*args: object) -> Snapshot:
         deployed = args[4]
         assert isinstance(deployed, frozenset)
@@ -798,7 +801,7 @@ def scheduled_run_fakes(
             versions=versions,
             plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
             # Mirror the real snapshot, which resolves latest from the same registry.
-            current_tag_digests=frozenset({latest}) if latest else frozenset(),
+            current_tag_digests=frozenset(item for item in moving_tags.values() if item),
             protected_digests=frozenset(),
             deployed_digests=deployed,
             related_digests=frozenset(),
@@ -828,7 +831,7 @@ def scheduled_run_fakes(
             pass
 
         def resolve_tag(self, tag: str) -> str | None:
-            return latest if tag == "latest" else None
+            return moving_tags.get(tag)
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -875,23 +878,30 @@ def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run
     assert "no deployed digest configured" in output
 
 
-def test_enabled_scheduled_run_treats_current_latest_as_deployed(
+def test_enabled_scheduled_run_treats_current_beta_and_latest_as_deployed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Production pulls :latest, so an empty protection file still lets the weekly run delete.
+    # Production pulls :latest or :beta, so an empty protection file still lets the weekly run delete.
     latest = version(1, 1, image_digest=digest("l"))
-    old = version(2, 2)
+    beta = version(2, 2, image_digest=digest("b"))
+    old = version(3, 3)
     deleted: list[int] = []
     scheduled_environment(monkeypatch, enabled="true")
-    scheduled_run_fakes(monkeypatch, (latest, old), deleted, latest=latest.digest)
+    scheduled_run_fakes(
+        monkeypatch, (latest, beta, old), deleted, latest=latest.digest, beta=beta.digest
+    )
 
     result = run(cleanup_args())
 
     output = capsys.readouterr().out
+    deployed_line = next(
+        line for line in output.splitlines() if line.startswith("configured deployed digests:")
+    )
     assert result == 0
     assert deleted == [old.id]
     assert "execution mode: destructive" in output
-    assert f"configured deployed digests: {latest.digest}" in output
+    assert latest.digest in deployed_line
+    assert beta.digest in deployed_line
 
 
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -994,8 +1004,8 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "20"' in workflow
-    assert "inputs.retention_count || '20'" in workflow
+    assert 'default: "5"' in workflow
+    assert "inputs.retention_count || '5'" in workflow
     assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
     # Durable protection is re-read from the committed file before each delete, not job env.
     assert "vars.GHCR_DEPLOYED_DIGESTS" not in workflow

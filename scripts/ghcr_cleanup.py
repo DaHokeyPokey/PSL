@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-DEFAULT_RETENTION_COUNT = 20
+DEFAULT_RETENTION_COUNT = 5
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
 REGISTRY_REPOSITORY = "dahokeypokey/psl"
@@ -1165,10 +1165,11 @@ def run(args: argparse.Namespace) -> int:
         )
         registry = GHCRRegistryClient(token, os.environ.get("GITHUB_ACTOR", PACKAGE_OWNER))
         if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-            # Production pulls :latest, so the image it points at now counts as deployed.
-            latest_digest = registry.resolve_tag("latest")
-            if latest_digest is not None:
-                manual_deployed |= {latest_digest}
+            # Production pulls :latest or :beta, so the images they point at now count as deployed.
+            for tag in ("beta", "latest"):
+                tag_digest = registry.resolve_tag(tag)
+                if tag_digest is not None:
+                    manual_deployed |= {tag_digest}
         protected_digests, deployed_digests = _load_protection(
             packages, manual_protected, manual_deployed
         )
@@ -1199,7 +1200,7 @@ def run(args: argparse.Namespace) -> int:
         and not deployed_digests
     ):
         print(
-            "SKIP     scheduled deletion  no deployed digest configured and no current latest tag;"
+            "SKIP     scheduled deletion  no deployed digest configured and no current beta or latest tag;"
             " running report-only"
         )
     for decision in initial.plan.decisions:
