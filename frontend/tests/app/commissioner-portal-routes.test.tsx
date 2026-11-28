@@ -175,7 +175,7 @@ function scheduleEnvelope(
   });
 }
 
-function participantsResponse(): Response {
+function participantsResponse(canInviteUsers = true): Response {
   return jsonResponse({
     items: [
       {
@@ -201,7 +201,7 @@ function participantsResponse(): Response {
     ],
     pending_invites: [],
     capabilities: {
-      can_invite_users: true,
+      can_invite_users: canInviteUsers,
       can_remove_participants: true
     },
     pagination: { limit: 50, offset: 0, has_more: false }
@@ -1188,6 +1188,136 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
   });
 
+  // A current season in week one: the backend's can_invite_users answers whether invites are still open.
+  function weekOneDashboardFetchMock({
+    canInviteUsers = true,
+    hasPublishedSchedule = false
+  }: { canInviteUsers?: boolean; hasPublishedSchedule?: boolean } = {}) {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_invites.write"]);
+      }
+      if (url.includes("/commissioner/dashboard")) {
+        return commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: hasPublishedSchedule ? "Week 1" : null,
+          members: []
+        });
+      }
+      if (url.includes("/schedule?view=published")) {
+        return hasPublishedSchedule
+          ? scheduleEnvelope()
+          : jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
+      }
+      if (url.includes("/schedule/draft/validation")) {
+        return jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
+      }
+      if (url.includes("/participants")) {
+        return participantsResponse(canInviteUsers);
+      }
+      if (url.includes("/invites/search")) {
+        return inviteSearchResponse();
+      }
+      if (url === "/api/v1/seasons/season-1/invites" && init?.method === "POST") {
+        return jsonResponse({
+          invite: {
+            id: "invite-1",
+            season_id: "season-1",
+            invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+            invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+            status: "pending",
+            expires_at: "2026-07-01T12:00:00Z",
+            sent_at: "2026-06-25T12:00:00Z",
+            resent_at: null,
+            accepted_at: null,
+            declined_at: null,
+            canceled_at: null,
+            available_actions: []
+          }
+        }, { status: 201 });
+      }
+      if (url.includes("/standings")) {
+        return standingsResponse();
+      }
+      return jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+    });
+  }
+
+  it("searches and invites members from the Dashboard while week-one invites are open", async () => {
+    const fetchMock = weekOneDashboardFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const invites = await screen.findByLabelText("Member invite search");
+    fireEvent.click(within(invites).getByRole("button", { name: "Expand members" }));
+    expect(await within(invites).findByText("embermage")).toBeTruthy();
+
+    fireEvent.change(within(invites).getByLabelText("Search members"), { target: { value: "ember" } });
+    fireEvent.click(within(invites).getByRole("button", { name: "Search members" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/invites/search?q=ember&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    fireEvent.click(await within(invites).findByRole("button", { name: "Invite embermage" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/invites",
+        expect.objectContaining({
+          body: JSON.stringify({ invitee_user_id: "user-2" }),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
+  });
+
+  it("hides the Dashboard member invite search after the week-one cutoff", async () => {
+    const fetchMock = weekOneDashboardFetchMock({ canInviteUsers: false });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByRole("heading", { name: "Current Season" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/participants?limit=50&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.queryByLabelText("Member invite search")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/invites/search"), expect.anything());
+  });
+
+  it("skips invite capabilities and hides the Dashboard member invite search once the schedule is published", async () => {
+    const fetchMock = weekOneDashboardFetchMock({ hasPublishedSchedule: true });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.queryByLabelText("Member invite search")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/participants"), expect.anything());
+  });
+
   it("sets the main table match from the current-season schedule", async () => {
     const fetchMock = vi
       .fn()
@@ -2139,6 +2269,52 @@ describe("Commissioner portal routes", () => {
     expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("Saved drafts")).toBeNull();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+  });
+
+  it("opens the Dashboard after publishing a season that starts today", async () => {
+    const activeSeason = { lifecycle_phase: "regular_season", status: "active" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(seasonEnvelope({ name: "Friday Sealed" }))
+      .mockResolvedValueOnce(seasonEnvelope(activeSeason))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail(activeSeason),
+          current_week_label: "Week 1",
+          members: []
+        })
+      )
+      .mockResolvedValueOnce(scheduleEnvelope())
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/commissioner/dashboard",
+      expect.objectContaining({ credentials: "include" })
+    );
+    const portalSections = screen.getByLabelText("Commissioner portal sections");
+    expect(
+      within(portalSections).getByRole("button", { name: "Dashboard" }).getAttribute("aria-pressed")
+    ).toBe("true");
   });
 
   it("blocks publishing when playoffs overlap the regular season", async () => {

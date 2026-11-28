@@ -21,6 +21,7 @@ import {
   generatePlayoffBracket,
   loadCommissionerDashboard,
   loadPlayoffBracket,
+  loadSeasonParticipants,
   loadSeasonSchedule,
   loadSeasonStandings,
   setScheduleMainTable,
@@ -37,6 +38,7 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { CreateSeasonForm } from "./CreateSeasonForm";
+import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
 type CancelSeasonDialogStep = "first" | "final";
@@ -164,6 +166,7 @@ function CommissionerDashboard() {
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
+  const [canInviteUsers, setCanInviteUsers] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -199,10 +202,12 @@ function CommissionerDashboard() {
   const cancelableSeasonId =
     (isCurrentSeason || isUpcomingSeason) && focusedSeason ? focusedSeason.id : "";
   const cancelSeasonLabel = isUpcomingSeason ? "Upcoming" : "Current";
+  const invites = useSeasonInvites(canInviteUsers ? focusedSeason : null, setNotice, setActionError);
 
   useEffect(() => {
     let isMounted = true;
     setSchedule(null);
+    setCanInviteUsers(false);
     setScheduleError(null);
     setScheduleNotice(null);
     setDraftProblem(null);
@@ -225,6 +230,17 @@ function CommissionerDashboard() {
         }
       })
       .catch(async (caught) => {
+        // Publishing the regular schedule closes invites, so only ask about them before that.
+        if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
+          void loadSeasonParticipants(currentSeasonId)
+            .then((participants) => {
+              if (isMounted) {
+                setCanInviteUsers(participants.capabilities.canInviteUsers);
+              }
+            })
+            // Without capabilities the invite panel stays hidden; the backend still decides every invite.
+            .catch(() => undefined);
+        }
         const problem = await findDraftScheduleProblem(currentSeasonId, caught);
         if (!isMounted) {
           return;
@@ -644,6 +660,7 @@ function CommissionerDashboard() {
         </div>
       </div>
 
+      {canInviteUsers ? <SeasonInvitePanel invites={invites} seasonId={activeSeason.id} /> : null}
       {isCurrentSeason ? (
         <DashboardPlayoffPrepSection
           bracket={playoffBracket}
