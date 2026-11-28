@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -25,6 +25,7 @@ import {
   addSearchCardToVault,
   addSearchCardToDeck,
   createDeckFromHome,
+  normalizedAppStyles
 
 } from "./vault-test-support";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -333,12 +334,6 @@ describe("Vault and season persistence", () => {
           }
         });
       }
-      if (url.pathname.endsWith("/seasons/season-1/selected-set/cards")) {
-        return jsonResponse({
-          items: [selectedCard],
-          pagination: { limit: 25, offset: 0, has_more: false, total_count: 1 }
-        });
-      }
       return vaultRouteFetch()(input, init);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -354,7 +349,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
     await waitFor(() => {
@@ -398,93 +393,255 @@ describe("Vault and season persistence", () => {
     });
   });
 
-  it("opens the weekly add modal, blocks overage, submits quantities, and keeps selections", async () => {
-    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
-    let savedQuantity = 0;
-    const weeklySubmission = () => ({
-      submission: {
-        week_number: 1,
-        items: savedQuantity
-          ? [
-              {
-                card: selectedCard,
-                finish: "nonfoil",
-                quantity: savedQuantity
-              }
-            ]
-          : [],
-        allowance: {
-          week_number: 1,
-          allowance_cards: 2,
-          submitted_cards: savedQuantity,
-          remaining_cards: Math.max(0, 2 - savedQuantity),
-          season_card_cap: 84,
-          season_submitted_cards: savedQuantity,
-          season_remaining_cards: Math.max(0, 84 - savedQuantity),
-          eligible: true
-        }
-      }
+  it("opens Weekly Add as a mini Vault of every season set and pages through the whole set", async () => {
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      additionalSets: [{ id: "set-eoe", code: "eoe", name: "Edge of Eternities" }],
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 18,
+        submitted_cards: 0,
+        remaining_cards: 18,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
     });
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = requestUrl(input);
-      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission") && init?.method === "PUT") {
-        const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : { items: [] };
-        savedQuantity = Number(requestBody.items?.[0]?.quantity ?? 0);
-        return jsonResponse(weeklySubmission());
-      }
-      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-        return jsonResponse(weeklySubmission());
-      }
-      if (url.pathname.endsWith("/seasons/season-1/selected-set/cards")) {
-        return jsonResponse({
-          items: [selectedCard],
-          pagination: { limit: 25, offset: 0, has_more: false, total_count: 1 }
-        });
-      }
-      return vaultRouteFetch()(input, init);
-    });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
 
-    renderSeasonVaultRoute();
-
-    await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
-    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.type(within(dialog).getByLabelText("Card"), "Lightning");
-    await user.click(within(dialog).getByRole("button", { name: "Search" }));
-    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
-
-    const quantityInput = within(dialog).getByLabelText("Lightning Bolt quantity");
-    await user.clear(quantityInput);
-    await user.type(quantityInput, "3");
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
-
-    expect(within(dialog).getByText("Weekly Add cannot exceed 2 cards.")).toBeTruthy();
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/card-pool/weekly-submission",
-      expect.objectContaining({ method: "PUT" })
+    // The primary set has 2 fixture cards and the additional set 75; no other set is listed.
+    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "EOE Fixture Card 001" })).toBeTruthy();
+    const searchRequest = fetchMock.mock.calls
+      .map(([input]) => requestUrl(input))
+      .find((url) => url.pathname.endsWith("/cards/search"));
+    expect(searchRequest?.searchParams.get("sets")).toBe("m10,eoe");
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/selected-set/cards"))).toBe(
+      false
     );
 
-    await user.clear(quantityInput);
-    await user.type(quantityInput, "2");
+    await user.click(within(dialog).getByRole("button", { name: "Set" }));
+    const setFilter = within(dialog).getByRole("button", { name: "Set" }).parentElement as HTMLElement;
+    expect(
+      within(setFilter)
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.parentElement?.textContent)
+    ).toEqual(["Magic 2010 (M10)", "Edge of Eternities (EOE)"]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Last source page" }));
+    expect(await within(dialog).findByText("76-77 out of 77 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Ornithopter" })).toBeTruthy();
+
+    // The picker widens the dialog and lays the typed quantities out in a grid.
+    expect(dialog.querySelector(".psl-weekly-add-vault")).not.toBeNull();
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-vault-modal:has\(\.psl-weekly-add-vault\) \{\n {2}width: min\(72rem, 100%\);\n {2}max-height: calc\(100dvh - 2rem\);\n {2}overflow-y: auto;\n {2}grid-template-columns: minmax\(0, 1fr\);/
+    );
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-weekly-add-selected \{\n {2}display: grid;\n {2}grid-template-columns: repeat\(auto-fill, minmax\(12rem, 1fr\)\);/
+    );
+  });
+
+  it("shows the server allowance and saves multiselected cards with their quantities in one submission", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      putResponse: (body) =>
+        jsonResponse(
+          weeklySubmissionEnvelope(
+            body.items.map((item) => ({
+              card: item.card_printing_id === boltCard.id ? boltCard : ornithopterCard,
+              finish: item.finish,
+              quantity: item.quantity
+            })),
+            {
+              allowance_cards: 6,
+              submitted_cards: 4,
+              remaining_cards: 2,
+              season_submitted_cards: 13,
+              season_remaining_cards: 71
+            }
+          )
+        ),
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+        allowance_cards: 6,
+        submitted_cards: 1,
+        remaining_cards: 5,
+        season_submitted_cards: 10,
+        season_remaining_cards: 74
+      })
+    });
+
+    expect(within(dialog).getByText("Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Season: 10 used, 74 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    const boltCheckbox = await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" });
+    expect((boltCheckbox as HTMLInputElement).checked).toBe(true);
+
+    await user.click(within(dialog).getByRole("button", { name: "Select none Weekly Add cards" }));
+    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Select all Weekly Add cards" }));
+    expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
+      true
+    );
+    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
+
+    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
+    await user.clear(boltQuantity);
+    await user.type(boltQuantity, "2");
+    await user.hover(within(dialog).getByRole("article", { name: "Ornithopter" }));
+    // Like the Vault tests: the overlay's mousedown guard swallows user-event's pointer sequence.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add one Ornithopter" }));
+    expect((within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement).value).toBe("2");
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/weekly-submission",
-        expect.objectContaining({
-          body: JSON.stringify({
-            week_number: 1,
-            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 2 }]
-          }),
-          method: "PUT"
-        })
-      );
-    });
+    expect(await within(dialog).findByText("Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Season: 13 used, 71 left.")).toBeTruthy();
+    const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0]?.[1]?.body).toBe(
+      JSON.stringify({
+        week_number: 1,
+        items: [
+          { card_printing_id: boltCard.id, finish: "nonfoil", quantity: 2 },
+          { card_printing_id: ornithopterCard.id, finish: "nonfoil", quantity: 2 }
+        ]
+      })
+    );
 
     await user.click(screen.getByRole("button", { name: "Close Weekly Add" }));
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     expect((screen.getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
+  });
+
+  it("blocks saving more cards than are left this week and keeps the picker for saved picks", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      putResponse: () =>
+        jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
+            allowance_cards: 2,
+            submitted_cards: 2,
+            remaining_cards: 0,
+            season_submitted_cards: 2,
+            season_remaining_cards: 82,
+            eligible: false
+          })
+        ),
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 2,
+        submitted_cards: 0,
+        remaining_cards: 2,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
+    await user.clear(boltQuantity);
+    await user.type(boltQuantity, "3");
+
+    expect(within(dialog).getByText("Too many cards selected: 2 left this week.")).toBeTruthy();
+    const saveButton = within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    await user.click(saveButton);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+
+    await user.clear(boltQuantity);
+    await user.type(boltQuantity, "2");
+    expect(within(dialog).queryByText("Too many cards selected: 2 left this week.")).toBeNull();
+    await user.click(saveButton);
+
+    expect(await within(dialog).findByText("Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
+    // Nothing is left to add, but the saved picks can still be changed.
+    expect(within(dialog).queryByText("Nothing to add this week.")).toBeNull();
+    expect(within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" })).toBeTruthy();
+  });
+
+  it("blocks saving more cards than are left in the season total", async () => {
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 6,
+        submitted_cards: 0,
+        remaining_cards: 6,
+        season_submitted_cards: 83,
+        season_remaining_cards: 1
+      })
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
+
+    expect(within(dialog).getByText("Too many cards selected: 1 left this season.")).toBeTruthy();
+    const saveButton = within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    await user.click(saveButton);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it("names the card image button for the pick it toggles", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 2,
+        submitted_cards: 0,
+        remaining_cards: 2,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
+    });
+
+    // In the main Vault this button opens card details; here it picks the card.
+    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
+    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
+      true
+    );
+    expect(within(dialog).queryByRole("button", { name: "View details for Lightning Bolt" })).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt" }));
+    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
+      false
+    );
+    expect(within(dialog).getByRole("button", { name: "Add Lightning Bolt" })).toBeTruthy();
+  });
+
+  it("still shows the save error when the server rejects a Weekly Add the UI allowed", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      putResponse: () =>
+        jsonResponse(
+          { detail: { code: "weekly_intake_allowance_exceeded", message: "Weekly intake allowance exceeded." } },
+          { status: 422 }
+        ),
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 2,
+        submitted_cards: 0,
+        remaining_cards: 2,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(await within(dialog).findByText("Weekly Add could not be saved.")).toBeTruthy();
+  });
+
+  it("says there is nothing to add instead of showing an empty picker", async () => {
+    // eligible stays true so the dialog opens; the server itself marks a zero allowance ineligible.
+    const { dialog, fetchMock } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 0,
+        submitted_cards: 0,
+        remaining_cards: 0,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
+    });
+
+    expect(within(dialog).getByText("Nothing to add this week.")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
+    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/cards/search"))).toBe(false);
   });
 
   it("keeps Season Pool read-only across densities and table view and preserves deck copy-limit feedback", async () => {
@@ -707,7 +864,77 @@ describe("Vault and season persistence", () => {
   });
 });
 
-function weekTwoSeasonResponse(): Response {
+type SeasonSetFixture = { id: string; code: string; name: string };
+
+type WeeklyAllowanceFixture = {
+  allowance_cards: number;
+  submitted_cards: number;
+  remaining_cards: number;
+  season_submitted_cards: number;
+  season_remaining_cards: number;
+  eligible?: boolean;
+};
+
+type WeeklyPutBody = {
+  items: { card_printing_id: string; finish: string; quantity: number }[];
+};
+
+function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFixture) {
+  return {
+    submission: {
+      week_number: 1,
+      items,
+      allowance: { week_number: 1, season_card_cap: 84, eligible: true, ...allowance }
+    }
+  };
+}
+
+async function openWeeklyAddVault({
+  additionalSets = [],
+  putResponse,
+  submission
+}: {
+  additionalSets?: SeasonSetFixture[];
+  putResponse?: (body: WeeklyPutBody) => Response;
+  submission: unknown;
+}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      // No start date keeps the current week at 1 whatever the clock says.
+      return weekTwoSeasonResponse({ additionalSets, seasonStartDate: null });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      if (init?.method === "PUT" && putResponse) {
+        return putResponse(JSON.parse(String(init.body)) as WeeklyPutBody);
+      }
+      return jsonResponse(submission);
+    }
+    return vaultRouteFetch()(input, init);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const user = userEvent.setup();
+
+  renderSeasonVaultRoute();
+
+  const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+  await waitFor(() => {
+    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+  });
+  await waitFor(() => {
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/seasons/season-1"))).toBe(
+      true
+    );
+  });
+  await user.click(weeklyAddButton);
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+  return { dialog, fetchMock, user };
+}
+
+function weekTwoSeasonResponse({
+  additionalSets,
+  seasonStartDate = "2026-06-02"
+}: { additionalSets?: SeasonSetFixture[]; seasonStartDate?: string | null } = {}): Response {
   return jsonResponse({
     season: {
       id: "season-1",
@@ -717,7 +944,10 @@ function weekTwoSeasonResponse(): Response {
       selected_set_id: "set-1",
       secondary_selected_set: null,
       secondary_selected_set_id: null,
-      season_start_date: "2026-06-02",
+      ...(additionalSets
+        ? { additional_selected_sets: additionalSets, additional_selected_set_ids: additionalSets.map((set) => set.id) }
+        : {}),
+      season_start_date: seasonStartDate,
       week_start_day: "tuesday",
       business_timezone: "UTC",
       season_end_date: "2026-08-29",
