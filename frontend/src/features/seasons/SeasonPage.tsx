@@ -172,7 +172,6 @@ export function SeasonPage() {
 
   useEffect(() => {
     if (
-      !seasonId ||
       !data ||
       isUpcomingPage ||
       !leagueTableWeek ||
@@ -189,7 +188,8 @@ export function SeasonPage() {
     setIsLeagueTableLoading(true);
     setLeagueTableError(null);
 
-    void loadWeeklySeasonStandings(seasonId, leagueTableWeek.roundNumber)
+    // Key on the loaded season, not the route: after a season switch the old week is still chosen for one render.
+    void loadWeeklySeasonStandings(data.season.id, leagueTableWeek.roundNumber)
       .then((standings) => {
         if (isMounted) {
           setLeagueTableStandings(standings);
@@ -209,7 +209,7 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [data, isUpcomingPage, leagueTableWeek, matchWeeks, seasonId]);
+  }, [data, isUpcomingPage, leagueTableWeek, matchWeeks]);
 
   useEffect(() => {
     const title = data?.season.name ?? routeSeasonName;
