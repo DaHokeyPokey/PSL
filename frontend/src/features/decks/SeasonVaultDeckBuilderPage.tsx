@@ -1,24 +1,14 @@
-import { type FormEvent, type MouseEvent, useContext, useEffect, useState } from "react";
+import { type MouseEvent, useContext, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
-import { searchSelectedSetCards, type CardSearchItem } from "../../api/cards";
 import { loadSeason } from "../../api/seasons";
-import {
-  loadWeeklySubmission,
-  upsertWeeklySubmission,
-  type CardFinish,
-  type WeeklySubmission
-} from "../../api/vault";
+import { loadWeeklySubmission, upsertWeeklySubmission, type WeeklySubmission } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { appNow } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
-
-type WeeklyAddDraftItem = {
-  card: CardSearchItem;
-  finish: CardFinish;
-  quantity: number;
-};
+import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
+import { WeeklyAddVault, type WeeklyAddDraft } from "./WeeklyAddVault";
 
 export function SeasonVaultDeckBuilderPage() {
   const location = useLocation();
@@ -26,13 +16,12 @@ export function SeasonVaultDeckBuilderPage() {
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const setNavbarTitle = useContext(NavbarTitleContext);
   const [seasonName, setSeasonName] = useState<string | null>(routeSeasonName);
+  const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
   const [weeklySubmission, setWeeklySubmission] = useState<WeeklySubmission | null>(null);
   const [weeklySubmissionError, setWeeklySubmissionError] = useState<string | null>(null);
   const [currentWeekNumber, setCurrentWeekNumber] = useState(1);
   const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
-  const [weeklySearchQuery, setWeeklySearchQuery] = useState("");
-  const [weeklySearchResults, setWeeklySearchResults] = useState<CardSearchItem[]>([]);
-  const [weeklyDraftItems, setWeeklyDraftItems] = useState<Record<string, WeeklyAddDraftItem>>({});
+  const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
   const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -41,16 +30,25 @@ export function SeasonVaultDeckBuilderPage() {
     }
 
     let isMounted = true;
+    // The page stays mounted across seasons, so the picker must not search the previous season's sets.
+    setSeasonSets(null);
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
           setSeasonName(season.name);
           setCurrentWeekNumber(currentWeekFromStartDate(season.seasonStartDate));
+          // Weekly intake accepts the primary set and every additional set.
+          setSeasonSets(
+            [season.selectedSet, ...season.additionalSelectedSets]
+              .filter((set) => set !== null)
+              .map((set) => ({ code: set.code.toUpperCase(), id: set.id, name: set.name }))
+          );
         }
       })
       .catch(() => {
         if (isMounted) {
           setSeasonName(null);
+          setSeasonSets([]);
         }
       });
 
@@ -76,8 +74,6 @@ export function SeasonVaultDeckBuilderPage() {
     let isMounted = true;
     setWeeklySubmissionError(null);
     setIsWeeklyAddOpen(false);
-    setWeeklySearchQuery("");
-    setWeeklySearchResults([]);
     void loadWeeklySubmission({ seasonId, weekNumber: currentWeekNumber })
       .then((submission) => {
         if (isMounted) {
@@ -96,29 +92,6 @@ export function SeasonVaultDeckBuilderPage() {
     };
   }, [seasonId, currentWeekNumber]);
 
-  useEffect(() => {
-    if (!isWeeklyAddOpen || !seasonId) {
-      return;
-    }
-
-    let isMounted = true;
-    void searchSelectedSetCards({ seasonId, query: weeklySearchQuery })
-      .then((results) => {
-        if (isMounted) {
-          setWeeklySearchResults(results.items);
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setWeeklyAddError("Card search is unavailable.");
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isWeeklyAddOpen, seasonId, weeklySearchQuery]);
-
   if (!seasonId) {
     return (
       <section className="section psl-page-section">
@@ -132,6 +105,24 @@ export function SeasonVaultDeckBuilderPage() {
   const allowance = weeklySubmission?.allowance ?? null;
   const canOpenWeeklyAdd = allowance?.eligible === true;
   const weeklyAddLabel = "Weekly Add";
+  const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
+  // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
+  const addedCards = draftTotal - (allowance?.submittedCards ?? 0);
+  const overageMessage =
+    allowance === null
+      ? null
+      : addedCards > allowance.remainingCards
+        ? `Too many cards selected: ${allowance.remainingCards} left this week.`
+        : addedCards > allowance.seasonRemainingCards
+          ? `Too many cards selected: ${allowance.seasonRemainingCards} left this season.`
+          : null;
+  const canAddCards =
+    allowance !== null &&
+    allowance.allowanceCards > 0 &&
+    allowance.remainingCards > 0 &&
+    allowance.seasonRemainingCards > 0;
+  // Saved picks keep the picker so they can still be changed.
+  const showWeeklyAddPicker = canAddCards || (weeklySubmission?.items.length ?? 0) > 0;
 
   function openWeeklyAdd(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
@@ -142,55 +133,11 @@ export function SeasonVaultDeckBuilderPage() {
     setIsWeeklyAddOpen(true);
   }
 
-  function searchWeeklyCards(event: FormEvent) {
-    event.preventDefault();
-    if (!seasonId) {
-      return;
-    }
-    setWeeklyAddError(null);
-    void searchSelectedSetCards({ seasonId, query: weeklySearchQuery }).then((results) => {
-      setWeeklySearchResults(results.items);
-    }).catch(() => {
-      setWeeklyAddError("Card search is unavailable.");
-    });
-  }
-
-  function addWeeklyCard(card: CardSearchItem) {
-    const finish = preferredFinish(card.finishes);
-    setWeeklyDraftItems((current) => ({
-      ...current,
-      [card.id]: {
-        card,
-        finish,
-        quantity: current[card.id]?.quantity ?? 1
-      }
-    }));
-  }
-
-  function updateWeeklyQuantity(cardId: string, quantity: number) {
-    setWeeklyDraftItems((current) => {
-      const item = current[cardId];
-      if (!item) {
-        return current;
-      }
-      return {
-        ...current,
-        [cardId]: { ...item, quantity }
-      };
-    });
-  }
-
   function saveWeeklyAdd() {
-    if (!seasonId) {
+    if (!seasonId || overageMessage !== null) {
       return;
     }
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
-    const total = items.reduce((sum, item) => sum + item.quantity, 0);
-    const maxCards = weeklySubmission?.allowance.allowanceCards ?? 0;
-    if (maxCards > 0 && total > maxCards) {
-      setWeeklyAddError(`Weekly Add cannot exceed ${maxCards} cards.`);
-      return;
-    }
     setWeeklyAddError(null);
     void upsertWeeklySubmission({
       seasonId,
@@ -232,7 +179,12 @@ export function SeasonVaultDeckBuilderPage() {
             <button className="button is-light" onClick={() => setIsWeeklyAddOpen(false)} type="button">
               Cancel
             </button>
-            <button className="button is-primary" onClick={saveWeeklyAdd} type="button">
+            <button
+              className="button is-primary"
+              disabled={!showWeeklyAddPicker || overageMessage !== null}
+              onClick={saveWeeklyAdd}
+              type="button"
+            >
               Save Weekly Add
             </button>
           </>
@@ -243,50 +195,38 @@ export function SeasonVaultDeckBuilderPage() {
         onClose={() => setIsWeeklyAddOpen(false)}
         title="Weekly Add"
       >
-        <form className="field has-addons" onSubmit={searchWeeklyCards}>
-          <label className="label is-sr-only" htmlFor="weekly-add-card-search">Card</label>
-          <div className="control is-expanded">
-            <input
-              className="input"
-              id="weekly-add-card-search"
-              onChange={(event) => setWeeklySearchQuery(event.target.value)}
-              type="search"
-              value={weeklySearchQuery}
-            />
+        {allowance ? (
+          <div className="psl-weekly-add-allowance">
+            <p>
+              Week {allowance.weekNumber}: {allowance.allowanceCards} allowed, {allowance.submittedCards} used,{" "}
+              {allowance.remainingCards} left.
+            </p>
+            <p>
+              Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
+            </p>
+            <p>
+              Selected: {draftTotal} card{draftTotal === 1 ? "" : "s"}.
+            </p>
           </div>
-          <div className="control">
-            <button className="button is-light" type="submit">Search</button>
-          </div>
-        </form>
+        ) : null}
+        {overageMessage ? <p className="help is-danger">{overageMessage}</p> : null}
         {weeklyAddError ? <p className="help is-danger">{weeklyAddError}</p> : null}
-        <div className="psl-weekly-add-results">
-          {weeklySearchResults.map((card) => (
-            <button className="button is-light" key={card.id} onClick={() => addWeeklyCard(card)} type="button">
-              Add {card.name}
-            </button>
-          ))}
-        </div>
-        <div className="psl-weekly-add-selected">
-          {Object.values(weeklyDraftItems).map((item) => (
-            <label className="field" key={item.card.id}>
-              <span className="label">{item.card.name} quantity</span>
-              <input
-                className="input"
-                min="0"
-                onChange={(event) => updateWeeklyQuantity(item.card.id, Number(event.target.value))}
-                type="number"
-                value={item.quantity}
-              />
-            </label>
-          ))}
-        </div>
+        {showWeeklyAddPicker ? (
+          <WeeklyAddVault
+            draftItems={weeklyDraftItems}
+            onDraftItemsChange={setWeeklyDraftItems}
+            seasonSets={seasonSets}
+          />
+        ) : (
+          <p>Nothing to add this week.</p>
+        )}
       </ConfirmationDialog>
       <VaultDeckBuilderPage seasonId={seasonId} workspaceMode="season" />
     </>
   );
 }
 
-function draftItemsFromSubmission(submission: WeeklySubmission): Record<string, WeeklyAddDraftItem> {
+function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft {
   return Object.fromEntries(
     submission.items.map((item) => [
       item.card.id,
@@ -297,16 +237,6 @@ function draftItemsFromSubmission(submission: WeeklySubmission): Record<string, 
       }
     ])
   );
-}
-
-function preferredFinish(finishes: string[]): CardFinish {
-  if (finishes.includes("nonfoil")) {
-    return "nonfoil";
-  }
-  if (finishes.includes("foil")) {
-    return "foil";
-  }
-  return "etched";
 }
 
 function currentWeekFromStartDate(seasonStartDate: string | null): number {

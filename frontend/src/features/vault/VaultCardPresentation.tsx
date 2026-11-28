@@ -137,6 +137,7 @@ export function VaultConfirmationDialog({
 
 export function VaultSearchCardTile({
   card,
+  imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
   onDecreaseQuantity,
@@ -153,6 +154,8 @@ export function VaultSearchCardTile({
   stackCount
 }: {
   card: VaultCardSummary;
+  // Names what onSelect does; callers whose click is not "view details" pass their own.
+  imageButtonLabel?: string;
   isSelected: boolean;
   isDraggable?: boolean;
   onDecreaseQuantity?: () => void;
@@ -220,7 +223,7 @@ export function VaultSearchCardTile({
           />
         </label>
         <button
-          aria-label={`View details for ${card.name}`}
+          aria-label={imageButtonLabel}
           className="psl-vault-search-card-button"
           draggable={isDraggable || undefined}
           onDragEnd={onDragEnd}
