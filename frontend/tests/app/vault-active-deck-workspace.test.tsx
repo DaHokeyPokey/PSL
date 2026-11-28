@@ -565,3 +565,103 @@ describe("Active deck workspace", () => {
     expect(cssAtRuleBlock("@container (min-width: 54rem)")).toMatch(/\.psl-active-deck-list-columns \{\n {4}columns: 3;/);
   });
 });
+
+describe("Workspace pane collapse", () => {
+  const workspaces = [
+    { workspace: "profile", source: "Vault", deck: "Burn" },
+    { workspace: "season", source: "Season Pool", deck: "Copy Limit Deck" }
+  ] as const;
+
+  async function renderWorkspace(workspace: "profile" | "season") {
+    globalThis.fetch = (workspace === "season" ? seasonFetch() : profileFetch("owned-bolt")) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    if (workspace === "season") {
+      renderSeasonVaultRoute();
+    } else {
+      renderVaultRoute();
+    }
+    const switcher = await screen.findByRole("group", { name: "Workspace panes" });
+    const leftPane = screen.getByRole("region", { name: "Left pane" });
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    return { leftPane, rightPane, switcher, user, workspaceGrid: leftPane.parentElement as HTMLElement };
+  }
+
+  it.each(workspaces)(
+    "collapses the left pane to a $source edge bar and restores it unchanged ($workspace)",
+    async ({ workspace, source }) => {
+      const { leftPane, rightPane, switcher, user, workspaceGrid } = await renderWorkspace(workspace);
+      await user.click(screen.getByRole("button", { name: new RegExp(`^open left ${source}$`, "i") }));
+      const sourcePanel = screen.getByRole("region", { name: source });
+      const searchInput = within(sourcePanel).getByLabelText("Card search") as HTMLInputElement;
+      await user.type(searchInput, "Bolt");
+
+      const toggle = within(leftPane).getByRole("button", { name: "Collapse left pane" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.getAttribute("aria-controls")).toBe("vault-workspace-pane");
+      await user.click(toggle);
+
+      expect(leftPane.className).toContain("psl-vault-pane-collapsed");
+      expect(rightPane.className).not.toContain("psl-vault-pane-collapsed");
+      expect(workspaceGrid.className).toContain("psl-vault-deck-workspace-left-collapsed");
+      // The same control becomes the edge bar, so keyboard focus stays on it.
+      expect(within(leftPane).getByRole("button", { name: `Expand left pane: ${source}` })).toBe(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.getAttribute("aria-controls")).toBe("vault-workspace-pane");
+      expect(toggle.textContent).toBe(source);
+      expect(document.activeElement).toBe(toggle);
+      expect(screen.queryByRole("button", { name: "Collapse right pane" })).toBeNull();
+
+      // The small-screen switcher keeps choosing panes while the desktop layout has one collapsed.
+      await user.click(within(switcher).getByRole("button", { name: "Deck Builder workspace" }));
+      expect(rightPane.className).toContain("psl-vault-mobile-pane-active");
+      await user.click(within(switcher).getByRole("button", { name: `${source} workspace` }));
+      expect(leftPane.className).toContain("psl-vault-mobile-pane-active");
+
+      await user.click(toggle);
+      expect(leftPane.className).not.toContain("psl-vault-pane-collapsed");
+      expect(workspaceGrid.className).toBe("psl-vault-deck-workspace");
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("region", { name: source })).toBe(sourcePanel);
+      expect(searchInput.value).toBe("Bolt");
+      expect(within(rightPane).getByRole("button", { name: "Collapse right pane" })).toBeTruthy();
+    }
+  );
+
+  it.each(workspaces)(
+    "collapses the right pane to a Deck edge bar and keeps the active deck ($workspace)",
+    async ({ workspace, deck }) => {
+      const { leftPane, rightPane, user, workspaceGrid } = await renderWorkspace(workspace);
+      const deckPanel = workspace === "season" ? await openDeckFromHome(user, deck) : await createDeckFromHome(user, deck);
+
+      const toggle = within(rightPane).getByRole("button", { name: "Collapse right pane" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.getAttribute("aria-controls")).toBe("deck-builder-workspace-pane");
+      await user.click(toggle);
+
+      expect(rightPane.className).toContain("psl-vault-pane-collapsed");
+      expect(leftPane.className).not.toContain("psl-vault-pane-collapsed");
+      expect(workspaceGrid.className).toContain("psl-vault-deck-workspace-right-collapsed");
+      expect(within(rightPane).getByRole("button", { name: "Expand right pane: Deck" })).toBe(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.textContent).toBe("Deck");
+      expect(screen.queryByRole("button", { name: "Collapse left pane" })).toBeNull();
+
+      await user.click(toggle);
+      expect(rightPane.className).not.toContain("psl-vault-pane-collapsed");
+      expect(workspaceGrid.className).toBe("psl-vault-deck-workspace");
+      expect(screen.getByRole("region", { name: deck })).toBe(deckPanel);
+      expect(within(deckPanel).getByRole("heading", { name: deck })).toBeTruthy();
+      expect(within(leftPane).getByRole("button", { name: "Collapse left pane" })).toBeTruthy();
+    }
+  );
+
+  it("collapses panes on desktop layouts only, leaving the small-screen switcher in charge", () => {
+    expect(normalizedAppStyles).toContain(".psl-vault-pane-toggle {\n  display: none;\n}");
+    const desktop = cssAtRuleBlock("@media screen and (min-width: 1051px)");
+    expect(desktop).toMatch(/\.psl-vault-pane-toggle \{\n(?: {4}[^\n]*\n)* {4}display: inline-flex;/);
+    expect(desktop).toContain(".psl-vault-deck-workspace-left-collapsed {\n    grid-template-columns: auto minmax(0, 1fr);");
+    expect(desktop).toContain(".psl-vault-deck-workspace-right-collapsed {\n    grid-template-columns: minmax(0, 1fr) auto;");
+    expect(desktop).toContain(".psl-vault-pane-collapsed > :not(.psl-vault-pane-toggle) {\n    display: none;");
+    expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).not.toContain("collapsed");
+  });
+});

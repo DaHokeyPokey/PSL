@@ -20,7 +20,7 @@ import {
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { loadCompleteCardPool } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { Save } from "lucide-react";
+import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import {
   buildProfileDeckDraftSummary,
   buildSeasonDeckDraftSummary,
@@ -115,6 +115,7 @@ export function VaultDeckBuilderPage({
   const [leftPaneModule, setLeftPaneModule] = useState<VaultModule | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultModule | null>(null);
   const [mobilePane, setMobilePane] = useState<VaultPane>("left");
+  const [collapsedPane, setCollapsedPane] = useState<VaultPane | null>(null);
   const [libraryDensity, setLibraryDensity] = useState<LibraryDensity>("large");
   // Vault/Season Pool grid or table (#89); in-memory, so every load starts in grid.
   const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
@@ -1441,6 +1442,29 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     return otherPaneModule(pane) === "Vault" ? vaultPaneHomeLabel(pane) : sourceLabel;
   }
 
+  // Desktop only (CSS): one button per pane collapses it and then becomes its edge bar, so focus stays put.
+  function renderPaneToggle(pane: VaultPane) {
+    const isCollapsed = collapsedPane === pane;
+    if (collapsedPane !== null && !isCollapsed) {
+      return null;
+    }
+    const Chevron = (pane === "left") !== isCollapsed ? ChevronLeft : ChevronRight;
+    const label = mobilePaneLabel(pane);
+    return (
+      <button
+        aria-controls={pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane"}
+        aria-expanded={!isCollapsed}
+        aria-label={isCollapsed ? `Expand ${pane} pane: ${label}` : `Collapse ${pane} pane`}
+        className="psl-vault-pane-toggle"
+        onClick={() => setCollapsedPane(isCollapsed ? null : pane)}
+        type="button"
+      >
+        <Chevron aria-hidden="true" size={16} />
+        {isCollapsed ? <span className="psl-vault-pane-toggle-label">{label}</span> : null}
+      </button>
+    );
+  }
+
 return (
     <section
       className="section psl-page-section psl-vault-page"
@@ -1465,10 +1489,16 @@ return (
           );
         })}
       </div>
-      <div className="psl-vault-deck-workspace">
+      <div
+        className={`psl-vault-deck-workspace${
+          collapsedPane ? ` psl-vault-deck-workspace-${collapsedPane}-collapsed` : ""
+        }`}
+      >
         <section
           aria-label="Left pane"
-          className={`psl-vault-source-pane${mobilePane === "left" ? " psl-vault-mobile-pane-active" : ""}`}
+          className={`psl-vault-source-pane${mobilePane === "left" ? " psl-vault-mobile-pane-active" : ""}${
+            collapsedPane === "left" ? " psl-vault-pane-collapsed" : ""
+          }`}
           id="vault-workspace-pane"
         >
           <div className="psl-vault-source-workspace">
@@ -1480,13 +1510,17 @@ return (
               {renderPaneBody("left")}
             </div>
           </div>
+          {renderPaneToggle("left")}
         </section>
 
         <section
           aria-label="Right pane"
-          className={`psl-deck-builder-pane${mobilePane === "right" ? " psl-vault-mobile-pane-active" : ""}`}
+          className={`psl-deck-builder-pane${mobilePane === "right" ? " psl-vault-mobile-pane-active" : ""}${
+            collapsedPane === "right" ? " psl-vault-pane-collapsed" : ""
+          }`}
           id="deck-builder-workspace-pane"
         >
+          {renderPaneToggle("right")}
           <div className="psl-deck-builder-workspace">
             <div
               className={`psl-deck-builder-content${

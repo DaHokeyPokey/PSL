@@ -7310,6 +7310,86 @@ html.psl-document-vault {
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* Pane collapse (#249): desktop layouts only; small screens keep the one-pane switcher. */
+.psl-vault-pane-toggle {
+  display: none;
+}
+
+@media screen and (min-width: 1051px) {
+  .psl-vault-source-pane,
+  .psl-deck-builder-pane {
+    position: relative;
+  }
+
+  .psl-vault-pane-toggle {
+    position: absolute;
+    top: 50%;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 1.5rem;
+    height: 3rem;
+    padding: 0;
+    border: 1px solid rgba(184, 134, 47, 0.72);
+    border-radius: 999px;
+    background: var(--card-bg);
+    color: var(--psl-gold);
+    cursor: pointer;
+  }
+
+  .psl-vault-pane-toggle:hover {
+    border-color: var(--accent-gold);
+  }
+
+  .psl-vault-pane-toggle:focus-visible {
+    outline: 2px solid var(--accent-gold);
+    outline-offset: 2px;
+  }
+
+  /* Both toggles sit centred in the 1rem gutter, stacked so neither covers the other. */
+  .psl-vault-source-pane > .psl-vault-pane-toggle {
+    left: calc(100% + 0.5rem);
+    transform: translate(-50%, calc(-100% - 0.25rem));
+  }
+
+  .psl-deck-builder-pane > .psl-vault-pane-toggle {
+    right: calc(100% + 0.5rem);
+    transform: translate(50%, 0.25rem);
+  }
+
+  .psl-vault-deck-workspace-left-collapsed {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .psl-vault-deck-workspace-right-collapsed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .psl-vault-pane-collapsed > :not(.psl-vault-pane-toggle) {
+    display: none;
+  }
+
+  .psl-vault-pane-collapsed > .psl-vault-pane-toggle {
+    position: static;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-self: stretch;
+    width: 2.25rem;
+    height: auto;
+    padding: 0.75rem 0;
+    border-radius: 8px;
+    transform: none;
+  }
+
+  .psl-vault-pane-toggle-label {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    writing-mode: vertical-rl;
+  }
+}
+
 .psl-vault-module-panel {
   display: grid;
   grid-row: 1 / -1;
