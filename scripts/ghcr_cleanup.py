@@ -1164,6 +1164,11 @@ def run(args: argparse.Namespace) -> int:
             token, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY)
         )
         registry = GHCRRegistryClient(token, os.environ.get("GITHUB_ACTOR", PACKAGE_OWNER))
+        if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+            # Production pulls :latest, so the image it points at now counts as deployed.
+            latest_digest = registry.resolve_tag("latest")
+            if latest_digest is not None:
+                manual_deployed |= {latest_digest}
         protected_digests, deployed_digests = _load_protection(
             packages, manual_protected, manual_deployed
         )
@@ -1193,7 +1198,10 @@ def run(args: argparse.Namespace) -> int:
         and _scheduled_deletion_enabled()
         and not deployed_digests
     ):
-        print("SKIP     scheduled deletion  no deployed digest configured; running report-only")
+        print(
+            "SKIP     scheduled deletion  no deployed digest configured and no current latest tag;"
+            " running report-only"
+        )
     for decision in initial.plan.decisions:
         if decision.action is DecisionAction.DELETE:
             suffix = "dry-run" if dry_run else "pending revalidation"

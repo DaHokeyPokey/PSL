@@ -29,8 +29,9 @@ on:
         default: ""
         type: string
   # Weekly scheduled runs are dry-run unless the repository variable
-  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true" and .github/ghcr-protection.json on
-  # main lists a deployed digest. Manual destructive cleanup still requires dry_run=false
+  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true". They treat the current :latest image
+  # as deployed because production pulls :latest; .github/ghcr-protection.json on main can
+  # list more deployed digests. Manual destructive cleanup still requires dry_run=false
   # and the exact confirmation above. The script re-reads the protection file from main
   # before every deletion group, so protection updates take effect mid-run.
   schedule:

@@ -789,6 +789,7 @@ def scheduled_run_fakes(
     deleted: list[int],
     *,
     file_deployed: frozenset[str] = frozenset(),
+    latest: str | None = None,
 ) -> None:
     def snapshot(*args: object) -> Snapshot:
         deployed = args[4]
@@ -796,7 +797,8 @@ def scheduled_run_fakes(
         return Snapshot(
             versions=versions,
             plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
-            current_tag_digests=frozenset(),
+            # Mirror the real snapshot, which resolves latest from the same registry.
+            current_tag_digests=frozenset({latest}) if latest else frozenset(),
             protected_digests=frozenset(),
             deployed_digests=deployed,
             related_digests=frozenset(),
@@ -826,7 +828,7 @@ def scheduled_run_fakes(
             pass
 
         def resolve_tag(self, tag: str) -> str | None:
-            return None
+            return latest if tag == "latest" else None
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -871,6 +873,25 @@ def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run
     assert "execution mode: dry-run" in output
     assert "scheduled deletion enabled: true" in output
     assert "no deployed digest configured" in output
+
+
+def test_enabled_scheduled_run_treats_current_latest_as_deployed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Production pulls :latest, so an empty protection file still lets the weekly run delete.
+    latest = version(1, 1, image_digest=digest("l"))
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(monkeypatch, (latest, old), deleted, latest=latest.digest)
+
+    result = run(cleanup_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == [old.id]
+    assert "execution mode: destructive" in output
+    assert f"configured deployed digests: {latest.digest}" in output
 
 
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
