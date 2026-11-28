@@ -488,10 +488,11 @@ export function CreateSeasonForm() {
       setDrafts((current) => upsertDraft(current, savedSeason));
       setActiveDraftId(savedSeason.id);
       setActiveDraftName(savedSeason.name);
-      await publishSeason(savedSeason.id);
+      const publishedSeason = await publishSeason(savedSeason.id);
       setDrafts((current) => current.filter((draft) => draft.id !== savedSeason.id));
       resetFormState();
-      navigate("/commissioner/upcoming-seasons");
+      // A season starting today publishes straight to active, which only the Dashboard shows.
+      navigate(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not publish this season."));
     } finally {

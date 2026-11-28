@@ -5,7 +5,6 @@ import {
   RotateCcw,
   Save,
   Search,
-  Send,
   Shuffle,
   Trash2,
   Users
@@ -17,18 +16,14 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { hasPermission } from "../../auth/permissions";
 import {
   SeasonDetail,
-  SeasonInviteCandidate,
   SeasonSchedule,
   SeasonScheduleView,
   SeasonSettingsPayload,
   WeekDay,
-  cancelSeasonInvite,
   cancelUpcomingSeason,
   generateDraftSchedule,
   listCommissionerUpcomingSeasons,
   loadSeasonSchedule,
-  searchSeasonInviteCandidates,
-  sendSeasonInvite,
   shuffleDraftSchedule,
   updateSeasonSettings
 } from "../../api/seasons";
@@ -37,6 +32,7 @@ import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 
 interface UpcomingSeasonEditState {
   participantLimit: string;
@@ -62,8 +58,6 @@ const MAX_COPIES_OPTIONS = [
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 15);
-// shortcut: shows the first 100 members by name and the search box finds the rest, page on hasMore if the league outgrows that.
-const INVITE_CANDIDATE_LIMIT = 100;
 const PLAYOFF_SLOT_OPTIONS = ["2", "4", "6", "8"];
 
 export function UpcomingSeasonsPage() {
@@ -71,7 +65,6 @@ export function UpcomingSeasonsPage() {
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
   const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
@@ -85,14 +78,6 @@ export function UpcomingSeasonsPage() {
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [seasonSearchQuery, setSeasonSearchQuery] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [candidates, setCandidates] = useState<SeasonInviteCandidate[]>([]);
-  const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(() => new Set());
-  const [isSearchingMembers, setIsSearchingMembers] = useState(false);
-  const [hasLoadedCandidates, setHasLoadedCandidates] = useState(false);
-  const [invitingUserIds, setInvitingUserIds] = useState<Set<string>>(() => new Set());
-  const [cancelingInviteIds, setCancelingInviteIds] = useState<Set<string>>(() => new Set());
-  const [isSendingSelectedInvites, setIsSendingSelectedInvites] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] =
     useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
@@ -163,52 +148,11 @@ export function UpcomingSeasonsPage() {
     );
   }, [seasonSearchQuery, seasons]);
   const queueStats = useMemo(() => buildUpcomingQueueStats(seasons), [seasons]);
-
-  useEffect(() => {
-    let isMounted = true;
-    if (!selectedSeason) {
-      setCandidates([]);
-      setSelectedCandidateIds(new Set());
-      setHasLoadedCandidates(false);
-      return () => {
-        isMounted = false;
-      };
-    }
-
-    setIsSearchingMembers(true);
-    setHasLoadedCandidates(false);
-    void searchSeasonInviteCandidates(selectedSeason.id, { limit: INVITE_CANDIDATE_LIMIT })
-      .then((response) => {
-        if (!isMounted) {
-          return;
-        }
-        setCandidates(response.items);
-        setSelectedCandidateIds(new Set());
-        setError(null);
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "Members could not be loaded."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setHasLoadedCandidates(true);
-          setIsSearchingMembers(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedSeason]);
+  const invites = useSeasonInvites(selectedSeason, setNotice, setError);
 
   const currentEditForm = selectedSeason ? editFormFromSeason(selectedSeason) : emptyEditForm();
   const hasEditedSettings =
     selectedSeason !== null && JSON.stringify(editForm) !== JSON.stringify(currentEditForm);
-  const selectedInviteCount = candidates.filter(
-    (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
-  ).length;
   const scheduleWeeks = useMemo(() => buildScheduleWeeks(schedule), [schedule]);
 
   const ensureScheduleLoaded = useCallback(
@@ -246,17 +190,12 @@ export function UpcomingSeasonsPage() {
   }, [ensureScheduleLoaded, expandedSeasonId, isScheduleCollapsed, selectedSeason]);
 
   function resetSeasonScopedState(nextSeason: SeasonDetail | null) {
-    setIsMembersCollapsed(true);
     resetScheduleState();
     setIsEditorOpen(false);
     setIsSaveDialogOpen(false);
     setEditForm(nextSeason === null ? emptyEditForm() : editFormFromSeason(nextSeason));
-    setSearchQuery("");
-    setCandidates([]);
-    setSelectedCandidateIds(new Set());
-    setCancelingInviteIds(new Set());
+    invites.reset();
     setCancelSeasonDialogStep(null);
-    setHasLoadedCandidates(false);
     setNotice(null);
     setError(null);
   }
@@ -305,7 +244,6 @@ export function UpcomingSeasonsPage() {
     }
     if (isExpanded) {
       setExpandedSeasonId("");
-      setIsMembersCollapsed(true);
       setIsScheduleCollapsed(true);
       return;
     }
@@ -315,7 +253,6 @@ export function UpcomingSeasonsPage() {
     }
     setExpandedSeasonId(season.id);
     if (selectedSeasonId === season.id) {
-      setIsMembersCollapsed(true);
       resetScheduleState();
       setIsEditorOpen(false);
       setIsSaveDialogOpen(false);
@@ -326,10 +263,6 @@ export function UpcomingSeasonsPage() {
     }
     setSelectedSeasonId(season.id);
     resetSeasonScopedState(season);
-  }
-
-  function toggleMembersCollapsed() {
-    setIsMembersCollapsed((current) => !current);
   }
 
   function toggleScheduleCollapsed() {
@@ -469,168 +402,18 @@ export function UpcomingSeasonsPage() {
       setSeasons((current) => current.filter((season) => season.id !== canceledSeasonId));
       setSelectedSeasonId("");
       setExpandedSeasonId("");
-      setIsMembersCollapsed(true);
       resetScheduleState();
       setIsEditorOpen(false);
       setIsSaveDialogOpen(false);
       setCancelSeasonDialogStep(null);
       setEditForm(emptyEditForm());
-      setSearchQuery("");
-      setCandidates([]);
-      setSelectedCandidateIds(new Set());
-      setCancelingInviteIds(new Set());
-      setHasLoadedCandidates(false);
+      invites.reset();
       setNotice("Upcoming season canceled.");
     } catch (caught) {
       setError(safeSeasonError(caught, "Upcoming season could not be canceled."));
     } finally {
       setIsCancelingSeason(false);
     }
-  }
-
-  async function handleSearchMembers() {
-    if (!selectedSeason) {
-      return;
-    }
-    setIsSearchingMembers(true);
-    setHasLoadedCandidates(false);
-    setError(null);
-    setNotice(null);
-    try {
-      const response = await searchSeasonInviteCandidates(selectedSeason.id, {
-        query: searchQuery,
-        limit: INVITE_CANDIDATE_LIMIT
-      });
-      setCandidates(response.items);
-      setSelectedCandidateIds(new Set());
-      setHasLoadedCandidates(true);
-    } catch (caught) {
-      setError(safeSeasonError(caught, "Members could not be searched."));
-    } finally {
-      setHasLoadedCandidates(true);
-      setIsSearchingMembers(false);
-    }
-  }
-
-  function toggleCandidateSelection(candidate: SeasonInviteCandidate) {
-    if (!candidate.canInvite) {
-      return;
-    }
-    setSelectedCandidateIds((current) => {
-      const next = new Set(current);
-      if (next.has(candidate.userId)) {
-        next.delete(candidate.userId);
-      } else {
-        next.add(candidate.userId);
-      }
-      return next;
-    });
-  }
-
-  async function inviteCandidate(candidate: SeasonInviteCandidate) {
-    if (!selectedSeason || !candidate.canInvite) {
-      return;
-    }
-    setInvitingUserIds((current) => new Set(current).add(candidate.userId));
-    setError(null);
-    setNotice(null);
-    try {
-      const invite = await sendSeasonInvite(selectedSeason.id, candidate.userId);
-      markCandidatePending(candidate.userId, invite.id);
-      setNotice(`Invite sent to ${candidate.username}.`);
-    } catch (caught) {
-      setError(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
-    } finally {
-      setInvitingUserIds((current) => {
-        const next = new Set(current);
-        next.delete(candidate.userId);
-        return next;
-      });
-    }
-  }
-
-  async function sendSelectedInvites() {
-    if (!selectedSeason) {
-      return;
-    }
-    const selectedCandidates = candidates.filter(
-      (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
-    );
-    if (selectedCandidates.length === 0) {
-      return;
-    }
-
-    setIsSendingSelectedInvites(true);
-    setError(null);
-    setNotice(null);
-    let sentCount = 0;
-    let failedCount = 0;
-    for (const candidate of selectedCandidates) {
-      try {
-        const invite = await sendSeasonInvite(selectedSeason.id, candidate.userId);
-        sentCount += 1;
-        markCandidatePending(candidate.userId, invite.id);
-      } catch (caught) {
-        void caught;
-        failedCount += 1;
-      }
-    }
-    setIsSendingSelectedInvites(false);
-    setSelectedCandidateIds(new Set());
-    setNotice(batchInviteMessage(sentCount, failedCount));
-  }
-
-  async function cancelCandidateInvite(candidate: SeasonInviteCandidate) {
-    if (!selectedSeason || candidate.inviteStatus !== "pending" || !candidate.inviteId) {
-      return;
-    }
-    const inviteId = candidate.inviteId;
-    setCancelingInviteIds((current) => new Set(current).add(inviteId));
-    setError(null);
-    setNotice(null);
-    try {
-      await cancelSeasonInvite(selectedSeason.id, inviteId);
-      markCandidateInviteable(candidate.userId);
-      setNotice(`Invite canceled for ${candidate.username}.`);
-    } catch (caught) {
-      setError(safeSeasonError(caught, `Invite could not be canceled for ${candidate.username}.`));
-    } finally {
-      setCancelingInviteIds((current) => {
-        const next = new Set(current);
-        next.delete(inviteId);
-        return next;
-      });
-    }
-  }
-
-  function markCandidatePending(userId: string, inviteId: string) {
-    setCandidates((current) =>
-      current.map((candidate) =>
-        candidate.userId === userId
-          ? { ...candidate, canInvite: false, inviteId, inviteStatus: "pending" }
-          : candidate
-      )
-    );
-    setSelectedCandidateIds((current) => {
-      const next = new Set(current);
-      next.delete(userId);
-      return next;
-    });
-  }
-
-  function markCandidateInviteable(userId: string) {
-    setCandidates((current) =>
-      current.map((candidate) =>
-        candidate.userId === userId
-          ? { ...candidate, canInvite: true, inviteId: null, inviteStatus: "inviteable" }
-          : candidate
-      )
-    );
-    setSelectedCandidateIds((current) => {
-      const next = new Set(current);
-      next.delete(userId);
-      return next;
-    });
   }
 
   return (
@@ -932,102 +715,7 @@ export function UpcomingSeasonsPage() {
                 </div>
 
                 <div className="psl-upcoming-operations-grid">
-                <section className="psl-upcoming-invite-section" aria-label="Member invite search">
-                  <div className="psl-upcoming-section-heading">
-                    <div className="psl-upcoming-collapsible-heading">
-                      <button
-                        aria-controls={`upcoming-member-details-${selectedSeason.id}`}
-                        aria-expanded={!isMembersCollapsed}
-                        aria-label={isMembersCollapsed ? "Expand members" : "Collapse members"}
-                        className="button psl-vault-action-button psl-upcoming-collapse-button"
-                        onClick={toggleMembersCollapsed}
-                        type="button"
-                      >
-                        {isMembersCollapsed ? (
-                          <ChevronRight aria-hidden="true" size={16} />
-                        ) : (
-                          <ChevronDown aria-hidden="true" size={16} />
-                        )}
-                      </button>
-                      <div>
-                        <p className="heading">Roster</p>
-                        <h4 className="title is-6">Members</h4>
-                      </div>
-                    </div>
-                    {!isMembersCollapsed ? (
-                      <button
-                        className="button psl-vault-action-button"
-                        disabled={isSendingSelectedInvites || selectedInviteCount === 0}
-                        onClick={() => void sendSelectedInvites()}
-                        type="button"
-                      >
-                        <Send aria-hidden="true" size={16} />
-                        <span>Send selected invites</span>
-                      </button>
-                    ) : null}
-                  </div>
-                  {!isMembersCollapsed ? (
-                    <div
-                      className="psl-upcoming-member-details"
-                      id={`upcoming-member-details-${selectedSeason.id}`}
-                    >
-                      <div className="psl-upcoming-member-search">
-                        <label className="field psl-create-season-field" htmlFor="upcoming-member-search">
-                          <span className="label">Search members</span>
-                          <span className="control">
-                            <input
-                              className="input"
-                              id="upcoming-member-search"
-                              onChange={(event) => setSearchQuery(event.target.value)}
-                              type="search"
-                              value={searchQuery}
-                            />
-                          </span>
-                        </label>
-                        <button
-                          className="button psl-vault-action-button psl-upcoming-search-button"
-                          disabled={isSearchingMembers}
-                          onClick={() => void handleSearchMembers()}
-                          type="button"
-                        >
-                          <Search aria-hidden="true" size={16} />
-                          <span>Search members</span>
-                        </button>
-                      </div>
-                      <div className="psl-upcoming-candidate-list">
-              
-                        {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
-                          <p>No member results.</p>
-                        ) : null}
-                        {candidates.map((candidate) => (
-                          <div className="psl-upcoming-candidate-row" key={candidate.userId}>
-                            <label className="psl-upcoming-candidate-select">
-                              <input
-                                aria-label={`Select ${candidate.username}`}
-                                checked={selectedCandidateIds.has(candidate.userId)}
-                                disabled={!candidate.canInvite || invitingUserIds.has(candidate.userId)}
-                                onChange={() => toggleCandidateSelection(candidate)}
-                                type="checkbox"
-                              />
-                              <span>{candidate.username}</span>
-                            </label>
-                            <InviteCandidateAction
-                              candidate={candidate}
-                              isCanceling={
-                                candidate.inviteId
-                                  ? cancelingInviteIds.has(candidate.inviteId)
-                                  : false
-                              }
-                              isInviting={invitingUserIds.has(candidate.userId)}
-                              onCancel={() => void cancelCandidateInvite(candidate)}
-                              onInvite={() => void inviteCandidate(candidate)}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                </section>
+                <SeasonInvitePanel invites={invites} seasonId={selectedSeason.id} />
 
                 <section className="psl-upcoming-schedule-section" aria-label="Upcoming season schedule">
                   <div className="psl-upcoming-section-heading">
@@ -1132,71 +820,6 @@ export function UpcomingSeasonsPage() {
         step={cancelSeasonDialogStep}
       />
     </div>
-  );
-}
-
-function InviteCandidateAction({
-  candidate,
-  isCanceling,
-  isInviting,
-  onCancel,
-  onInvite
-}: {
-  candidate: SeasonInviteCandidate;
-  isCanceling: boolean;
-  isInviting: boolean;
-  onCancel: () => void;
-  onInvite: () => void;
-}) {
-  if (candidate.inviteStatus === "pending") {
-    return (
-      <button
-        aria-label={`Cancel invite ${candidate.username}`}
-        className="button psl-vault-action-button psl-upcoming-invite-button psl-upcoming-cancel-invite-button"
-        disabled={isCanceling || !candidate.inviteId}
-        onClick={onCancel}
-        type="button"
-      >
-        <span className="psl-upcoming-invite-default-label">
-          {isCanceling ? "Canceling" : "Invite sent"}
-        </span>
-        <span className="psl-upcoming-invite-hover-label">
-          {isCanceling ? "Canceling" : "Cancel invite"}
-        </span>
-      </button>
-    );
-  }
-  if (candidate.inviteStatus === "accepted") {
-    return <span className="psl-upcoming-invite-status">Invite accepted</span>;
-  }
-  if (candidate.inviteStatus === "declined") {
-    return (
-      <div className="psl-upcoming-invite-action-group">
-        <span className="psl-upcoming-invite-status">Invite declined</span>
-        {candidate.canInvite ? (
-          <button
-            aria-label={`Invite again ${candidate.username}`}
-            className="button psl-vault-action-button psl-upcoming-invite-button"
-            disabled={isInviting}
-            onClick={onInvite}
-            type="button"
-          >
-            {isInviting ? "Sending" : "Invite again"}
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-  return (
-    <button
-      aria-label={`Invite ${candidate.username}`}
-      className="button psl-vault-action-button psl-upcoming-invite-button"
-      disabled={isInviting || !candidate.canInvite}
-      onClick={onInvite}
-      type="button"
-    >
-      {isInviting ? "Sending" : "Invite"}
-    </button>
   );
 }
 
@@ -1502,14 +1125,6 @@ function formatLifecyclePhase(value: string): string {
     .split("_")
     .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
     .join(" ");
-}
-
-function batchInviteMessage(sentCount: number, failedCount: number): string {
-  const sentWord = sentCount === 1 ? "invite" : "invites";
-  if (failedCount === 0) {
-    return `${sentCount} ${sentWord} sent.`;
-  }
-  return `${sentCount} ${sentWord} sent. ${failedCount} failed.`;
 }
 
 function range(start: number, end: number): string[] {
