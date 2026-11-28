@@ -30,6 +30,8 @@ export function SeasonVaultDeckBuilderPage() {
     }
 
     let isMounted = true;
+    // The page stays mounted across seasons, so the picker must not search the previous season's sets.
+    setSeasonSets(null);
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
