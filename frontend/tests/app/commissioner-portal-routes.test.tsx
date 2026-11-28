@@ -1191,8 +1191,14 @@ describe("Commissioner portal routes", () => {
   // A current season in week one: the backend's can_invite_users answers whether invites are still open.
   function weekOneDashboardFetchMock({
     canInviteUsers = true,
-    hasPublishedSchedule = false
-  }: { canInviteUsers?: boolean; hasPublishedSchedule?: boolean } = {}) {
+    hasPublishedSchedule = false,
+    participants
+  }: {
+    canInviteUsers?: boolean;
+    hasPublishedSchedule?: boolean;
+    participants?: () => Promise<Response>;
+  } = {}) {
+    let isPublished = hasPublishedSchedule;
     return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/auth/me")) {
@@ -1206,20 +1212,24 @@ describe("Commissioner portal routes", () => {
             name: "Current Season",
             status: "active"
           }),
-          current_week_label: hasPublishedSchedule ? "Week 1" : null,
+          current_week_label: isPublished ? "Week 1" : null,
           members: []
         });
       }
       if (url.includes("/schedule?view=published")) {
-        return hasPublishedSchedule
+        return isPublished
           ? scheduleEnvelope()
           : jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
       }
       if (url.includes("/schedule/draft/validation")) {
         return jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
       }
+      if (url.includes("/schedule/draft/generate") && init?.method === "POST") {
+        isPublished = true;
+        return scheduleEnvelope();
+      }
       if (url.includes("/participants")) {
-        return participantsResponse(canInviteUsers);
+        return participants ? participants() : participantsResponse(canInviteUsers);
       }
       if (url.includes("/invites/search")) {
         return inviteSearchResponse();
@@ -1316,6 +1326,90 @@ describe("Commissioner portal routes", () => {
 
     expect(screen.queryByLabelText("Member invite search")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/participants"), expect.anything());
+  });
+
+  const weekOneParticipantsUrl = "/api/v1/seasons/season-1/participants?limit=50&offset=0";
+
+  async function settleRequests() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  function expectNoDashboardInviteSearch(fetchMock: ReturnType<typeof weekOneDashboardFetchMock>) {
+    expect(screen.queryByLabelText("Member invite search")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand members" })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/invites/search"), expect.anything());
+  }
+
+  it("keeps the Dashboard member invite search hidden while invite capabilities load", async () => {
+    const fetchMock = weekOneDashboardFetchMock({ participants: () => new Promise<Response>(() => undefined) });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(weekOneParticipantsUrl, expect.objectContaining({ credentials: "include" }));
+    });
+    await settleRequests();
+
+    expectNoDashboardInviteSearch(fetchMock);
+  });
+
+  it("keeps the Dashboard member invite search hidden when invite capabilities fail to load", async () => {
+    const fetchMock = weekOneDashboardFetchMock({
+      participants: () => Promise.reject(new TypeError("Failed to fetch"))
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(weekOneParticipantsUrl, expect.objectContaining({ credentials: "include" }));
+    });
+    await settleRequests();
+
+    expectNoDashboardInviteSearch(fetchMock);
+  });
+
+  it("ignores an invite capability answer that arrives after the schedule is published", async () => {
+    let resolveParticipants: (response: Response) => void = () => undefined;
+    const fetchMock = weekOneDashboardFetchMock({
+      participants: () =>
+        new Promise<Response>((resolve) => {
+          resolveParticipants = resolve;
+        })
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(weekOneParticipantsUrl, expect.objectContaining({ credentials: "include" }));
+
+    await act(async () => {
+      resolveParticipants(participantsResponse(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expectNoDashboardInviteSearch(fetchMock);
+  });
+
+  it("hides the open Dashboard member invite search once generating publishes the schedule", async () => {
+    const fetchMock = weekOneDashboardFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByLabelText("Member invite search")).toBeTruthy();
+    const schedule = screen.getByLabelText("Current season schedule");
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
+    await settleRequests();
+
+    expect(screen.queryByLabelText("Member invite search")).toBeNull();
   });
 
   it("sets the main table match from the current-season schedule", async () => {
@@ -2130,6 +2224,14 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(screen.getByText("1 invite sent. 1 failed.")).toBeTruthy();
+    // Only the invite that went through turns pending; the failed one can be retried.
+    expect(screen.getByRole("button", { name: "Cancel invite declinedmage" }).textContent).toContain("Invite sent");
+    expect(screen.queryByRole("button", { name: "Invite again declinedmage" })).toBeNull();
+    expect((screen.getByLabelText("Select declinedmage") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Invite failmage" }) as HTMLButtonElement).disabled).toBe(false);
+    const failedSelection = screen.getByLabelText("Select failmage") as HTMLInputElement;
+    expect(failedSelection.disabled).toBe(false);
+    expect(failedSelection.checked).toBe(false);
   });
 
   it("saves a new season draft from the Create a Season form", async () => {
