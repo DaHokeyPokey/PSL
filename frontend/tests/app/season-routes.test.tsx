@@ -1056,7 +1056,7 @@ describe("season routes", () => {
     expect(weekTitleRule).toContain("align-items: center");
   });
 
-  it("unifies season week and exposes native section navigation", async () => {
+  it("gives each season table its own week dropdown instead of a shared week box", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -1067,10 +1067,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 5)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 6)));
+      .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const cardPoolRequests = () =>
+      fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pools/")).length;
 
     renderAt("/seasons/season-1");
 
@@ -1079,21 +1079,24 @@ describe("season routes", () => {
     ) as HTMLElement;
     const matchRegion = screen.getByRole("region", { name: "Weekly Matches" });
     const poolRegion = screen.getByRole("region", { name: "Card Pool" });
-    const sectionNavigation = screen.getByRole("navigation", { name: "Season sections" });
+    const leagueTableWeek = within(leagueTableRegion).getByRole("combobox", {
+      name: "League Table week"
+    }) as HTMLSelectElement;
+    const matchWeek = within(matchRegion).getByRole("combobox", { name: "Weekly Matches week" }) as HTMLSelectElement;
+    const poolWeek = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
 
-    expect(within(sectionNavigation).getByRole("link", { name: "League Table" }).getAttribute("href")).toBe(
-      "#season-league-table"
-    );
-    expect(within(sectionNavigation).getByRole("link", { name: "Weekly Matches" }).getAttribute("href")).toBe(
-      "#season-matchups"
-    );
-    expect(within(sectionNavigation).getByRole("link", { name: "Card Pool" }).getAttribute("href")).toBe(
-      "#season-pool-breakdown"
-    );
+    expect(screen.queryByRole("navigation", { name: "Season sections" })).toBeNull();
+    expect(screen.queryByText("Season week")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Week \d/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask the Commissioner" })).toBeNull();
-    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    expect(screen.getAllByRole("combobox")).toHaveLength(3);
+    for (const weekSelect of [leagueTableWeek, matchWeek, poolWeek]) {
+      expect(weekSelect.value).toBe("round-1");
+      expect(weekSelect.closest(".psl-season-match-header")).toBeTruthy();
+    }
+    const cardPoolRequestsBefore = cardPoolRequests();
 
-    await userEvent.selectOptions(screen.getByLabelText("Season week"), "round-2");
+    await userEvent.selectOptions(leagueTableWeek, "round-2");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -1102,9 +1105,78 @@ describe("season routes", () => {
       );
     });
     expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
-    expect(within(leagueTableRegion).getByText("Week 2")).toBeTruthy();
-    expect(within(matchRegion).getByText("Week 2")).toBeTruthy();
-    expect(within(poolRegion).getByText("Week 2")).toBeTruthy();
+    expect(within(leagueTableRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
+    expect(matchWeek.value).toBe("round-1");
+    expect(poolWeek.value).toBe("round-1");
+    expect(within(matchRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
+    expect(within(poolRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
+    expect(cardPoolRequests()).toBe(cardPoolRequestsBefore);
+
+    await userEvent.selectOptions(leagueTableWeek, "round-1");
+
+    expect(await within(leagueTableRegion).findByText("1-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
+  });
+
+  it("shows the Weekly Matches week without moving the other season tables", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const matchRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    expect(within(matchRegion).getByLabelText("Week 1 pairings")).toBeTruthy();
+    const requestsBefore = fetchMock.mock.calls.length;
+
+    await userEvent.selectOptions(within(matchRegion).getByRole("combobox", { name: "Weekly Matches week" }), "round-2");
+
+    expect(within(matchRegion).getByLabelText("Week 2 pairings")).toBeTruthy();
+    expect(within(matchRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "League Table week" }) as HTMLSelectElement).value).toBe("round-1");
+    expect((screen.getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement).value).toBe("round-1");
+    expect(fetchMock.mock.calls.length).toBe(requestsBefore);
+  });
+
+  it("loads the Card Pool week's pools without moving the other season tables", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 5)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 6)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    expect(within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("3").length).toBeGreaterThan(0);
+
+    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
+
+    await waitFor(() => {
+      expect(
+        within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("5").length
+      ).toBeGreaterThan(0);
+    });
+    expect(within(poolRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "League Table week" }) as HTMLSelectElement).value).toBe("round-1");
+    expect((screen.getByRole("combobox", { name: "Weekly Matches week" }) as HTMLSelectElement).value).toBe("round-1");
+    expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/standings?week="))).toBe(false);
   });
 
   it("keeps usable pool data when a later week cannot load", async () => {
@@ -1118,7 +1190,6 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))
       .mockRejectedValueOnce(new Error("pool unavailable"))
       .mockRejectedValueOnce(new Error("pool unavailable"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1129,12 +1200,228 @@ describe("season routes", () => {
     const playerRow = within(poolRegion).getByRole("row", { name: /Planeswalker/ });
     expect(within(playerRow).getAllByText("3").length).toBeGreaterThan(0);
 
-    await userEvent.selectOptions(screen.getByLabelText("Season week"), "round-2");
+    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
 
     expect(await within(poolRegion).findByText("We could not load pool breakdown.")).toBeTruthy();
     expect(
       within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("3").length
     ).toBeGreaterThan(0);
+  });
+
+  it.each(["resolves", "rejects"] as const)(
+    "keeps current standings when the obsolete week-2 standings request %s after Week 1 is chosen again",
+    async (outcome) => {
+      let settleWeekTwo: () => void = () => undefined;
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+        .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve, reject) => {
+              settleWeekTwo = () =>
+                outcome === "resolves"
+                  ? resolve(jsonResponse(weekTwoStandingsEnvelope()))
+                  : reject(new Error("standings unavailable"));
+            })
+        );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/seasons/season-1");
+
+      const leagueTableRegion = (await screen.findByRole("heading", { name: "League Table" })).closest(
+        "section"
+      ) as HTMLElement;
+      const leagueTableWeek = within(leagueTableRegion).getByRole("combobox", { name: "League Table week" });
+
+      await userEvent.selectOptions(leagueTableWeek, "round-2");
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/v1/seasons/season-1/standings?week=2",
+          expect.objectContaining({ credentials: "include" })
+        );
+      });
+      await userEvent.selectOptions(leagueTableWeek, "round-1");
+      await act(async () => {
+        settleWeekTwo();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(within(leagueTableRegion).getByText("1-0")).toBeTruthy();
+      expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
+      expect(within(leagueTableRegion).queryByText("We could not load standings for this week.")).toBeNull();
+    }
+  );
+
+  it.each(["resolves", "rejects"] as const)(
+    "keeps the newer Card Pool week when the obsolete week's pools request %s last",
+    async (outcome) => {
+      const heldPools: Array<{
+        reject: (error: Error) => void;
+        resolve: (response: Response) => void;
+        url: string;
+      }> = [];
+      const poolResponse = (url: string, quantity: number) =>
+        jsonResponse(
+          url.includes("/card-pools/user-2")
+            ? cardPoolEnvelope("user-2", "Member", quantity)
+            : cardPoolEnvelope("user-1", "Planeswalker", quantity)
+        );
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+        .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+        .mockImplementation(
+          (url: string) =>
+            new Promise<Response>((resolve, reject) => {
+              heldPools.push({ reject, resolve, url });
+            })
+        );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/seasons/season-1");
+
+      const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+      const poolWeek = within(poolRegion).getByRole("combobox", { name: "Card Pool week" });
+      const planeswalkerRow = () => within(poolRegion).getByRole("row", { name: /Planeswalker/ });
+
+      await userEvent.selectOptions(poolWeek, "round-2");
+      await waitFor(() => expect(heldPools).toHaveLength(2));
+      await userEvent.selectOptions(poolWeek, "round-1");
+      await waitFor(() => expect(heldPools).toHaveLength(4));
+      const [obsoleteOne, obsoleteTwo, ...newer] = heldPools;
+
+      await act(async () => {
+        newer.forEach((held) => held.resolve(poolResponse(held.url, 7)));
+      });
+      await waitFor(() => {
+        expect(within(planeswalkerRow()).getAllByText("7").length).toBeGreaterThan(0);
+      });
+      await act(async () => {
+        for (const held of [obsoleteOne, obsoleteTwo]) {
+          if (outcome === "resolves") {
+            held.resolve(poolResponse(held.url, 5));
+          } else {
+            held.reject(new Error("pool unavailable"));
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(within(planeswalkerRow()).getAllByText("7").length).toBeGreaterThan(0);
+      expect(within(planeswalkerRow()).queryByText("5")).toBeNull();
+      expect(within(poolRegion).queryByText("We could not load pool breakdown.")).toBeNull();
+    }
+  );
+
+  it("starts all three season tables on the next season's first week after a season switch", async () => {
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    // Season 2 shares the `round-N` week ids but has different week-2 players.
+    const seasonTwoSchedule = twoWeekScheduleEnvelope() as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    seasonTwoSchedule.schedule.matches[1] = {
+      ...seasonTwoSchedule.schedule.matches[1],
+      player_one: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+      player_two: { id: "user-4", username: "control-mage", display_name: "Control Mage" }
+    };
+    const poolOwners: Record<string, string> = {
+      "user-1": "Planeswalker",
+      "user-2": "Member",
+      "user-3": "Draft Fan",
+      "user-4": "Control Mage"
+    };
+    const responseFor = (url: string): unknown => {
+      const isSeasonTwo = url.includes("/seasons/season-2");
+      const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
+      if (poolOwner) {
+        return cardPoolEnvelope(poolOwner, poolOwners[poolOwner], isSeasonTwo ? 7 : 3);
+      }
+      if (url.includes("/standings?week=")) {
+        return weekTwoStandingsEnvelope();
+      }
+      if (url.includes("/standings")) {
+        return standingsEnvelope();
+      }
+      if (url.includes("/schedule")) {
+        return isSeasonTwo ? seasonTwoSchedule : twoWeekScheduleEnvelope();
+      }
+      if (url.includes("/participants")) {
+        return participantsResponse(false);
+      }
+      if (url.includes("/playoffs")) {
+        return playoffBracketEnvelope("published");
+      }
+      if (url.endsWith("/seasons/season-2")) {
+        return { ...seasonTwo, season: { ...seasonTwo.season, id: "season-2" } };
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member", "scheduled");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => jsonResponse(responseFor(url))));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const weekSelects = () =>
+      ["League Table week", "Weekly Matches week", "Card Pool week"].map(
+        (name) => screen.getByRole("combobox", { name }) as HTMLSelectElement
+      );
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await screen.findByRole("region", { name: "Card Pool" });
+    for (const weekSelect of weekSelects()) {
+      await userEvent.selectOptions(weekSelect, "round-2");
+    }
+    await waitFor(() => {
+      expect(within(screen.getByRole("table", { name: "Current standings" })).getByText("2-0")).toBeTruthy();
+    });
+    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-2"]);
+
+    act(() => goTo("/seasons/season-2"));
+
+    await waitFor(() => {
+      expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-1", "round-1", "round-1"]);
+    });
+    const leagueTableRegion = screen.getByRole("heading", { name: "League Table" }).closest("section") as HTMLElement;
+    const matchRegion = screen.getByRole("region", { name: "Weekly Matches" });
+    const poolRegion = screen.getByRole("region", { name: "Card Pool" });
+    expect(within(leagueTableRegion).getByText("1-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
+    expect(within(matchRegion).getByLabelText("Week 1 pairings")).toBeTruthy();
+    expect(within(matchRegion).queryByText("Draft Fan")).toBeNull();
+    expect(
+      within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("7").length
+    ).toBeGreaterThan(0);
+    expect(within(poolRegion).queryByText("Draft Fan")).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => (url as string).includes("/seasons/season-2/standings?week="))
+    ).toBe(false);
   });
 
   it("keeps Table 1 when the backend does not select a main table", async () => {
@@ -1233,7 +1520,7 @@ describe("season routes", () => {
     expect(leagueTableHeading.className).toContain("psl-playoff-week-heading");
     const leagueTableRegion = leagueTableHeading.closest("section") as HTMLElement;
     expect(within(leagueTableRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
-    expect(screen.getByLabelText("Season week")).toBeTruthy();
+    expect(within(leagueTableRegion).getByRole("combobox", { name: "League Table week" })).toBeTruthy();
     expect(screen.queryByText("Regular season")).toBeNull();
     expect(screen.queryByText("Table leader")).toBeNull();
     expect(within(document.querySelector(".psl-playoff-leader-sidebar") as HTMLElement).queryByText("Friday Sealed")).toBeNull();
@@ -1278,7 +1565,7 @@ describe("season routes", () => {
     expect(cardPoolRegion.className).toContain("psl-season-full-width-panel");
     expect(within(cardPoolRegion).getByRole("heading", { name: "Card Pool" }).className).toContain("psl-playoff-week-heading");
     expect(within(cardPoolRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
-    expect(within(cardPoolRegion).queryByRole("combobox")).toBeNull();
+    expect(within(cardPoolRegion).getByRole("combobox", { name: "Card Pool week" })).toBeTruthy();
     expect(within(cardPoolRegion).getByText("Packs")).toBeTruthy();
     expect(within(cardPoolRegion).queryByText("Deck bench")).toBeNull();
     expect(screen.queryByRole("region", { name: "Playoff outlook" })).toBeNull();

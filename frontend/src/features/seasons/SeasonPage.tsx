@@ -63,7 +63,9 @@ export function SeasonPage() {
   const [error, setError] = useState<string | null>(null);
   const [, setIsLoading] = useState(true);
   const [isRulesOpen, setIsRulesOpen] = useState(false);
-  const [selectedWeekId, setSelectedWeekId] = useState("");
+  const [leagueTableWeekId, setLeagueTableWeekId] = useState("");
+  const [matchWeekId, setMatchWeekId] = useState("");
+  const [poolWeekId, setPoolWeekId] = useState("");
   const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
@@ -87,6 +89,10 @@ export function SeasonPage() {
     setError(null);
     setData(null);
     setFirstPoolSeasonId(null);
+    // Week ids are `round-N`, so they would carry over to the next season.
+    setLeagueTableWeekId("");
+    setMatchWeekId("");
+    setPoolWeekId("");
 
     void loadSeason(seasonId)
       .then(async (season) => {
@@ -153,28 +159,28 @@ export function SeasonPage() {
     () => (isUpcomingPage ? buildScheduleWeeks(data?.schedule ?? null) : []),
     [data?.schedule, isUpcomingPage]
   );
-  const selectedWeek =
-    matchWeeks.find((week) => week.id === selectedWeekId) ?? matchWeeks[0] ?? null;
+  const weekById = (weekId: string) =>
+    matchWeeks.find((week) => week.id === weekId) ?? matchWeeks[0] ?? null;
+  const leagueTableWeek = weekById(leagueTableWeekId);
+  const matchWeek = weekById(matchWeekId);
+  const poolWeek = weekById(poolWeekId);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const selectedMatchPlayers = useMemo(
-    () => (isUpcomingPage ? [] : playersForWeek(selectedWeek)),
-    [isUpcomingPage, selectedWeek]
+    () => (isUpcomingPage ? [] : playersForWeek(poolWeek)),
+    [isUpcomingPage, poolWeek]
   );
 
   useEffect(() => {
-    setLeagueTableStandings(data?.standings ?? []);
-    setLeagueTableError(null);
-    setIsLeagueTableLoading(false);
-  }, [data?.standings]);
-
-  useEffect(() => {
     if (
-      !seasonId ||
       !data ||
       isUpcomingPage ||
-      !selectedWeek ||
-      selectedWeek.id === matchWeeks[0]?.id
+      !leagueTableWeek ||
+      leagueTableWeek.id === matchWeeks[0]?.id
     ) {
+      // The first week shows current standings, also after another week was chosen.
+      setLeagueTableStandings(data?.standings ?? []);
+      setLeagueTableError(null);
+      setIsLeagueTableLoading(false);
       return;
     }
 
@@ -182,7 +188,8 @@ export function SeasonPage() {
     setIsLeagueTableLoading(true);
     setLeagueTableError(null);
 
-    void loadWeeklySeasonStandings(seasonId, selectedWeek.roundNumber)
+    // Key on the loaded season, not the route: after a season switch the old week is still chosen for one render.
+    void loadWeeklySeasonStandings(data.season.id, leagueTableWeek.roundNumber)
       .then((standings) => {
         if (isMounted) {
           setLeagueTableStandings(standings);
@@ -202,7 +209,7 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [data, isUpcomingPage, matchWeeks, seasonId, selectedWeek]);
+  }, [data, isUpcomingPage, leagueTableWeek, matchWeeks]);
 
   useEffect(() => {
     const title = data?.season.name ?? routeSeasonName;
@@ -212,16 +219,6 @@ export function SeasonPage() {
 
     return () => setNavbarTitle(null);
   }, [data?.season.name, routeSeasonName, setNavbarTitle]);
-
-  useEffect(() => {
-    if (matchWeeks.length === 0) {
-      setSelectedWeekId("");
-      return;
-    }
-    if (!matchWeeks.some((week) => week.id === selectedWeekId)) {
-      setSelectedWeekId(matchWeeks[0].id);
-    }
-  }, [matchWeeks, selectedWeekId]);
 
   useEffect(() => {
     if (upcomingScheduleWeeks.length === 0) {
@@ -470,41 +467,16 @@ export function SeasonPage() {
           </div>
         </aside>
 
-        <div className="box psl-tool-panel psl-season-full-width-panel">
-          <nav aria-label="Season sections" className="buttons">
-            <a className="button" href="#season-league-table">League Table</a>
-            <a className="button" href="#season-matchups">Weekly Matches</a>
-            <a className="button" href="#season-pool-breakdown">Card Pool</a>
-          </nav>
-          {matchWeeks.length > 0 && selectedWeek ? (
-            <label className="psl-inline-select-label" htmlFor="season-week">
-              <span>Season week</span>
-              <div className="select">
-                <select
-                  aria-label="Season week"
-                  id="season-week"
-                  onChange={(event) => setSelectedWeekId(event.target.value)}
-                  value={selectedWeek.id}
-                >
-                  {matchWeeks.map((week) => (
-                    <option key={week.id} value={week.id}>{weekLabel(week)}</option>
-                  ))}
-                </select>
-              </div>
-            </label>
-          ) : null}
-        </div>
-
         <section className="box psl-tool-panel psl-playoff-standings-panel" id="season-league-table">
           <div className="psl-section-header psl-season-match-header">
             <h1 className="psl-playoff-week-heading">League Table</h1>
-            {selectedWeek ? (
-              <div className="psl-season-week-title-row">
-                <h3>{weekLabel(selectedWeek)}</h3>
-                <span className="psl-season-week-date">
-                  {selectedWeek.roundStartDate ? formatDisplayWeekRange(selectedWeek.roundStartDate) : "Date TBD"}
-                </span>
-              </div>
+            {leagueTableWeek ? (
+              <SeasonWeekPicker
+                label="League Table week"
+                onChange={setLeagueTableWeekId}
+                week={leagueTableWeek}
+                weeks={matchWeeks}
+              />
             ) : null}
           </div>
           {leagueTableError ? <div className="notification is-warning is-light">{leagueTableError}</div> : null}
@@ -522,19 +494,19 @@ export function SeasonPage() {
             <h2 className="psl-playoff-week-heading" id="season-matchups-heading">
               Weekly Matches
             </h2>
-            {selectedWeek ? (
-              <div className="psl-season-week-title-row">
-                <h3>{weekLabel(selectedWeek)}</h3>
-                <span className="psl-season-week-date">
-                  {selectedWeek.roundStartDate ? formatDisplayWeekRange(selectedWeek.roundStartDate) : "Date TBD"}
-                </span>
-              </div>
+            {matchWeek ? (
+              <SeasonWeekPicker
+                label="Weekly Matches week"
+                onChange={setMatchWeekId}
+                week={matchWeek}
+                weeks={matchWeeks}
+              />
             ) : null}
           </div>
           <WeeklyMatchBoard
             currentUserId={currentUserId}
             seasonId={data.season.id}
-            selectedMatchWeek={selectedWeek}
+            selectedMatchWeek={matchWeek}
             standings={data.standings}
           />
         </section>
@@ -548,13 +520,13 @@ export function SeasonPage() {
             <h2 className="psl-playoff-week-heading" id="season-pool-breakdown-heading">
               Card Pool
             </h2>
-            {selectedWeek ? (
-              <div className="psl-season-week-title-row">
-                <h3>{weekLabel(selectedWeek)}</h3>
-                <span className="psl-season-week-date">
-                  {selectedWeek.roundStartDate ? formatDisplayWeekRange(selectedWeek.roundStartDate) : "Date TBD"}
-                </span>
-              </div>
+            {poolWeek ? (
+              <SeasonWeekPicker
+                label="Card Pool week"
+                onChange={setPoolWeekId}
+                week={poolWeek}
+                weeks={matchWeeks}
+              />
             ) : null}
           </div>
 
@@ -605,6 +577,33 @@ function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function SeasonWeekPicker({
+  label,
+  onChange,
+  week,
+  weeks
+}: {
+  label: string;
+  onChange: (weekId: string) => void;
+  week: MatchWeekView;
+  weeks: MatchWeekView[];
+}) {
+  return (
+    <div className="psl-season-week-title-row">
+      <div className="select psl-season-week-select">
+        <select aria-label={label} onChange={(event) => onChange(event.target.value)} value={week.id}>
+          {weeks.map((option) => (
+            <option key={option.id} value={option.id}>{weekLabel(option)}</option>
+          ))}
+        </select>
+      </div>
+      <span className="psl-season-week-date">
+        {week.roundStartDate ? formatDisplayWeekRange(week.roundStartDate) : "Date TBD"}
+      </span>
+    </div>
   );
 }
 
