@@ -563,9 +563,14 @@ export function VaultDeckBuilderPage({
 
   // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
   function showDeck(deckId: string) {
-    if (leftPaneModule !== "Deck" && rightPaneModule !== "Deck") {
-      openPaneModule(leftPaneModule === "Vault" ? "right" : "left", "Deck");
+    const openDeckPane: VaultPane | null =
+      leftPaneModule === "Deck" ? "left" : rightPaneModule === "Deck" ? "right" : null;
+    const deckPane = openDeckPane ?? (leftPaneModule === "Vault" ? "right" : "left");
+    if (!openDeckPane) {
+      openPaneModule(deckPane, "Deck");
     }
+    // Small screens show only the active pane, so the deck's pane becomes it.
+    setMobilePane(deckPane);
     openDeck(deckId);
   }
 
@@ -1704,6 +1709,8 @@ return (
               ? undefined
               : {
                   ownedCards: isWorkspaceVaultLoaded ? ownedCards : null,
+                  // The Vault or Season Pool load error; a retry clears it while it runs.
+                  ownedCardsError: profileVaultError,
                   seasonId: isSeasonWorkspace ? seasonId : undefined,
                   onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined
                 }

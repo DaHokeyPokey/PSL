@@ -405,6 +405,47 @@ describe("Vault card inspector usage", () => {
       />
     );
     expect(within(inspectorRegions(screen.getByRole("dialog")).printing).getByText("Loading your Season Pool…")).toBeTruthy();
+
+    // A load that failed shows its error, not loading and never 0.
+    rerender(
+      <VaultCardInspector
+        card={STANDARD_CARD}
+        onClose={() => undefined}
+        usage={{ ownedCards: null, ownedCardsError: "We could not load this Season Pool.", seasonId: "season-1" }}
+      />
+    );
+    printing = inspectorRegions(screen.getByRole("dialog")).printing;
+    expect(within(printing).getByText("We could not load this Season Pool.")).toBeTruthy();
+    expect(within(printing).queryByText(/Loading your|You own/)).toBeNull();
+    await screen.findByText("Not in any of your decks.");
+  });
+
+  it("offers the only owned printing when the shown printing is not owned", async () => {
+    globalThis.fetch = usageFetch({ decks: [] }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const ownedReprint = SERRA_POOL[2] as OwnedVaultCard;
+    render(
+      <VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [ownedReprint] }} />
+    );
+
+    const { image, printing } = inspectorRegions(screen.getByRole("dialog", { name: "Serra Angel details" }));
+    expect(within(printing).getByText("You own 0")).toBeTruthy();
+    const printings = within(printing).getByRole("group", { name: "Printings you own" });
+    // Owned printings only, so the shown M10 printing is not listed.
+    expect(within(printings).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Show Magic 2011 (M11) #40"
+    ]);
+    const reprintButton = within(printings).getByRole("button", { name: "Show Magic 2011 (M11) #40" });
+    expect(reprintButton.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(reprintButton);
+
+    expect(within(image).getByRole("img", { name: "Serra Angel" }).getAttribute("src")).toBe(
+      "https://cards.example.test/serra-angel-m11.jpg"
+    );
+    expect(within(printing).getByText("Magic 2011 (M11) #40")).toBeTruthy();
+    expect(within(printing).getByText("You own 1")).toBeTruthy();
+    expect(reprintButton.getAttribute("aria-pressed")).toBe("true");
     await screen.findByText("Not in any of your decks.");
   });
 

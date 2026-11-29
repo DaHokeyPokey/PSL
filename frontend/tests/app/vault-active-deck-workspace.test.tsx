@@ -938,6 +938,63 @@ describe("Card pop-up usage", () => {
     const deckPanel = await screen.findByRole("region", { name: "Copy Limit Deck" });
     expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Season Pool" })).toBe(poolPanel);
+    // Small screens show only the active pane, so the new Deck pane becomes it.
+    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
+    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("brings an already-open Deck pane on the left into view on small screens", async () => {
+    globalThis.fetch = seasonCardUsageFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck", "left");
+    await within(deckPanel).findAllByRole("button", { name: "View details for Lightning Bolt" });
+    await user.click(screen.getByRole("button", { name: "Open right Season Pool" }));
+    // On a phone, the player has switched to the Season Pool.
+    await user.click(screen.getByRole("button", { name: "Season Pool workspace" }));
+    const leftPane = screen.getByRole("region", { name: "Left pane" });
+    expect(leftPane.className).not.toContain("psl-vault-mobile-pane-active");
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
+    const tag = await screen.findByRole("button", { name: "Open Copy Limit Deck, 3 copies" });
+    await waitFor(() => {
+      expect(tag).toHaveProperty("disabled", false);
+    });
+
+    await user.click(tag);
+
+    expect(leftPane.className).toContain("psl-vault-mobile-pane-active");
+    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("region", { name: "Copy Limit Deck" })).toBe(deckPanel);
+  });
+
+  it.each([
+    // The Vault pane's safe load error.
+    { vault: "error" as const, ownedLine: "The request could not be completed. Please try again." },
+    { vault: "empty" as const, ownedLine: "You own 0" }
+  ])("shows how the Vault load ended in the pop-up's owned line ($vault)", async ({ vault, ownedLine }) => {
+    globalThis.fetch = profileFetch(vault) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query ?? "");
+    await user.click(
+      await within(searchPanel).findByRole("button", { name: `View details for ${COUNTERSPELL_CARD.name}` })
+    );
+
+    const dialog = screen.getByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` });
+    const printing = within(dialog).getByRole("group", { name: "Card printing" });
+    expect(await within(printing).findByText(ownedLine)).toBeTruthy();
+    expect(within(printing).queryByText("Loading your Vault…")).toBeNull();
+    if (vault === "error") {
+      // A failed load is never shown as owning none.
+      expect(within(printing).queryByText(/You own/)).toBeNull();
+    }
   });
 
   it("starts the Season Pool load from the pop-up and shows loading, not 0, until it lands", async () => {

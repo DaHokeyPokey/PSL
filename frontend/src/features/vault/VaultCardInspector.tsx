@@ -187,10 +187,13 @@ export function VaultCardInspector({
             </p>
             {usage ? (
               <p className="psl-card-inspector-owned">
-                {ownedCards ? `You own ${shownOwnedCount}` : `Loading your ${usage.seasonId ? "Season Pool" : "Vault"}…`}
+                {ownedCards
+                  ? `You own ${shownOwnedCount}`
+                  : (usage.ownedCardsError ?? `Loading your ${usage.seasonId ? "Season Pool" : "Vault"}…`)}
               </p>
             ) : null}
-            {ownedPrintings.length > 1 ? (
+            {/* Owned printings only; offered whenever one differs from the card the pop-up opened on. */}
+            {ownedPrintings.some((printing) => printing.card.cardId !== card.cardId) ? (
               <div aria-label="Printings you own" className="tags psl-card-inspector-choices" role="group">
                 {ownedPrintings.map(({ card: printing }) => (
                   <button
@@ -243,6 +246,8 @@ export function VaultCardInspector({
 export interface VaultCardInspectorUsage {
   // The open table's owned list (the Vault draft or the Season Pool); null until it loads.
   ownedCards: readonly OwnedVaultCard[] | null;
+  // Why the owned list didn't load, shown in place of loading; null while it is still loading.
+  ownedCardsError?: string | null;
   // Set in the season workspace: that season's decks and the card record. Unset, the profile decks.
   seasonId?: string;
   // Unset until the page has its deck list, so a tag only opens a deck the page can load.
