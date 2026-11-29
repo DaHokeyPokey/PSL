@@ -1,12 +1,16 @@
-import { Copy, Trash2 } from "lucide-react";
-import type { DragEvent, MouseEvent } from "react";
+import { ArrowDown, ArrowUp, Copy, Trash2 } from "lucide-react";
+import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { COLOR_LABELS, COLOR_SYMBOLS, deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
+import { MANA_VALUE_BUCKETS } from "./deckAnalytics";
+import type { DeckLibraryColumn, DeckLibraryColumnId, DeckLibrarySortDirection, DeckLibrarySortField } from "./useDeckLibraryView";
 import { vaultCardImageUri, vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
 export interface DeckLibraryTableProps {
+  // Visible optional columns, in display order; Deck and Actions always show.
+  columns: readonly DeckLibraryColumn[];
   deckDropTargetClassName: (deckId: string) => string;
   decks: VaultDeck[];
   dropSourceCardsIntoDeck: (event: DragEvent<HTMLElement>, deckId: string) => void;
@@ -15,9 +19,12 @@ export interface DeckLibraryTableProps {
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;
   leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
+  onSort: (field: DeckLibrarySortField) => void;
   openDeck: (deckId: string) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
+  sortDirection: DeckLibrarySortDirection;
+  sortField: DeckLibrarySortField;
 }
 
 const UPDATED_AT_FORMAT = new Intl.DateTimeFormat("en-US", {
@@ -41,7 +48,95 @@ function identityLabel(symbols: ColorIdentitySymbol[]): string {
   return `${symbols.map((symbol) => COLOR_LABELS[symbol]).join(" and ")} color identity`;
 }
 
+// A small bar per mana value, drawn like the deck analytics chart, with the counts in its label.
+function ManaCurve({ curve }: { curve: number[] }) {
+  const largest = Math.max(1, ...curve);
+  const label = `Mana curve: ${MANA_VALUE_BUCKETS.map((bucket, index) => `${bucket}: ${curve[index] ?? 0}`).join(", ")}`;
+  return (
+    <span aria-label={label} className="psl-deck-library-curve" role="img" title={label}>
+      {MANA_VALUE_BUCKETS.map((bucket, index) => (
+        <span key={bucket} style={{ height: `${((curve[index] ?? 0) / largest) * 100}%` }} />
+      ))}
+    </span>
+  );
+}
+
+function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
+  const stats = deck.stats;
+  switch (columnId) {
+    case "colors": {
+      const symbols = deckBoxIdentitySymbols(deck.colorIdentity);
+      return (
+        <span className="psl-deck-library-table-pips">
+          {symbols.map((symbol) => (
+            <MagicSymbol className="psl-deck-library-table-pip" key={symbol} symbolClass={COLOR_SYMBOLS[symbol]} />
+          ))}
+          <span className="is-sr-only">{identityLabel(symbols)}</span>
+        </span>
+      );
+    }
+    case "keyCards":
+      return (
+        <span className="psl-deck-library-table-key-cards">
+          {deck.keyCards.map((card) => {
+            const imageUrl = vaultCardImageUri(card.imageUris);
+            return imageUrl ? (
+              <img
+                alt={card.name}
+                className="psl-deck-library-table-art psl-vault-card-table-art"
+                draggable={false}
+                key={card.id}
+                loading="lazy"
+                src={imageUrl}
+                title={card.name}
+              />
+            ) : (
+              <span
+                aria-label={card.name}
+                className="psl-deck-library-table-art psl-vault-card-table-art psl-deck-library-table-art-empty"
+                key={card.id}
+                role="img"
+                title={card.name}
+              />
+            );
+          })}
+        </span>
+      );
+    case "curve":
+      return <ManaCurve curve={deck.manaCurve} />;
+    case "cards":
+      return vaultDeckTotalCardCount(deck);
+    case "minimum":
+      return deck.deckSize;
+    case "updated":
+      return <time dateTime={deck.updatedAt}>{formatDeckUpdatedAt(deck.updatedAt)}</time>;
+    case "matches":
+      return stats ? stats.matchesPlayed : "—";
+    case "record":
+      return stats ? `${stats.matchWins}-${stats.matchLosses}` : "—";
+    case "winRate":
+      // Match win rate is the main number, with the game win rate beside it (#253).
+      return (
+        <>
+          {stats?.matchWinRate ?? "—"}
+          {stats?.matchWinRate && stats.gameWinRate ? (
+            <span className="psl-deck-library-table-subtext"> {stats.gameWinRate} games</span>
+          ) : null}
+        </>
+      );
+    case "lastPlayed":
+      return stats?.lastPlayedAt ? (
+        <time dateTime={stats.lastPlayedAt}>{formatDeckUpdatedAt(stats.lastPlayedAt)}</time>
+      ) : (
+        "—"
+      );
+  }
+}
+
+const NUMBER_COLUMNS: ReadonlySet<DeckLibraryColumnId> = new Set(["cards", "minimum", "matches", "record"]);
+
 export function DeckLibraryTable({
+  columns,
   deckDropTargetClassName,
   decks,
   dropSourceCardsIntoDeck,
@@ -50,26 +145,45 @@ export function DeckLibraryTable({
   isCopyingDeck,
   isDeletingDeck,
   leaveDeckDropTarget,
+  onSort,
   openDeck,
   openDeleteDeckDialog,
-  releaseSourceCardsIntoDeck
+  releaseSourceCardsIntoDeck,
+  sortDirection,
+  sortField
 }: DeckLibraryTableProps) {
+  const sortableHeader = (label: string, field: DeckLibrarySortField | undefined, key?: string) => {
+    if (!field) {
+      return (
+        <th key={key} scope="col">
+          {label}
+        </th>
+      );
+    }
+    const isSorted = field === sortField;
+    const Arrow = sortDirection === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <th aria-sort={isSorted ? (sortDirection === "asc" ? "ascending" : "descending") : undefined} key={key} scope="col">
+        <button className="psl-deck-library-table-sort" onClick={() => onSort(field)} type="button">
+          {label}
+          {isSorted ? <Arrow aria-hidden="true" size={12} /> : null}
+        </button>
+      </th>
+    );
+  };
+
   return (
     <table aria-label="Decks table" className="psl-deck-library-table">
       <thead>
         <tr>
-          <th scope="col">Deck</th>
-          <th scope="col">Colors</th>
-          <th scope="col">Cards</th>
-          <th scope="col">Minimum</th>
-          <th scope="col">Updated</th>
+          {sortableHeader("Deck", "name")}
+          {columns.map((column) => sortableHeader(column.label, column.sortField, column.id))}
           <th scope="col">Actions</th>
         </tr>
       </thead>
       <tbody>
         {decks.map((deck) => {
           const imageUrl = deck.representativeCard ? vaultCardImageUri(deck.representativeCard.imageUris) : null;
-          const symbols = deckBoxIdentitySymbols(deck.colorIdentity);
 
           return (
             // Each row stays a deck drop target, mirroring the grid's deck-box articles.
@@ -107,19 +221,11 @@ export function DeckLibraryTable({
                   <span className="psl-deck-library-table-name">{deck.name}</span>
                 </button>
               </td>
-              <td>
-                <span className="psl-deck-library-table-pips">
-                  {symbols.map((symbol) => (
-                    <MagicSymbol className="psl-deck-library-table-pip" key={symbol} symbolClass={COLOR_SYMBOLS[symbol]} />
-                  ))}
-                  <span className="is-sr-only">{identityLabel(symbols)}</span>
-                </span>
-              </td>
-              <td className="psl-deck-library-table-number">{vaultDeckTotalCardCount(deck)}</td>
-              <td className="psl-deck-library-table-number">{deck.deckSize}</td>
-              <td>
-                <time dateTime={deck.updatedAt}>{formatDeckUpdatedAt(deck.updatedAt)}</time>
-              </td>
+              {columns.map((column) => (
+                <td className={NUMBER_COLUMNS.has(column.id) ? "psl-deck-library-table-number" : undefined} key={column.id}>
+                  {deckCell(column.id, deck)}
+                </td>
+              ))}
               <td>
                 <div className="psl-deck-library-table-actions">
                   <button

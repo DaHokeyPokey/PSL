@@ -246,7 +246,12 @@ def test_list_season_decks_includes_visual_metadata() -> None:
     assert results[0].representative_card is card
     assert results[0].representative_set is set_record
     assert results[0].color_identity == ("W", "B")
+    assert results[0].key_cards == ((card, set_record),)
+    assert results[0].mana_curve == (0, 1, 0, 0, 0, 0, 0, 0)
     assert len(db.executed_statements) == 6
+    payload = SeasonDeckListEnvelope.from_results(results).model_dump(mode="json")["decks"][0]
+    assert [key_card["id"] for key_card in payload["key_cards"]] == [str(card.id)]
+    assert payload["mana_curve"] == [0, 1, 0, 0, 0, 0, 0, 0]
 
 
 DeckMatchRow = tuple[
@@ -638,6 +643,8 @@ def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
     assert lightning_bolt_group.uncovered_quantity == 2
     assert lightning_bolt_group.allowed_quantity == 2
     assert lightning_bolt_group.excess_quantity == 1
+    assert [key_card.name for key_card, _ in result.key_cards] == ["Lightning Bolt"]
+    assert result.mana_curve == (0, 3, 0, 0, 0, 0, 0, 0)
     saved_cards = [value for value in db.added if isinstance(value, SeasonDeckCard)]
     assert len(saved_cards) == 4
     audit = next(value for value in db.added if isinstance(value, AuditLog))

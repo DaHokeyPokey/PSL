@@ -155,7 +155,8 @@ describe("Deck Library search and sort controls", () => {
     const noMatchMessage = within(library).getByText("No decks match your search.");
     expect(noMatchMessage.parentElement?.className).toContain("psl-deck-home-grid");
     expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
-    expect(within(library).getByText("3 decks")).toBeTruthy();
+    // The deck count follows the filters (#256); the no-match message, absent with no decks, keeps the states apart.
+    expect(within(library).getByText("0 decks")).toBeTruthy();
     expect(within(library).queryByText("Loading decks.")).toBeNull();
   });
 

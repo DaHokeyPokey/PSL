@@ -22,6 +22,7 @@ from app.modules.decks.models import (
 )
 from app.modules.decks.profile_decks import (
     DECK_NAME_MAX_LENGTH,
+    EMPTY_MANA_CURVE,
     PROFILE_DECK_COPY_SUFFIX,
     DeckDbSession,
     DeckSummaryMetadata,
@@ -107,6 +108,8 @@ class SeasonDeckResult:
     representative_card: CardPrinting | None = None
     representative_set: ScryfallSet | None = None
     color_identity: tuple[str, ...] = ()
+    key_cards: tuple[tuple[CardPrinting, ScryfallSet], ...] = ()
+    mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
     stats: SeasonDeckStats = SeasonDeckStats()
 
 
@@ -423,6 +426,7 @@ def _summary_season_result(
 ) -> SeasonDeckResult:
     minimum_legal_card_count = season.deck_minimum_size
     minimum_size_shortfall = max(0, minimum_legal_card_count - card_count)
+    metadata = summary_metadata or DeckSummaryMetadata()
     return SeasonDeckResult(
         deck=deck,
         season=season,
@@ -431,9 +435,11 @@ def _summary_season_result(
         max_copies_per_card=season.max_copies_per_card,
         has_minimum_size_warning=minimum_size_shortfall > 0,
         minimum_size_shortfall=minimum_size_shortfall,
-        representative_card=summary_metadata.representative_card if summary_metadata else None,
-        representative_set=summary_metadata.representative_set if summary_metadata else None,
-        color_identity=summary_metadata.color_identity if summary_metadata else (),
+        representative_card=metadata.representative_card,
+        representative_set=metadata.representative_set,
+        color_identity=metadata.color_identity,
+        key_cards=metadata.key_cards,
+        mana_curve=metadata.mana_curve,
         stats=stats or SeasonDeckStats(),
     )
 
@@ -493,6 +499,8 @@ def _build_season_deck_result(
         representative_card=summary_metadata.representative_card,
         representative_set=summary_metadata.representative_set,
         color_identity=summary_metadata.color_identity,
+        key_cards=summary_metadata.key_cards,
+        mana_curve=summary_metadata.mana_curve,
         stats=stats,
     )
 

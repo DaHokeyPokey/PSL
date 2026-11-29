@@ -2,10 +2,18 @@ import { useMemo, useState } from "react";
 
 import { deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
 import type { LibraryDensity } from "./LibraryPrimitives";
-import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
+import { vaultDeckTotalCardCount, vaultPagination } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
-export type DeckLibrarySortField = "position" | "name" | "cardCount" | "updatedAt";
+export type DeckLibrarySortField =
+  | "position"
+  | "name"
+  | "cardCount"
+  | "updatedAt"
+  | "matches"
+  | "record"
+  | "winRate"
+  | "lastPlayed";
 export type DeckLibrarySortDirection = "asc" | "desc";
 
 export interface DeckLibrarySortOption {
@@ -21,6 +29,49 @@ export const DECK_LIBRARY_SORT_OPTIONS: readonly DeckLibrarySortOption[] = [
   { label: "Card count", value: "cardCount" },
   { label: "Last updated", value: "updatedAt" }
 ];
+
+// Season decks only: profile decks have no match stats.
+export const DECK_LIBRARY_STATS_SORT_OPTIONS: readonly DeckLibrarySortOption[] = [
+  { label: "Matches", value: "matches" },
+  { label: "W-L", value: "record" },
+  { label: "Win rate", value: "winRate" },
+  { label: "Last played", value: "lastPlayed" }
+];
+
+export type DeckLibraryColumnId =
+  | "colors"
+  | "keyCards"
+  | "curve"
+  | "cards"
+  | "minimum"
+  | "updated"
+  | "matches"
+  | "record"
+  | "winRate"
+  | "lastPlayed";
+
+export interface DeckLibraryColumn {
+  id: DeckLibraryColumnId;
+  label: string;
+  seasonOnly?: boolean;
+  sortField?: DeckLibrarySortField;
+}
+
+// The table's optional columns in display order, all shown by default; Deck and Actions always show.
+export const DECK_LIBRARY_OPTIONAL_COLUMNS: readonly DeckLibraryColumn[] = [
+  { id: "colors", label: "Colors" },
+  { id: "keyCards", label: "Key cards" },
+  { id: "curve", label: "Curve" },
+  { id: "cards", label: "Cards", sortField: "cardCount" },
+  { id: "minimum", label: "Minimum" },
+  { id: "updated", label: "Updated", sortField: "updatedAt" },
+  { id: "matches", label: "Matches", seasonOnly: true, sortField: "matches" },
+  { id: "record", label: "W-L", seasonOnly: true, sortField: "record" },
+  { id: "winRate", label: "Win rate", seasonOnly: true, sortField: "winRate" },
+  { id: "lastPlayed", label: "Last played", seasonOnly: true, sortField: "lastPlayed" }
+];
+
+export const DECK_LIBRARY_PAGE_SIZE = 25;
 
 export function filterDecksByName(decks: VaultDeck[], query: string): VaultDeck[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -72,6 +123,21 @@ function compareTimestamps(left: string, right: string): number {
   return leftTime - rightTime;
 }
 
+function matchesPlayed(deck: VaultDeck): number {
+  return (deck.stats?.matchWins ?? 0) + (deck.stats?.matchLosses ?? 0);
+}
+
+// Win rate and last played need a played match; decks without one have no value to sort by.
+function hasSortValue(deck: VaultDeck, field: DeckLibrarySortField): boolean {
+  if (field === "winRate") {
+    return matchesPlayed(deck) > 0;
+  }
+  if (field === "lastPlayed") {
+    return Boolean(deck.stats?.lastPlayedAt);
+  }
+  return true;
+}
+
 function compareDecks(left: VaultDeck, right: VaultDeck, field: Exclude<DeckLibrarySortField, "position">): number {
   switch (field) {
     case "name":
@@ -80,6 +146,15 @@ function compareDecks(left: VaultDeck, right: VaultDeck, field: Exclude<DeckLibr
       return vaultDeckTotalCardCount(left) - vaultDeckTotalCardCount(right);
     case "updatedAt":
       return compareTimestamps(left.updatedAt, right.updatedAt);
+    case "matches":
+      return matchesPlayed(left) - matchesPlayed(right);
+    case "record":
+      return (left.stats?.matchWins ?? 0) - (right.stats?.matchWins ?? 0);
+    case "winRate":
+      // Computed from wins and losses, not the rounded "67%" label.
+      return (left.stats?.matchWins ?? 0) / matchesPlayed(left) - (right.stats?.matchWins ?? 0) / matchesPlayed(right);
+    case "lastPlayed":
+      return compareTimestamps(left.stats?.lastPlayedAt ?? "", right.stats?.lastPlayedAt ?? "");
   }
 }
 
@@ -97,6 +172,12 @@ export function sortDecks(
   return decks
     .map((deck, index) => ({ deck, index }))
     .sort((left, right) => {
+      const leftMissing = !hasSortValue(left.deck, field);
+      const rightMissing = !hasSortValue(right.deck, field);
+      if (leftMissing || rightMissing) {
+        // Decks with no value stay last in both directions.
+        return leftMissing === rightMissing ? left.index - right.index : leftMissing ? 1 : -1;
+      }
       const comparison = compareDecks(left.deck, right.deck, field) * sign;
       return comparison !== 0 ? comparison : left.index - right.index;
     })
@@ -104,7 +185,9 @@ export function sortDecks(
 }
 
 export function deckLibrarySortSummary(field: DeckLibrarySortField, direction: DeckLibrarySortDirection): string {
-  const option = DECK_LIBRARY_SORT_OPTIONS.find((candidate) => candidate.value === field);
+  const option = [...DECK_LIBRARY_SORT_OPTIONS, ...DECK_LIBRARY_STATS_SORT_OPTIONS].find(
+    (candidate) => candidate.value === field
+  );
   const fieldLabel = (option?.label ?? field).toLocaleLowerCase();
   if (field === "position") {
     return `Sorted by ${fieldLabel}`;
@@ -143,12 +226,13 @@ export function useDeckLibraryDensity() {
   return [density, setDensity] as const;
 }
 
-export function useDeckLibraryView(decks: VaultDeck[]) {
+export function useDeckLibraryView(decks: VaultDeck[], isSeasonWorkspace: boolean) {
   // View state is intentionally in-memory only (resolved for #86); it must never
   // become server state or alter persisted deck positions.
-  const [query, setQuery] = useState("");
-  const [sortField, setSortField] = useState<DeckLibrarySortField>("position");
+  const [query, setQueryState] = useState("");
+  const [sortField, setSortFieldState] = useState<DeckLibrarySortField>("position");
   const [sortDirection, setSortDirection] = useState<DeckLibrarySortDirection>("asc");
+  const [page, setPage] = useState(1);
 
   const [colorFilter, setColorFilter] = useState<ColorIdentitySymbol[]>([]);
 
@@ -157,9 +241,27 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
       sortDecks(filterDecksByColorIdentity(filterDecksByName(decks, query), colorFilter), sortField, sortDirection),
     [colorFilter, decks, query, sortDirection, sortField]
   );
+  const pagination = vaultPagination(visibleDecks.length, DECK_LIBRARY_PAGE_SIZE, page, "deck");
+
+  // Any new search, filter, or sort starts again from the first page.
+  const setQuery = (next: string) => {
+    setQueryState(next);
+    setPage(1);
+  };
+  const setSortField = (field: DeckLibrarySortField) => {
+    setSortFieldState(field);
+    setPage(1);
+  };
+  const toggleSortDirection = () => {
+    setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
+    setPage(1);
+  };
 
   return {
-    clearColorFilter: () => setColorFilter([]),
+    clearColorFilter: () => {
+      setColorFilter([]);
+      setPage(1);
+    },
     clearQuery: () => setQuery(""),
     colorFilter,
     hasColorFilter: colorFilter.length > 0,
@@ -167,15 +269,60 @@ export function useDeckLibraryView(decks: VaultDeck[]) {
     hasQuery: query.length > 0,
     // isFiltering drives the zero-match state: whitespace alone filters nothing.
     isFiltering: query.trim().length > 0,
+    pageDecks: visibleDecks.slice(pagination.startIndex, pagination.endIndex),
+    pagination,
     query,
+    setPage,
     setQuery,
     setSortField,
+    // A table header sorts ascending first and toggles direction on a second click.
+    sortByColumn: (field: DeckLibrarySortField) => {
+      if (field === sortField) {
+        toggleSortDirection();
+        return;
+      }
+      setSortField(field);
+      setSortDirection("asc");
+    },
     sortDirection,
     sortField,
+    sortOptions: isSeasonWorkspace
+      ? [...DECK_LIBRARY_SORT_OPTIONS, ...DECK_LIBRARY_STATS_SORT_OPTIONS]
+      : DECK_LIBRARY_SORT_OPTIONS,
     sortSummary: deckLibrarySortSummary(sortField, sortDirection),
-    toggleColorFilter: (symbol: ColorIdentitySymbol) =>
-      setColorFilter((current) => toggleColorFilterSymbol(current, symbol)),
-    toggleSortDirection: () => setSortDirection((current) => (current === "asc" ? "desc" : "asc")),
+    toggleColorFilter: (symbol: ColorIdentitySymbol) => {
+      setColorFilter((current) => toggleColorFilterSymbol(current, symbol));
+      setPage(1);
+    },
+    toggleSortDirection,
     visibleDecks
   };
+}
+
+const DECK_LIBRARY_COLUMNS_KEY = "psl.deckLibrary.columns";
+
+// Same fallback as density: blocked storage or a stale value shows every column.
+function readStoredHiddenColumns(): DeckLibraryColumnId[] {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(DECK_LIBRARY_COLUMNS_KEY) ?? "[]");
+    return Array.isArray(stored)
+      ? DECK_LIBRARY_OPTIONAL_COLUMNS.map((column) => column.id).filter((id) => stored.includes(id))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function useDeckLibraryHiddenColumns() {
+  const [hiddenColumns, setHiddenColumns] = useState<DeckLibraryColumnId[]>(readStoredHiddenColumns);
+  const toggleColumn = (id: DeckLibraryColumnId) => {
+    const next = hiddenColumns.includes(id) ? hiddenColumns.filter((hidden) => hidden !== id) : [...hiddenColumns, id];
+    setHiddenColumns(next);
+    try {
+      window.localStorage.setItem(DECK_LIBRARY_COLUMNS_KEY, JSON.stringify(next));
+    } catch {
+      // Blocked storage keeps the in-memory choice while the library stays open.
+    }
+  };
+  return [hiddenColumns, toggleColumn] as const;
 }

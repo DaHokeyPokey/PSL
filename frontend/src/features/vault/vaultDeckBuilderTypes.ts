@@ -1,5 +1,5 @@
 import type { SearchPagination } from "../../api/cards";
-import type { DeckCardSummary } from "../../api/decks";
+import type { DeckCardSummary, SeasonDeckStats } from "../../api/decks";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -70,11 +70,16 @@ export interface VaultDeck {
   deckId: string;
   deckSize: number;
   isLoaded: boolean;
+  keyCards: DeckCardSummary[];
+  // Card counts by mana value 0 to 6, then 7+.
+  manaCurve: number[];
   maxCopiesPerCard: number | null;
   name: string;
   ownerUserId: string | null;
   representativeCard: DeckCardSummary | null;
   savedCards: DeckCard[];
+  // Season match stats; profile decks have none.
+  stats: SeasonDeckStats | null;
   updatedAt: string;
 }
 

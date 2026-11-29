@@ -3344,6 +3344,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "minimum_legal_card_count": {
             "title": "Minimum Legal Card Count",
             "type": "integer"
@@ -3378,6 +3392,8 @@
           "minimum_legal_card_count",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "created_at",
           "updated_at",
           "has_ownership_warnings",
@@ -3437,6 +3453,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "minimum_legal_card_count": {
             "title": "Minimum Legal Card Count",
             "type": "integer"
@@ -3471,6 +3501,8 @@
           "minimum_legal_card_count",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "created_at",
           "updated_at"
         ],
@@ -5282,6 +5314,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "max_copies_per_card": {
             "anyOf": [
               {
@@ -5347,6 +5393,8 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "stats",
           "created_at",
           "updated_at",
@@ -5410,6 +5458,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "max_copies_per_card": {
             "anyOf": [
               {
@@ -5471,6 +5533,8 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "stats",
           "created_at",
           "updated_at"
