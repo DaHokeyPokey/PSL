@@ -30,6 +30,8 @@ export function SeasonVaultDeckBuilderPage() {
   const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
   const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
+  // The server writes a saved Weekly Add into the Season Pool, so each save asks the builder to re-fetch it.
+  const [poolReloadKey, setPoolReloadKey] = useState(0);
   // Bumped on every season or week change, so a save can tell when the page has moved on.
   const weeklyPeriodRef = useRef(0);
 
@@ -177,6 +179,7 @@ export function SeasonVaultDeckBuilderPage() {
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
         setIsWeeklyAddOpen(false);
+        setPoolReloadKey((key) => key + 1);
         const { allowanceCards, submittedCards, weekNumber } = submission.allowance;
         setWeeklyAddNotice(`Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`);
       })
@@ -291,7 +294,7 @@ export function SeasonVaultDeckBuilderPage() {
           }}
         />
       ) : null}
-      <VaultDeckBuilderPage seasonId={seasonId} workspaceMode="season" />
+      <VaultDeckBuilderPage poolReloadKey={poolReloadKey} seasonId={seasonId} workspaceMode="season" />
     </>
   );
 }
