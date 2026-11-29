@@ -139,7 +139,7 @@ describe("Vault and season persistence", () => {
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     });
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
-      "1 copy is held by a season pool and stays until that season ends."
+      "1 copy is held by a season pool and was not removed."
     );
     await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
 
@@ -206,7 +206,7 @@ describe("Vault and season persistence", () => {
 
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
-      "3 copies are held by a season pool and stay until that season ends."
+      "3 copies are held by season pools and were not removed."
     );
   });
 

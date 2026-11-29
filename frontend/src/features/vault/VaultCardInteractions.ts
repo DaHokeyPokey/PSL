@@ -170,8 +170,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       heldCopies === 0
         ? null
         : heldCopies === 1
-          ? "1 copy is held by a season pool and stays until that season ends."
-          : `${heldCopies} copies are held by a season pool and stay until that season ends.`
+          ? "1 copy is held by a season pool and was not removed."
+          : `${heldCopies} copies are held by season pools and were not removed.`
     );
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {

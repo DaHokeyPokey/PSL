@@ -3582,6 +3582,83 @@ def test_cancelling_a_season_releases_its_copies_from_player_vaults_in_postgres(
     integration_loop.run_until_complete(cancel_then_delete())
 
 
+async def _blocked_connection_count(sessionmaker: Any) -> int:
+    async with sessionmaker() as observer:
+        blocked = await observer.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+        return int(blocked or 0)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_vault_save_during_a_season_cancel_keeps_its_personal_copies_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    read_vault_entry = vault_services._load_profile_vault_entry
+    cancel_read_the_vault = asyncio.Event()
+    resume_cancel = asyncio.Event()
+
+    async def pause_after_the_vault_read(*args: Any, **kwargs: Any) -> Any:
+        entry = await read_vault_entry(*args, **kwargs)
+        if not cancel_read_the_vault.is_set():
+            cancel_read_the_vault.set()
+            await resume_cancel.wait()
+        return entry
+
+    monkeypatch.setattr(vault_services, "_load_profile_vault_entry", pause_after_the_vault_read)
+
+    async def race() -> tuple[UUID, dict[UUID, tuple[int, int]]]:
+        world = await _seed_sandbox_week(sessionmaker)
+        (card,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            session.add_all(
+                [
+                    _pool_entry(world.season_id, world.one_id, card, CardFinish.NONFOIL, 1),
+                    _vault_entry(world.one_id, card, 0, 1),
+                ]
+            )
+
+        async def cancel() -> None:
+            async with sessionmaker() as session:
+                await season_services.cancel_upcoming_season(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                )
+
+        async def save_three_personal_copies() -> None:
+            async with sessionmaker() as session:
+                await profile_vault.save_profile_vault(
+                    cast(profile_vault.ProfileVaultDbSession, session),
+                    user_id=world.one_id,
+                    items=[profile_vault.ProfileVaultSaveItem(card_printing_id=card, personal_quantity=3)],
+                )
+
+        cancelling = asyncio.create_task(cancel())
+        await asyncio.wait_for(cancel_read_the_vault.wait(), timeout=30)
+        saving = asyncio.create_task(save_three_personal_copies())
+        # Without row locks the save commits at once; with them it waits for the cancel.
+        for _ in range(200):
+            if saving.done() or await _blocked_connection_count(sessionmaker) > 0:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail("The save neither finished nor waited on the cancel's row lock.")
+        resume_cancel.set()
+        await asyncio.gather(cancelling, saving)
+        return card, await _vault_quantities(sessionmaker, world.one_id)
+
+    card, vault = integration_loop.run_until_complete(race())
+
+    assert vault == {card: (3, 0)}
+
+
 _VAULT_FLOOR_REPAIR_REVISION = "20261128_0031"
 
 

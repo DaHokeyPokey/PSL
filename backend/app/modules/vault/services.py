@@ -177,11 +177,14 @@ async def _load_profile_vault_entry(
     owner_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
 ) -> ProfileVaultEntry | None:
+    # Locked, so a concurrent personal save cannot change the row between this read and the sync.
     result = await db.execute(
-        select(ProfileVaultEntry).where(
+        select(ProfileVaultEntry)
+        .where(
             ProfileVaultEntry.user_id == owner_user_id,
             ProfileVaultEntry.card_printing_id == card_printing_id,
         )
+        .with_for_update()
     )
     return cast(ProfileVaultEntry | None, result.scalars().first())
 
@@ -537,8 +540,12 @@ async def _sync_profile_vault_floor(
                 profile_personal_quantity = profile_entry.personal_quantity
                 profile_total_quantity = profile_entry.personal_quantity
             else:
+                # Only while it still holds no personal copies.
                 await db.execute(
-                    delete(ProfileVaultEntry).where(ProfileVaultEntry.id == profile_entry.id)
+                    delete(ProfileVaultEntry).where(
+                        ProfileVaultEntry.id == profile_entry.id,
+                        ProfileVaultEntry.personal_quantity == 0,
+                    )
                 )
                 profile_sync_action = "deleted"
     elif profile_entry is None:

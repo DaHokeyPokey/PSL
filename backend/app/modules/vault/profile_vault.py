@@ -144,8 +144,9 @@ async def _load_profile_vault_results(
     db: ProfileVaultDbSession,
     *,
     user_id: uuid.UUID,
+    for_update: bool = False,
 ) -> list[ProfileVaultEntryResult]:
-    result = await db.execute(
+    statement = (
         select(ProfileVaultEntry, CardPrinting, ScryfallSet)
         .join(CardPrinting, ProfileVaultEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
@@ -155,6 +156,9 @@ async def _load_profile_vault_results(
         )
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
     )
+    if for_update:
+        statement = statement.with_for_update(of=ProfileVaultEntry)
+    result = await db.execute(statement)
     rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], result.all())
     return [
         ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
@@ -232,7 +236,8 @@ async def save_profile_vault(
                 )
             seen_card_ids.add(item.card_printing_id)
 
-        existing_results = await _load_profile_vault_results(db, user_id=user.id)
+        # Locked, so a season floor sync (e.g. a cancel) finishes before this save reads the rows.
+        existing_results = await _load_profile_vault_results(db, user_id=user.id, for_update=True)
         existing_by_card_id = {result.card.id: result for result in existing_results}
         resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
         entries_to_delete: list[ProfileVaultEntry] = []
