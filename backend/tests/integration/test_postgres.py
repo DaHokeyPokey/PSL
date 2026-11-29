@@ -3659,6 +3659,79 @@ def test_a_vault_save_during_a_season_cancel_keeps_its_personal_copies_in_postgr
     assert vault == {card: (3, 0)}
 
 
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_vault_save_and_a_season_cancel_over_two_cards_both_finish_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    read_vault_entry = vault_services._load_profile_vault_entry
+    first_card_read: list[UUID] = []
+    cancel_read_the_vault = asyncio.Event()
+    resume_cancel = asyncio.Event()
+
+    async def pause_after_the_first_vault_read(*args: Any, **kwargs: Any) -> Any:
+        entry = await read_vault_entry(*args, **kwargs)
+        if not cancel_read_the_vault.is_set():
+            first_card_read.append(kwargs["card_printing_id"])
+            cancel_read_the_vault.set()
+            await resume_cancel.wait()
+        return entry
+
+    monkeypatch.setattr(
+        vault_services, "_load_profile_vault_entry", pause_after_the_first_vault_read
+    )
+
+    async def race() -> tuple[UUID, UUID, dict[UUID, tuple[int, int]]]:
+        world = await _seed_sandbox_week(sessionmaker)
+        cards = await _seed_vault_floor_printings(sessionmaker, 2)
+        async with sessionmaker.begin() as session:
+            for card in cards:
+                session.add(_pool_entry(world.season_id, world.one_id, card, CardFinish.NONFOIL, 1))
+                session.add(_vault_entry(world.one_id, card, 1, 1))
+
+        async def cancel() -> None:
+            async with sessionmaker() as session:
+                await season_services.cancel_upcoming_season(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                )
+
+        cancelling = asyncio.create_task(cancel())
+        await asyncio.wait_for(cancel_read_the_vault.wait(), timeout=30)
+        (held,) = first_card_read
+        (earlier,) = [card for card in cards if card != held]
+        # The card the cancel visited first now sorts last by name, so a save that took its
+        # locks in card-name order would lock the other card and then wait on this one.
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                update(CardPrinting).where(CardPrinting.id == held).values(search_name="zz held")
+            )
+
+        async def save_the_earlier_card() -> None:
+            async with sessionmaker() as session:
+                await profile_vault.save_profile_vault(
+                    cast(profile_vault.ProfileVaultDbSession, session),
+                    user_id=world.one_id,
+                    items=[
+                        profile_vault.ProfileVaultSaveItem(card_printing_id=earlier, personal_quantity=3),
+                        profile_vault.ProfileVaultSaveItem(card_printing_id=held, personal_quantity=1),
+                    ],
+                )
+
+        saving = asyncio.create_task(save_the_earlier_card())
+        await _wait_for_a_blocked_connection(sessionmaker)
+        resume_cancel.set()
+        await asyncio.gather(cancelling, saving)
+        return held, earlier, await _vault_quantities(sessionmaker, world.one_id)
+
+    held, earlier, vault = integration_loop.run_until_complete(race())
+
+    assert vault == {earlier: (3, 0), held: (1, 0)}
+
+
 _VAULT_FLOOR_REPAIR_REVISION = "20261128_0031"
 
 

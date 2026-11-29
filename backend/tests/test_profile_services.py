@@ -1092,6 +1092,7 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     db = FakeSession(
         execute_results=[
             [user],
+            [removed_entry.id, kept_entry.id],  # the id-ordered row lock
             [
                 (removed_entry, removed_card, removed_set),
                 (kept_entry, kept_card, kept_set),

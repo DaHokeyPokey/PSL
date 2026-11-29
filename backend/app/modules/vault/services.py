@@ -33,6 +33,7 @@ from app.modules.vault.models import (
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
 )
+from app.modules.vault.profile_vault import _lock_profile_vault_entries
 
 
 class CardPoolDbSession(Protocol):
@@ -642,6 +643,8 @@ async def update_card_pool_entry(
             finish=finish,
         )
 
+        # Waits for a multi-card weekly submission, which locks Vault rows before pool rows.
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=effective_owner_user_id)
         entry = await _load_pool_entry(
             db,
             season_id=season.id,
@@ -978,6 +981,15 @@ async def upsert_weekly_submission(
             (key, desired.get(key, 0) - existing.get(key, 0))
             for key in set(existing) | set(desired)
         ]
+        changed_card_ids = {card_id for (card_id, _), delta in deltas if delta != 0}
+        if len(changed_card_ids) > 1:
+            # The intake lock first, as a single intake takes it before its Vault row.
+            await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
+            await _lock_profile_vault_entries(
+                db,
+                ProfileVaultEntry.user_id == actor_user_id,
+                ProfileVaultEntry.card_printing_id.in_(changed_card_ids),
+            )
         for (card_printing_id, finish), quantity_delta in sorted(
             deltas,
             key=lambda value: (value[1] > 0, str(value[0][0]), value[0][1].value),

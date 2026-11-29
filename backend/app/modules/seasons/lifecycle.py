@@ -36,7 +36,12 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
-from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+)
+from app.modules.vault.profile_vault import _lock_profile_vault_entries
 from app.modules.vault.services import _sync_profile_vault_floor
 
 from .shared import (
@@ -569,6 +574,13 @@ async def _delete_published_season_owned_rows(
         )
     ).all()
     await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
+    if len(held_vault_cards) > 1:
+        # These players' rows for these cards: a superset of the held keys, in two short lists.
+        await _lock_profile_vault_entries(
+            db,
+            ProfileVaultEntry.user_id.in_({user_id for user_id, _ in held_vault_cards}),
+            ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id in held_vault_cards}),
+        )
     # Release this season's copies from each player's Vault; other seasons' copies stay.
     for owner_user_id, card_printing_id in held_vault_cards:
         await _sync_profile_vault_floor(

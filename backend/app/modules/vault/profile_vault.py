@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.security import utc_now
@@ -122,6 +122,22 @@ async def _load_user(
     return cast(User | None, result.scalars().first())
 
 
+async def _lock_profile_vault_entries(
+    db: ProfileVaultDbSession, *criteria: ColumnElement[bool]
+) -> None:
+    """Lock the matching Vault rows in id order.
+
+    Every write that locks more than one Vault row goes through here first, so all of them
+    take row locks in the same order and cannot deadlock on each other.
+    """
+    await db.execute(
+        select(ProfileVaultEntry.id)
+        .where(*criteria)
+        .order_by(ProfileVaultEntry.id)
+        .with_for_update()
+    )
+
+
 async def _load_profile_vault_card_and_set(
     db: ProfileVaultDbSession,
     *,
@@ -144,9 +160,8 @@ async def _load_profile_vault_results(
     db: ProfileVaultDbSession,
     *,
     user_id: uuid.UUID,
-    for_update: bool = False,
 ) -> list[ProfileVaultEntryResult]:
-    statement = (
+    result = await db.execute(
         select(ProfileVaultEntry, CardPrinting, ScryfallSet)
         .join(CardPrinting, ProfileVaultEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
@@ -156,9 +171,6 @@ async def _load_profile_vault_results(
         )
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
     )
-    if for_update:
-        statement = statement.with_for_update(of=ProfileVaultEntry)
-    result = await db.execute(statement)
     rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], result.all())
     return [
         ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
@@ -236,8 +248,9 @@ async def save_profile_vault(
                 )
             seen_card_ids.add(item.card_printing_id)
 
-        # Locked, so a season floor sync (e.g. a cancel) finishes before this save reads the rows.
-        existing_results = await _load_profile_vault_results(db, user_id=user.id, for_update=True)
+        # Locked first, so a season floor sync (e.g. a cancel) finishes before this save reads.
+        await _lock_profile_vault_entries(db, ProfileVaultEntry.user_id == user.id)
+        existing_results = await _load_profile_vault_results(db, user_id=user.id)
         existing_by_card_id = {result.card.id: result for result in existing_results}
         resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
         entries_to_delete: list[ProfileVaultEntry] = []
