@@ -236,6 +236,17 @@ class SeasonConflictError(SeasonServiceError):
             message="Season dates overlap an existing draft or season.",
         )
 
+class PlayoffEndBeforeBracketError(SeasonServiceError):
+    def __init__(self, bracket_end_date: date) -> None:
+        super().__init__(
+            status_code=409,
+            code="playoff_end_date_before_bracket",
+            message=(
+                f"The playoff bracket runs until {bracket_end_date.isoformat()}, so the playoff end "
+                "date cannot be earlier. Refresh the page to load the current dates, then save again."
+            ),
+        )
+
 class SelectedSetNotFoundError(SeasonValidationError):
     def __init__(self) -> None:
         super().__init__(code="selected_set_not_found", message="Selected set is not available.")
@@ -1160,6 +1171,7 @@ __all__ = [
     "NotificationNotFoundError",
     "NotificationPage",
     "SeasonCapacityError",
+    "PlayoffEndBeforeBracketError",
     "SeasonConflictError",
     "CommissionerDashboardMemberResult",
     "CommissionerDashboardResult",

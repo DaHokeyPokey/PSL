@@ -1505,16 +1505,21 @@ async def _insert_ranked_season(
     sessionmaker: Any,
     *,
     player_count: int,
+    today: date | None = None,
+    playoff_end_date: date | None = None,
 ) -> tuple[UUID, list[UUID], UUID]:
     """Inserts an active season whose regular season is over and returns the commissioner,
-    the players in final regular-season rank order, and the season."""
+    the players in final regular-season rank order, and the season.
+
+    The dates count from `today`; pass one far from other tests' seasons to keep this
+    season's reserved window to itself. The default end covers even a 17-player bracket."""
     commissioner_id = uuid4()
     # List order is the regular-season rank: each player beat everyone listed after them.
     player_ids = [uuid4() for _ in range(player_count)]
     participant_ids = {user_id: uuid4() for user_id in player_ids}
     season_id, regular_schedule_id, regular_round_id = uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
-    today = now.date()
+    today = today or now.date()
     async with sessionmaker.begin() as session:
         for user_id in (commissioner_id, *player_ids):
             session.add(
@@ -1536,8 +1541,10 @@ async def _insert_ranked_season(
                 season_start_date=today - timedelta(days=70),
                 season_end_date=today - timedelta(days=14),
                 playoff_start_date=today - timedelta(days=7),
-                playoff_end_date=today + timedelta(days=21),
+                playoff_end_date=playoff_end_date or today + timedelta(days=30),
                 participant_limit=player_count,
+                # The commissioner runs the season without playing in it.
+                include_commissioner_as_member=False,
             )
         )
         await session.flush()
@@ -1735,16 +1742,197 @@ def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
             season = await session.get(Season, season_id)
             assert season is not None
             assert season.playoff_start_date is not None
-            # The stored end date covers every playoff week and never moves earlier.
-            assert season.playoff_end_date == max(
-                season.playoff_start_date + timedelta(days=28),
-                season_services.derive_playoff_end_date(
-                    playoff_start_date=season.playoff_start_date,
-                    player_count=player_count,
-                ),
-            )
+            # The stored end already covers every bracket, and generation never shortens it.
+            assert season.playoff_end_date == season.playoff_start_date + timedelta(days=37)
 
     integration_loop.run_until_complete(play_playoffs())
+
+
+async def _insert_reserved_season(
+    sessionmaker: Any,
+    *,
+    created_by_user_id: UUID,
+    season_start_date: date,
+) -> UUID:
+    season_id = uuid4()
+    async with sessionmaker.begin() as session:
+        session.add(
+            Season(
+                id=season_id,
+                name=f"Integration Next Season {season_id.hex[:12]}",
+                status=SeasonStatus.SCHEDULED,
+                created_by_user_id=created_by_user_id,
+                season_start_date=season_start_date,
+                season_end_date=season_start_date + timedelta(days=55),
+                playoff_start_date=season_start_date + timedelta(days=63),
+                playoff_end_date=season_start_date + timedelta(days=71),
+                participant_limit=8,
+            )
+        )
+    return season_id
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_longer_playoff_that_overlaps_the_next_season_writes_nothing_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    # A date range of its own, so no other test's season shares the reserved window.
+    today = date(2090, 3, 4)
+    playoff_start = today - timedelta(days=7)
+    eight_player_end = season_services.derive_playoff_end_date(
+        playoff_start_date=playoff_start, player_count=8
+    )
+    nine_player_end = season_services.derive_playoff_end_date(
+        playoff_start_date=playoff_start, player_count=9
+    )
+
+    async def playoff_rows(season_id: UUID) -> tuple[date | None, int, int]:
+        async with sessionmaker() as session:
+            season = await session.get(Season, season_id)
+            assert season is not None
+            brackets = await session.scalar(
+                select(func.count())
+                .select_from(SeasonPlayoffBracket)
+                .where(SeasonPlayoffBracket.season_id == season_id)
+            )
+            playoff_schedules = await session.scalar(
+                select(func.count())
+                .select_from(SeasonSchedule)
+                .where(
+                    SeasonSchedule.season_id == season_id,
+                    SeasonSchedule.kind == SeasonScheduleKind.PLAYOFF,
+                )
+            )
+            return season.playoff_end_date, int(brackets or 0), int(playoff_schedules or 0)
+
+    async def check_conflict() -> None:
+        commissioner_id, _, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=9,
+            today=today,
+            playoff_end_date=eight_player_end,
+        )
+        # Valid next to the 8-player dates: it starts the day after their archive week.
+        next_season_id = await _insert_reserved_season(
+            sessionmaker,
+            created_by_user_id=commissioner_id,
+            season_start_date=eight_player_end + season_shared.ARCHIVE_GRACE_PERIOD + timedelta(days=1),
+        )
+
+        async with sessionmaker() as session:
+            with pytest.raises(playoff_services.PlayoffServiceError) as raised:
+                await playoff_services.generate_playoff_bracket(
+                    session,
+                    season_id=season_id,
+                    actor_user_id=commissioner_id,
+                    actor_global_roles=(),
+                )
+        assert raised.value.code == "season_lifecycle_conflict"
+        assert await playoff_rows(season_id) == (eight_player_end, 0, 0)
+
+        # With the next season moved clear of the longer playoffs, the same field generates.
+        async with sessionmaker.begin() as session:
+            next_season = await session.get(Season, next_season_id)
+            assert next_season is not None
+            next_season.season_start_date = (
+                nine_player_end + season_shared.ARCHIVE_GRACE_PERIOD + timedelta(days=1)
+            )
+        async with sessionmaker() as session:
+            generated = await playoff_services.generate_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+        assert generated.bracket.size == 9
+        assert await playoff_rows(season_id) == (nine_player_end, 1, 1)
+
+    integration_loop.run_until_complete(check_conflict())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_stale_settings_save_cannot_cut_the_playoffs_short_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    # Playoffs a week away, in a date range of its own.
+    today = date(2093, 3, 4)
+    playoff_start = today + timedelta(days=7)
+    eight_player_end = season_services.derive_playoff_end_date(
+        playoff_start_date=playoff_start, player_count=8
+    )
+    nine_player_end = season_services.derive_playoff_end_date(
+        playoff_start_date=playoff_start, player_count=9
+    )
+
+    async def check_stale_save() -> None:
+        commissioner_id, _, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=9,
+            today=today + timedelta(days=14),
+            playoff_end_date=eight_player_end,
+        )
+        # A settings tab loaded before the bracket existed.
+        async with sessionmaker() as session:
+            stale = await session.get(Season, season_id)
+            assert stale is not None
+            assert stale.playoff_start_date == playoff_start
+            stale_payload: dict[str, Any] = {
+                "selected_set_id": stale.selected_set_id,
+                "secondary_selected_set_id": stale.secondary_selected_set_id,
+                "name": None,
+                "season_start_date": stale.season_start_date,
+                "week_start_day": stale.week_start_day,
+                "business_timezone": stale.business_timezone,
+                "season_end_date": stale.season_end_date,
+                "playoff_start_date": stale.playoff_start_date,
+                "playoff_end_date": stale.playoff_end_date,
+                "playoff_slots": stale.playoff_slots,
+                "participant_limit": stale.participant_limit,
+                "deck_minimum_size": stale.deck_minimum_size,
+                "initial_pack_count": stale.initial_pack_count,
+                "season_pack_count": stale.season_pack_count,
+                "secondary_season_pack_count": stale.secondary_season_pack_count,
+                "max_copies_per_card": stale.max_copies_per_card,
+                "include_commissioner_as_member": stale.include_commissioner_as_member,
+            }
+        async with sessionmaker() as session:
+            await playoff_services.generate_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        async def save(**changes: Any) -> season_services.SeasonDetailResult:
+            async with sessionmaker() as session:
+                return await season_services.update_season_settings(
+                    session,
+                    season_id=season_id,
+                    actor_user_id=commissioner_id,
+                    actor_is_admin=False,
+                    **{**stale_payload, **changes},
+                )
+
+        # Saving an unrelated setting from the stale tab would cut the playoffs short.
+        with pytest.raises(season_services.SeasonServiceError) as raised:
+            await save(deck_minimum_size=60)
+        assert raised.value.code == "playoff_end_date_before_bracket"
+        async with sessionmaker() as session:
+            season = await session.get(Season, season_id)
+            assert season is not None
+            assert (season.playoff_end_date, season.deck_minimum_size) == (nine_player_end, 40)
+
+        # A save that keeps the end on or after the bracket's last round still goes through.
+        saved = await save(deck_minimum_size=60, playoff_end_date=nine_player_end + timedelta(days=7))
+        assert saved.season.playoff_end_date == nine_player_end + timedelta(days=7)
+        assert saved.season.deck_minimum_size == 60
+        # Moving it earlier is fine too, as long as it still covers the last round.
+        saved = await save(deck_minimum_size=60, playoff_end_date=nine_player_end)
+        assert saved.season.playoff_end_date == nine_player_end
+
+    integration_loop.run_until_complete(check_stale_save())
 
 
 @pytest.mark.usefixtures("postgres_engine")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -34,6 +34,7 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.seasons.playoffs import (
+    PlayoffServiceError,
     PlayoffValidationError,
     _planned_matches,
     _PlannedMatch,
@@ -211,6 +212,8 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
             [],
             [],
             list(participant_rows),
+            # No reserved season blocks setting the empty playoff end date.
+            [],
         ]
     )
 
@@ -1560,36 +1563,73 @@ def test_ten_to_sixteen_player_brackets_give_the_top_seeds_first_round_byes(size
     assert set(range(1, size + 1)) - first_round_seeds == set(range(1, 17 - size))
 
 
-@pytest.mark.parametrize(
-    ("stored_end_date", "expected_end_date"),
-    [(date(2099, 9, 22), date(2099, 9, 29)), (date(2099, 10, 31), date(2099, 10, 31))],
-)
-def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_the_end_date(
-    stored_end_date: date,
-    expected_end_date: date,
-) -> None:
-    actor = _user(0, username="commissioner")
-    # The old playoff_slots setting no longer decides who qualifies.
-    season = _season(actor.id, playoff_slots=4, playoff_end_date=stored_end_date)
+def _next_reserved_season(actor_user_id: uuid.UUID, *, season_start_date: date) -> Season:
+    return _season(
+        actor_user_id,
+        name="Next Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=season_start_date,
+        season_end_date=season_start_date + timedelta(days=55),
+        playoff_start_date=season_start_date + timedelta(days=63),
+        playoff_end_date=season_start_date + timedelta(days=71),
+    )
+
+
+def _nine_player_generation_session(
+    season: Season,
+    *,
+    actor: User,
+    users: tuple[User, ...],
+    reserved_seasons: list[object] | None = None,
+) -> FakePlayoffSession:
     manager = _participant(
         season_id=season.id,
         user_id=actor.id,
         role=SeasonParticipantRole.COMMISSIONER,
     )
+    execute_results: list[list[object]] = [
+        [season],
+        [manager],
+        [],
+        [_regular_schedule(season.id)],
+        [],
+        [],
+        [(_participant(season_id=season.id, user_id=user.id), user) for user in users],
+    ]
+    if reserved_seasons is not None:
+        # The reserved seasons the extended playoff window is checked against.
+        execute_results.append(reserved_seasons)
+    return FakePlayoffSession(execute_results=execute_results)
+
+
+@pytest.mark.parametrize(
+    ("stored_end_date", "next_season_start", "expected_end_date"),
+    [
+        # 8-player dates end 2099-09-22; nine players need until 09-29, and the next season
+        # starts after the archive week that follows it.
+        (date(2099, 9, 22), date(2099, 10, 7), date(2099, 9, 29)),
+        # A stored end that already covers the bracket is never shortened or rechecked.
+        (date(2099, 10, 31), None, date(2099, 10, 31)),
+    ],
+)
+def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_the_end_date(
+    stored_end_date: date,
+    next_season_start: date | None,
+    expected_end_date: date,
+) -> None:
+    actor = _user(0, username="commissioner")
+    # The old playoff_slots setting no longer decides who qualifies.
+    season = _season(actor.id, playoff_slots=4, playoff_end_date=stored_end_date)
     users = tuple(_user(index) for index in range(1, 10))
-    participant_rows = tuple(
-        (_participant(season_id=season.id, user_id=user.id), user) for user in users
-    )
-    db = FakePlayoffSession(
-        execute_results=[
-            [season],
-            [manager],
-            [],
-            [_regular_schedule(season.id)],
-            [],
-            [],
-            list(participant_rows),
-        ]
+    db = _nine_player_generation_session(
+        season,
+        actor=actor,
+        users=users,
+        reserved_seasons=(
+            [_next_reserved_season(actor.id, season_start_date=next_season_start)]
+            if next_season_start is not None
+            else None
+        ),
     )
 
     result = asyncio.run(
@@ -1628,6 +1668,40 @@ def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_
     assert len([item for item in db.added if isinstance(item, SeasonMatch)]) == 4
     assert season.playoff_end_date == expected_end_date
     assert db.commit_count == 1
+    assert db.execute_results == []
+
+
+def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season() -> None:
+    actor = _user(0, username="commissioner")
+    # 8-player dates end 2099-09-22, so the archive week ends 09-29, the day before the next
+    # season starts. Nine players need until 09-29, and that pushes the archive week into it.
+    season = _season(actor.id, playoff_end_date=date(2099, 9, 22))
+    users = tuple(_user(index) for index in range(1, 10))
+    db = _nine_player_generation_session(
+        season,
+        actor=actor,
+        users=users,
+        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=date(2099, 9, 30))],
+    )
+
+    with pytest.raises(PlayoffServiceError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                now=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (409, "season_lifecycle_conflict")
+    assert "2099-09-29" in raised.value.message
+    assert season.playoff_end_date == date(2099, 9, 22)
+    # Nothing is written: no schedule, rounds, bracket, seeds, matches, notice or audit row.
+    assert db.added == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
 
 
 def test_generate_playoff_bracket_refuses_more_than_seventeen_players() -> None:

@@ -11,6 +11,7 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
+from app.modules.seasons.lifecycle import _load_season_lifecycle_conflict
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -35,7 +36,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import derive_playoff_end_date
+from app.modules.seasons.shared import ARCHIVE_GRACE_PERIOD, derive_playoff_end_date
 from app.modules.seasons.snapshots import capture_final_snapshot
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User
@@ -688,6 +689,35 @@ async def _notify_actor(
     )
 
 
+async def _require_extended_window_free(
+    db: PlayoffDbSession,
+    *,
+    season: Season,
+    playoff_end_date: date,
+    player_count: int,
+) -> None:
+    # The same reserved-window rule as publish and settings, on the season row the caller locked.
+    if season.season_start_date is None:
+        return
+    archive_end_date = playoff_end_date + ARCHIVE_GRACE_PERIOD
+    conflict = await _load_season_lifecycle_conflict(
+        db,
+        season_id=season.id,
+        lifecycle_window=(season.season_start_date, archive_end_date),
+    )
+    if conflict is not None:
+        raise PlayoffServiceError(
+            status_code=409,
+            code="season_lifecycle_conflict",
+            message=(
+                f"Playoffs for {player_count} players run until {playoff_end_date.isoformat()}, "
+                f"and with the archive week through {archive_end_date.isoformat()} that overlaps "
+                "another season's dates. Move this season's playoffs or the other season, then "
+                "generate the bracket again."
+            ),
+        )
+
+
 async def generate_playoff_bracket(
     db: PlayoffDbSession,
     *,
@@ -760,6 +790,12 @@ async def generate_playoff_bracket(
             )
             # A field bigger than planned pushes the end date out; it never moves earlier.
             if season.playoff_end_date is None or season.playoff_end_date < needed_end_date:
+                await _require_extended_window_free(
+                    db,
+                    season=season,
+                    playoff_end_date=needed_end_date,
+                    player_count=size,
+                )
                 season.playoff_end_date = needed_end_date
 
         schedule = SeasonSchedule(

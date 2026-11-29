@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import cast
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -44,6 +44,7 @@ from .shared import (
     RESERVED_LIFECYCLE_STATUSES,
     CommissionerSeasonFocusKind,
     CreatedSeasonResult,
+    PlayoffEndBeforeBracketError,
     SeasonCapacityError,
     SeasonConflictError,
     SeasonCreateDefaultsResult,
@@ -620,6 +621,23 @@ async def cancel_upcoming_season(
         await db.rollback()
         raise
 
+async def _load_playoff_bracket_end_date(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> date | None:
+    # Like derive_playoff_end_date: the day after the generated bracket's last round starts.
+    result = await db.execute(
+        select(func.max(SeasonScheduleRound.round_start_date))
+        .join(
+            SeasonPlayoffBracket,
+            SeasonPlayoffBracket.schedule_id == SeasonScheduleRound.schedule_id,
+        )
+        .where(SeasonPlayoffBracket.season_id == season_id)
+    )
+    last_round_date = cast(date | None, result.scalars().first())
+    return last_round_date + timedelta(days=1) if last_round_date is not None else None
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -726,6 +744,15 @@ async def update_season_settings(
             playoff_end_date=playoff_end_date,
             playoff_slots=playoff_slots,
         )
+        # A stale form or an edit must not end the playoffs before a generated bracket does.
+        if season.playoff_end_date is not None and (
+            playoff_end_date is None or playoff_end_date < season.playoff_end_date
+        ):
+            bracket_end_date = await _load_playoff_bracket_end_date(db, season_id=season.id)
+            if bracket_end_date is not None and (
+                playoff_end_date is None or playoff_end_date < bracket_end_date
+            ):
+                raise PlayoffEndBeforeBracketError(bracket_end_date)
         if (
             include_commissioner_as_member != season.include_commissioner_as_member
             and await _has_published_regular_schedule(db, season_id=season.id)
