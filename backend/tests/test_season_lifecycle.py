@@ -10,6 +10,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
     SeasonInvite,
@@ -749,3 +750,46 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
     assert audit_logs[0].metadata_json["snapshot_hooks"] == ["regular_season", "playoffs"]
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+@pytest.mark.parametrize(
+    ("player_count", "playoff_end_date"),
+    [
+        (2, date(2099, 9, 8)),
+        (3, date(2099, 9, 15)),
+        (4, date(2099, 9, 15)),
+        (5, date(2099, 9, 22)),
+        (6, date(2099, 9, 22)),
+        (8, date(2099, 9, 22)),
+        (9, date(2099, 9, 29)),
+        (16, date(2099, 9, 29)),
+        (17, date(2099, 10, 6)),
+    ],
+)
+def test_derived_playoff_end_date_counts_every_playoff_week_including_a_play_in(
+    player_count: int,
+    playoff_end_date: date,
+) -> None:
+    assert (
+        season_services.derive_playoff_end_date(
+            playoff_start_date=date(2099, 9, 7),
+            player_count=player_count,
+        )
+        == playoff_end_date
+    )
+
+
+def test_season_dates_without_a_playoff_end_date_follow_the_participant_limit() -> None:
+    # Nine players: a play-in, then three rounds of an eight-player bracket.
+    season = _season(
+        uuid.uuid4(),
+        None,
+        status=SeasonStatus.ACTIVE,
+        playoff_slots=2,
+        participant_limit=9,
+    )
+
+    assert season_lifecycle._season_completion_date(season) == date(2099, 9, 29)
+    assert season_shared._season_lifecycle_window(season) == (date(2099, 6, 1), date(2099, 10, 6))
+    lifecycle = season_shared._lifecycle_state(season, now=datetime(2099, 7, 1, 12, 0, tzinfo=UTC))
+    assert lifecycle.auto_archive_due_at == date(2099, 10, 6)

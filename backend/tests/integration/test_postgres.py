@@ -361,6 +361,117 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
         assert restored.returncode == 0, restored.stderr
 
 
+_PRE_PLAYOFF_FIELD_REVISION = "20261125_0029"
+
+
+async def _bracket_size_check(engine: AsyncEngine) -> str:
+    async with engine.connect() as connection:
+        definition = await connection.scalar(
+            text(
+                """
+                SELECT pg_get_constraintdef(pg_constraint.oid)
+                FROM pg_constraint
+                JOIN pg_namespace ON pg_namespace.oid = pg_constraint.connamespace
+                WHERE pg_namespace.nspname = current_schema()
+                  AND pg_constraint.conname = 'season_playoff_brackets_size_ck'
+                """
+            )
+        )
+        return cast(str, definition)
+
+
+def test_playoff_field_downgrade_refuses_while_a_bracket_has_a_new_size(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    user_id, season_id, schedule_id = uuid4(), uuid4(), uuid4()
+
+    async def insert_nine_player_bracket() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    created_by_user_id=user_id,
+                    participant_limit=9,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.PLAYOFF,
+                    status=SeasonScheduleStatus.DRAFT,
+                    version=1,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonPlayoffBracket(
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    status=SeasonPlayoffBracketStatus.DRAFT,
+                    size=9,
+                    generated_at=datetime.now(UTC),
+                    generated_by_user_id=user_id,
+                )
+            )
+
+    async def current_revision() -> str | None:
+        async with postgres_engine.connect() as connection:
+            version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+            return cast(str | None, version)
+
+    async def delete_rows() -> None:
+        async with postgres_engine.begin() as connection:
+            for table in ("season_playoff_brackets", "season_schedules"):
+                await connection.execute(
+                    text(f"DELETE FROM {table} WHERE season_id = :season_id"),
+                    {"season_id": season_id},
+                )
+            await connection.execute(
+                text("DELETE FROM seasons WHERE id = :season_id"),
+                {"season_id": season_id},
+            )
+            await connection.execute(
+                text("DELETE FROM users WHERE id = :user_id"),
+                {"user_id": user_id},
+            )
+
+    assert "size <= 17" in integration_loop.run_until_complete(_bracket_size_check(postgres_engine))
+    integration_loop.run_until_complete(insert_nine_player_bracket())
+    try:
+        refused = _run_alembic("downgrade", _PRE_PLAYOFF_FIELD_REVISION)
+
+        assert refused.returncode != 0
+        assert "Refusing to restore the 2, 4, 6 or 8 playoff bracket sizes" in refused.stderr
+        assert integration_loop.run_until_complete(current_revision()) == _alembic_head()
+    finally:
+        integration_loop.run_until_complete(delete_rows())
+
+    downgraded = _run_alembic("downgrade", _PRE_PLAYOFF_FIELD_REVISION)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+        assert "ARRAY[2, 4, 6, 8]" in integration_loop.run_until_complete(
+            _bracket_size_check(postgres_engine)
+        )
+    finally:
+        restored = _run_alembic("upgrade", "head")
+        assert restored.returncode == 0, restored.stderr
+
+
 def test_postgres_constraints_row_locks_and_rollback(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
@@ -1390,140 +1501,167 @@ def test_undoing_a_playoff_result_rewinds_the_bracket_in_postgres(
     integration_loop.run_until_complete(check_rewind())
 
 
-@pytest.mark.usefixtures("postgres_engine")
-@pytest.mark.parametrize("playoff_slots", [2, 4, 6, 8])
-def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
-    integration_loop: asyncio.AbstractEventLoop,
-    playoff_slots: int,
-) -> None:
-    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
-    sessionmaker = db_session.get_sessionmaker()
+async def _insert_ranked_season(
+    sessionmaker: Any,
+    *,
+    player_count: int,
+) -> tuple[UUID, list[UUID], UUID]:
+    """Inserts an active season whose regular season is over and returns the commissioner,
+    the players in final regular-season rank order, and the season."""
     commissioner_id = uuid4()
     # List order is the regular-season rank: each player beat everyone listed after them.
-    player_ids = [uuid4() for _ in range(playoff_slots)]
-    rank_by_user = {user_id: rank for rank, user_id in enumerate(player_ids, start=1)}
+    player_ids = [uuid4() for _ in range(player_count)]
     participant_ids = {user_id: uuid4() for user_id in player_ids}
     season_id, regular_schedule_id, regular_round_id = uuid4(), uuid4(), uuid4()
-
-    async def play_playoffs() -> None:
-        now = datetime.now(UTC)
-        today = now.date()
-        async with sessionmaker.begin() as session:
-            for user_id in (commissioner_id, *player_ids):
-                session.add(
-                    User(
-                        id=user_id,
-                        email=f"integration-{user_id}@example.test",
-                        username=f"integration_{user_id.hex[:20]}",
-                        password_hash="integration-only",
-                        status=UserStatus.ACTIVE,
-                    )
-                )
-            await session.flush()
+    now = datetime.now(UTC)
+    today = now.date()
+    async with sessionmaker.begin() as session:
+        for user_id in (commissioner_id, *player_ids):
             session.add(
-                Season(
-                    id=season_id,
-                    name=f"Integration Season {season_id.hex[:12]}",
-                    status=SeasonStatus.ACTIVE,
-                    created_by_user_id=commissioner_id,
-                    season_start_date=today - timedelta(days=70),
-                    season_end_date=today - timedelta(days=14),
-                    playoff_start_date=today - timedelta(days=7),
-                    playoff_end_date=today + timedelta(days=21),
-                    playoff_slots=playoff_slots,
-                    participant_limit=playoff_slots,
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
                 )
             )
-            await session.flush()
+        await session.flush()
+        session.add(
+            Season(
+                id=season_id,
+                name=f"Integration Season {season_id.hex[:12]}",
+                status=SeasonStatus.ACTIVE,
+                created_by_user_id=commissioner_id,
+                season_start_date=today - timedelta(days=70),
+                season_end_date=today - timedelta(days=14),
+                playoff_start_date=today - timedelta(days=7),
+                playoff_end_date=today + timedelta(days=21),
+                participant_limit=player_count,
+            )
+        )
+        await session.flush()
+        session.add(
+            SeasonParticipant(
+                season_id=season_id,
+                user_id=commissioner_id,
+                role=SeasonParticipantRole.COMMISSIONER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_at=now,
+            )
+        )
+        for user_id, participant_id in participant_ids.items():
             session.add(
                 SeasonParticipant(
+                    id=participant_id,
                     season_id=season_id,
-                    user_id=commissioner_id,
-                    role=SeasonParticipantRole.COMMISSIONER,
+                    user_id=user_id,
+                    role=SeasonParticipantRole.MEMBER,
                     status=SeasonParticipantStatus.ACTIVE,
                     joined_at=now,
                 )
             )
-            for user_id, participant_id in participant_ids.items():
+        session.add(
+            SeasonSchedule(
+                id=regular_schedule_id,
+                season_id=season_id,
+                kind=SeasonScheduleKind.REGULAR_SEASON,
+                status=SeasonScheduleStatus.PUBLISHED,
+                version=1,
+            )
+        )
+        await session.flush()
+        session.add(
+            SeasonScheduleRound(
+                id=regular_round_id,
+                schedule_id=regular_schedule_id,
+                round_number=1,
+                label="Round 1",
+                round_start_date=today - timedelta(days=70),
+            )
+        )
+        await session.flush()
+        regular_results: list[SeasonMatchResult] = []
+        for index, winner_id in enumerate(player_ids):
+            for loser_id in player_ids[index + 1 :]:
+                match_id = uuid4()
                 session.add(
-                    SeasonParticipant(
-                        id=participant_id,
+                    SeasonMatch(
+                        id=match_id,
                         season_id=season_id,
-                        user_id=user_id,
-                        role=SeasonParticipantRole.MEMBER,
-                        status=SeasonParticipantStatus.ACTIVE,
-                        joined_at=now,
+                        schedule_id=regular_schedule_id,
+                        round_id=regular_round_id,
+                        status=SeasonMatchStatus.COMPLETED,
+                        is_bye=False,
+                        player_one_participant_id=participant_ids[winner_id],
+                        player_two_participant_id=participant_ids[loser_id],
+                        player_one_user_id=winner_id,
+                        player_two_user_id=loser_id,
                     )
                 )
-            session.add(
-                SeasonSchedule(
-                    id=regular_schedule_id,
-                    season_id=season_id,
-                    kind=SeasonScheduleKind.REGULAR_SEASON,
-                    status=SeasonScheduleStatus.PUBLISHED,
-                    version=1,
-                )
-            )
-            await session.flush()
-            session.add(
-                SeasonScheduleRound(
-                    id=regular_round_id,
-                    schedule_id=regular_schedule_id,
-                    round_number=1,
-                    label="Round 1",
-                    round_start_date=today - timedelta(days=70),
-                )
-            )
-            await session.flush()
-            regular_results: list[SeasonMatchResult] = []
-            for index, winner_id in enumerate(player_ids):
-                for loser_id in player_ids[index + 1 :]:
-                    match_id = uuid4()
-                    session.add(
-                        SeasonMatch(
-                            id=match_id,
-                            season_id=season_id,
-                            schedule_id=regular_schedule_id,
-                            round_id=regular_round_id,
-                            status=SeasonMatchStatus.COMPLETED,
-                            is_bye=False,
-                            player_one_participant_id=participant_ids[winner_id],
-                            player_two_participant_id=participant_ids[loser_id],
-                            player_one_user_id=winner_id,
-                            player_two_user_id=loser_id,
-                        )
+                regular_results.append(
+                    SeasonMatchResult(
+                        season_id=season_id,
+                        schedule_id=regular_schedule_id,
+                        match_id=match_id,
+                        status=SeasonMatchResultStatus.CONFIRMED,
+                        attempt_number=1,
+                        winner_user_id=winner_id,
+                        player_one_game_wins=2,
+                        player_two_game_wins=0,
+                        resolved_at=now,
+                        resolution_source="corrected",
                     )
-                    regular_results.append(
-                        SeasonMatchResult(
-                            season_id=season_id,
-                            schedule_id=regular_schedule_id,
-                            match_id=match_id,
-                            status=SeasonMatchResultStatus.CONFIRMED,
-                            attempt_number=1,
-                            winner_user_id=winner_id,
-                            player_one_game_wins=2,
-                            player_two_game_wins=0,
-                            resolved_at=now,
-                            resolution_source="corrected",
-                        )
-                    )
-            await session.flush()
-            session.add_all(regular_results)
+                )
+        await session.flush()
+        session.add_all(regular_results)
+    return commissioner_id, player_ids, season_id
 
-        async with sessionmaker() as session:
-            generated = await playoff_services.generate_playoff_bracket(
-                session,
-                season_id=season_id,
-                actor_user_id=commissioner_id,
-                actor_global_roles=(),
-            )
-        async with sessionmaker() as session:
-            await playoff_services.publish_playoff_bracket(
-                session,
-                season_id=season_id,
-                actor_user_id=commissioner_id,
-                actor_global_roles=(),
-            )
+
+async def _generate_and_publish_playoffs(
+    sessionmaker: Any,
+    *,
+    season_id: UUID,
+    commissioner_id: UUID,
+) -> playoff_services.PlayoffBracketResult:
+    async with sessionmaker() as session:
+        generated = await playoff_services.generate_playoff_bracket(
+            session,
+            season_id=season_id,
+            actor_user_id=commissioner_id,
+            actor_global_roles=(),
+        )
+    async with sessionmaker() as session:
+        await playoff_services.publish_playoff_bracket(
+            session,
+            season_id=season_id,
+            actor_user_id=commissioner_id,
+            actor_global_roles=(),
+        )
+    return generated
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("player_count", range(2, 18))
+def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    player_count: int,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def play_playoffs() -> None:
+        commissioner_id, player_ids, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=player_count,
+        )
+        rank_by_user = {user_id: rank for rank, user_id in enumerate(player_ids, start=1)}
+        generated = await _generate_and_publish_playoffs(
+            sessionmaker,
+            season_id=season_id,
+            commissioner_id=commissioner_id,
+        )
+        assert generated.bracket.size == player_count
 
         # Every bracket match gets played, and the better regular-season seed always wins.
         for _ in generated.matches:
@@ -1594,8 +1732,93 @@ def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
             assert {seed.user_id: (seed.seed_number, seed.final_place) for seed in seeds} == {
                 user_id: (rank, rank) for user_id, rank in rank_by_user.items()
             }
+            season = await session.get(Season, season_id)
+            assert season is not None
+            assert season.playoff_start_date is not None
+            # The stored end date covers every playoff week and never moves earlier.
+            assert season.playoff_end_date == max(
+                season.playoff_start_date + timedelta(days=28),
+                season_services.derive_playoff_end_date(
+                    playoff_start_date=season.playoff_start_date,
+                    player_count=player_count,
+                ),
+            )
 
     integration_loop.run_until_complete(play_playoffs())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_undoing_the_play_in_clears_its_winner_from_the_bracket_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def check_rewind() -> None:
+        commissioner_id, player_ids, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=5,
+        )
+        generated = await _generate_and_publish_playoffs(
+            sessionmaker,
+            season_id=season_id,
+            commissioner_id=commissioner_id,
+        )
+        play_in = next(match for match in generated.matches if match.bracket_stage == "play_in")
+        assert (play_in.player_one_user_id, play_in.player_two_user_id) == (
+            player_ids[3],
+            player_ids[4],
+        )
+        assert play_in.match_id is not None
+        semifinal_id = play_in.winner_to_match_id
+        assert semifinal_id is not None
+
+        # Seed 5 wins the play-in and takes seed 4's slot against seed 1.
+        async with sessionmaker() as session:
+            await result_services.resolve_match_result(
+                session,
+                season_id=season_id,
+                match_id=play_in.match_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+                score=result_services.MatchResultScore(
+                    winner_user_id=player_ids[4],
+                    player_one_game_wins=0,
+                    player_two_game_wins=2,
+                ),
+            )
+        async with sessionmaker() as session:
+            semifinal = await session.get(SeasonPlayoffMatch, semifinal_id)
+            assert semifinal is not None
+            assert (semifinal.player_one_user_id, semifinal.player_two_user_id) == (
+                player_ids[0],
+                player_ids[4],
+            )
+            assert semifinal.player_two_seed_number == 5
+            semifinal_match_id = semifinal.match_id
+            assert semifinal_match_id is not None
+
+        async with sessionmaker() as session:
+            await result_services.reset_match_result(
+                session,
+                season_id=season_id,
+                match_id=play_in.match_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        async with sessionmaker() as session:
+            play_in_row = await session.get(SeasonPlayoffMatch, play_in.id)
+            semifinal = await session.get(SeasonPlayoffMatch, semifinal_id)
+            assert play_in_row is not None
+            assert semifinal is not None
+            assert play_in_row.winner_user_id is None
+            assert semifinal.player_one_user_id == player_ids[0]
+            assert semifinal.player_two_user_id is None
+            assert semifinal.player_two_seed_number is None
+            assert semifinal.match_id is None
+            assert await session.get(SeasonMatch, semifinal_match_id) is None
+
+    integration_loop.run_until_complete(check_rewind())
 
 
 async def _wait_for_a_blocked_connection(sessionmaker: Any, *, count: int = 1) -> None:
@@ -2869,7 +3092,7 @@ def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
         season_end = start + timedelta(weeks=7) - one_day
         playoff_start = start + timedelta(weeks=8)
         playoff_end = season_services.derive_playoff_end_date(
-            playoff_start_date=playoff_start, playoff_slots=4
+            playoff_start_date=playoff_start, player_count=8
         )
         async with sessionmaker() as session:
             created = await season_services.create_season(
@@ -2992,13 +3215,14 @@ def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
             )
         await jump(playoff_start)
 
-        # 6. Two playoff weeks: the semifinals, then the final and the third-place match.
-        for playoff_week in (1, 2):
+        # 6. All eight play three playoff weeks: the quarterfinals, the semifinals, then the
+        # final and the placement matches.
+        for playoff_week in (1, 2, 3):
             outcome = await complete_week(season_id)
             assert (outcome.phase, outcome.open_matches, outcome.playoffs_finalized) == (
                 "playoffs",
                 (),
-                playoff_week == 2,
+                playoff_week == 3,
             )
         async with sessionmaker() as session:
             bracket = await session.get(SeasonPlayoffBracket, generated.bracket.id)
@@ -3015,7 +3239,7 @@ def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
             )
         assert bracket is not None
         assert bracket.status is SeasonPlayoffBracketStatus.FINALIZED
-        assert sorted(seed.final_place or 0 for seed in seeds) == [1, 2, 3, 4]
+        assert sorted(seed.final_place or 0 for seed in seeds) == list(range(1, 9))
 
         # 7. Playoffs over, where the last playoff week already moved the clock; then archive.
         playoffs_over = playoff_end + one_day

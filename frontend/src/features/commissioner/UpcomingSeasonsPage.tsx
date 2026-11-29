@@ -30,6 +30,7 @@ import {
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
+import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
@@ -58,7 +59,6 @@ const MAX_COPIES_OPTIONS = [
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 15);
-const PLAYOFF_SLOT_OPTIONS = ["2", "4", "6", "8"];
 
 export function UpcomingSeasonsPage() {
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
@@ -662,12 +662,14 @@ export function UpcomingSeasonsPage() {
                           value={editForm.secondarySeasonPackCount}
                         />
                       ) : null}
-                      <SelectField
-                        label="Playoff slots"
-                        onChange={(value) => updateEditField("playoffSlots", value)}
-                        options={PLAYOFF_SLOT_OPTIONS}
-                        value={editForm.playoffSlots}
-                      />
+                      <div className="field psl-create-season-field">
+                        <span className="label">Playoff format</span>
+                        <p>
+                          {playoffFormatSummary(
+                            playoffPlayerCount(selectedSeason, Number(editForm.participantLimit))
+                          )}
+                        </p>
+                      </div>
                     </div>
                   ) : (
                     <dl className="psl-upcoming-display-grid">
@@ -706,8 +708,8 @@ export function UpcomingSeasonsPage() {
                         />
                       ) : null}
                       <ReadonlyField
-                        label="Playoff slots"
-                        value={`${selectedSeason.playoffSlots} players`}
+                        label="Playoff format"
+                        value={playoffFormatSummary(playoffPlayerCount(selectedSeason))}
                       />
                     </dl>
                   )}

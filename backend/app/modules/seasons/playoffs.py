@@ -35,11 +35,18 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.shared import derive_playoff_end_date
 from app.modules.seasons.snapshots import capture_final_snapshot
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User
 
 SlotName = Literal["player_one", "player_two"]
+
+# Every active player makes the playoffs; the largest bracket has 16 slots plus a play-in.
+MAX_PLAYOFF_PLAYERS = 17
+_ROUND_NAMES = {4: "Semifinal", 8: "Quarterfinal", 16: "First Round"}
+# Today's six-player bracket sends the 3-6 winner to seed 1, not the standard 4-5 winner.
+_SIX_PLAYER_SEED_POSITIONS = [1, 8, 3, 6, 2, 7, 4, 5]
 
 
 class PlayoffDbSession(Protocol):
@@ -127,13 +134,14 @@ class PlayoffValidationError(PlayoffServiceError, ValueError):
         blockers: tuple[str, ...],
         *,
         code: str = "playoff_validation_failed",
+        message: str = "Playoff validation failed.",
     ) -> None:
         self.blockers = blockers
         PlayoffServiceError.__init__(
             self,
             status_code=422,
             code=code,
-            message="Playoff validation failed.",
+            message=message,
         )
 
 
@@ -432,181 +440,143 @@ def _final_label(place: int) -> str:
     return f"{place}th place"
 
 
+@dataclass(eq=False)
+class _DraftMatch:
+    round_number: int
+    first_place: int
+    label: str
+    bracket_stage: str
+    sources: tuple[_DraftSource, _DraftSource]
+    winner_place: int | None = None
+    loser_place: int | None = None
+
+
+# A slot is filled by a seed number, by the winner or loser of an earlier match, or is a bye.
+_DraftSource = int | tuple[_DraftMatch, str] | None
+
+
+def _seed_positions(slot_count: int) -> list[int]:
+    # Standard seeding: seed 1 meets the lowest seed, and seeds 1 and 2 can meet only in the final.
+    positions = [1]
+    while len(positions) < slot_count:
+        size = len(positions) * 2
+        positions = [seed for top in positions for seed in (top, size + 1 - top)]
+    return positions
+
+
+def _place_name(place: int) -> str:
+    return "3rd" if place == 3 else f"{place}th"
+
+
+def _draft_placement_bracket(
+    slots: list[_DraftSource],
+    *,
+    first_place: int,
+    last_round: int,
+    drafts: list[_DraftMatch],
+) -> None:
+    # The losers of each round play their own bracket for the places below the winners', so every
+    # player finishes with a place. An empty slot is a bye, and every bracket ends in the last round.
+    round_number = last_round - (len(slots).bit_length() - 1)
+    while len(slots) > 1:
+        round_number += 1
+        is_final = len(slots) == 2
+        winners: list[_DraftSource] = []
+        losers: list[_DraftSource] = []
+        for one, two in zip(slots[::2], slots[1::2], strict=True):
+            if one is None or two is None:
+                winners.append(two if one is None else one)
+                losers.append(None)
+                continue
+            if is_final:
+                label = "Championship" if first_place == 1 else f"{_place_name(first_place)} Place"
+            else:
+                prefix = "" if first_place == 1 else f"{_place_name(first_place)} Place "
+                number = sum(1 for loser in losers if loser is not None) + 1
+                label = f"{prefix}{_ROUND_NAMES[len(slots)]} {number}"
+            draft = _DraftMatch(
+                round_number,
+                first_place,
+                label,
+                "championship" if first_place == 1 else "placement",
+                (one, two),
+                winner_place=first_place if is_final else None,
+                loser_place=first_place + 1 if is_final else None,
+            )
+            drafts.append(draft)
+            winners.append((draft, "winner"))
+            losers.append((draft, "loser"))
+        if not is_final and any(loser is not None for loser in losers):
+            _draft_placement_bracket(
+                losers,
+                first_place=first_place + sum(1 for winner in winners if winner is not None),
+                last_round=last_round,
+                drafts=drafts,
+            )
+        slots = winners
+
+
 def _planned_matches(size: int) -> tuple[_PlannedMatch, ...]:
-    if size == 2:
-        return (
+    if not 2 <= size <= MAX_PLAYOFF_PLAYERS:
+        raise PlayoffValidationError(("unsupported_playoff_size",))
+    drafts: list[_DraftMatch] = []
+    bracket_size = size - size % 2
+    play_in: _DraftMatch | None = None
+    if size % 2:
+        # The two lowest seeds play first; the winner takes the lowest seed's bracket slot.
+        play_in = _DraftMatch(1, size, "Play-in", "play_in", (size - 1, size), loser_place=size)
+        drafts.append(play_in)
+    positions = (
+        _SIX_PLAYER_SEED_POSITIONS
+        if bracket_size == 6
+        else _seed_positions(1 << (bracket_size - 1).bit_length())
+    )
+    slots: list[_DraftSource] = [
+        None
+        if seed > bracket_size
+        else (play_in, "winner")
+        if play_in is not None and seed == bracket_size
+        else seed
+        for seed in positions
+    ]
+    _draft_placement_bracket(
+        slots,
+        first_place=1,
+        last_round=(bracket_size - 1).bit_length() + size % 2,
+        drafts=drafts,
+    )
+
+    ordered = sorted(drafts, key=lambda draft: (draft.round_number, draft.first_place))
+    number_by_draft = {draft: number for number, draft in enumerate(ordered, start=1)}
+    slot_names: tuple[SlotName, SlotName] = ("player_one", "player_two")
+    destinations: dict[tuple[_DraftMatch, str], tuple[int, SlotName]] = {}
+    for draft in ordered:
+        for source, slot_name in zip(draft.sources, slot_names, strict=True):
+            if isinstance(source, tuple):
+                destinations[source] = (number_by_draft[draft], slot_name)
+
+    planned: list[_PlannedMatch] = []
+    for draft in ordered:
+        one, two = draft.sources
+        winner_to = destinations.get((draft, "winner"))
+        loser_to = destinations.get((draft, "loser"))
+        planned.append(
             _PlannedMatch(
-                1,
-                1,
-                "Championship",
-                "championship",
-                1,
-                2,
-                winner_place=1,
-                loser_place=2,
-            ),
+                number_by_draft[draft],
+                draft.round_number,
+                draft.label,
+                draft.bracket_stage,
+                one if isinstance(one, int) else None,
+                two if isinstance(two, int) else None,
+                winner_to[0] if winner_to else None,
+                winner_to[1] if winner_to else None,
+                loser_to[0] if loser_to else None,
+                loser_to[1] if loser_to else None,
+                winner_place=draft.winner_place,
+                loser_place=draft.loser_place,
+            )
         )
-    if size == 4:
-        return (
-            _PlannedMatch(
-                1, 1, "Semifinal 1", "championship", 1, 4, 3, "player_one", 4, "player_one"
-            ),
-            _PlannedMatch(
-                2, 1, "Semifinal 2", "championship", 2, 3, 3, "player_two", 4, "player_two"
-            ),
-            _PlannedMatch(3, 2, "Championship", "championship", winner_place=1, loser_place=2),
-            _PlannedMatch(4, 2, "3rd Place", "placement", winner_place=3, loser_place=4),
-        )
-    if size == 6:
-        return (
-            _PlannedMatch(
-                1,
-                1,
-                "Quarterfinal 1",
-                "championship",
-                3,
-                6,
-                3,
-                "player_two",
-                7,
-                "player_one",
-            ),
-            _PlannedMatch(
-                2,
-                1,
-                "Quarterfinal 2",
-                "championship",
-                4,
-                5,
-                4,
-                "player_two",
-                7,
-                "player_two",
-            ),
-            _PlannedMatch(
-                3,
-                2,
-                "Semifinal 1",
-                "championship",
-                1,
-                None,
-                5,
-                "player_one",
-                6,
-                "player_one",
-            ),
-            _PlannedMatch(
-                4,
-                2,
-                "Semifinal 2",
-                "championship",
-                2,
-                None,
-                5,
-                "player_two",
-                6,
-                "player_two",
-            ),
-            _PlannedMatch(5, 3, "Championship", "championship", winner_place=1, loser_place=2),
-            _PlannedMatch(6, 3, "3rd Place", "placement", winner_place=3, loser_place=4),
-            _PlannedMatch(7, 3, "5th Place", "placement", winner_place=5, loser_place=6),
-        )
-    if size == 8:
-        return (
-            _PlannedMatch(
-                1,
-                1,
-                "Quarterfinal 1",
-                "championship",
-                1,
-                8,
-                5,
-                "player_one",
-                7,
-                "player_one",
-            ),
-            _PlannedMatch(
-                2,
-                1,
-                "Quarterfinal 2",
-                "championship",
-                4,
-                5,
-                5,
-                "player_two",
-                7,
-                "player_two",
-            ),
-            _PlannedMatch(
-                3,
-                1,
-                "Quarterfinal 3",
-                "championship",
-                2,
-                7,
-                6,
-                "player_one",
-                8,
-                "player_one",
-            ),
-            _PlannedMatch(
-                4,
-                1,
-                "Quarterfinal 4",
-                "championship",
-                3,
-                6,
-                6,
-                "player_two",
-                8,
-                "player_two",
-            ),
-            _PlannedMatch(
-                5,
-                2,
-                "Semifinal 1",
-                "championship",
-                winner_to_match=9,
-                winner_to_slot="player_one",
-                loser_to_match=10,
-                loser_to_slot="player_one",
-            ),
-            _PlannedMatch(
-                6,
-                2,
-                "Semifinal 2",
-                "championship",
-                winner_to_match=9,
-                winner_to_slot="player_two",
-                loser_to_match=10,
-                loser_to_slot="player_two",
-            ),
-            _PlannedMatch(
-                7,
-                2,
-                "5th Place Semifinal 1",
-                "placement",
-                winner_to_match=11,
-                winner_to_slot="player_one",
-                loser_to_match=12,
-                loser_to_slot="player_one",
-            ),
-            _PlannedMatch(
-                8,
-                2,
-                "5th Place Semifinal 2",
-                "placement",
-                winner_to_match=11,
-                winner_to_slot="player_two",
-                loser_to_match=12,
-                loser_to_slot="player_two",
-            ),
-            _PlannedMatch(9, 3, "Championship", "championship", winner_place=1, loser_place=2),
-            _PlannedMatch(10, 3, "3rd Place", "placement", winner_place=3, loser_place=4),
-            _PlannedMatch(11, 3, "5th Place", "placement", winner_place=5, loser_place=6),
-            _PlannedMatch(12, 3, "7th Place", "placement", winner_place=7, loser_place=8),
-        )
-    raise PlayoffValidationError(("unsupported_playoff_size",))
+    return tuple(planned)
 
 
 def _apply_planned_seed_slots(
@@ -738,8 +708,6 @@ async def generate_playoff_bracket(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
-        if season.playoff_slots not in {2, 4, 6, 8}:
-            raise PlayoffValidationError(("unsupported_playoff_size",))
         existing_bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if existing_bracket is not None:
             raise PlayoffValidationError(
@@ -760,22 +728,39 @@ async def generate_playoff_bracket(
             matches=regular_matches,
             results=regular_results,
         )
-        if len(standings) < season.playoff_slots:
+        # Every player in the standings makes the playoffs, seeded by regular-season rank.
+        size = len(standings)
+        if size > MAX_PLAYOFF_PLAYERS:
+            raise PlayoffValidationError(
+                ("unsupported_playoff_size",),
+                code="playoff_field_too_large",
+                message=f"Playoffs support at most {MAX_PLAYOFF_PLAYERS} players.",
+            )
+        if size < 2:
             raise PlayoffValidationError(("not_enough_playoff_participants",))
+        planned_matches = _planned_matches(size)
 
         selected_rows: list[tuple[SeasonParticipant, User]] = []
         participants_by_user = {
             participant.user_id: participant for participant, _ in participant_rows
         }
         users_by_id = {user.id: user for _, user in participant_rows}
-        for row in standings[: season.playoff_slots]:
+        for row in standings:
             participant = participants_by_user.get(row.user.id)
             user = users_by_id.get(row.user.id)
             if participant is None or user is None:
                 continue
             selected_rows.append((participant, user))
-        if len(selected_rows) != season.playoff_slots:
+        if len(selected_rows) != size:
             raise PlayoffValidationError(("playoff_seed_resolution_failed",))
+        if season.playoff_start_date is not None:
+            needed_end_date = derive_playoff_end_date(
+                playoff_start_date=season.playoff_start_date,
+                player_count=size,
+            )
+            # A field bigger than planned pushes the end date out; it never moves earlier.
+            if season.playoff_end_date is None or season.playoff_end_date < needed_end_date:
+                season.playoff_end_date = needed_end_date
 
         schedule = SeasonSchedule(
             id=uuid.uuid4(),
@@ -783,13 +768,13 @@ async def generate_playoff_bracket(
             kind=SeasonScheduleKind.PLAYOFF,
             status=SeasonScheduleStatus.DRAFT,
             version=1,
-            metadata_json={"source": "playoff_generation", "size": season.playoff_slots},
+            metadata_json={"source": "playoff_generation", "size": size},
         )
         db.add(schedule)
         # The models declare no relationship(), so the flush cannot order INSERTs by foreign
         # key: each step flushes the rows that later steps reference.
         await db.flush()
-        max_round = max(match.round_number for match in _planned_matches(season.playoff_slots))
+        max_round = max(match.round_number for match in planned_matches)
         rounds = tuple(
             SeasonScheduleRound(
                 id=uuid.uuid4(),
@@ -809,7 +794,7 @@ async def generate_playoff_bracket(
             season_id=season.id,
             schedule_id=schedule.id,
             status=SeasonPlayoffBracketStatus.DRAFT,
-            size=season.playoff_slots,
+            size=size,
             generated_at=timestamp,
             generated_by_user_id=actor_user_id,
             metadata_json={},
@@ -840,7 +825,7 @@ async def generate_playoff_bracket(
 
         seed_by_number, _ = _seed_maps(tuple(seeds))
         playoff_matches: list[SeasonPlayoffMatch] = []
-        for planned in _planned_matches(season.playoff_slots):
+        for planned in planned_matches:
             player_one_seed = (
                 seed_by_number.get(planned.player_one_seed)
                 if planned.player_one_seed is not None
@@ -890,7 +875,7 @@ async def generate_playoff_bracket(
         await db.flush()
 
         matches_by_number = {match.match_number: match for match in playoff_matches}
-        for planned in _planned_matches(season.playoff_slots):
+        for planned in planned_matches:
             playoff_match = matches_by_number[planned.match_number]
             if planned.winner_to_match is not None:
                 playoff_match.winner_to_match_id = matches_by_number[planned.winner_to_match].id
@@ -906,7 +891,7 @@ async def generate_playoff_bracket(
             title="Playoff bracket generated",
             body=f"A playoff bracket was generated for {season.name}.",
             resource_id=bracket.id,
-            metadata={"status": "draft", "size": season.playoff_slots},
+            metadata={"status": "draft", "size": size},
         )
         await write_audit_event(
             db,
@@ -917,7 +902,7 @@ async def generate_playoff_bracket(
             resource_id=bracket.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={"size": season.playoff_slots},
+            metadata={"size": size},
         )
         await db.flush()
         await db.commit()
@@ -1427,7 +1412,12 @@ async def finalize_playoff_bracket(
             raise PlayoffValidationError(("playoff_bracket_not_published",))
         matches = await _load_bracket_matches(db, bracket_id=bracket.id)
         seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
-        final_matches = [match for match in matches if match.winner_place is not None]
+        # A play-in places only its loser, so a loser place alone also makes a final match.
+        final_matches = [
+            match
+            for match in matches
+            if match.winner_place is not None or match.loser_place is not None
+        ]
         if not final_matches or any(match.winner_user_id is None for match in final_matches):
             raise PlayoffValidationError(("playoff_placement_matches_unresolved",))
 

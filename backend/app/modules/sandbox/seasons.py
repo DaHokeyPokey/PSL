@@ -45,7 +45,7 @@ def _playoff_end_date(season: Season) -> date | None:
         return season.playoff_end_date
     return derive_playoff_end_date(
         playoff_start_date=season.playoff_start_date,
-        playoff_slots=season.playoff_slots,
+        player_count=season.participant_limit,
     )
 
 

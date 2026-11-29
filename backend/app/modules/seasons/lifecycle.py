@@ -263,7 +263,7 @@ def _season_completion_date(season: Season) -> date:
     if season.playoff_start_date is not None:
         return derive_playoff_end_date(
             playoff_start_date=season.playoff_start_date,
-            playoff_slots=season.playoff_slots,
+            player_count=season.participant_limit,
         )
     return season.season_end_date or season.season_start_date or date.min
 
@@ -976,7 +976,7 @@ async def publish_season(
         if season.playoff_start_date is not None and season.playoff_end_date is None:
             season.playoff_end_date = derive_playoff_end_date(
                 playoff_start_date=season.playoff_start_date,
-                playoff_slots=season.playoff_slots,
+                player_count=season.participant_limit,
             )
         _validate_settings(
             season_start_date=season.season_start_date,

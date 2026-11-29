@@ -369,14 +369,16 @@ async def _season_removal_open(
         season, now=now
     ) and not await _has_published_regular_schedule(db, season_id=season.id)
 
-def _playoff_round_count(playoff_slots: int) -> int:
-    if playoff_slots == 6:
-        return 3
-    return max(1, playoff_slots.bit_length() - 1)
+def _playoff_round_count(player_count: int) -> int:
+    # Everyone plays: an odd field adds a play-in week before the bracket of the even remainder.
+    if player_count <= 2:
+        return 1
+    bracket_size = player_count - player_count % 2
+    return (bracket_size - 1).bit_length() + player_count % 2
 
-def derive_playoff_end_date(*, playoff_start_date: date, playoff_slots: int) -> date:
+def derive_playoff_end_date(*, playoff_start_date: date, player_count: int) -> date:
     championship_round_date = playoff_start_date + timedelta(
-        days=7 * (_playoff_round_count(playoff_slots) - 1)
+        days=7 * (_playoff_round_count(player_count) - 1)
     )
     return championship_round_date + timedelta(days=1)
 
@@ -387,7 +389,7 @@ def _season_lifecycle_window(season: Season) -> tuple[date, date] | None:
     if playoff_end_date is None and season.playoff_start_date is not None:
         playoff_end_date = derive_playoff_end_date(
             playoff_start_date=season.playoff_start_date,
-            playoff_slots=season.playoff_slots,
+            player_count=season.participant_limit,
         )
     if playoff_end_date is None:
         return None
@@ -514,7 +516,7 @@ def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLi
     if playoff_start_date is not None and playoff_end_date is None:
         playoff_end_date = derive_playoff_end_date(
             playoff_start_date=playoff_start_date,
-            playoff_slots=season.playoff_slots,
+            player_count=season.participant_limit,
         )
     auto_archive_due_at = (
         playoff_end_date + ARCHIVE_GRACE_PERIOD if playoff_end_date is not None else None
