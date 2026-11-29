@@ -18,6 +18,7 @@ from app.modules.seasons.models import (
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -88,6 +89,8 @@ class WeeklyIntakeAllowance:
     season_submitted_cards: int
     season_remaining_cards: int
     eligible: bool
+    # Internal, not in the API: the season card limit cut this bye week's allowance short.
+    season_limited: bool = False
 
 
 @dataclass(frozen=True)
@@ -427,12 +430,39 @@ async def _load_post_match_allowance_cards(
     return _PACK_SIZE if winner_user_id == owner_user_id else _PACK_SIZE * 2
 
 
+async def _has_regular_season_bye(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> bool:
+    result = await db.execute(
+        select(SeasonMatch.id)
+        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        .where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            SeasonMatch.schedule_id == SeasonSchedule.id,
+            SeasonScheduleRound.round_number == week_number,
+            SeasonMatch.is_bye.is_(True),
+            SeasonMatch.bye_user_id == owner_user_id,
+            SeasonMatch.status != SeasonMatchStatus.CANCELLED,
+        )
+        .limit(1)
+    )
+    return result.scalars().first() is not None
+
+
 async def _weekly_intake_allowance_for_owner(
     db: CardPoolDbSession,
     *,
     season: Season,
     owner_user_id: uuid.UUID,
     week_number: int,
+    timestamp: datetime,
 ) -> WeeklyIntakeAllowance:
     if week_number == 1:
         allowance_cards = season.initial_pack_count * _PACK_SIZE
@@ -455,6 +485,25 @@ async def _weekly_intake_allowance_for_owner(
         owner_user_id=owner_user_id,
     )
     season_card_cap = season.season_pack_count * _PACK_SIZE
+    season_limited = False
+    # The bye lookup goes first, so a round with no bye (any out-of-range week) never builds
+    # a date. Week N starts when week N - 1 ends; a bye pack is not given out before its week.
+    if (
+        await _has_regular_season_bye(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+        )
+        and season.season_start_date is not None
+        and _business_today(timestamp) >= _week_end_date(season=season, week_number=week_number - 1)
+    ):
+        # A bye week's whole allowance stops at the season cards left. This week's own adds
+        # are left out so they do not shrink it.
+        season_cards_before_this_week = season_submitted_cards - submitted_cards
+        season_cards_left = max(season_card_cap - season_cards_before_this_week, 0)
+        season_limited = season_cards_left < allowance_cards + _PACK_SIZE
+        allowance_cards = min(allowance_cards + _PACK_SIZE, season_cards_left)
     remaining_cards = max(allowance_cards - submitted_cards, 0)
     season_remaining_cards = max(season_card_cap - season_submitted_cards, 0)
     return WeeklyIntakeAllowance(
@@ -466,6 +515,7 @@ async def _weekly_intake_allowance_for_owner(
         season_submitted_cards=season_submitted_cards,
         season_remaining_cards=season_remaining_cards,
         eligible=min(remaining_cards, season_remaining_cards) > 0,
+        season_limited=season_limited,
     )
 
 
@@ -476,12 +526,17 @@ def _validate_allowance_for_delta(
 ) -> None:
     if quantity_delta <= 0:
         return
-    if allowance.submitted_cards + quantity_delta > allowance.allowance_cards:
+    over_allowance = allowance.submitted_cards + quantity_delta > allowance.allowance_cards
+    # A bye week the season limit cut short reports that limit instead.
+    if over_allowance and not allowance.season_limited:
         raise CardPoolValidationError(
             code="weekly_intake_allowance_exceeded",
             message="Weekly intake allowance exceeded.",
         )
-    if allowance.season_submitted_cards + quantity_delta > allowance.season_card_cap:
+    if (
+        over_allowance
+        or allowance.season_submitted_cards + quantity_delta > allowance.season_card_cap
+    ):
         raise CardPoolValidationError(
             code="season_card_limit_exceeded",
             message="Season card limit exceeded.",
@@ -833,6 +888,7 @@ async def _record_weekly_intake_for_owner(
             season=season,
             owner_user_id=owner_user_id,
             week_number=week_number,
+            timestamp=timestamp,
         )
         _validate_allowance_for_delta(allowance=allowance, quantity_delta=quantity_delta)
 
@@ -926,6 +982,7 @@ async def _weekly_submission_for_owner(
     season: Season,
     owner_user_id: uuid.UUID,
     week_number: int,
+    timestamp: datetime,
 ) -> WeeklySubmission:
     quantities = await _load_weekly_submission_quantities(
         db,
@@ -952,6 +1009,7 @@ async def _weekly_submission_for_owner(
         season=season,
         owner_user_id=owner_user_id,
         week_number=week_number,
+        timestamp=timestamp,
     )
     return WeeklySubmission(
         week_number=week_number,
@@ -983,6 +1041,7 @@ async def get_weekly_submission(
         season=season,
         owner_user_id=actor_user_id,
         week_number=week_number,
+        timestamp=utc_now(),
     )
 
 
@@ -1090,6 +1149,7 @@ async def upsert_weekly_submission(
             season=season,
             owner_user_id=actor_user_id,
             week_number=week_number,
+            timestamp=timestamp,
         )
         await db.commit()
         return result
@@ -1105,6 +1165,7 @@ async def get_weekly_intake_allowance(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
     week_number: int,
+    now: datetime | None = None,
 ) -> WeeklyIntakeAllowance:
     _validate_week_number(week_number)
     season = await _load_season(db, season_id=season_id)
@@ -1121,6 +1182,7 @@ async def get_weekly_intake_allowance(
         season=season,
         owner_user_id=actor_user_id,
         week_number=week_number,
+        timestamp=now or utc_now(),
     )
 
 
