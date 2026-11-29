@@ -8,8 +8,41 @@ import { manaFontClassName } from "../../src/features/vault/VaultCardPresentatio
 const FRONTEND_ROOT = process.cwd();
 const SOURCE_ROOT = join(FRONTEND_ROOT, "src");
 
+const MANA_COLORS = ["W", "U", "B", "R", "G"];
+const MANA_HYBRID_PAIRS = ["W/U", "W/B", "U/B", "U/R", "B/R", "B/G", "R/W", "R/G", "G/W", "G/U"];
+// Two-part Scryfall symbols: the font draws a ::before and an ::after half.
+const SPLIT_MANA_SYMBOLS = [
+  ...MANA_HYBRID_PAIRS,
+  ...MANA_HYBRID_PAIRS.map((pair) => `${pair}/P`),
+  ...MANA_COLORS.map((color) => `2/${color}`),
+  ...MANA_COLORS.map((color) => `C/${color}`)
+];
+// Every Scryfall symbol family the Vault draws with the Mana font.
+const FONT_MANA_SYMBOLS = [
+  ...Array.from({ length: 21 }, (_, number) => String(number)),
+  ...MANA_COLORS,
+  "C",
+  "X",
+  "S",
+  "E",
+  "T",
+  "Q",
+  ...MANA_COLORS.map((color) => `${color}/P`),
+  ...SPLIT_MANA_SYMBOLS
+];
+const CARD_TYPES = ["creature", "planeswalker", "battle", "instant", "sorcery", "artifact", "enchantment", "land"];
+
 function sourceFile(relativePath: string): string {
   return readFileSync(join(SOURCE_ROOT, relativePath), "utf8");
+}
+
+// Exact selectors, so ".ms-wu::before" is not satisfied by ".ms-cost.ms-wu::before".
+function cssSelectors(css: string): Set<string> {
+  return new Set(
+    [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((rule) =>
+      (rule[1] ?? "").split(",").map((selector) => selector.trim())
+    )
+  );
 }
 
 describe("frontend payload contracts", () => {
@@ -33,13 +66,21 @@ describe("frontend payload contracts", () => {
 
     // The full upstream mana.css is about 54 KB; the card-symbol subset is about 11 KB.
     expect(statSync(manaPath).size).toBeLessThan(16_000);
-    // Every Scryfall symbol the Vault draws with the font needs its glyph rule.
-    for (const symbol of ["W", "0", "2", "20", "X", "C", "S", "E", "T", "Q", "W/U", "G/U", "2/W", "C/G", "W/P", "G/U/P"]) {
-      expect(manaCss).toContain(`.ms-${manaFontClassName(symbol)}::before`);
-    }
-    for (const type of ["creature", "planeswalker", "battle", "instant", "sorcery", "artifact", "enchantment", "land"]) {
-      expect(manaCss).toContain(`.ms-${type}::before`);
-    }
+    // manaFontClassName accepts one class per symbol in these families: 67 in all.
+    const fontClasses = FONT_MANA_SYMBOLS.map((symbol) => manaFontClassName(symbol));
+    expect(fontClasses).not.toContain(null);
+    expect(new Set(fontClasses).size).toBe(67);
+    // Every symbol needs its glyph rule, and a split symbol also needs its second-half glyph and cost layer.
+    const selectors = cssSelectors(manaCss);
+    const missingSelectors = [
+      ...fontClasses.map((fontClass) => `.ms-${fontClass}::before`),
+      ...SPLIT_MANA_SYMBOLS.map((symbol) => manaFontClassName(symbol)).flatMap((fontClass) => [
+        `.ms-${fontClass}::after`,
+        `.ms-cost.ms-${fontClass}::after`
+      ]),
+      ...CARD_TYPES.map((type) => `.ms-${type}::before`)
+    ].filter((selector) => !selectors.has(selector));
+    expect(missingSelectors).toEqual([]);
     expect(manaCss).toContain(".ms-cost.ms-wu, .ms-cost.ms-wb");
     expect(manaCss).toContain(".ms-cost.ms-s::after");
     expect(manaCss).toContain('src: url("../fonts/mana.woff2?v=1.18.0") format("woff2");');
