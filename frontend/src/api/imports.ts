@@ -25,11 +25,13 @@ export type ImportPreview = CamelCased<Schemas["ImportPreviewResponse"]>;
 export type ImportCommitRow = CamelCased<Schemas["ImportCommitRow"]>;
 export type ImportDeckCommitPayload = CamelCased<Schemas["ImportDeckCommitRequest"]>;
 
+// A Weekly Add preview (`season_weekly_add`) also sends its season, whose sets the rows are matched to.
 export async function previewImportText(
   destination: ImportDestination,
-  text: string
+  text: string,
+  seasonId?: string
 ): Promise<ImportPreview> {
-  const body: Schemas["ImportTextPreviewRequest"] = { destination, text };
+  const body: Schemas["ImportTextPreviewRequest"] = { destination, text, season_id: seasonId };
   const response = await apiFetch<unknown>("/imports/preview", { body, method: "POST" });
   return normalizePreviewEnvelope(response);
 }
@@ -38,11 +40,15 @@ export async function previewImportText(
 export async function previewImportFile(
   destination: ImportDestination,
   file: File,
-  worksheet?: FilePreviewQuery["worksheet"]
+  worksheet?: FilePreviewQuery["worksheet"],
+  seasonId?: string
 ): Promise<ImportPreview> {
   const query = new URLSearchParams({ destination, filename: file.name });
   if (worksheet !== undefined && worksheet !== null) {
     query.set("worksheet", String(worksheet));
+  }
+  if (seasonId) {
+    query.set("season_id", seasonId);
   }
   const response = await apiFetch<unknown>(`/imports/preview/file?${query.toString()}`, {
     body: file,

@@ -505,6 +505,8 @@ export interface paths {
         /**
          * Preview File Import
          * @description Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.
+         *
+         *     `season_id` is required for `season_weekly_add`, whose rows are matched to that season's sets.
          */
         post: operations["preview_file_import_api_v1_imports_preview_file_post"];
         delete?: never;
@@ -2364,7 +2366,7 @@ export interface components {
          * @description Where resolved rows are headed; it sets the printing policy (#110, AID-048).
          * @enum {string}
          */
-        ImportDestination: "profile_vault" | "profile_deck";
+        ImportDestination: "profile_vault" | "profile_deck" | "season_weekly_add";
         /** ImportPreviewCounts */
         ImportPreviewCounts: {
             /**
@@ -2522,6 +2524,8 @@ export interface components {
         /** ImportTextPreviewRequest */
         ImportTextPreviewRequest: {
             destination: components["schemas"]["ImportDestination"];
+            /** Season Id */
+            season_id?: string | null;
             /** Text */
             text: string;
         };
@@ -7989,6 +7993,7 @@ export interface operations {
             query: {
                 destination: components["schemas"]["ImportDestination"];
                 filename: string;
+                season_id?: string | null;
                 worksheet?: number | null;
             };
             header?: never;

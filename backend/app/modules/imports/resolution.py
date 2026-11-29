@@ -24,12 +24,16 @@ printing id), so the pick is the same on every run. The row keeps its candidates
 and count so the user can choose another before committing; the suggestion is not
 proof of ownership. Ambiguous or conflicting identifiers are never inferred, and
 EXACT and UNRESOLVED rows pass through unchanged.
+
+A Weekly Add import (#248) keeps the strict result too, matched only against the
+season's sets: a printing outside them is never resolved or a candidate, and is
+dropped before the candidate cap and the one-printing-is-exact rule.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -71,9 +75,9 @@ _Key = tuple[str, str]
 
 
 async def resolve_exact_printings(
-    db: SearchDbSession, rows: Sequence[ImportRow]
+    db: SearchDbSession, rows: Sequence[ImportRow], *, season_set_ids: Set[UUID] | None = None
 ) -> tuple[RowResolution, ...]:
-    """Return one resolution per row, in row order."""
+    """Return one resolution per row, in row order; `season_set_ids` limits the sets matched."""
     scryfall_ids = sorted({row.scryfall_id for row in rows if row.scryfall_id is not None})
     keys = sorted(
         {key for row in rows if (key := _set_number_key(row)) is not None and _matchable(*key)}
@@ -98,17 +102,17 @@ async def resolve_exact_printings(
         for card, set_record, allowed in result.all():
             key = (set_record.code.lower(), card.collector_number.lower())
             by_key[key].append((card, set_record, bool(allowed)))
-    return tuple(_resolve_row(row, by_scryfall_id, by_key) for row in rows)
+    return tuple(_resolve_row(row, by_scryfall_id, by_key, season_set_ids) for row in rows)
 
 
 async def resolve_printings(
-    db: SearchDbSession, rows: Sequence[ImportRow]
+    db: SearchDbSession, rows: Sequence[ImportRow], *, season_set_ids: Set[UUID] | None = None
 ) -> tuple[RowResolution, ...]:
     """Run the exact stage, then match names for rows it found no identifier on.
 
     Returns one resolution per row, in row order.
     """
-    resolutions = await resolve_exact_printings(db, rows)
+    resolutions = await resolve_exact_printings(db, rows, season_set_ids=season_set_ids)
     names = sorted(
         {name for resolution in resolutions if (name := _name_key(resolution)) and _matchable(name)}
     )
@@ -119,17 +123,22 @@ async def resolve_printings(
         result = await db.execute(_candidates().where(CardPrinting.search_name.in_(names)))
         for card, set_record, allowed in result.all():
             by_name[card.search_name].append((card, set_record, bool(allowed)))
-    return tuple(_resolve_name(resolution, by_name) for resolution in resolutions)
+    return tuple(_resolve_name(resolution, by_name, season_set_ids) for resolution in resolutions)
 
 
 async def resolve_for_destination(
-    db: SearchDbSession, rows: Sequence[ImportRow], destination: ImportDestination
+    db: SearchDbSession,
+    rows: Sequence[ImportRow],
+    destination: ImportDestination,
+    *,
+    season_set_ids: Set[UUID] | None = None,
 ) -> tuple[RowResolution, ...]:
     """Resolve the rows, then apply the destination's printing policy (AID-048).
 
+    `season_set_ids`, a Weekly Add import's season sets, limits the sets matched.
     Returns one resolution per row, in row order.
     """
-    resolutions = await resolve_printings(db, rows)
+    resolutions = await resolve_printings(db, rows, season_set_ids=season_set_ids)
     if destination is not ImportDestination.PROFILE_DECK:
         # The Vault records ownership, so it keeps the strict result; nothing is picked.
         return resolutions
@@ -181,6 +190,7 @@ def _resolve_row(
     row: ImportRow,
     by_scryfall_id: dict[UUID, _Candidate],
     by_key: dict[_Key, list[_Candidate]],
+    season_set_ids: Set[UUID] | None,
 ) -> RowResolution:
     key = _set_number_key(row)
     key_matches = by_key.get(key, []) if key is not None else []
@@ -201,7 +211,7 @@ def _resolve_row(
                 "import_conflicting_identifiers",
                 "The Scryfall ID and the set code and collector number name different printings.",
             )
-        return _found(row, candidate)
+        return _found(row, candidate, season_set_ids)
     if key is None:
         return _issue(
             row,
@@ -230,10 +240,12 @@ def _resolve_row(
             "import_ambiguous_printing",
             "More than one PSL printing has this set code and collector number.",
         )
-    return _found(row, key_matches[0])
+    return _found(row, key_matches[0], season_set_ids)
 
 
-def _found(row: ImportRow, candidate: _Candidate) -> RowResolution:
+def _found(
+    row: ImportRow, candidate: _Candidate, season_set_ids: Set[UUID] | None
+) -> RowResolution:
     card, set_record, allowed = candidate
     if not allowed:
         return _issue(
@@ -242,6 +254,8 @@ def _found(row: ImportRow, candidate: _Candidate) -> RowResolution:
             "import_printing_not_allowed",
             "This printing is not available in PSL.",
         )
+    if not _in_season(candidate, season_set_ids):
+        return _not_in_season(row)
     return RowResolution(
         row=row,
         status=ResolutionStatus.EXACT,
@@ -257,7 +271,11 @@ def _name_key(resolution: RowResolution) -> str | None:
     return _normalized_query(resolution.row.card_name or "") or None
 
 
-def _resolve_name(resolution: RowResolution, by_name: dict[str, list[_Candidate]]) -> RowResolution:
+def _resolve_name(
+    resolution: RowResolution,
+    by_name: dict[str, list[_Candidate]],
+    season_set_ids: Set[UUID] | None,
+) -> RowResolution:
     name = _name_key(resolution)
     if name is None:
         return resolution
@@ -270,12 +288,14 @@ def _resolve_name(resolution: RowResolution, by_name: dict[str, list[_Candidate]
             "The card name has characters that cannot be matched.",
         )
     matches = by_name.get(name, [])
+    usable = [m for m in matches if m[2]]
+    in_season = [m for m in usable if _in_season(m, season_set_ids)]
     set_code = (row.set_code or "").strip().lower()
     # The set code narrows the match; when it finds no allowed printing, any set may.
-    allowed = [m for m in matches if m[2] and m[1].code.lower() == set_code] or [
-        m for m in matches if m[2]
-    ]
+    allowed = [m for m in in_season if m[1].code.lower() == set_code] or in_season
     if not allowed:
+        if usable:
+            return _not_in_season(row)
         if matches:
             return _issue(
                 row,
@@ -290,7 +310,7 @@ def _resolve_name(resolution: RowResolution, by_name: dict[str, list[_Candidate]
             "No PSL printing has this card name.",
         )
     if len(allowed) == 1:
-        return _found(row, allowed[0])
+        return _found(row, allowed[0], season_set_ids)
     allowed.sort(key=_candidate_order)
     return RowResolution(
         row=row,
@@ -305,6 +325,19 @@ def _resolve_name(resolution: RowResolution, by_name: dict[str, list[_Candidate]
             for card, set_record, _ in allowed[:CANDIDATE_LIMIT]
         ),
         candidate_count=len(allowed),
+    )
+
+
+def _in_season(candidate: _Candidate, season_set_ids: Set[UUID] | None) -> bool:
+    return season_set_ids is None or candidate[1].id in season_set_ids
+
+
+def _not_in_season(row: ImportRow) -> RowResolution:
+    return _issue(
+        row,
+        ResolutionStatus.UNRESOLVED,
+        "import_printing_not_in_season",
+        "Not in this season's sets.",
     )
 
 

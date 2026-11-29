@@ -25,10 +25,20 @@ from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
+from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
 from app.modules.imports import limits, routes
 from app.modules.imports.domain import ImportDestination
+from app.modules.seasons.models import (
+    Season,
+    SeasonAdditionalSet,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+)
+from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.fixtures.imports.xlsx import workbooks
 from tests.support.import_fakes import FakeImportRateLimiter
@@ -36,6 +46,7 @@ from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
     _insert_sqlite_row,
+    _season,
     _set_record,
     _user,
     _uuid_sql,
@@ -119,6 +130,9 @@ def catalog() -> Generator[Catalog]:
                 ProfileDeck,
                 ProfileDeckCard,
                 SeasonCardPoolEntry,
+                Season,
+                SeasonParticipant,
+                SeasonAdditionalSet,
             ),
         )
         session.add_all([new, old])
@@ -149,8 +163,13 @@ def _preview(response: Any) -> dict[str, Any]:
     return preview
 
 
-def _post_text(destination: str = "profile_vault", body: str = PASTED) -> Any:
-    return TestClient(app).post(TEXT_URL, json={"text": body, "destination": destination})
+def _post_text(
+    destination: str = "profile_vault", body: str = PASTED, *, season_id: uuid.UUID | None = None
+) -> Any:
+    payload = {"text": body, "destination": destination}
+    if season_id is not None:
+        payload["season_id"] = str(season_id)
+    return TestClient(app).post(TEXT_URL, json=payload)
 
 
 def _post_file(
@@ -159,10 +178,13 @@ def _post_file(
     *,
     destination: str = "profile_vault",
     worksheet: int | None = None,
+    season_id: uuid.UUID | None = None,
 ) -> Any:
     params: dict[str, object] = {"destination": destination, "filename": filename}
     if worksheet is not None:
         params["worksheet"] = worksheet
+    if season_id is not None:
+        params["season_id"] = str(season_id)
     return TestClient(app).post(
         FILE_URL,
         params=params,
@@ -449,7 +471,11 @@ def test_preview_requires_a_verified_email(catalog: Catalog) -> None:
 
 @pytest.mark.parametrize(
     ("destination", "granted"),
-    [("profile_vault", "profile_decks.write"), ("profile_deck", "profile_vault.write")],
+    [
+        ("profile_vault", "profile_decks.write"),
+        ("profile_deck", "profile_vault.write"),
+        ("season_weekly_add", "profile_vault.write"),
+    ],
 )
 def test_preview_requires_the_destination_write_permission(
     catalog: Catalog, parse_calls: list[object], destination: str, granted: str
@@ -531,4 +557,138 @@ def test_openapi_documents_the_raw_file_body() -> None:
         "destination",
         "filename",
         "worksheet",
+        "season_id",
     }
+
+
+@dataclass(frozen=True)
+class WeeklyAddSeason:
+    id: uuid.UUID
+    member: User
+    printings: dict[str, CardPrinting]
+
+
+@pytest.fixture
+def season(catalog: Catalog) -> WeeklyAddSeason:
+    """An active season on the catalog's New Set, with an additional Extra Set (#248)."""
+    session = catalog.session
+    extra = _set_record(code="ext", name="Extra Set", released_at=date(2024, 1, 1))
+    member = _user()
+    record = _season(catalog.printings["opt"].set_id, member.id, status=SeasonStatus.ACTIVE)
+    printings = {
+        "counterspell": _printing(extra.id, "5", "Counterspell"),
+        "bolt_extra": _printing(extra.id, "6", "Lightning Bolt"),
+    }
+    session.add_all([extra, record])
+    session.flush()
+    session.add_all(
+        [
+            *printings.values(),
+            SeasonAdditionalSet(season_id=record.id, set_id=extra.id, position=0),
+            SeasonParticipant(
+                season_id=record.id,
+                user_id=member.id,
+                role=SeasonParticipantRole.MEMBER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="invite",
+            ),
+        ]
+    )
+    session.commit()
+    session.expunge_all()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_vault.write",), user=member
+    )
+    return WeeklyAddSeason(id=record.id, member=member, printings=printings)
+
+
+WEEKLY_ADD = "4 Lightning Bolt\n1 Opt\n2 Counterspell\n1 Pyroblast\n"
+NOT_IN_SEASON = {"code": "import_printing_not_in_season", "message": "Not in this season's sets."}
+
+
+def test_weekly_add_text_preview_matches_only_the_season_sets(
+    catalog: Catalog, season: WeeklyAddSeason
+) -> None:
+    catalog.statements.clear()
+
+    preview = _preview(_post_text("season_weekly_add", WEEKLY_ADD, season_id=season.id))
+
+    assert preview["destination"] == "season_weekly_add"
+    assert preview["counts"] == _counts(exact=2, ambiguous=1, unresolved=1)
+    bolt, opt, counterspell, pyroblast = preview["rows"]
+    assert bolt["section"] == "collection"
+    # Ambiguous names offer only season printings: the Old Set bolt is never a candidate.
+    assert bolt["status"] == "ambiguous"
+    assert bolt["printing"] is None
+    assert bolt["candidate_count"] == 2
+    assert [candidate["id"] for candidate in bolt["candidates"]] == [
+        str(catalog.printings["bolt_new"].id),
+        str(season.printings["bolt_extra"].id),
+    ]
+    # The primary set and the additional set both count.
+    assert opt["printing"]["id"] == str(catalog.printings["opt"].id)
+    assert counterspell["printing"]["id"] == str(season.printings["counterspell"].id)
+    assert pyroblast["status"] == "unresolved"
+    assert pyroblast["printing"] is None
+    assert pyroblast["issue"] == NOT_IN_SEASON
+    # Preview only: nothing is written to the season pool or anywhere else.
+    assert all(statement.lstrip().upper().startswith("SELECT") for statement in catalog.statements)
+    assert catalog.db.added == []
+    assert catalog.db.flush_count == 0
+
+
+def test_weekly_add_file_preview_matches_only_the_season_sets(
+    catalog: Catalog, season: WeeklyAddSeason
+) -> None:
+    data = b"Name,Quantity,Set,Collector Number\nPyroblast,1,old,4\nCounterspell,2,ext,5\n"
+
+    preview = _preview(
+        _post_file(data, "cards.csv", destination="season_weekly_add", season_id=season.id)
+    )
+
+    assert preview["destination"] == "season_weekly_add"
+    pyroblast, counterspell = preview["rows"]
+    assert (pyroblast["status"], pyroblast["issue"]) == ("unresolved", NOT_IN_SEASON)
+    assert counterspell["status"] == "exact"
+    assert counterspell["printing"]["id"] == str(season.printings["counterspell"].id)
+
+
+def test_weekly_add_preview_needs_a_season_id(
+    catalog: Catalog, season: WeeklyAddSeason, parse_calls: list[object]
+) -> None:
+    for response in (
+        _post_text("season_weekly_add", WEEKLY_ADD),
+        _post_file(b"1 Opt\n", "deck.txt", destination="season_weekly_add"),
+    ):
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "import_season_required"
+    assert parse_calls == []
+
+
+def test_weekly_add_preview_is_not_found_for_a_non_member(
+    catalog: Catalog, season: WeeklyAddSeason, parse_calls: list[object]
+) -> None:
+    outsider = _verified_context(permissions=("season_vault.write",))
+    app.dependency_overrides[require_verified_user] = lambda: outsider
+
+    for season_id in (season.id, uuid.uuid4()):
+        for response in (
+            _post_text("season_weekly_add", WEEKLY_ADD, season_id=season_id),
+            _post_file(
+                b"1 Opt\n", "deck.txt", destination="season_weekly_add", season_id=season_id
+            ),
+        ):
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "card_pool_not_found"
+    assert parse_calls == []
+
+
+def test_weekly_add_preview_is_open_to_an_admin_outside_the_season(
+    catalog: Catalog, season: WeeklyAddSeason
+) -> None:
+    admin = _verified_context(roles=(GlobalRole.ADMIN,), permissions=("season_vault.write",))
+    app.dependency_overrides[require_verified_user] = lambda: admin
+
+    preview = _preview(_post_text("season_weekly_add", WEEKLY_ADD, season_id=season.id))
+
+    assert preview["rows"][3]["issue"] == NOT_IN_SEASON

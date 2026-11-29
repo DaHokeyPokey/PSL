@@ -16,9 +16,11 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ImportPreviewReview } from "./ImportPreviewReview";
 import {
   importCommitRows,
+  importedPrintingRows,
   importReadiness,
   initialRowStates,
   sectionExclusionReason,
+  type ImportedPrintingRow,
   type ImportRowState
 } from "./importReconciliation";
 import { safeVaultPersistenceError } from "./VaultCardPresentation";
@@ -72,26 +74,32 @@ function countOf(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-export function ImportWizardDialog({
-  onClose,
-  onDeckImported,
-  onOpenDeck,
-  onVaultImported,
-  vaultIsDirty
-}: {
-  onClose: () => void;
+type ProfileImport = {
   // The page takes what a commit returned, so it never shows or saves a stale Vault or deck list (AID-097).
   onDeckImported: (deck: ProfileDeckSummary) => void;
   onOpenDeck: (deckId: string) => void;
   onVaultImported: (vault: ProfileVaultDetail) => void;
   // A Vault save replaces the whole Vault, so a Vault import waits until unsaved edits are saved.
   vaultIsDirty: boolean;
-}) {
+  weeklyAdd?: undefined;
+};
+
+// Weekly Add (#248): a fixed destination, and confirming hands the rows to the page; nothing is committed here.
+export type WeeklyAddImport = {
+  seasonId: string;
+  // What the Weekly Add draft leaves, counted as its save counts it (AID-105).
+  cardsLeftThisWeek: number;
+  cardsLeftThisSeason: number;
+  onConfirm: (rows: ImportedPrintingRow[]) => void;
+};
+
+export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImport | { weeklyAdd: WeeklyAddImport })) {
+  const { onClose, weeklyAdd } = props;
   const [source, setSource] = useState<ImportSource>("text");
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [destination, setDestination] = useState<ImportDestination | null>(null);
+  const [destination, setDestination] = useState<ImportDestination | null>(weeklyAdd ? "season_weekly_add" : null);
   const [isPending, setIsPending] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   // No preview is the source step; the preview's status picks the next step (#118 worksheet, #119 review).
@@ -113,12 +121,29 @@ export function ImportWizardDialog({
   const commitAlertRef = useRef<HTMLDivElement>(null);
 
   const hasSource = source === "text" ? text.trim().length > 0 : file !== null;
-  const destinationLabel = DESTINATIONS.find((option) => option.value === preview?.destination)?.label;
+  const destinationLabel = weeklyAdd
+    ? "Weekly Add"
+    : DESTINATIONS.find((option) => option.value === preview?.destination)?.label;
   const isReady = preview !== null && importReadiness(preview, rowStates).ready;
   const commitRows = preview ? importCommitRows(preview, rowStates) : [];
+  const importTotal = commitRows.reduce((total, row) => total + row.quantity, 0);
+  const weeklyAddOverage = !weeklyAdd
+    ? null
+    : importTotal > weeklyAdd.cardsLeftThisWeek
+      ? `Too many cards to import: ${weeklyAdd.cardsLeftThisWeek} left this week.`
+      : importTotal > weeklyAdd.cardsLeftThisSeason
+        ? `Too many cards to import: ${weeklyAdd.cardsLeftThisSeason} left this season.`
+        : null;
   const isVaultImport = preview?.destination === "profile_vault";
+  const isDeckImport = preview?.destination === "profile_deck";
   const canCommit =
-    isReady && !commitError?.outcomeUnknown && (isVaultImport ? !vaultIsDirty : deckName.trim().length > 0);
+    isReady &&
+    !commitError?.outcomeUnknown &&
+    (props.weeklyAdd !== undefined
+      ? weeklyAddOverage === null
+      : isVaultImport
+        ? !props.vaultIsDirty
+        : deckName.trim().length > 0);
 
   function chooseSource(next: ImportSource) {
     // One source at a time, so a preview can never send stale input from the other one.
@@ -181,8 +206,8 @@ export function ImportWizardDialog({
     try {
       const next =
         source === "file" && file
-          ? await previewImportFile(destination, file, worksheet)
-          : await previewImportText(destination, text);
+          ? await previewImportFile(destination, file, worksheet, weeklyAdd?.seasonId)
+          : await previewImportText(destination, text, weeklyAdd?.seasonId);
       // A new worksheet list keeps the choice only while it still offers that sheet.
       if (!next.worksheets.some((sheet) => sheet.index === worksheet)) {
         setWorksheet(null);
@@ -219,6 +244,12 @@ export function ImportWizardDialog({
     if (isPending || !preview || !canCommit) {
       return;
     }
+    if (props.weeklyAdd !== undefined) {
+      // The rows only join the draft; the Weekly Add save stays the one write and check.
+      props.weeklyAdd.onConfirm(importedPrintingRows(preview, rowStates));
+      onClose();
+      return;
+    }
     // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
     event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
     setIsPending(true);
@@ -226,7 +257,7 @@ export function ImportWizardDialog({
     try {
       let next: ImportResult;
       if (preview.destination === "profile_vault") {
-        onVaultImported(await commitImportToProfileVault(commitRows));
+        props.onVaultImported(await commitImportToProfileVault(commitRows));
         next = {
           destination: "profile_vault",
           rows: commitRows.length,
@@ -238,7 +269,7 @@ export function ImportWizardDialog({
           name: deckName.trim(),
           rows: commitRows
         });
-        onDeckImported(deck);
+        props.onDeckImported(deck);
         next = { destination: "profile_deck", deck };
       }
       flushSync(() => setResult(next));
@@ -268,7 +299,8 @@ export function ImportWizardDialog({
 
   let content;
   let actions;
-  if (result) {
+  // Only a profile import has a result; a Weekly Add import closes on confirm.
+  if (result && props.weeklyAdd === undefined) {
     actions = (
       <>
         <button className="button psl-vault-action-button" onClick={onClose} type="button">
@@ -280,7 +312,7 @@ export function ImportWizardDialog({
             Open Vault
           </button>
         ) : (
-          <button className="button psl-vault-action-button" onClick={() => onOpenDeck(result.deck.id)} type="button">
+          <button className="button psl-vault-action-button" onClick={() => props.onOpenDeck(result.deck.id)} type="button">
             Open Deck
           </button>
         )}
@@ -392,7 +424,7 @@ export function ImportWizardDialog({
           key="commit"
           type="submit"
         >
-          {isPending ? "Importing…" : isVaultImport ? "Add to My Vault" : "Create Profile Deck"}
+          {isPending ? "Importing…" : weeklyAdd ? "Add to Weekly Add" : isVaultImport ? "Add to My Vault" : "Create Profile Deck"}
         </button>
       </>
     );
@@ -401,9 +433,16 @@ export function ImportWizardDialog({
         {/* Frozen while pending, and for good once the outcome is unknown, so nothing can resend the import. */}
         <fieldset className="psl-import-wizard" disabled={isPending || commitError?.outcomeUnknown}>
           <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-            {isVaultImport ? "Add these quantities to My Vault" : "Create a Profile Deck"}
+            {weeklyAdd
+              ? "Add these quantities to Weekly Add"
+              : isVaultImport
+                ? "Add these quantities to My Vault"
+                : "Create a Profile Deck"}
           </h3>
           {isVaultImport ? <p>These quantities are added to the cards already in My Vault.</p> : null}
+          {weeklyAdd ? (
+            <p>These quantities are added to your Weekly Add picks. Save Weekly Add to keep them.</p>
+          ) : null}
           <dl className="psl-import-summary">
             {summary.map(([term, value]) => (
               <div key={term}>
@@ -415,13 +454,13 @@ export function ImportWizardDialog({
           {notImported.length > 0 ? (
             <div className="notification is-warning is-light">
               <p>{`${countOf(notImported.length, "row")} will not be imported.`}</p>
-              {!isVaultImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
+              {isDeckImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
             </div>
           ) : null}
-          {isVaultImport && vaultIsDirty ? (
+          {props.weeklyAdd === undefined && isVaultImport && props.vaultIsDirty ? (
             <p className="notification is-warning is-light">Save your Vault changes before importing into My Vault.</p>
           ) : null}
-          {isVaultImport ? null : (
+          {!isDeckImport ? null : (
             <>
               <div className="field">
                 <label className="label" htmlFor="import-deck-name">
@@ -481,7 +520,7 @@ export function ImportWizardDialog({
         </button>
         <button
           className="button psl-vault-action-button"
-          disabled={!isReady}
+          disabled={!isReady || weeklyAddOverage !== null}
           onClick={() => showConfirmation(true)}
           type="button"
         >
@@ -490,13 +529,21 @@ export function ImportWizardDialog({
       </>
     );
     content = (
-      <ImportPreviewReview
-        destinationLabel={destinationLabel}
-        headingRef={stepHeadingRef}
-        onRowStatesChange={setRowStates}
-        preview={preview}
-        rowStates={rowStates}
-      />
+      <>
+        <ImportPreviewReview
+          destinationLabel={destinationLabel}
+          headingRef={stepHeadingRef}
+          onRowStatesChange={setRowStates}
+          preview={preview}
+          rowStates={rowStates}
+        />
+        {weeklyAdd ? (
+          <div aria-live="polite" className="psl-weekly-add-allowance">
+            <p>{`Import total: ${countOf(importTotal, "card")}. ${weeklyAdd.cardsLeftThisWeek} left this week, ${weeklyAdd.cardsLeftThisSeason} left this season.`}</p>
+            {weeklyAddOverage ? <p className="help is-danger">{weeklyAddOverage}</p> : null}
+          </div>
+        ) : null}
+      </>
     );
   } else {
     actions = (
@@ -519,7 +566,7 @@ export function ImportWizardDialog({
         {/* Frozen while pending: the request in flight was built from these inputs. */}
         <fieldset className="psl-import-wizard" disabled={isPending}>
           <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-            Choose a source and destination
+            {weeklyAdd ? "Choose a source" : "Choose a source and destination"}
           </h3>
           <fieldset className="psl-import-fieldset" role="radiogroup">
             <legend className="label">Source</legend>
@@ -587,20 +634,22 @@ export function ImportWizardDialog({
               {fileError}
             </p>
           ) : null}
-          <fieldset aria-required="true" className="psl-import-fieldset" role="radiogroup">
-            <legend className="label">Destination</legend>
-            {DESTINATIONS.map((option) => (
-              <label className="radio" key={option.value}>
-                <input
-                  checked={destination === option.value}
-                  name="import-destination"
-                  onChange={() => setDestination(option.value)}
-                  type="radio"
-                />
-                <span>{option.label}</span>
-              </label>
-            ))}
-          </fieldset>
+          {weeklyAdd ? null : (
+            <fieldset aria-required="true" className="psl-import-fieldset" role="radiogroup">
+              <legend className="label">Destination</legend>
+              {DESTINATIONS.map((option) => (
+                <label className="radio" key={option.value}>
+                  <input
+                    checked={destination === option.value}
+                    name="import-destination"
+                    onChange={() => setDestination(option.value)}
+                    type="radio"
+                  />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {previewAlert}
         </fieldset>
       </form>

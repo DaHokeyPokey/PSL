@@ -6,13 +6,16 @@ import-session or audit rows. One commit route adds reviewed rows to the caller'
 own Profile Vault, all of them or none; the other creates one new Profile Deck for
 the caller from reviewed rows, the deck and all its cards or nothing. Request bodies
 are never logged.
+
+A Weekly Add preview (#248) is matched to one season's sets and has no commit route:
+its rows join the player's Weekly Add draft, and saving that draft is the only write.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Set
 from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -49,18 +52,21 @@ from app.modules.imports.schemas import (
 from app.modules.imports.xlsx_parser import SheetChoice
 from app.modules.profile.schemas import ProfileVaultEnvelope
 from app.modules.vault import profile_vault
+from app.modules.vault import services as card_pool_services
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
 _KINDS = {
     ImportDestination.PROFILE_VAULT: ImportKind.COLLECTION,
     ImportDestination.PROFILE_DECK: ImportKind.DECK,
+    ImportDestination.SEASON_WEEKLY_ADD: ImportKind.COLLECTION,
 }
 # The permissions of the routes that will write the import (`save_profile_vault`,
-# `create_profile_deck`).
+# `create_profile_deck`, `upsert_weekly_submission`).
 _WRITE_PERMISSIONS = {
     ImportDestination.PROFILE_VAULT: "profile_vault.write",
     ImportDestination.PROFILE_DECK: "profile_decks.write",
+    ImportDestination.SEASON_WEEKLY_ADD: "season_vault.write",
 }
 _FILE_BODY = {
     "requestBody": {
@@ -136,10 +142,11 @@ _COMMIT_LIMIT = _rate_limited("import.commit")
 async def preview_text_import(
     payload: ImportTextPreviewRequest,
     context: AuthenticatedSessionContext = Depends(require_verified_user),
-    db: SearchDbSession = Depends(get_db_session),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> ImportPreviewEnvelope:
     await require_permission(_WRITE_PERMISSIONS[payload.destination])(context)
-    return await _preview(db, payload.destination, text=payload.text)
+    season_set_ids = await _season_set_ids(db, payload.destination, payload.season_id, context)
+    return await _preview(db, payload.destination, text=payload.text, season_set_ids=season_set_ids)
 
 
 @router.post(
@@ -153,13 +160,51 @@ async def preview_file_import(
     destination: ImportDestination,
     filename: str = Query(min_length=1, max_length=limits.MAX_FIELD_CHARS),
     worksheet: int | None = Query(default=None, ge=0),
+    season_id: uuid.UUID | None = None,
     context: AuthenticatedSessionContext = Depends(require_verified_user),
-    db: SearchDbSession = Depends(get_db_session),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> ImportPreviewEnvelope:
-    """Preview the raw file bytes in the request body; `filename`'s suffix picks the parser."""
+    """Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.
+
+    `season_id` is required for `season_weekly_add`, whose rows are matched to that season's sets.
+    """
     await require_permission(_WRITE_PERMISSIONS[destination])(context)
+    season_set_ids = await _season_set_ids(db, destination, season_id, context)
     data = await _read_import_body(request)
-    return await _preview(db, destination, data=data, filename=filename, worksheet=worksheet)
+    return await _preview(
+        db,
+        destination,
+        data=data,
+        filename=filename,
+        worksheet=worksheet,
+        season_set_ids=season_set_ids,
+    )
+
+
+async def _season_set_ids(
+    db: card_pool_services.CardPoolDbSession,
+    destination: ImportDestination,
+    season_id: uuid.UUID | None,
+    context: AuthenticatedSessionContext,
+) -> set[uuid.UUID] | None:
+    """A Weekly Add preview's season sets, for its members and admins only (D-040); else None."""
+    if destination is not ImportDestination.SEASON_WEEKLY_ADD:
+        return None
+    if season_id is None:
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="import_season_required",
+            message="Choose a season to import into.",
+        )
+    try:
+        return await card_pool_services.get_weekly_add_import_set_ids(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
 
 
 class _CappedBodyRoute(APIRoute):
@@ -324,6 +369,7 @@ async def _preview(
     data: bytes | None = None,
     filename: str | None = None,
     worksheet: int | None = None,
+    season_set_ids: Set[uuid.UUID] | None = None,
 ) -> ImportPreviewEnvelope:
     # Parsing a large workbook is CPU-bound; keep it off the event loop.
     parsed = await asyncio.to_thread(
@@ -345,7 +391,9 @@ async def _preview(
         if filename is None
         else ImportSourceFormat(filename.rpartition(".")[2].lower())
     )
-    resolutions = await resolve_for_destination(db, parsed.rows, destination)
+    resolutions = await resolve_for_destination(
+        db, parsed.rows, destination, season_set_ids=season_set_ids
+    )
     preview = ImportPreviewResponse.ready(
         destination=destination,
         source_format=source_format,
