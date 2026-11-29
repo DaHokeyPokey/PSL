@@ -1,7 +1,7 @@
 """repair profile vault season floors
 
 Revision ID: 20261128_0031
-Revises: 20261125_0029
+Revises: 20261128_0030
 Create Date: 2026-11-28 00:00:00.000000
 
 Cancelling a season deleted its season card pool rows without recalculating the
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "20261128_0031"
-down_revision: str | None = "20261125_0029"
+down_revision: str | None = "20261128_0030"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
