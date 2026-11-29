@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import {
+  CardTypeIcon,
   ManaCost,
   RarityTag,
   VaultCardImage,
@@ -110,7 +111,12 @@ export function VaultCardInspector({
           <div aria-label="Card rules" className="content psl-card-modal-details" role="group">
             <h2 className="psl-card-inspector-name">{displayName}</h2>
             {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
-            {faceDetails.typeLine ? <p className="psl-card-inspector-type-line">{faceDetails.typeLine}</p> : null}
+            {faceDetails.typeLine ? (
+              <p className="psl-card-inspector-type-line">
+                <CardTypeIcon typeLine={faceDetails.typeLine} />
+                {faceDetails.typeLine}
+              </p>
+            ) : null}
             {faceDetails.oracleText ? (
               <div className="psl-card-modal-oracle psl-card-inspector-oracle">
                 {oracleParagraphs(faceDetails.oracleText).map((paragraph, index) => (

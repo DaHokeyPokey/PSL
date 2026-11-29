@@ -843,15 +843,29 @@ export function ManaCost({ manaCost }: { manaCost: string }) {
 }
 
 export function ManaSymbol({ symbol }: { symbol: string }) {
+  const label = manaSymbolLabel(symbol);
+  const fontClassName = manaFontClassName(symbol);
+
+  if (fontClassName) {
+    return <span aria-label={label} className={`ms ms-cost ms-${fontClassName}`} role="img" title={label} />;
+  }
+
   return (
     <span
-      aria-label={manaSymbolLabel(symbol)}
+      aria-label={label}
       className={`psl-mana-symbol psl-mana-symbol-${manaSymbolClassName(symbol)}`}
-      title={manaSymbolLabel(symbol)}
+      title={label}
     >
       {symbol}
     </span>
   );
+}
+
+export function CardTypeIcon({ typeLine }: { typeLine: string | null }) {
+  const types = cardTypeTags(typeLine).map((type) => type.toLowerCase());
+  const iconType = CARD_TYPE_ICON_ORDER.find((type) => types.includes(type));
+
+  return iconType ? <i aria-hidden="true" className={`ms ms-${iconType} psl-card-type-icon`} /> : null;
 }
 
 export function RarityTag({ rarity }: { rarity: string }) {
@@ -1223,6 +1237,9 @@ export function cardTypeTags(typeLine: string | null): string[] {
     .filter(Boolean);
 }
 
+// One icon per card: the first main type in this order wins, so "Artifact Creature" shows creature.
+const CARD_TYPE_ICON_ORDER = ["creature", "planeswalker", "battle", "instant", "sorcery", "artifact", "enchantment", "land"];
+
 export function manaSymbols(manaCost: string): string[] {
   const matches = [...manaCost.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]?.trim()).filter(Boolean);
 
@@ -1235,6 +1252,30 @@ export function manaSymbols(manaCost: string): string[] {
 
 export function manaSymbolClassName(symbol: string): string {
   return symbol.replace(/[^a-zA-Z0-9]/g, "-").toUpperCase();
+}
+
+const MANA_COLORS = ["w", "u", "b", "r", "g"];
+const MANA_HYBRID_PAIRS = ["wu", "wb", "ub", "ur", "br", "bg", "rw", "rg", "gw", "gu"];
+// Keep in step with the glyph rules vendored in assets/mana-font/css/mana.css.
+const MANA_FONT_CLASS_NAMES = new Set([
+  ...Array.from({ length: 21 }, (_, number) => String(number)),
+  ...MANA_COLORS,
+  "c",
+  "x",
+  "s",
+  "e",
+  "tap",
+  "untap",
+  ...MANA_HYBRID_PAIRS,
+  ...MANA_HYBRID_PAIRS.map((pair) => `${pair}p`),
+  ...MANA_COLORS.flatMap((color) => [`2${color}`, `c${color}`, `${color}p`])
+]);
+
+// Scryfall symbol ("W/U", "2/W", "W/P", "T") to its Mana font class, or null when the vendored subset lacks it.
+export function manaFontClassName(symbol: string): string | null {
+  const key = symbol.replace(/\//g, "").toLowerCase();
+  const className = key === "t" ? "tap" : key === "q" ? "untap" : key;
+  return MANA_FONT_CLASS_NAMES.has(className) ? className : null;
 }
 
 export function manaSymbolLabel(symbol: string): string {

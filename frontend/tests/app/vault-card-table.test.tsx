@@ -97,7 +97,13 @@ describe("Vault card table view", () => {
     expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n {2}width: 1\.6rem;\n {2}height: 2\.25rem;/);
     const boltCells = within(tableRow(table, "Lightning Bolt")).getAllByRole("cell");
     expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
+    expect(within(boltCells[3] as HTMLElement).getByRole("img", { name: "red mana" }).className).toBe("ms ms-cost ms-r");
     expect(boltCells.slice(4, 9).map((cell) => cell.textContent)).toEqual(["1", "Instant", "M10", "Common", "3"]);
+    // A decorative card-type icon sits before the type text.
+    expect(boltCells[5]?.firstElementChild?.className).toBe("ms ms-instant psl-card-type-icon");
+    expect(boltCells[5]?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    const serraTypeCell = within(tableRow(table, "Serra Angel")).getAllByRole("cell")[5];
+    expect(serraTypeCell?.firstElementChild?.className).toBe("ms ms-creature psl-card-type-icon");
     expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(requestCount);
     expect(paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent).toBe(rangeText);

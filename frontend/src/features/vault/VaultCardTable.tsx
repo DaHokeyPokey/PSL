@@ -1,7 +1,7 @@
 import { Minus, Plus, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent } from "react";
 
-import { ManaCost, vaultCardFaceImageUri } from "./VaultCardPresentation";
+import { CardTypeIcon, ManaCost, vaultCardFaceImageUri } from "./VaultCardPresentation";
 import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
 
 export interface VaultCardTableProps {
@@ -118,7 +118,10 @@ export function VaultCardTable({
                   <ManaCost manaCost={card.manaCost} />
                 </td>
                 <td className="psl-deck-library-table-number">{card.manaValue}</td>
-                <td>{card.typeLine}</td>
+                <td>
+                  <CardTypeIcon typeLine={card.typeLine} />
+                  {card.typeLine}
+                </td>
                 <td>{card.setCode}</td>
                 <td>{card.rarity}</td>
                 <td className="psl-deck-library-table-number">{card.quantity}</td>

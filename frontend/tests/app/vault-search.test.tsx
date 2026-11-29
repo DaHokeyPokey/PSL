@@ -387,11 +387,14 @@ describe("Vault search and filters", () => {
     expect(dialog.className).toContain("psl-vault-card-modal");
     expect(within(dialog).getByText("Avatar: The Last Airbender (TLA) #1")).toBeTruthy();
     expect(within(dialog).getByText("4 / 4").className).toContain("psl-card-modal-power");
-    expect(dialog.querySelector(".psl-card-modal-oracle")?.textContent).toContain(
-      "Waterbend 8: Transform Aang."
-    );
-    expect(dialog.querySelector(".psl-card-modal-oracle")?.textContent).not.toContain("{8}");
-    expect(dialog.querySelector(".psl-card-modal-mana-cost")?.textContent).toBe("2GWU");
+    const oracle = dialog.querySelector(".psl-card-modal-oracle") as HTMLElement;
+    // Mana symbols draw as Mana font glyphs, so the rules text keeps only the words around them.
+    expect(oracle.textContent).toContain("Waterbend : Transform Aang.");
+    expect(oracle.textContent).not.toContain("{8}");
+    expect(within(oracle).getByRole("img", { name: "8 mana" }).className).toBe("ms ms-cost ms-8");
+    expect(
+      [...dialog.querySelectorAll(".psl-card-modal-mana-cost .ms-cost")].map((symbol) => symbol.className)
+    ).toEqual(["ms ms-cost ms-2", "ms ms-cost ms-g", "ms ms-cost ms-w", "ms ms-cost ms-u"]);
     expect(within(dialog).getByText("Mythic").className).toContain("psl-rarity-tag-mythic");
     expect(within(dialog).getByText("Transform")).toBeTruthy();
 

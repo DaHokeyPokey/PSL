@@ -1950,6 +1950,47 @@ h3,
   background: #cbc4b6;
 }
 
+.psl-card-modal-oracle .ms-cost {
+  margin: 0 0.08em;
+}
+
+/* One mid-tone color per card type keeps at least 3:1 contrast on both the dark and light theme backgrounds. */
+.psl-card-type-icon {
+  margin-right: 0.35em;
+}
+
+.psl-card-type-icon.ms-creature {
+  color: #3f8f4f;
+}
+
+.psl-card-type-icon.ms-instant {
+  color: #d4553f;
+}
+
+.psl-card-type-icon.ms-sorcery {
+  color: #a6800c;
+}
+
+.psl-card-type-icon.ms-artifact {
+  color: #84817c;
+}
+
+.psl-card-type-icon.ms-enchantment {
+  color: #9468d4;
+}
+
+.psl-card-type-icon.ms-planeswalker {
+  color: #c86a22;
+}
+
+.psl-card-type-icon.ms-battle {
+  color: #c95676;
+}
+
+.psl-card-type-icon.ms-land {
+  color: #9e6c4c;
+}
+
 .psl-rarity-tag {
   color: #151515;
   font-weight: 700;
