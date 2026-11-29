@@ -1374,6 +1374,17 @@
             "title": "Code",
             "type": "string"
           },
+          "icon_svg_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Svg Uri"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1400,7 +1411,8 @@
           "id",
           "code",
           "name",
-          "released_at"
+          "released_at",
+          "icon_svg_uri"
         ],
         "title": "CardSetSummary",
         "type": "object"
@@ -3332,6 +3344,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "minimum_legal_card_count": {
             "title": "Minimum Legal Card Count",
             "type": "integer"
@@ -3366,6 +3392,8 @@
           "minimum_legal_card_count",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "created_at",
           "updated_at",
           "has_ownership_warnings",
@@ -3425,6 +3453,20 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
           "minimum_legal_card_count": {
             "title": "Minimum Legal Card Count",
             "type": "integer"
@@ -3459,6 +3501,8 @@
           "minimum_legal_card_count",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "created_at",
           "updated_at"
         ],
@@ -5270,6 +5314,27 @@
             "title": "Id",
             "type": "string"
           },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonDeckMatchResponse"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
           "max_copies_per_card": {
             "anyOf": [
               {
@@ -5335,6 +5400,8 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "stats",
           "created_at",
           "updated_at",
@@ -5342,7 +5409,8 @@
           "minimum_size_shortfall",
           "has_ownership_warnings",
           "has_copy_limit_warnings",
-          "groups"
+          "groups",
+          "matches"
         ],
         "title": "SeasonDeckDetailResponse",
         "type": "object"
@@ -5375,6 +5443,57 @@
         "title": "SeasonDeckListEnvelope",
         "type": "object"
       },
+      "SeasonDeckMatchResponse": {
+        "properties": {
+          "game_losses": {
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_wins": {
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "is_playoff": {
+            "title": "Is Playoff",
+            "type": "boolean"
+          },
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "opponent_display_name": {
+            "title": "Opponent Display Name",
+            "type": "string"
+          },
+          "played_at": {
+            "format": "date-time",
+            "title": "Played At",
+            "type": "string"
+          },
+          "week_number": {
+            "description": "The regular-season week, or the playoff round when is_playoff is true.",
+            "title": "Week Number",
+            "type": "integer"
+          },
+          "won": {
+            "title": "Won",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "match_id",
+          "week_number",
+          "is_playoff",
+          "opponent_display_name",
+          "won",
+          "game_wins",
+          "game_losses",
+          "played_at"
+        ],
+        "title": "SeasonDeckMatchResponse",
+        "type": "object"
+      },
       "SeasonDeckResponse": {
         "properties": {
           "card_count": {
@@ -5397,6 +5516,20 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+            },
+            "title": "Key Cards",
+            "type": "array"
+          },
+          "mana_curve": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mana Curve",
+            "type": "array"
           },
           "max_copies_per_card": {
             "anyOf": [
@@ -5459,6 +5592,8 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "key_cards",
+          "mana_curve",
           "stats",
           "created_at",
           "updated_at"

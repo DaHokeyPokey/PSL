@@ -1,5 +1,5 @@
 import type { SearchPagination } from "../../api/cards";
-import type { DeckCardSummary } from "../../api/decks";
+import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -34,6 +34,8 @@ export interface VaultCardSummary {
   power: string | null;
   rarity: string;
   setCode: string;
+  // Scryfall's one-color set image, drawn before the set name when present.
+  setIconSvgUri: string | null;
   setName: string;
   toughness: string | null;
   typeLine: string;
@@ -68,11 +70,18 @@ export interface VaultDeck {
   deckId: string;
   deckSize: number;
   isLoaded: boolean;
+  keyCards: DeckCardSummary[];
+  // Card counts by mana value 0 to 6, then 7+.
+  manaCurve: number[];
   maxCopiesPerCard: number | null;
   name: string;
   ownerUserId: string | null;
   representativeCard: DeckCardSummary | null;
   savedCards: DeckCard[];
+  // Season match stats; profile decks have none.
+  stats: SeasonDeckStats | null;
+  // The season deck's counted matches, from its detail; null until loaded and for profile decks.
+  matches: SeasonDeckMatch[] | null;
   updatedAt: string;
 }
 
@@ -94,6 +103,8 @@ export interface VaultSearchResults {
 }
 
 export interface VaultDeckBuilderPageProps {
+  // Bumped by the season page after a Weekly Add save so a loaded Season Pool re-fetches in place.
+  poolReloadKey?: number;
   seasonId?: string;
   workspaceMode?: DeckWorkspaceMode;
 }

@@ -75,7 +75,31 @@ const SEASON_DECK_SUMMARY = {
   updated_at: "2026-06-05T12:00:00Z"
 };
 
-function seasonFetch() {
+function seasonDeckMatch(
+  matchId: string,
+  weekNumber: number,
+  opponent: string,
+  won: boolean,
+  games: [number, number],
+  isPlayoff = false
+) {
+  return {
+    match_id: matchId,
+    week_number: weekNumber,
+    is_playoff: isPlayoff,
+    opponent_display_name: opponent,
+    won,
+    game_wins: games[0],
+    game_losses: games[1],
+    played_at: "2026-06-13T20:00:00Z"
+  };
+}
+
+function seasonFetch({
+  matches = [],
+  stats
+}: { matches?: ReturnType<typeof seasonDeckMatch>[]; stats?: Record<string, unknown> } = {}) {
+  const deckSummary = stats ? { ...SEASON_DECK_SUMMARY, stats } : SEASON_DECK_SUMMARY;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/seasons/season-1")) {
@@ -136,12 +160,13 @@ function seasonFetch() {
       });
     }
     if (url.pathname.endsWith("/seasons/season-1/decks/user-1") && !init?.method) {
-      return jsonResponse({ decks: [SEASON_DECK_SUMMARY] });
+      return jsonResponse({ decks: [deckSummary] });
     }
     if (url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
       return jsonResponse({
         deck: {
-          ...SEASON_DECK_SUMMARY,
+          ...deckSummary,
+          matches,
           has_minimum_size_warning: true,
           minimum_size_shortfall: 37,
           has_ownership_warnings: false,
@@ -556,6 +581,101 @@ describe("Active deck workspace", () => {
     expect(chartRows(deckPanel, "Mana value curve")).toContain("1: 3");
     expect(chartRows(deckPanel, "Card types")).toEqual(["Instants: 3"]);
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("lists the season deck's matches in week order, each linking to its match page", async () => {
+    globalThis.fetch = seasonFetch({
+      // The API sends the matches in week order, regular season first.
+      matches: [
+        seasonDeckMatch("match-week-1", 1, "Rival", true, [2, 1]),
+        seasonDeckMatch("match-week-2", 2, "Other", false, [1, 2]),
+        seasonDeckMatch("match-playoff-1", 1, "Finalist", true, [2, 0], true)
+      ],
+      stats: {
+        matches_played: 3,
+        match_wins: 2,
+        match_losses: 1,
+        game_wins: 5,
+        game_losses: 3,
+        match_win_rate: "67%",
+        game_win_rate: "63%",
+        last_played_at: "2026-07-11T20:00:00Z"
+      }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const matches = await within(deckPanel).findByRole("region", { name: "Matches with this deck" });
+
+    // Match win rate is the main number.
+    expect(within(matches).getByText("67%").className).toContain("psl-deck-matches-main-rate");
+    expect(within(matches).getByText("match win rate")).toBeTruthy();
+    expect(within(matches).getByText("2-1 record")).toBeTruthy();
+    expect(within(matches).getByText("63% game win rate")).toBeTruthy();
+    const links = within(matches).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "Week 1 vs Rival: won 2-1",
+      "Week 2 vs Other: lost 1-2",
+      "Playoff round 1 vs Finalist: won 2-0"
+    ]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/seasons/season-1/matches/match-week-1",
+      "/seasons/season-1/matches/match-week-2",
+      "/seasons/season-1/matches/match-playoff-1"
+    ]);
+    expect(within(links[1] as HTMLElement).getByText("Lost")).toBeTruthy();
+    expect(within(links[1] as HTMLElement).getByText("1-2")).toBeTruthy();
+    expect(within(matches).queryByText("This deck hasn't been played yet.")).toBeNull();
+  });
+
+  it("doesn't call a played season deck unplayed when its detail fails to load", async () => {
+    const baseFetch = seasonFetch({
+      stats: {
+        matches_played: 3,
+        match_wins: 2,
+        match_losses: 1,
+        game_wins: 5,
+        game_losses: 3,
+        match_win_rate: "67%",
+        game_win_rate: "63%",
+        last_played_at: "2026-07-11T20:00:00Z"
+      }
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")
+        ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+
+    expect(await within(deckPanel).findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(within(deckPanel).queryByText("This deck hasn't been played yet.")).toBeNull();
+  });
+
+  it("says so when a season deck hasn't been played, and leaves profile decks without a match list", async () => {
+    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const season = renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const matches = await within(deckPanel).findByRole("region", { name: "Matches with this deck" });
+
+    expect(within(matches).getByText("This deck hasn't been played yet.")).toBeTruthy();
+    expect(within(matches).queryAllByRole("link")).toEqual([]);
+    season.unmount();
+
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const profileDeck = await createDeckFromHome(user, "Burn");
+    expect(within(profileDeck).queryByRole("region", { name: "Matches with this deck" })).toBeNull();
   });
 
   it("flows whole type groups into 1, 2 or 3 columns by deck pane width", () => {

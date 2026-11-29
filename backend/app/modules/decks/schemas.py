@@ -14,6 +14,7 @@ from app.modules.decks.services import (
     ProfileDeckCardResult,
     ProfileDeckResult,
     ProfileDeckSaveCard,
+    SeasonDeckMatch,
     SeasonDeckResult,
     SeasonDeckStats,
 )
@@ -128,6 +129,8 @@ class ProfileDeckResponse(BaseModel):
     position: int
     representative_card: ProfileDeckCardSummaryResponse | None = None
     color_identity: list[str] = Field(default_factory=list)
+    key_cards: list[ProfileDeckCardSummaryResponse]
+    mana_curve: list[int]
     created_at: datetime
     updated_at: datetime
 
@@ -148,6 +151,8 @@ class ProfileDeckResponse(BaseModel):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
         )
@@ -174,6 +179,8 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
             has_ownership_warnings=result.has_ownership_warnings,
@@ -277,6 +284,32 @@ class SeasonDeckStatsResponse(BaseModel):
         )
 
 
+class SeasonDeckMatchResponse(BaseModel):
+    match_id: uuid.UUID
+    week_number: int = Field(
+        description="The regular-season week, or the playoff round when is_playoff is true."
+    )
+    is_playoff: bool
+    opponent_display_name: str
+    won: bool
+    game_wins: int
+    game_losses: int
+    played_at: datetime
+
+    @classmethod
+    def from_match(cls, match: SeasonDeckMatch) -> Self:
+        return cls(
+            match_id=match.match_id,
+            week_number=match.week_number,
+            is_playoff=match.is_playoff,
+            opponent_display_name=match.opponent_display_name,
+            won=match.won,
+            game_wins=match.game_wins,
+            game_losses=match.game_losses,
+            played_at=match.played_at,
+        )
+
+
 class SeasonDeckResponse(BaseModel):
     id: uuid.UUID
     season_id: uuid.UUID
@@ -288,6 +321,8 @@ class SeasonDeckResponse(BaseModel):
     position: int
     representative_card: ProfileDeckCardSummaryResponse | None = None
     color_identity: list[str] = Field(default_factory=list)
+    key_cards: list[ProfileDeckCardSummaryResponse]
+    mana_curve: list[int]
     stats: SeasonDeckStatsResponse
     created_at: datetime
     updated_at: datetime
@@ -312,6 +347,8 @@ class SeasonDeckResponse(BaseModel):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
@@ -324,6 +361,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
     has_ownership_warnings: bool
     has_copy_limit_warnings: bool
     groups: list[SeasonDeckCardGroupResponse]
+    matches: list[SeasonDeckMatchResponse]
 
     @classmethod
     def from_result(cls, result: SeasonDeckResult) -> Self:
@@ -345,6 +383,8 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
@@ -353,6 +393,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
             has_ownership_warnings=result.has_ownership_warnings,
             has_copy_limit_warnings=result.has_copy_limit_warnings,
             groups=[SeasonDeckCardGroupResponse.from_result(group) for group in result.groups],
+            matches=[SeasonDeckMatchResponse.from_match(match) for match in result.matches],
         )
 
 
@@ -418,6 +459,7 @@ __all__ = [
     "SeasonDeckDetailResponse",
     "SeasonDeckEnvelope",
     "SeasonDeckListEnvelope",
+    "SeasonDeckMatchResponse",
     "SeasonDeckResponse",
     "SeasonDeckStatsResponse",
 ]

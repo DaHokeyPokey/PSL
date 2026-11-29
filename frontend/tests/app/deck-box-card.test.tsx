@@ -11,7 +11,8 @@ const representativeCard = {
     id: "set-1",
     code: "cns",
     name: "Conspiracy",
-    releasedAt: null
+    releasedAt: null,
+    iconSvgUri: null
   },
   collectorNumber: "1",
   rarity: "common",

@@ -106,7 +106,8 @@ function profileDeckDetailEnvelope(): unknown {
                   id: "set-1",
                   code: "m10",
                   name: "Magic 2010",
-                  released_at: "2009-07-17"
+                  released_at: "2009-07-17",
+                  icon_svg_uri: "https://svgs.scryfall.io/sets/m10.svg"
                 },
                 collector_number: "146",
                 rarity: "common",
@@ -313,6 +314,51 @@ describe("deck API", () => {
     expect(profileDeck?.colorIdentity).toEqual(["R"]);
     expect(seasonDeck?.representativeCard?.name).toBe("Lightning Bolt");
     expect(seasonDeck?.colorIdentity).toEqual(["R"]);
+    // Responses without the fields map to no key cards and no curve.
+    expect(profileDeck?.keyCards).toEqual([]);
+    expect(profileDeck?.manaCurve).toEqual([]);
+  });
+
+  it("maps deck summary key cards and mana curve", async () => {
+    const keyCard = {
+      id: "card-2",
+      name: "Shivan Dragon",
+      set: { id: "set-1", code: "m10", name: "Magic 2010", released_at: null },
+      collector_number: "155",
+      rarity: "rare",
+      mana_cost: "{4}{R}{R}",
+      cmc: 6,
+      type_line: "Creature - Dragon",
+      oracle_text: null,
+      image_uris: { normal: "https://cards.example.test/shivan.jpg" }
+    };
+    const summary = {
+      id: "deck-1",
+      name: "Dragons",
+      minimum_legal_card_count: 60,
+      card_count: 2,
+      position: 0,
+      representative_card: keyCard,
+      color_identity: ["R"],
+      key_cards: [keyCard],
+      mana_curve: [0, 1, 0, 0, 0, 0, 1, 0],
+      created_at: "2026-06-05T12:00:00Z",
+      updated_at: "2026-06-05T12:00:00Z"
+    };
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ decks: [summary] }))
+      .mockResolvedValueOnce(
+        jsonResponse({ decks: [{ ...summary, season_id: "season-1", owner_user_id: "user-1", max_copies_per_card: null }] })
+      ) as unknown as typeof fetch;
+
+    const profileDeck = (await loadProfileDecks())[0];
+    const seasonDeck = (await loadSeasonDecks("season-1", "user-1"))[0];
+
+    expect(profileDeck?.keyCards.map((card) => card.name)).toEqual(["Shivan Dragon"]);
+    expect(profileDeck?.manaCurve).toEqual([0, 1, 0, 0, 0, 0, 1, 0]);
+    expect(seasonDeck?.keyCards[0]?.imageUris).toEqual({ normal: "https://cards.example.test/shivan.jpg" });
+    expect(seasonDeck?.manaCurve).toEqual([0, 1, 0, 0, 0, 0, 1, 0]);
   });
 
   it("maps season deck match stats and treats missing stats as no matches", async () => {
@@ -398,6 +444,9 @@ describe("deck API", () => {
     expect(decks[0]?.name).toBe("Profile Burn");
     expect(created.name).toBe("Profile Burn");
     expect(detail.groups[0]?.selectedCards[0]?.selectedCardId).toBe("selected-1");
+    expect(detail.groups[0]?.selectedCards[0]?.card.set.iconSvgUri).toBe("https://svgs.scryfall.io/sets/m10.svg");
+    // A set without the field normalizes to no icon.
+    expect(detail.groups[0]?.representativeCard.set.iconSvgUri).toBeNull();
     expect(saved.hasOwnershipWarnings).toBe(true);
     expect(reordered[0]?.cardCount).toBe(2);
     expect(copied.name).toBe("Profile Burn");

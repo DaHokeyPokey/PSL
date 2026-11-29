@@ -1,8 +1,8 @@
-"""PostgreSQL coverage of season deck stats (#253, AID-125).
+"""PostgreSQL coverage of season deck stats (#253, AID-125) and a deck's match list (#257).
 
 Seeds a season with published regular-season and playoff schedules, results in the states
-that matter and submissions naming decks, then lists the decks through the service, so the
-grouped stats query runs on a real schema.
+that matter and submissions naming decks, then lists the decks and loads one deck's detail
+through the service, so the shared matches query runs on a real schema.
 
 test_postgres.py drops the schema when its module finishes, so this module migrates it
 again first, then drops it the same way when it finishes.
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.db import session as db_session
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeck
-from app.modules.decks.schemas import SeasonDeckListEnvelope
+from app.modules.decks.schemas import SeasonDeckDetailEnvelope, SeasonDeckListEnvelope
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -176,6 +176,8 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
 ) -> None:
     del postgres_engine
     owner, rival, other, leaver = _user(), _user(), _user(), _user()
+    # The match list names opponents by display name, falling back to the username.
+    rival.display_name = "Rival"
     season = Season(
         id=uuid4(),
         name=f"Deck Stats {uuid4().hex[:12]}",
@@ -332,6 +334,13 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
                 owner_user_id=owner.id,
                 actor_user_id=owner.id,
             )
+            main_detail = await deck_services.get_season_deck(
+                session,
+                season_id=season.id,
+                owner_user_id=owner.id,
+                actor_user_id=owner.id,
+                deck_id=main.id,
+            )
 
         listed = SeasonDeckListEnvelope.from_results(decks).model_dump(mode="json")["decks"]
         assert [deck["name"] for deck in listed] == ["Main", "Spare"]
@@ -358,5 +367,42 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
             "game_win_rate": None,
             "last_played_at": None,
         }
+
+        # Main's detail lists the same three matches, in week order with the playoff final
+        # after the regular season even though both are round 1.
+        detail = SeasonDeckDetailEnvelope.from_result(main_detail).model_dump(mode="json")["deck"]
+        assert detail["matches"] == [
+            {
+                "match_id": str(win.id),
+                "week_number": 1,
+                "is_playoff": False,
+                "opponent_display_name": "Rival",
+                "won": True,
+                "game_wins": 2,
+                "game_losses": 1,
+                "played_at": "2026-06-13T20:00:00Z",
+            },
+            {
+                "match_id": str(loss.id),
+                "week_number": 2,
+                "is_playoff": False,
+                "opponent_display_name": other.username,
+                "won": False,
+                "game_wins": 0,
+                "game_losses": 2,
+                "played_at": "2026-06-20T20:00:00Z",
+            },
+            {
+                "match_id": str(playoff_final.id),
+                "week_number": 1,
+                "is_playoff": True,
+                "opponent_display_name": "Rival",
+                "won": True,
+                "game_wins": 2,
+                "game_losses": 0,
+                "played_at": "2026-07-11T20:00:00Z",
+            },
+        ]
+        assert detail["stats"] == listed[0]["stats"]
 
     integration_loop.run_until_complete(check_stats())

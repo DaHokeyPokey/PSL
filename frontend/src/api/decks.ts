@@ -7,6 +7,7 @@ export interface DeckSetSummary {
   code: string;
   name: string;
   releasedAt: string | null;
+  iconSvgUri: string | null;
 }
 
 export interface DeckCardSummary {
@@ -53,6 +54,9 @@ export interface ProfileDeckSummary {
   position: number;
   representativeCard: DeckCardSummary | null;
   colorIdentity: string[];
+  keyCards: DeckCardSummary[];
+  // Card counts by mana value 0 to 6, then 7+.
+  manaCurve: number[];
   createdAt: string;
   updatedAt: string;
 }
@@ -84,9 +88,23 @@ export interface SeasonDeckSummary {
   position: number;
   representativeCard: DeckCardSummary | null;
   colorIdentity: string[];
+  keyCards: DeckCardSummary[];
+  manaCurve: number[];
   stats: SeasonDeckStats;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SeasonDeckMatch {
+  matchId: string;
+  // The regular-season week, or the playoff round when isPlayoff.
+  weekNumber: number;
+  isPlayoff: boolean;
+  opponentDisplayName: string;
+  won: boolean;
+  gameWins: number;
+  gameLosses: number;
+  playedAt: string;
 }
 
 export interface SeasonDeckDetail extends SeasonDeckSummary {
@@ -95,6 +113,8 @@ export interface SeasonDeckDetail extends SeasonDeckSummary {
   hasOwnershipWarnings: boolean;
   hasCopyLimitWarnings: boolean;
   groups: SeasonDeckCardGroup[];
+  // The matches the stats count, in week order.
+  matches: SeasonDeckMatch[];
 }
 
 export interface CreateProfileDeckPayload {
@@ -304,6 +324,8 @@ function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
+    keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
+    manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
   };
@@ -334,6 +356,8 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
+    keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
+    manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),
     stats: normalizeSeasonDeckStats(readRecord(deck, "stats")),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
@@ -361,7 +385,22 @@ function normalizeSeasonDeckDetail(value: unknown): SeasonDeckDetail {
     minimumSizeShortfall: readNumber(deck, "minimum_size_shortfall", INVALID_DECK_RESPONSE),
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
     hasCopyLimitWarnings: readBoolean(deck, "has_copy_limit_warnings"),
-    groups: readArray(deck, "groups").map(normalizeSeasonDeckCardGroup)
+    groups: readArray(deck, "groups").map(normalizeSeasonDeckCardGroup),
+    matches: readArray(deck, "matches").map(normalizeSeasonDeckMatch)
+  };
+}
+
+function normalizeSeasonDeckMatch(value: unknown): SeasonDeckMatch {
+  const match = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    matchId: readString(match, "match_id", INVALID_DECK_RESPONSE),
+    weekNumber: readNumber(match, "week_number", INVALID_DECK_RESPONSE),
+    isPlayoff: readBoolean(match, "is_playoff"),
+    opponentDisplayName: readString(match, "opponent_display_name", INVALID_DECK_RESPONSE),
+    won: readBoolean(match, "won"),
+    gameWins: readNumber(match, "game_wins", INVALID_DECK_RESPONSE),
+    gameLosses: readNumber(match, "game_losses", INVALID_DECK_RESPONSE),
+    playedAt: readString(match, "played_at", INVALID_DECK_RESPONSE)
   };
 }
 
@@ -409,7 +448,8 @@ function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
       id: readString(set, "id", INVALID_DECK_RESPONSE),
       code: readString(set, "code", INVALID_DECK_RESPONSE),
       name: readString(set, "name", INVALID_DECK_RESPONSE),
-      releasedAt: readNullableString(set, "released_at")
+      releasedAt: readNullableString(set, "released_at"),
+      iconSvgUri: readNullableString(set, "icon_svg_uri")
     },
     collectorNumber: readString(card, "collector_number", INVALID_DECK_RESPONSE),
     rarity: readNullableString(card, "rarity"),

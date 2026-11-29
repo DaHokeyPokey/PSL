@@ -868,6 +868,13 @@ export function CardTypeIcon({ typeLine }: { typeLine: string | null }) {
   return iconType ? <i aria-hidden="true" className={`ms ms-${iconType} psl-card-type-icon`} /> : null;
 }
 
+// Scryfall's one-color set image, or nothing. Decorative only: callers keep the set name as text.
+export function SetSymbol({ card }: { card: VaultCardSummary }) {
+  return card.setIconSvgUri ? (
+    <img alt="" aria-hidden="true" className="psl-set-symbol-image" draggable={false} src={card.setIconSvgUri} />
+  ) : null;
+}
+
 export function RarityTag({ rarity }: { rarity: string }) {
   return <span className={`tag psl-rarity-tag psl-rarity-tag-${rarityClassName(rarity)}`}>{rarity}</span>;
 }
@@ -1437,6 +1444,7 @@ export function vaultCardFromSearchItem(card: CardSearchItem): VaultCardSummary 
     power: card.power,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     toughness: card.toughness,
     typeLine: card.typeLine ?? ""
@@ -1583,7 +1591,8 @@ export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSu
       code: card.setCode.toLowerCase(),
       id: `deck-set-${card.setCode.toLowerCase()}`,
       name: card.setName,
-      releasedAt: null
+      releasedAt: null,
+      iconSvgUri: card.setIconSvgUri
     },
     collectorNumber: card.collectorNumber,
     rarity: card.rarity.toLowerCase(),
@@ -1613,6 +1622,7 @@ export function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSu
     power: null,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     toughness: null,
     typeLine: card.typeLine ?? ""
@@ -1680,7 +1690,9 @@ export function mergeSeasonDeckSummaries(currentDecks: VaultDeck[], summaries: S
       ...seasonVaultDeckFromSummary(summary),
       cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
       savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
-      isLoaded: existingDeck?.isLoaded ?? false
+      isLoaded: existingDeck?.isLoaded ?? false,
+      // Summaries carry no match list; keep the one a loaded detail brought.
+      matches: existingDeck?.matches ?? null
     };
   });
   const mergedDeckIds = new Set(mergedDecks.map((deck) => deck.deckId));
@@ -1695,11 +1707,15 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
+    keyCards: summary.keyCards,
+    manaCurve: summary.manaCurve,
+    matches: null,
     maxCopiesPerCard: null,
     name: summary.name,
     ownerUserId: null,
     representativeCard: summary.representativeCard,
     savedCards: [],
+    stats: null,
     updatedAt: summary.updatedAt
   };
 }
@@ -1713,6 +1729,8 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
     colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
+    keyCards: detail.keyCards,
+    manaCurve: detail.manaCurve,
     name: detail.name,
     representativeCard: detail.representativeCard,
     savedCards: cloneDeckCards(cards),
@@ -1728,11 +1746,15 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
+    keyCards: summary.keyCards,
+    manaCurve: summary.manaCurve,
+    matches: null,
     maxCopiesPerCard: summary.maxCopiesPerCard,
     name: summary.name,
     ownerUserId: summary.ownerUserId,
     representativeCard: summary.representativeCard,
     savedCards: [],
+    stats: summary.stats,
     updatedAt: summary.updatedAt
   };
 }
@@ -1746,10 +1768,14 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
     colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
+    keyCards: detail.keyCards,
+    manaCurve: detail.manaCurve,
+    matches: detail.matches,
     maxCopiesPerCard: detail.maxCopiesPerCard,
     name: detail.name,
     ownerUserId: detail.ownerUserId,
     representativeCard: detail.representativeCard,
+    stats: detail.stats,
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
@@ -1805,6 +1831,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: entry.seasonFloorQuantity,
     setCode: entry.card.set.code.toUpperCase(),
+    setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
@@ -1831,6 +1858,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: 0,
     setCode: entry.card.set.code.toUpperCase(),
+    setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
@@ -1914,7 +1942,8 @@ export function rarityRank(card: VaultCardSummary): number {
 export function vaultPagination(
   totalCount: number,
   pageSize: number,
-  requestedPage: number
+  requestedPage: number,
+  noun = "card"
 ): {
   currentPage: number;
   endIndex: number;
@@ -1931,7 +1960,7 @@ export function vaultPagination(
   return {
     currentPage,
     endIndex,
-    rangeText: `${range} out of ${totalCount} card${totalCount === 1 ? "" : "s"}`,
+    rangeText: `${range} out of ${totalCount} ${noun}${totalCount === 1 ? "" : "s"}`,
     startIndex,
     totalPages
   };

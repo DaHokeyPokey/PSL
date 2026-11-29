@@ -1991,6 +1991,18 @@ h3,
   color: #9e6c4c;
 }
 
+/* Scryfall's set images are black, so the dark theme inverts them. */
+.psl-set-symbol-image {
+  height: 1em;
+  margin-right: 0.35em;
+  vertical-align: middle;
+  filter: invert(1);
+}
+
+:root[data-psl-theme="light"] .psl-set-symbol-image {
+  filter: none;
+}
+
 .psl-rarity-tag {
   color: #151515;
   font-weight: 700;
@@ -8551,6 +8563,83 @@ html.psl-document-vault {
   text-align: right;
 }
 
+.psl-deck-matches {
+  margin-bottom: 0.75rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.psl-deck-matches-title {
+  margin: 0 0 0.3rem;
+  color: var(--accent-gold);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.psl-deck-matches-empty {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.psl-deck-matches-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.75rem;
+  margin: 0 0 0.4rem;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-deck-matches-main-rate {
+  color: var(--accent-gold);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.psl-deck-matches-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Week, opponent, result and score line up as columns; the opponent takes the slack. */
+.psl-deck-matches-row {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) 2.5rem 2.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.2rem;
+  border-top: 1px solid var(--border-color);
+  color: inherit;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-deck-matches-row:hover,
+.psl-deck-matches-row:focus-visible {
+  color: var(--accent-gold);
+}
+
+.psl-deck-matches-opponent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psl-deck-matches-result-won {
+  font-weight: 700;
+}
+
+.psl-deck-matches-score {
+  text-align: right;
+}
+
 .button.psl-deck-home-button {
   width: auto;
   min-width: 2.1rem;
@@ -10038,6 +10127,7 @@ textarea.textarea:focus-visible,
 .psl-deck-library-table-toolbar {
   display: flex;
   justify-content: flex-start;
+  gap: 0.5rem;
 }
 
 .psl-deck-library-table-toolbar .button.psl-vault-toolbar-button,
@@ -10155,6 +10245,93 @@ textarea.textarea:focus-visible,
 .psl-deck-library-table-actions {
   display: flex;
   gap: 0.35rem;
+}
+
+/* Sortable headers read as header text; the arrow marks the sorted column. */
+.psl-deck-library-table-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.psl-deck-library-table-sort:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+.psl-deck-library-table-key-cards {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+
+.psl-deck-library-curve {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 1.5rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.42);
+}
+
+.psl-deck-library-curve > span {
+  width: 0.35rem;
+  border-radius: 1px 1px 0 0;
+  background: var(--accent-gold);
+}
+
+.psl-deck-library-table-subtext {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-deck-library-columns {
+  position: relative;
+}
+
+.psl-deck-library-columns > summary {
+  display: inline-flex;
+  gap: 0.35rem;
+  width: auto;
+  min-height: 2.25rem;
+  list-style: none;
+}
+
+.psl-deck-library-columns > summary::-webkit-details-marker {
+  display: none;
+}
+
+.psl-deck-library-columns-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  display: grid;
+  gap: 0.35rem;
+  min-width: 10rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-deck-library-columns-menu legend {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-deck-library-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
 }
 
 /* Vault card thumbnails keep the portrait card shape; deck art above is a landscape crop. */
@@ -10378,6 +10555,13 @@ textarea.textarea:focus-visible,
 .psl-deck-box-card-count {
   color: var(--psl-deck-box-muted);
   font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-deck-box-card-record {
+  color: var(--psl-deck-box-text);
+  font-size: 0.82rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 

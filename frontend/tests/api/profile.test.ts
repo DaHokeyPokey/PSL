@@ -104,7 +104,8 @@ function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): un
               id: "set-1",
               code: "fdn",
               name: "Foundations",
-              released_at: "2024-11-15"
+              released_at: "2024-11-15",
+              icon_svg_uri: "https://svgs.scryfall.io/sets/fdn.svg"
             },
             collector_number: "16",
             rarity: "common",
@@ -237,7 +238,7 @@ describe("profile API", () => {
       card: {
         collectorNumber: "16",
         name: "Helpful Hunter",
-        set: { code: "fdn", name: "Foundations" }
+        set: { code: "fdn", iconSvgUri: "https://svgs.scryfall.io/sets/fdn.svg", name: "Foundations" }
       }
     });
   });

@@ -237,6 +237,8 @@ def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyP
         "position": 0,
         "representative_card": None,
         "color_identity": [],
+        "key_cards": [],
+        "mana_curve": [0, 0, 0, 0, 0, 0, 0, 0],
         "created_at": "2026-06-04T12:00:00Z",
         "updated_at": "2026-06-04T12:00:00Z",
     }

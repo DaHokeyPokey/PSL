@@ -1,11 +1,14 @@
-import { type MouseEvent, useContext, useEffect, useState } from "react";
+import { type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
+import { ApiClientError } from "../../api/client";
 import { loadSeason } from "../../api/seasons";
 import { loadWeeklySubmission, upsertWeeklySubmission, type WeeklySubmission } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { appNow } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ToastNotification } from "../../components/ToastNotification";
+import { safeSeasonError } from "../seasons/seasonErrors";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
@@ -25,6 +28,12 @@ export function SeasonVaultDeckBuilderPage() {
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
   const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
+  const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
+  const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
+  // The server writes a saved Weekly Add into the Season Pool, so each save asks the builder to re-fetch it.
+  const [poolReloadKey, setPoolReloadKey] = useState(0);
+  // Bumped on every season or week change, so a save can tell when the page has moved on.
+  const weeklyPeriodRef = useRef(0);
 
   useEffect(() => {
     if (!seasonId) {
@@ -74,6 +83,12 @@ export function SeasonVaultDeckBuilderPage() {
     }
 
     let isMounted = true;
+    // The page stays mounted across seasons and weeks: drop the last period's picks so they never open
+    // or save under this one, and keep Weekly Add shut until this period's submission loads.
+    weeklyPeriodRef.current += 1;
+    setWeeklySubmission(null);
+    setWeeklyDraftItems({});
+    setIsSavingWeeklyAdd(false);
     setWeeklySubmissionError(null);
     setIsWeeklyAddOpen(false);
     setIsWeeklyImportOpen(false);
@@ -106,7 +121,9 @@ export function SeasonVaultDeckBuilderPage() {
   }
 
   const allowance = weeklySubmission?.allowance ?? null;
-  const canOpenWeeklyAdd = allowance?.eligible === true;
+  const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
+  // Saved picks open Weekly Add even with nothing left, so they can still be swapped.
+  const canOpenWeeklyAdd = allowance?.eligible === true || hasSavedPicks;
   const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
@@ -125,7 +142,7 @@ export function SeasonVaultDeckBuilderPage() {
     allowance.remainingCards > 0 &&
     allowance.seasonRemainingCards > 0;
   // Saved picks keep the picker so they can still be changed.
-  const showWeeklyAddPicker = canAddCards || (weeklySubmission?.items.length ?? 0) > 0;
+  const showWeeklyAddPicker = canAddCards || hasSavedPicks;
 
   function openWeeklyAdd(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
@@ -141,7 +158,10 @@ export function SeasonVaultDeckBuilderPage() {
       return;
     }
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
+    const savePeriod = weeklyPeriodRef.current;
+    const isStillThisPeriod = () => weeklyPeriodRef.current === savePeriod;
     setWeeklyAddError(null);
+    setIsSavingWeeklyAdd(true);
     void upsertWeeklySubmission({
       seasonId,
       weekNumber: currentWeekNumber,
@@ -152,11 +172,26 @@ export function SeasonVaultDeckBuilderPage() {
       }))
     })
       .then((submission) => {
+        // A save that lands after a season or week change belongs to the old period: leave this one alone.
+        if (!isStillThisPeriod()) {
+          return;
+        }
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        setIsWeeklyAddOpen(false);
+        setPoolReloadKey((key) => key + 1);
+        const { allowanceCards, submittedCards, weekNumber } = submission.allowance;
+        setWeeklyAddNotice(`Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`);
       })
-      .catch(() => {
-        setWeeklyAddError("Weekly Add could not be saved.");
+      .catch((error: unknown) => {
+        if (isStillThisPeriod()) {
+          setWeeklyAddError(safeWeeklyAddError(error));
+        }
+      })
+      .finally(() => {
+        if (isStillThisPeriod()) {
+          setIsSavingWeeklyAdd(false);
+        }
       });
   }
 
@@ -176,15 +211,25 @@ export function SeasonVaultDeckBuilderPage() {
         {weeklyAddLabel}
       </Link>
       {weeklySubmissionError ? <p className="help is-danger psl-season-vault-weekly-add-error">{weeklySubmissionError}</p> : null}
+      {weeklyAddNotice ? (
+        <ToastNotification onDismiss={() => setWeeklyAddNotice(null)} tone="success">
+          {weeklyAddNotice}
+        </ToastNotification>
+      ) : null}
       <ConfirmationDialog
         actions={(
           <>
-            <button className="button is-light" onClick={() => setIsWeeklyAddOpen(false)} type="button">
+            <button
+              className="button is-light"
+              disabled={isSavingWeeklyAdd}
+              onClick={() => setIsWeeklyAddOpen(false)}
+              type="button"
+            >
               Cancel
             </button>
             <button
               className="button is-light"
-              disabled={!showWeeklyAddPicker}
+              disabled={!showWeeklyAddPicker || isSavingWeeklyAdd}
               onClick={() => setIsWeeklyImportOpen(true)}
               type="button"
             >
@@ -192,20 +237,26 @@ export function SeasonVaultDeckBuilderPage() {
             </button>
             <button
               className="button is-primary"
-              disabled={!showWeeklyAddPicker || overageMessage !== null}
+              disabled={!showWeeklyAddPicker || overageMessage !== null || isSavingWeeklyAdd}
               onClick={saveWeeklyAdd}
               type="button"
             >
-              Save Weekly Add
+              {isSavingWeeklyAdd ? "Saving…" : "Save Weekly Add"}
             </button>
           </>
         )}
         closeAriaLabel="Close Weekly Add"
         headingId="weekly-add-title"
         isOpen={isWeeklyAddOpen}
+        isPending={isSavingWeeklyAdd}
         onClose={() => setIsWeeklyAddOpen(false)}
         title="Weekly Add"
       >
+        {weeklyAddError ? (
+          <p className="notification is-danger is-light" role="alert">
+            {weeklyAddError}
+          </p>
+        ) : null}
         {allowance ? (
           <div className="psl-weekly-add-allowance">
             <p>
@@ -221,7 +272,6 @@ export function SeasonVaultDeckBuilderPage() {
           </div>
         ) : null}
         {overageMessage ? <p className="help is-danger">{overageMessage}</p> : null}
-        {weeklyAddError ? <p className="help is-danger">{weeklyAddError}</p> : null}
         {showWeeklyAddPicker ? (
           <WeeklyAddVault
             draftItems={weeklyDraftItems}
@@ -244,9 +294,25 @@ export function SeasonVaultDeckBuilderPage() {
           }}
         />
       ) : null}
-      <VaultDeckBuilderPage seasonId={seasonId} workspaceMode="season" />
+      <VaultDeckBuilderPage poolReloadKey={poolReloadKey} seasonId={seasonId} workspaceMode="season" />
     </>
   );
+}
+
+// These weekly intake rule messages are written for players; other 422s, like request validation, stay generic.
+const WEEKLY_ADD_RULE_CODES = [
+  "weekly_intake_window_closed",
+  "weekly_intake_allowance_exceeded",
+  "season_card_limit_exceeded",
+  "card_not_in_selected_set",
+  "card_printing_not_available",
+  "finish_not_available"
+];
+
+function safeWeeklyAddError(error: unknown): string {
+  const message =
+    error instanceof ApiClientError && WEEKLY_ADD_RULE_CODES.includes(error.code ?? "") ? error.error?.message.trim() : "";
+  return message || safeSeasonError(error, "Weekly Add could not be saved.");
 }
 
 function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft {

@@ -42,6 +42,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from app.modules.vault.services import upsert_weekly_submission
 from tests.support.season_api_fixtures import (
@@ -129,6 +130,8 @@ def _world(**season_overrides: object) -> World:
             ProfileVaultEntry,
         ),
     )
+    # The deck's match list names opponents from users; created alone, it adds no foreign keys.
+    _create_cancel_cleanup_sqlite_tables(session, models=(User,))
     layers: list[list[object]] = [
         [base, extra, blocked, outside],
         [season, *printings.values()],

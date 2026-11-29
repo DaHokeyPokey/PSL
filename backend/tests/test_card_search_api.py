@@ -264,6 +264,7 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
                     "code": "tst",
                     "name": "Test Set",
                     "released_at": "2026-05-24",
+                    "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
                 },
                 "collector_number": "42",
                 "rarity": "rare",
@@ -665,6 +666,7 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
         "code": "fdn",
         "name": "Foundations",
         "released_at": "2026-05-24",
+        "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
     }
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text

@@ -93,11 +93,19 @@ class ProfileDeckCardGroupResult:
     has_copy_limit_warning: bool = False
 
 
+KEY_CARD_LIMIT = 3
+# Mana values 0 to 6, then 7+ (the frontend deck analytics' buckets).
+EMPTY_MANA_CURVE: tuple[int, ...] = (0,) * 8
+_KEY_CARD_RARITY_RANK = {"mythic": 0, "rare": 1, "uncommon": 2, "common": 3}
+
+
 @dataclass(frozen=True)
 class DeckSummaryMetadata:
     representative_card: CardPrinting | None = None
     representative_set: ScryfallSet | None = None
     color_identity: tuple[str, ...] = ()
+    key_cards: tuple[tuple[CardPrinting, ScryfallSet], ...] = ()
+    mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
 
 
 @dataclass(frozen=True)
@@ -109,6 +117,8 @@ class ProfileDeckResult:
     representative_card: CardPrinting | None = None
     representative_set: ScryfallSet | None = None
     color_identity: tuple[str, ...] = ()
+    key_cards: tuple[tuple[CardPrinting, ScryfallSet], ...] = ()
+    mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
 
 
 class ProfileDeckServiceError(Exception):
@@ -217,11 +227,45 @@ def _summary_metadata_from_cards(
         return DeckSummaryMetadata()
 
     colors = {color for card, _ in cards for color in (card.color_identity or [])}
+    # Each deck card is its own row, so counts are row counts. Lands stay out of curve and key cards,
+    # as in the frontend deck analytics.
+    spells = [(card, set_record) for card, set_record in cards if not _is_land(card)]
+    mana_curve = list(EMPTY_MANA_CURVE)
+    for card, _ in spells:
+        # A missing mana value stays off the curve.
+        if card.cmc is not None and card.cmc >= 0:
+            mana_curve[min(int(card.cmc), len(mana_curve) - 1)] += 1
     return DeckSummaryMetadata(
         representative_card=cards[0][0],
         representative_set=cards[0][1],
         color_identity=tuple(color for color in ("W", "U", "B", "R", "G") if color in colors),
+        key_cards=_key_cards(spells),
+        mana_curve=tuple(mana_curve),
     )
+
+
+def _is_land(card: CardPrinting) -> bool:
+    return "Land" in (card.type_line or "").split("//")[0].split()
+
+
+def _key_cards(
+    spells: list[tuple[CardPrinting, ScryfallSet]],
+) -> tuple[tuple[CardPrinting, ScryfallSet], ...]:
+    """Highest rarity, then highest mana value, then name; one printing per card name."""
+    ranked = sorted(
+        spells,
+        key=lambda row: (
+            _KEY_CARD_RARITY_RANK.get((row[0].rarity or "").casefold(), len(_KEY_CARD_RARITY_RANK)),
+            -(row[0].cmc or 0),
+            row[0].name.casefold(),
+        ),
+    )
+    picked: dict[str, tuple[CardPrinting, ScryfallSet]] = {}
+    for card, set_record in ranked:
+        picked.setdefault(card.name, (card, set_record))
+        if len(picked) == KEY_CARD_LIMIT:
+            break
+    return tuple(picked.values())
 
 
 async def _load_profile_deck(
@@ -490,12 +534,15 @@ def _summary_result(
     card_count: int,
     summary_metadata: DeckSummaryMetadata | None = None,
 ) -> ProfileDeckResult:
+    metadata = summary_metadata or DeckSummaryMetadata()
     return ProfileDeckResult(
         deck=deck,
         card_count=card_count,
-        representative_card=summary_metadata.representative_card if summary_metadata else None,
-        representative_set=summary_metadata.representative_set if summary_metadata else None,
-        color_identity=summary_metadata.color_identity if summary_metadata else (),
+        representative_card=metadata.representative_card,
+        representative_set=metadata.representative_set,
+        color_identity=metadata.color_identity,
+        key_cards=metadata.key_cards,
+        mana_curve=metadata.mana_curve,
     )
 
 
@@ -541,6 +588,8 @@ def _build_profile_deck_result(
         representative_card=summary_metadata.representative_card,
         representative_set=summary_metadata.representative_set,
         color_identity=summary_metadata.color_identity,
+        key_cards=summary_metadata.key_cards,
+        mana_curve=summary_metadata.mana_curve,
     )
 
 

@@ -2234,6 +2234,8 @@ export interface components {
         CardSetSummary: {
             /** Code */
             code: string;
+            /** Icon Svg Uri */
+            icon_svg_uri: string | null;
             /**
              * Id
              * Format: uuid
@@ -2880,6 +2882,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Minimum Legal Card Count */
             minimum_legal_card_count: number;
             /** Name */
@@ -2918,6 +2924,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Minimum Legal Card Count */
             minimum_legal_card_count: number;
             /** Name */
@@ -3595,6 +3605,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
+            /** Matches */
+            matches: components["schemas"]["SeasonDeckMatchResponse"][];
             /** Max Copies Per Card */
             max_copies_per_card: number | null;
             /** Minimum Legal Card Count */
@@ -3632,6 +3648,34 @@ export interface components {
             /** Decks */
             decks: components["schemas"]["SeasonDeckResponse"][];
         };
+        /** SeasonDeckMatchResponse */
+        SeasonDeckMatchResponse: {
+            /** Game Losses */
+            game_losses: number;
+            /** Game Wins */
+            game_wins: number;
+            /** Is Playoff */
+            is_playoff: boolean;
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /** Opponent Display Name */
+            opponent_display_name: string;
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
+            /**
+             * Week Number
+             * @description The regular-season week, or the playoff round when is_playoff is true.
+             */
+            week_number: number;
+            /** Won */
+            won: boolean;
+        };
         /** SeasonDeckResponse */
         SeasonDeckResponse: {
             /** Card Count */
@@ -3648,6 +3692,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Max Copies Per Card */
             max_copies_per_card: number | null;
             /** Minimum Legal Card Count */

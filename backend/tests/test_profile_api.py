@@ -81,6 +81,7 @@ def make_set_record(*, code: str = "bro", name: str = "The Brothers' War") -> Sc
         code=code,
         name=name,
         set_type="expansion",
+        icon_svg_uri=f"https://svgs.scryfall.io/sets/{code}.svg",
         is_allowed_for_beta=True,
     )
 
@@ -327,6 +328,9 @@ def test_get_profile_vault_returns_current_user_vault(
     assert response.status_code == 200
     assert response.json()["vault"]["items"][0]["card"]["id"] == str(card.id)
     assert response.json()["vault"]["items"][0]["total_quantity"] == 3
+    assert response.json()["vault"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
+        "https://svgs.scryfall.io/sets/bro.svg"
+    )
 
 
 def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch) -> None:
