@@ -85,6 +85,7 @@ export interface VaultCardInteractionModel {
   setDecks: StateSetter<VaultDeck[]>;
   setSubmittedVaultFilters: StateSetter<VaultCardFilters | null>;
   setProfileVaultError: StateSetter<string | null>;
+  setVaultNotice: StateSetter<string | null>;
   setIsSavingProfileVault: StateSetter<boolean>;
   setVaultPage: StateSetter<number>;
   setIsDeleteSelectedDeckCardsDialogOpen: StateSetter<boolean>;
@@ -95,7 +96,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedOwnedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, setIsWorkspaceVaultLoaded, setProfileVaultError, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedOwnedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -162,6 +163,16 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   function deleteVaultCards(ownershipIds: string[]) {
     const ownershipIdSet = new Set(ownershipIds);
+    const heldCopies = ownedCards
+      .filter((ownedCard) => ownershipIdSet.has(ownedCard.ownershipId))
+      .reduce((total, ownedCard) => total + ownedCard.seasonFloorQuantity, 0);
+    setVaultNotice(
+      heldCopies === 0
+        ? null
+        : heldCopies === 1
+          ? "1 copy is held by a season pool and stays until that season ends."
+          : `${heldCopies} copies are held by a season pool and stay until that season ends.`
+    );
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
         if (!ownershipIdSet.has(ownedCard.ownershipId)) {

@@ -138,6 +138,9 @@ describe("Vault and season persistence", () => {
       expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     });
+    expect(within(vaultPanel).getByRole("status").textContent).toBe(
+      "1 copy is held by a season pool and stays until that season ends."
+    );
     await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
 
     await waitFor(() => {
@@ -156,6 +159,55 @@ describe("Vault and season persistence", () => {
         })
       );
     });
+  });
+
+  it("says how many copies a season pool still holds when Delete cannot remove them", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 0, seasonFloorQuantity: 3 },
+              { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+            ]
+          })
+        );
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    const bulkDeleteButton = within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" });
+    const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
+    await user.click(bulkDeleteButton);
+
+    await waitFor(() => {
+      expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    });
+    expect(within(vaultPanel).queryByRole("status")).toBeNull();
+
+    const lightningTile = within(vaultPanel).getByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(lightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(bulkDeleteButton);
+
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("status").textContent).toBe(
+      "3 copies are held by a season pool and stay until that season ends."
+    );
   });
 
   it("loads saved profile decks and explicitly saves deck changes", async () => {

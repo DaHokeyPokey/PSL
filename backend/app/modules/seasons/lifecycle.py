@@ -37,6 +37,7 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
+from app.modules.vault.services import _sync_profile_vault_floor
 
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
@@ -513,6 +514,7 @@ async def _delete_published_season_owned_rows(
     db: SeasonDbSession,
     *,
     season_id: uuid.UUID,
+    timestamp: datetime,
 ) -> None:
     season_schedule_ids = (
         select(SeasonSchedule.id).where(SeasonSchedule.season_id == season_id).scalar_subquery()
@@ -558,7 +560,22 @@ async def _delete_published_season_owned_rows(
             SeasonCardPoolWeeklyIntakeEntry.season_id == season_id
         )
     )
+    held_vault_cards = (
+        await db.execute(
+            select(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id)
+            .where(SeasonCardPoolEntry.season_id == season_id)
+            .distinct()
+        )
+    ).all()
     await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
+    # Release this season's copies from each player's Vault; other seasons' copies stay.
+    for owner_user_id, card_printing_id in held_vault_cards:
+        await _sync_profile_vault_floor(
+            db,
+            owner_user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+            timestamp=timestamp,
+        )
     await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))
     await db.execute(
         delete(SeasonWeeklySnapshot).where(SeasonWeeklySnapshot.season_id == season_id)
@@ -614,7 +631,7 @@ async def cancel_upcoming_season(
         await db.execute(
             update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
         )
-        await _delete_published_season_owned_rows(db, season_id=season.id)
+        await _delete_published_season_owned_rows(db, season_id=season.id, timestamp=timestamp)
         await db.commit()
     except Exception:
         await db.rollback()

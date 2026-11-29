@@ -204,6 +204,7 @@ export function VaultDeckBuilderPage({
   const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
   const [areDecksLoaded, setAreDecksLoaded] = useState(false);
   const [isLoadingDecks, setIsLoadingDecks] = useState(false);
@@ -1002,6 +1003,7 @@ export function VaultDeckBuilderPage({
     setSavedOwnedCards,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
+    setVaultNotice,
     setIsSavingProfileVault,
     setVaultPage,
     setIsDeleteSelectedDeckCardsDialogOpen,
@@ -1341,6 +1343,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     paginatedSearchCards,
     paneModule,
     profileVaultError,
+    vaultNotice,
+    setVaultNotice,
     releaseSourceCardsIntoDeck,
     releaseSourceCardsIntoVault,
     resetDeckFilters,

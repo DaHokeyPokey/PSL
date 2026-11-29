@@ -325,7 +325,7 @@ Season routes under the configured API prefix, currently `/api/v1`:
 - `DELETE /api/v1/seasons/{season_id}/draft` - deletes an unpublished draft for its commissioner or an Admin.
 - `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no draft/scheduled/active/completed lifecycle conflict exists.
 - `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it.
-- `POST /api/v1/seasons/{season_id}/cancel` - cancels and deletes a published scheduled or active current season for its commissioner or an Admin.
+- `POST /api/v1/seasons/{season_id}/cancel` - cancels and deletes a published scheduled or active current season for its commissioner or an Admin. In the same transaction it recalculates each member's profile Vault season floor, so copies only that season held leave the Vault; personal copies and other seasons' copies stay.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.
 - `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/display name while returning username-only invite candidate rows and current invite status.

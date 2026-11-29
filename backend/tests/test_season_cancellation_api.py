@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.modules.audit.models import AuditLog
@@ -17,7 +18,9 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
+from app.modules.vault.models import ProfileVaultEntry
 from tests.support.season_api_fixtures import (
+    SQLITE_CANCEL_MODELS,
     FakeSeasonSession,
     SQLiteSeasonSession,
     _cancel_cleanup_engine,
@@ -31,6 +34,9 @@ from tests.support.season_api_fixtures import (
     _uuid_sql,
     clear_dependency_overrides,  # noqa: F401
 )
+
+# Cancel re-syncs each affected player's Vault floor, so it needs the Vault table too.
+_CANCEL_MODELS_WITH_VAULT = (*SQLITE_CANCEL_MODELS, ProfileVaultEntry)
 
 
 def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releases_members(
@@ -104,7 +110,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
 
     engine = _cancel_cleanup_engine()
     with Session(engine) as sqlite_session:
-        _create_cancel_cleanup_sqlite_tables(sqlite_session)
+        _create_cancel_cleanup_sqlite_tables(sqlite_session, _CANCEL_MODELS_WITH_VAULT)
         for season_id, name in (
             (target_season_id, "Target Season"),
             (other_season_id, "Other Season"),
@@ -348,6 +354,114 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
             'SELECT season_id FROM "audit_logs" WHERE id = :id',
             id=_uuid_sql(other_audit_id),
         ) == _uuid_sql(other_season_id)
+        assert db.commit_count == 1
+        assert db.rollback_count == 0
+
+def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> None:
+    actor_id = uuid.uuid4()
+    player_id = uuid.uuid4()
+    target_season_id = uuid.uuid4()
+    other_season_id = uuid.uuid4()
+    season_only_card_id = uuid.uuid4()
+    personal_card_id = uuid.uuid4()
+    two_season_card_id = uuid.uuid4()
+
+    engine = _cancel_cleanup_engine()
+    with Session(engine) as sqlite_session:
+        _create_cancel_cleanup_sqlite_tables(sqlite_session, _CANCEL_MODELS_WITH_VAULT)
+        for season_id, name in (
+            (target_season_id, "Target Season"),
+            (other_season_id, "Other Season"),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "seasons",
+                id=_uuid_sql(season_id),
+                name=name,
+                slug=name.lower().replace(" ", "-"),
+                status=SeasonStatus.SCHEDULED.value,
+                created_by_user_id=_uuid_sql(actor_id),
+                season_start_date="2099-06-01",
+                week_start_day=WeekDay.SATURDAY.value,
+                business_timezone="America/New_York",
+                season_end_date="2099-08-31",
+                playoff_start_date="2099-09-07",
+                playoff_end_date="2099-09-14",
+                playoff_slots=4,
+                participant_limit=8,
+                include_commissioner_as_member=True,
+                deck_minimum_size=40,
+                initial_pack_count=6,
+                season_pack_count=15,
+                secondary_season_pack_count=0,
+            )
+        _insert_sqlite_row(
+            sqlite_session,
+            "season_participants",
+            id=_uuid_sql(uuid.uuid4()),
+            season_id=_uuid_sql(target_season_id),
+            user_id=_uuid_sql(actor_id),
+            role=SeasonParticipantRole.COMMISSIONER.value,
+            status=SeasonParticipantStatus.ACTIVE.value,
+            joined_via="commissioner_action",
+        )
+        for season_id, card_id, finish, quantity in (
+            (target_season_id, season_only_card_id, "nonfoil", 2),
+            (target_season_id, personal_card_id, "nonfoil", 1),
+            (target_season_id, two_season_card_id, "nonfoil", 1),
+            (target_season_id, two_season_card_id, "foil", 1),
+            (other_season_id, two_season_card_id, "nonfoil", 2),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "season_card_pool_entries",
+                id=_uuid_sql(uuid.uuid4()),
+                season_id=_uuid_sql(season_id),
+                user_id=_uuid_sql(player_id),
+                card_printing_id=_uuid_sql(card_id),
+                finish=finish,
+                quantity=quantity,
+            )
+        for card_id, personal_quantity, season_floor_quantity in (
+            (season_only_card_id, 0, 2),
+            (personal_card_id, 3, 1),
+            (two_season_card_id, 0, 4),
+        ):
+            _insert_sqlite_row(
+                sqlite_session,
+                "profile_vault_entries",
+                id=_uuid_sql(uuid.uuid4()),
+                user_id=_uuid_sql(player_id),
+                card_printing_id=_uuid_sql(card_id),
+                personal_quantity=personal_quantity,
+                season_floor_quantity=season_floor_quantity,
+            )
+        sqlite_session.commit()
+
+        db = SQLiteSeasonSession(sqlite_session)
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=target_season_id,
+                actor_user_id=actor_id,
+                actor_is_admin=False,
+            )
+        )
+
+        vault = {
+            card_id: (personal_quantity, season_floor_quantity)
+            for card_id, personal_quantity, season_floor_quantity in sqlite_session.execute(
+                text(
+                    'SELECT card_printing_id, personal_quantity, season_floor_quantity '
+                    'FROM "profile_vault_entries"'
+                )
+            )
+        }
+        # The season-only card drops out, personal copies stay, the other season keeps its 2.
+        assert vault == {
+            _uuid_sql(personal_card_id): (3, 0),
+            _uuid_sql(two_season_card_id): (0, 2),
+        }
         assert db.commit_count == 1
         assert db.rollback_count == 0
 
