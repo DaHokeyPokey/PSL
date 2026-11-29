@@ -1431,6 +1431,22 @@ def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> N
     world = _bye_world(a_pool_cards=190)
     player_id = world.players["a"]
 
+    def save_over_both_limits(week_number: int, now: datetime) -> str:
+        with pytest.raises(CardPoolValidationError) as exc_info:
+            asyncio.run(
+                record_weekly_intake(
+                    world.db,
+                    season_id=world.season.id,
+                    actor_user_id=player_id,
+                    week_number=week_number,
+                    card_printing_id=world.card.id,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=21,
+                    now=now,
+                )
+            )
+        return exc_info.value.code
+
     allowance = asyncio.run(
         get_weekly_intake_allowance(
             world.db,
@@ -1439,24 +1455,35 @@ def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> N
             week_number=2,
         )
     )
-    with pytest.raises(CardPoolValidationError) as exc_info:
-        asyncio.run(
-            record_weekly_intake(
-                world.db,
-                season_id=world.season.id,
-                actor_user_id=player_id,
-                week_number=2,
-                card_printing_id=world.card.id,
-                finish=CardFinish.NONFOIL,
-                quantity_delta=21,
-                now=datetime(2026, 6, 10, 16, 0, tzinfo=UTC),
-            )
-        )
 
     assert allowance.allowance_cards == 20
     assert allowance.season_remaining_cards == 20
-    # The week's allowance already stops at the season limit, so its check rejects first.
-    assert exc_info.value.code == "weekly_intake_allowance_exceeded"
+    # The season limit cut the bye week short, so that is the limit the save hits.
+    assert (
+        save_over_both_limits(2, datetime(2026, 6, 10, 16, 0, tzinfo=UTC))
+        == "season_card_limit_exceeded"
+    )
+    # Week 3 has no bye and no round 2 result: the weekly limit is still reported first.
+    assert (
+        save_over_both_limits(3, datetime(2026, 6, 17, 16, 0, tzinfo=UTC))
+        == "weekly_intake_allowance_exceeded"
+    )
+
+
+def test_weekly_intake_allowance_reads_a_huge_week_number_without_building_its_date() -> None:
+    world = _bye_world()
+
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week_number=1_000_000,
+        )
+    )
+
+    assert allowance.allowance_cards == 0
+    assert allowance.eligible is False
 
 
 def test_weekly_intake_gives_no_bye_credit_before_the_bye_week_starts() -> None:
