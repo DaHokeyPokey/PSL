@@ -1234,8 +1234,12 @@ def test_weekly_intake_allowance_queries_current_published_regular_schedule() ->
     assert allowance.allowance_cards == 0
 
 
-def _bye_world(*, a_pool_cards: int = 0, a_week_two_cards: int = 0) -> SimpleNamespace:
-    """Round 1: A loses to B and C has the bye. Round 2: A has the bye.
+def _bye_world(
+    *, a_pool_cards: int = 0, a_week_two_cards: int = 0, round_one_result: bool = True
+) -> SimpleNamespace:
+    """Round 1: A loses to B (unless there is no result yet) and C has the bye.
+
+    Round 2: A has the bye.
 
     A published playoff schedule gives B a round 3 bye, which earns no pack.
     """
@@ -1291,15 +1295,17 @@ def _bye_world(*, a_pool_cards: int = 0, a_week_two_cards: int = 0) -> SimpleNam
         )
         for round_record, name in zip(rounds, ("c", "a", "b"), strict=True)
     ]
-    rows: list[object] = [
-        SeasonMatchResult(
-            season_id=season.id,
-            schedule_id=regular.id,
-            match_id=round_one_match.id,
-            status=SeasonMatchResultStatus.CONFIRMED,
-            winner_user_id=players["b"],
+    rows: list[object] = []
+    if round_one_result:
+        rows.append(
+            SeasonMatchResult(
+                season_id=season.id,
+                schedule_id=regular.id,
+                match_id=round_one_match.id,
+                status=SeasonMatchResultStatus.CONFIRMED,
+                winner_user_id=players["b"],
+            )
         )
-    ]
     if a_pool_cards:
         rows.append(
             _pool_entry(
@@ -1326,7 +1332,7 @@ def _bye_world(*, a_pool_cards: int = 0, a_week_two_cards: int = 0) -> SimpleNam
         )
     session = Session(_cancel_cleanup_engine())
     _create_cancel_cleanup_sqlite_tables(
-        session, models=(*SQLITE_CANCEL_MODELS, ScryfallSet, CardPrinting)
+        session, models=(*SQLITE_CANCEL_MODELS, ScryfallSet, CardPrinting, ProfileVaultEntry)
     )
     # The models declare no relationship(), so each layer is flushed before rows that use it.
     layers: list[list[object]] = [
@@ -1401,7 +1407,7 @@ def test_weekly_intake_allowance_gives_no_bye_pack_for_a_cancelled_bye() -> None
 
 def test_weekly_intake_bye_pack_stops_at_the_season_card_limit() -> None:
     # 175 of the 210 season cards are in the pool, 5 of them added this week. 40 were left
-    # when the week began: 28 for the loss and 12 of the bye pack.
+    # when the week began, so the week's 42 (28 for the loss, 14 for the bye) stops at 40.
     world = _bye_world(a_pool_cards=175, a_week_two_cards=5)
 
     allowance = asyncio.run(
@@ -1421,7 +1427,7 @@ def test_weekly_intake_bye_pack_stops_at_the_season_card_limit() -> None:
 
 
 def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> None:
-    # 20 season cards are left. The loss alone (28) reaches the limit, so the bye adds nothing.
+    # 20 season cards are left, so the week's 42 (28 for the loss, 14 for the bye) stops at 20.
     world = _bye_world(a_pool_cards=190)
     player_id = world.players["a"]
 
@@ -1447,8 +1453,57 @@ def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> N
             )
         )
 
-    assert allowance.allowance_cards == 28
-    assert exc_info.value.code == "season_card_limit_exceeded"
+    assert allowance.allowance_cards == 20
+    assert allowance.season_remaining_cards == 20
+    # The week's allowance already stops at the season limit, so its check rejects first.
+    assert exc_info.value.code == "weekly_intake_allowance_exceeded"
+
+
+def test_weekly_intake_gives_no_bye_credit_before_the_bye_week_starts() -> None:
+    # A has the round 2 bye and no round 1 result yet, so the bye pack is week 2's only credit.
+    world = _bye_world(round_one_result=False)
+    player_id = world.players["a"]
+    week_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+    week_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    def add_bye_pack(now: datetime) -> WeeklyIntakeResult:
+        return asyncio.run(
+            record_weekly_intake(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=player_id,
+                week_number=2,
+                card_printing_id=world.card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=14,
+                now=now,
+            )
+        )
+
+    with pytest.raises(CardPoolValidationError) as early_put:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=player_id,
+                week_number=2,
+                items=[
+                    {
+                        "card_printing_id": world.card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 14,
+                    }
+                ],
+                now=week_one,
+            )
+        )
+    with pytest.raises(CardPoolValidationError) as early_post:
+        add_bye_pack(week_one)
+    result = add_bye_pack(week_two)
+
+    assert early_put.value.code == "weekly_intake_allowance_exceeded"
+    assert early_post.value.code == "weekly_intake_allowance_exceeded"
+    assert result.intake_entry.quantity_delta == 14
 
 
 def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:

@@ -444,6 +444,7 @@ async def _weekly_intake_allowance_for_owner(
     season: Season,
     owner_user_id: uuid.UUID,
     week_number: int,
+    timestamp: datetime,
 ) -> WeeklyIntakeAllowance:
     if week_number == 1:
         allowance_cards = season.initial_pack_count * _PACK_SIZE
@@ -466,18 +467,23 @@ async def _weekly_intake_allowance_for_owner(
         owner_user_id=owner_user_id,
     )
     season_card_cap = season.season_pack_count * _PACK_SIZE
-    if await _has_regular_season_bye(
-        db,
-        season_id=season.id,
-        owner_user_id=owner_user_id,
-        week_number=week_number,
+    # Week N starts when week N - 1 ends; a bye pack is not given out before its week.
+    if (
+        season.season_start_date is not None
+        and _business_today(timestamp) >= _week_end_date(season=season, week_number=week_number - 1)
+        and await _has_regular_season_bye(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+        )
     ):
-        # The bye pack never takes the player past the season limit; this week's own adds
+        # A bye week's whole allowance stops at the season cards left. This week's own adds
         # are left out so they do not shrink it.
         season_cards_before_this_week = season_submitted_cards - submitted_cards
-        allowance_cards += min(
-            _PACK_SIZE,
-            max(season_card_cap - season_cards_before_this_week - allowance_cards, 0),
+        allowance_cards = min(
+            allowance_cards + _PACK_SIZE,
+            max(season_card_cap - season_cards_before_this_week, 0),
         )
     remaining_cards = max(allowance_cards - submitted_cards, 0)
     season_remaining_cards = max(season_card_cap - season_submitted_cards, 0)
@@ -788,6 +794,7 @@ async def _record_weekly_intake_for_owner(
             season=season,
             owner_user_id=owner_user_id,
             week_number=week_number,
+            timestamp=timestamp,
         )
         _validate_allowance_for_delta(allowance=allowance, quantity_delta=quantity_delta)
 
@@ -881,6 +888,7 @@ async def _weekly_submission_for_owner(
     season: Season,
     owner_user_id: uuid.UUID,
     week_number: int,
+    timestamp: datetime,
 ) -> WeeklySubmission:
     quantities = await _load_weekly_submission_quantities(
         db,
@@ -907,6 +915,7 @@ async def _weekly_submission_for_owner(
         season=season,
         owner_user_id=owner_user_id,
         week_number=week_number,
+        timestamp=timestamp,
     )
     return WeeklySubmission(
         week_number=week_number,
@@ -938,6 +947,7 @@ async def get_weekly_submission(
         season=season,
         owner_user_id=actor_user_id,
         week_number=week_number,
+        timestamp=utc_now(),
     )
 
 
@@ -1035,6 +1045,7 @@ async def upsert_weekly_submission(
             season=season,
             owner_user_id=actor_user_id,
             week_number=week_number,
+            timestamp=timestamp,
         )
         await db.commit()
         return result
@@ -1050,6 +1061,7 @@ async def get_weekly_intake_allowance(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
     week_number: int,
+    now: datetime | None = None,
 ) -> WeeklyIntakeAllowance:
     _validate_week_number(week_number)
     season = await _load_season(db, season_id=season_id)
@@ -1066,6 +1078,7 @@ async def get_weekly_intake_allowance(
         season=season,
         owner_user_id=actor_user_id,
         week_number=week_number,
+        timestamp=now or utc_now(),
     )
 
 
