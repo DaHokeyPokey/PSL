@@ -1847,8 +1847,7 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(await within(dialog).findByRole("button", { name: "Open Vault" }));
 
     expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
-    // The Vault started empty; it lists its cards once its search runs.
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    // The Vault started empty; the open pane lists the imported cards with no search.
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true);
   });

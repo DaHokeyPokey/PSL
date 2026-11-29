@@ -70,7 +70,7 @@ export interface VaultCardInteractionModel {
   visibleVaultSelectionIds: string[];
   visibleDeckSelectionIds: string[];
   currentVaultFilters: VaultCardFilters;
-  submittedVaultFilters: VaultCardFilters | null;
+  submittedVaultFilters: VaultCardFilters;
   setSearchSelectedCardIds: StateSetter<string[]>;
   setSearchSelectedCardQuantities: StateSetter<Record<string, number>>;
   setVaultSelectedCardIds: StateSetter<string[]>;
@@ -83,7 +83,7 @@ export interface VaultCardInteractionModel {
   setSavedOwnedCards: StateSetter<OwnedVaultCard[]>;
   setIsWorkspaceVaultLoaded: StateSetter<boolean>;
   setDecks: StateSetter<VaultDeck[]>;
-  setSubmittedVaultFilters: StateSetter<VaultCardFilters | null>;
+  setSubmittedVaultFilters: StateSetter<VaultCardFilters>;
   setProfileVaultError: StateSetter<string | null>;
   setIsSavingProfileVault: StateSetter<boolean>;
   setVaultPage: StateSetter<number>;
@@ -248,9 +248,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       setOwnedCards(nextOwnedCards);
       setIsWorkspaceVaultLoaded(true);
       setVaultSelectedCardIds([]);
-      if (submittedVaultFilters) {
-        setSubmittedVaultFilters({ ...submittedVaultFilters });
-      }
+      setSubmittedVaultFilters({ ...submittedVaultFilters });
     } catch (caught) {
       setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
     } finally {
