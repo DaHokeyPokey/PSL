@@ -146,8 +146,16 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
-async def _load_season(db: CardPoolDbSession, *, season_id: uuid.UUID) -> Season | None:
-    result = await db.execute(select(Season).where(Season.id == season_id))
+async def _load_season(
+    db: CardPoolDbSession, *, season_id: uuid.UUID, for_share: bool = False
+) -> Season | None:
+    statement = select(Season).where(Season.id == season_id)
+    if for_share:
+        # Intake writers lock the Season first, as cancel, finalize and archive do (FOR
+        # UPDATE), so none of them holds pool or Vault rows while waiting for it (#277).
+        # FOR SHARE still lets two intake writes run together.
+        statement = statement.with_for_update(read=True)
+    result = await db.execute(statement)
     return cast(Season | None, result.scalars().first())
 
 
@@ -1013,7 +1021,7 @@ async def upsert_weekly_submission(
     timestamp = now or utc_now()
     try:
         _validate_week_number(week_number)
-        season = await _load_season(db, season_id=season_id)
+        season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
         await _require_member_or_admin(
@@ -1048,7 +1056,8 @@ async def upsert_weekly_submission(
         ]
         changed_card_ids = {card_id for (card_id, _), delta in deltas if delta != 0}
         if len(changed_card_ids) > 1:
-            # The intake lock first, as a single intake takes it before its Vault row.
+            # The Season (share, above), then the owner intake lock, as a single intake takes
+            # it before its Vault row, then the Vault rows in id order.
             await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
             await _lock_profile_vault_entries(
                 db,
@@ -1130,7 +1139,7 @@ async def record_weekly_intake(
     try:
         _validate_week_number(week_number)
         _validate_quantity_delta(quantity_delta)
-        season = await _load_season(db, season_id=season_id)
+        season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
         await _require_member_or_admin(
@@ -1182,7 +1191,7 @@ async def record_commissioner_weekly_adjustment(
     try:
         _validate_week_number(week_number)
         _validate_quantity_delta(quantity_delta)
-        season = await _load_season(db, season_id=season_id)
+        season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
         actor_membership = await _require_member_or_admin(

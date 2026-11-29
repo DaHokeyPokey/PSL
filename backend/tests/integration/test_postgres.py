@@ -3732,6 +3732,114 @@ def test_a_vault_save_and_a_season_cancel_over_two_cards_both_finish_in_postgres
     assert vault == {earlier: (3, 0), held: (1, 0)}
 
 
+async def _cancel_the_sandbox_season(sessionmaker: Any, world: SimpleNamespace) -> None:
+    async with sessionmaker() as session:
+        await season_services.cancel_upcoming_season(
+            session,
+            season_id=world.season_id,
+            actor_user_id=world.commissioner_id,
+            actor_is_admin=False,
+        )
+
+
+async def _edit_the_reduced_card_to_zero(sessionmaker: Any, world: SimpleNamespace) -> None:
+    async with sessionmaker() as session:
+        await vault_services.update_card_pool_entry(
+            session,
+            season_id=world.season_id,
+            actor_user_id=world.one_id,
+            card_printing_id=world.reduced,
+            finish=CardFinish.NONFOIL,
+            quantity=0,
+        )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    ("other_writer", "vault_after"),
+    [
+        # The season and its pool are gone; the added card keeps its 1 personal copy.
+        (_cancel_the_sandbox_season, lambda world: {world.added: (1, 0)}),
+        # The edit empties the reduced card; the added card keeps its personal and season copy.
+        (_edit_the_reduced_card_to_zero, lambda world: {world.added: (1, 1)}),
+    ],
+    ids=["season-cancel", "direct-pool-edit"],
+)
+def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    other_writer: Any,
+    vault_after: Any,
+) -> None:
+    # Review R4 on #277: the submission's Vault prelock against a cancel that holds the
+    # Season and the pool rows, then waits for the Vault rows.
+    sessionmaker = db_session.get_sessionmaker()
+    lock_vault_entries = profile_vault._lock_profile_vault_entries
+    submission_locked_the_vault = asyncio.Event()
+    resume_submission = asyncio.Event()
+
+    async def pause_after_the_first_vault_prelock(*args: Any, **kwargs: Any) -> None:
+        await lock_vault_entries(*args, **kwargs)
+        if not submission_locked_the_vault.is_set():
+            submission_locked_the_vault.set()
+            await resume_submission.wait()
+
+    def week_one(**quantities: int) -> list[dict[str, object]]:
+        cards = {"reduced": world.reduced, "added": world.added}
+        return [
+            {"card_printing_id": cards[name], "finish": CardFinish.NONFOIL, "quantity": quantity}
+            for name, quantity in quantities.items()
+        ]
+
+    async def submit(items: list[dict[str, object]]) -> Any:
+        async with sessionmaker() as session:
+            return await vault_services.upsert_weekly_submission(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.one_id,
+                week_number=1,
+                items=items,
+                now=world.now,
+            )
+
+    async def race() -> dict[UUID, tuple[int, int]]:
+        # Week 1 already added 2 of the reduced card; the player owns 1 of the added card.
+        async with sessionmaker.begin() as session:
+            set_id = await session.scalar(
+                select(CardPrinting.set_id).where(CardPrinting.id == world.reduced)
+            )
+            await session.execute(
+                update(Season).where(Season.id == world.season_id).values(selected_set_id=set_id)
+            )
+            session.add(_vault_entry(world.one_id, world.added, 1, 0))
+        await submit(week_one(reduced=2))
+        assert await _vault_quantities(sessionmaker, world.one_id) == {
+            world.reduced: (0, 2),
+            world.added: (1, 0),
+        }
+
+        monkeypatch.setattr(
+            vault_services, "_lock_profile_vault_entries", pause_after_the_first_vault_prelock
+        )
+        # Reduce the first card from 2 to 1 and add the second; the negative delta goes first.
+        submitting = asyncio.create_task(submit(week_one(reduced=1, added=1)))
+        await asyncio.wait_for(submission_locked_the_vault.wait(), timeout=30)
+        writing = asyncio.create_task(other_writer(sessionmaker, world))
+        await _wait_for_a_blocked_connection(sessionmaker)
+        resume_submission.set()
+        await asyncio.gather(submitting, writing)
+        return await _vault_quantities(sessionmaker, world.one_id)
+
+    world = integration_loop.run_until_complete(_seed_sandbox_week(sessionmaker))
+    world.reduced, world.added = integration_loop.run_until_complete(
+        _seed_vault_floor_printings(sessionmaker, 2)
+    )
+    vault = integration_loop.run_until_complete(race())
+
+    # The submission ran first and the other writer after it, with no deadlock.
+    assert vault == vault_after(world)
+
+
 _VAULT_FLOOR_REPAIR_REVISION = "20261128_0031"
 
 

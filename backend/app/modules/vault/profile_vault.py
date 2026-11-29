@@ -166,8 +166,11 @@ async def _lock_profile_vault_entries(
 ) -> None:
     """Lock the matching Vault rows in id order.
 
-    Every write that locks more than one Vault row goes through here first, so all of them
-    take row locks in the same order and cannot deadlock on each other.
+    Writers that lock several Vault rows use this (the import takes its rows in id order
+    itself), so two of them never take the same rows in opposite orders. Id order alone does
+    not stop deadlocks with locks on other rows; writers that touch a season take, in order:
+    the Season (FOR UPDATE for cancel, finalize and archive; FOR SHARE for intake), then the
+    owner's intake lock, then the Vault rows here.
     """
     await db.execute(
         select(ProfileVaultEntry.id)

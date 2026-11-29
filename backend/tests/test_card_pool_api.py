@@ -47,6 +47,7 @@ from app.modules.vault.services import (
     update_card_pool_entry,
 )
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 
 
 class FakeDb:
@@ -1755,3 +1756,48 @@ def test_list_card_pool_requires_participant_or_admin_viewer() -> None:
                 offset=0,
             )
         )
+
+
+_SEASON_ID = uuid.uuid4()
+_INTAKE_WRITES: dict[str, Any] = {
+    "weekly submission": lambda db: card_pool_services.upsert_weekly_submission(
+        db, season_id=_SEASON_ID, actor_user_id=uuid.uuid4(), week_number=1, items=[]
+    ),
+    "single intake": lambda db: record_weekly_intake(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        week_number=1,
+        card_printing_id=uuid.uuid4(),
+        finish=CardFinish.NONFOIL,
+        quantity_delta=1,
+    ),
+    "commissioner adjustment": lambda db: record_commissioner_weekly_adjustment(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        owner_user_id=uuid.uuid4(),
+        week_number=1,
+        card_printing_id=uuid.uuid4(),
+        finish=CardFinish.NONFOIL,
+        quantity_delta=1,
+    ),
+}
+
+
+@pytest.mark.parametrize("write_intake", list(_INTAKE_WRITES.values()), ids=list(_INTAKE_WRITES))
+def test_every_intake_write_locks_its_season_for_share_before_anything_else(
+    write_intake: Any,
+) -> None:
+    # Cancel, finalize and archive lock the Season FOR UPDATE first; an intake write that
+    # locks pool and Vault rows before the Season can deadlock with them (#277 review R4).
+    db = FakeCardPoolSession(execute_results=[[]])
+
+    with pytest.raises(CardPoolNotFoundError):
+        asyncio.run(write_intake(db))
+
+    first_statement = str(
+        cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT)
+    )
+    assert "FROM seasons" in first_statement
+    assert first_statement.rstrip().endswith("FOR SHARE")
