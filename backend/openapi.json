@@ -5317,6 +5317,9 @@
             "title": "Season Id",
             "type": "string"
           },
+          "stats": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -5332,6 +5335,7 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "stats",
           "created_at",
           "updated_at",
           "has_minimum_size_warning",
@@ -5437,6 +5441,9 @@
             "title": "Season Id",
             "type": "string"
           },
+          "stats": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -5452,10 +5459,81 @@
           "max_copies_per_card",
           "card_count",
           "position",
+          "stats",
           "created_at",
           "updated_at"
         ],
         "title": "SeasonDeckResponse",
+        "type": "object"
+      },
+      "SeasonDeckStatsResponse": {
+        "properties": {
+          "game_losses": {
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_win_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Win Rate"
+          },
+          "game_wins": {
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "last_played_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Played At"
+          },
+          "match_losses": {
+            "title": "Match Losses",
+            "type": "integer"
+          },
+          "match_win_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Win Rate"
+          },
+          "match_wins": {
+            "title": "Match Wins",
+            "type": "integer"
+          },
+          "matches_played": {
+            "title": "Matches Played",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "matches_played",
+          "match_wins",
+          "match_losses",
+          "game_wins",
+          "game_losses",
+          "match_win_rate",
+          "game_win_rate",
+          "last_played_at"
+        ],
+        "title": "SeasonDeckStatsResponse",
         "type": "object"
       },
       "SeasonDetailResponse": {

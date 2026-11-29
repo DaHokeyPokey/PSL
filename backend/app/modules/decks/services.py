@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import cast
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -46,16 +47,49 @@ from app.modules.decks.profile_decks import (
     reorder_profile_decks,
     save_profile_deck_cards,
 )
+from app.modules.profile.services import _format_win_rate
 from app.modules.seasons.models import (
     Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonSchedule,
+    SeasonScheduleStatus,
 )
+from app.modules.seasons.standings import is_standings_participant
 from app.modules.vault.models import SeasonCardPoolEntry
 from app.modules.vault.services import _load_allowed_season_set_ids
 
 SEASON_DECK_EXPORT_SUFFIX = " (Season Copy)"
+
+
+@dataclass(frozen=True)
+class SeasonDeckStats:
+    match_wins: int = 0
+    match_losses: int = 0
+    game_wins: int = 0
+    game_losses: int = 0
+    last_played_at: datetime | None = None
+
+    @property
+    def matches_played(self) -> int:
+        return self.match_wins + self.match_losses
+
+    @property
+    def match_win_rate(self) -> str | None:
+        if not self.matches_played:
+            return None
+        return _format_win_rate(self.match_wins, self.match_losses)
+
+    @property
+    def game_win_rate(self) -> str | None:
+        if not self.game_wins + self.game_losses:
+            return None
+        return _format_win_rate(self.game_wins, self.game_losses)
 
 
 @dataclass(frozen=True)
@@ -73,6 +107,7 @@ class SeasonDeckResult:
     representative_card: CardPrinting | None = None
     representative_set: ScryfallSet | None = None
     color_identity: tuple[str, ...] = ()
+    stats: SeasonDeckStats = SeasonDeckStats()
 
 
 class SeasonDeckServiceError(Exception):
@@ -259,6 +294,89 @@ async def _load_season_deck_summary_metadata(
     }
 
 
+async def _load_season_deck_stats(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, SeasonDeckStats]:
+    if not deck_ids:
+        return {}
+
+    player_one = aliased(SeasonParticipant)
+    player_two = aliased(SeasonParticipant)
+    result = await db.execute(
+        select(
+            SeasonResultSubmission,
+            SeasonMatchResult,
+            SeasonMatch,
+            SeasonSchedule.status,
+            player_one,
+            player_two,
+        )
+        .join(SeasonMatchResult, SeasonMatchResult.match_id == SeasonResultSubmission.match_id)
+        .join(SeasonMatch, SeasonMatch.id == SeasonResultSubmission.match_id)
+        .join(SeasonSchedule, SeasonSchedule.id == SeasonMatch.schedule_id)
+        .join(player_one, player_one.id == SeasonMatch.player_one_participant_id)
+        .join(player_two, player_two.id == SeasonMatch.player_two_participant_id)
+        .where(
+            SeasonResultSubmission.user_id == user_id,
+            SeasonResultSubmission.season_deck_id.in_(deck_ids),
+        )
+    )
+    rows = cast(
+        list[
+            tuple[
+                SeasonResultSubmission,
+                SeasonMatchResult,
+                SeasonMatch,
+                SeasonScheduleStatus,
+                SeasonParticipant,
+                SeasonParticipant,
+            ]
+        ],
+        result.all(),
+    )
+    stats_by_deck_id: dict[uuid.UUID, SeasonDeckStats] = {}
+    for submission, match_result, match, schedule_status, *players in rows:
+        # Standings count confirmed and forfeit results; a forfeit plays no games, so it is left out.
+        # Only the player's submission for the resolved attempt names the deck they used.
+        # Same participant rule as standings; both players are on this match's schedule.
+        match_user_ids = {match.player_one_user_id, match.player_two_user_id}
+        if (
+            not all(
+                is_standings_participant(player, scheduled_user_ids=match_user_ids)
+                for player in players
+            )
+            or schedule_status is not SeasonScheduleStatus.PUBLISHED
+            or match_result.status is not SeasonMatchResultStatus.CONFIRMED
+            or submission.attempt_number != match_result.attempt_number
+            or submission.season_deck_id is None
+            or match_result.player_one_game_wins is None
+            or match_result.player_two_game_wins is None
+        ):
+            continue
+        won = match_result.winner_user_id == user_id
+        games_won, games_lost = (
+            (match_result.player_one_game_wins, match_result.player_two_game_wins)
+            if match.player_one_user_id == user_id
+            else (match_result.player_two_game_wins, match_result.player_one_game_wins)
+        )
+        current = stats_by_deck_id.get(submission.season_deck_id, SeasonDeckStats())
+        stats_by_deck_id[submission.season_deck_id] = SeasonDeckStats(
+            match_wins=current.match_wins + (1 if won else 0),
+            match_losses=current.match_losses + (0 if won else 1),
+            game_wins=current.game_wins + games_won,
+            game_losses=current.game_losses + games_lost,
+            last_played_at=(
+                submission.submitted_at
+                if current.last_played_at is None
+                else max(current.last_played_at, submission.submitted_at)
+            ),
+        )
+    return stats_by_deck_id
+
+
 async def _load_season_card_pool_entries(
     db: DeckDbSession,
     *,
@@ -301,6 +419,7 @@ def _summary_season_result(
     season: Season,
     card_count: int,
     summary_metadata: DeckSummaryMetadata | None = None,
+    stats: SeasonDeckStats | None = None,
 ) -> SeasonDeckResult:
     minimum_legal_card_count = season.deck_minimum_size
     minimum_size_shortfall = max(0, minimum_legal_card_count - card_count)
@@ -315,6 +434,7 @@ def _summary_season_result(
         representative_card=summary_metadata.representative_card if summary_metadata else None,
         representative_set=summary_metadata.representative_set if summary_metadata else None,
         color_identity=summary_metadata.color_identity if summary_metadata else (),
+        stats=stats or SeasonDeckStats(),
     )
 
 
@@ -324,6 +444,7 @@ def _season_results_from_decks(
     season: Season,
     counts_by_deck_id: dict[uuid.UUID, int],
     summary_metadata_by_deck_id: dict[uuid.UUID, DeckSummaryMetadata] | None = None,
+    stats_by_deck_id: dict[uuid.UUID, SeasonDeckStats],
 ) -> list[SeasonDeckResult]:
     metadata_by_deck_id = summary_metadata_by_deck_id or {}
     return [
@@ -332,6 +453,7 @@ def _season_results_from_decks(
             season=season,
             card_count=counts_by_deck_id.get(deck.id, 0),
             summary_metadata=metadata_by_deck_id.get(deck.id),
+            stats=stats_by_deck_id.get(deck.id),
         )
         for deck in decks
     ]
@@ -342,6 +464,7 @@ def _build_season_deck_result(
     season: Season,
     detail_rows: list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]],
     season_pool_entries: list[SeasonCardPoolEntry],
+    stats: SeasonDeckStats,
 ) -> SeasonDeckResult:
     owned_quantity_by_printing_id: dict[uuid.UUID, int] = defaultdict(int)
     for entry in season_pool_entries:
@@ -370,6 +493,7 @@ def _build_season_deck_result(
         representative_card=summary_metadata.representative_card,
         representative_set=summary_metadata.representative_set,
         color_identity=summary_metadata.color_identity,
+        stats=stats,
     )
 
 
@@ -571,11 +695,17 @@ async def list_season_decks(
         db,
         deck_ids=[deck.id for deck in decks],
     )
+    stats_by_deck_id = await _load_season_deck_stats(
+        db,
+        user_id=owner_user_id,
+        deck_ids=[deck.id for deck in decks],
+    )
     return _season_results_from_decks(
         decks,
         season=season,
         counts_by_deck_id=counts_by_deck_id,
         summary_metadata_by_deck_id=summary_metadata_by_deck_id,
+        stats_by_deck_id=stats_by_deck_id,
     )
 
 
@@ -610,11 +740,17 @@ async def get_season_deck(
         user_id=owner_user_id,
         card_printing_ids={card.id for _, card, _ in detail_rows},
     )
+    stats_by_deck_id = await _load_season_deck_stats(
+        db,
+        user_id=owner_user_id,
+        deck_ids=[deck.id],
+    )
     return _build_season_deck_result(
         deck,
         season=season,
         detail_rows=detail_rows,
         season_pool_entries=season_pool_entries,
+        stats=stats_by_deck_id.get(deck.id, SeasonDeckStats()),
     )
 
 
@@ -729,11 +865,17 @@ async def save_season_deck_cards(
             user_id=actor_user_id,
             card_printing_ids={card.id for _, card, _ in final_rows},
         )
+        stats_by_deck_id = await _load_season_deck_stats(
+            db,
+            user_id=actor_user_id,
+            deck_ids=[deck.id],
+        )
         result = _build_season_deck_result(
             deck,
             season=season,
             detail_rows=final_rows,
             season_pool_entries=season_pool_entries,
+            stats=stats_by_deck_id.get(deck.id, SeasonDeckStats()),
         )
         await write_audit_event(
             db,
@@ -950,10 +1092,16 @@ async def reorder_season_decks(
             db,
             deck_ids=[deck.id for deck in reordered],
         )
+        stats_by_deck_id = await _load_season_deck_stats(
+            db,
+            user_id=actor_user_id,
+            deck_ids=[deck.id for deck in reordered],
+        )
         return _season_results_from_decks(
             reordered,
             season=season,
             counts_by_deck_id=counts_by_deck_id,
+            stats_by_deck_id=stats_by_deck_id,
         )
     except SeasonDeckServiceError:
         await db.rollback()
@@ -1062,6 +1210,7 @@ __all__ = [
     "SeasonDeckNotFoundError",
     "SeasonDeckResult",
     "SeasonDeckServiceError",
+    "SeasonDeckStats",
     "SeasonDeckValidationError",
     "copy_profile_deck",
     "copy_season_deck",

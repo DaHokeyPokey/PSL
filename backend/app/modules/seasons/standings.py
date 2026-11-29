@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Container
 from dataclasses import dataclass
 from functools import cmp_to_key
 from typing import cast
@@ -45,6 +46,19 @@ class _StandingAccumulator:
         return (self.match_wins * match_win_points) + self.game_wins
 
 
+def is_standings_participant(
+    participant: SeasonParticipant,
+    *,
+    scheduled_user_ids: Container[uuid.UUID | None],
+) -> bool:
+    """Whether standings count this participant's matches; a match counts only when both do."""
+    # A commissioner who opted out of playing is on no schedule and must not take a table or playoff spot.
+    return participant.status is SeasonParticipantStatus.ACTIVE and (
+        participant.role is not SeasonParticipantRole.COMMISSIONER
+        or participant.user_id in scheduled_user_ids
+    )
+
+
 def build_regular_season_standings(
     *,
     participants: tuple[tuple[SeasonParticipant, User], ...],
@@ -56,15 +70,10 @@ def build_regular_season_standings(
         for match in matches
         for user_id in (match.player_one_user_id, match.player_two_user_id, match.bye_user_id)
     }
-    # A commissioner who opted out of playing is on no schedule and must not take a table or playoff spot.
     accumulators = {
         participant.user_id: _StandingAccumulator(user=user)
         for participant, user in participants
-        if participant.status is SeasonParticipantStatus.ACTIVE
-        and (
-            participant.role is not SeasonParticipantRole.COMMISSIONER
-            or participant.user_id in scheduled_user_ids
-        )
+        if is_standings_participant(participant, scheduled_user_ids=scheduled_user_ids)
     }
     matches_by_id = {match.id: match for match in matches}
     head_to_head_winners: dict[tuple[uuid.UUID, uuid.UUID], uuid.UUID] = {}
@@ -140,4 +149,4 @@ def build_regular_season_standings(
     )
 
 
-__all__ = ["StandingRow", "build_regular_season_standings"]
+__all__ = ["StandingRow", "build_regular_season_standings", "is_standings_participant"]
