@@ -1705,11 +1705,14 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
+    keyCards: summary.keyCards,
+    manaCurve: summary.manaCurve,
     maxCopiesPerCard: null,
     name: summary.name,
     ownerUserId: null,
     representativeCard: summary.representativeCard,
     savedCards: [],
+    stats: null,
     updatedAt: summary.updatedAt
   };
 }
@@ -1723,6 +1726,8 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
     colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
+    keyCards: detail.keyCards,
+    manaCurve: detail.manaCurve,
     name: detail.name,
     representativeCard: detail.representativeCard,
     savedCards: cloneDeckCards(cards),
@@ -1738,11 +1743,14 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
+    keyCards: summary.keyCards,
+    manaCurve: summary.manaCurve,
     maxCopiesPerCard: summary.maxCopiesPerCard,
     name: summary.name,
     ownerUserId: summary.ownerUserId,
     representativeCard: summary.representativeCard,
     savedCards: [],
+    stats: summary.stats,
     updatedAt: summary.updatedAt
   };
 }
@@ -1756,10 +1764,13 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
     colorIdentity: detail.colorIdentity,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
+    keyCards: detail.keyCards,
+    manaCurve: detail.manaCurve,
     maxCopiesPerCard: detail.maxCopiesPerCard,
     name: detail.name,
     ownerUserId: detail.ownerUserId,
     representativeCard: detail.representativeCard,
+    stats: detail.stats,
     savedCards: cloneDeckCards(cards),
     updatedAt: detail.updatedAt
   };
@@ -1926,7 +1937,8 @@ export function rarityRank(card: VaultCardSummary): number {
 export function vaultPagination(
   totalCount: number,
   pageSize: number,
-  requestedPage: number
+  requestedPage: number,
+  noun = "card"
 ): {
   currentPage: number;
   endIndex: number;
@@ -1943,7 +1955,7 @@ export function vaultPagination(
   return {
     currentPage,
     endIndex,
-    rangeText: `${range} out of ${totalCount} card${totalCount === 1 ? "" : "s"}`,
+    rangeText: `${range} out of ${totalCount} ${noun}${totalCount === 1 ? "" : "s"}`,
     startIndex,
     totalPages
   };

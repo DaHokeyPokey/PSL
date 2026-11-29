@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ArrowUpAZ, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, Columns3, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
@@ -15,8 +15,9 @@ import {
 import { vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import {
   DECK_COLOR_FILTER_SYMBOLS,
-  DECK_LIBRARY_SORT_OPTIONS,
+  DECK_LIBRARY_OPTIONAL_COLUMNS,
   type DeckLibrarySortField,
+  useDeckLibraryHiddenColumns,
   useDeckLibraryView
 } from "./useDeckLibraryView";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
@@ -70,7 +71,11 @@ export function DeckLibraryPanel({
   releaseSourceCardsIntoDeck,
   setDeckSuccess
 }: DeckLibraryPanelProps) {
-  const view = useDeckLibraryView(decks);
+  const view = useDeckLibraryView(decks, isSeasonWorkspace);
+  const [hiddenColumns, toggleColumn] = useDeckLibraryHiddenColumns();
+  // Stats columns exist for season decks only.
+  const chooserColumns = DECK_LIBRARY_OPTIONAL_COLUMNS.filter((column) => isSeasonWorkspace || !column.seasonOnly);
+  const { currentPage, rangeText, totalPages } = view.pagination;
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
   const noVisibleMatches = view.visibleDecks.length === 0 && decks.length > 0;
   // Name the active filters so the copy never blames search when the color filter removed the matches.
@@ -95,8 +100,9 @@ export function DeckLibraryPanel({
         <div className="psl-deck-builder-title-block">
           <p className="psl-eyebrow psl-deck-builder-heading-label">Decks</p>
           {isLoadingDecks ? null : (
+            // Counts the decks the search and color filter leave.
             <span className="psl-deck-builder-subheading">
-              {decks.length} {decks.length === 1 ? "deck" : "decks"}
+              {view.visibleDecks.length} {view.visibleDecks.length === 1 ? "deck" : "decks"}
             </span>
           )}
         </div>
@@ -174,7 +180,7 @@ export function DeckLibraryPanel({
                 onChange={(event) => view.setSortField(event.target.value as DeckLibrarySortField)}
                 value={view.sortField}
               >
-                {DECK_LIBRARY_SORT_OPTIONS.map((option) => (
+                {view.sortOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -223,21 +229,44 @@ export function DeckLibraryPanel({
               <WalletCards aria-hidden="true" size={15} />
               <span>{isSeasonWorkspace ? "Create season deck" : "Create deck"}</span>
             </button>
+            <details className="psl-deck-library-columns">
+              <summary className="button psl-vault-toolbar-button">
+                <Columns3 aria-hidden="true" size={15} />
+                <span>Columns</span>
+              </summary>
+              <fieldset className="psl-deck-library-columns-menu">
+                <legend>Show columns</legend>
+                {chooserColumns.map((column) => (
+                  <label className="checkbox" key={column.id}>
+                    <input
+                      checked={!hiddenColumns.includes(column.id)}
+                      onChange={() => toggleColumn(column.id)}
+                      type="checkbox"
+                    />{" "}
+                    {column.label}
+                  </label>
+                ))}
+              </fieldset>
+            </details>
           </div>
           {view.visibleDecks.length > 0 ? (
             <div className="psl-deck-library-table-scroll">
               <DeckLibraryTable
+                columns={chooserColumns.filter((column) => !hiddenColumns.includes(column.id))}
                 deckDropTargetClassName={deckDropTargetClassName}
-                decks={view.visibleDecks}
+                decks={view.pageDecks}
                 dropSourceCardsIntoDeck={dropSourceCardsIntoDeck}
                 enterDeckDropTarget={enterDeckDropTarget}
                 handleCopyDeck={handleCopyDeck}
                 isCopyingDeck={isCopyingDeck}
                 isDeletingDeck={isDeletingDeck}
                 leaveDeckDropTarget={leaveDeckDropTarget}
+                onSort={view.sortByColumn}
                 openDeck={openDeck}
                 openDeleteDeckDialog={openDeleteDeckDialog}
                 releaseSourceCardsIntoDeck={releaseSourceCardsIntoDeck}
+                sortDirection={view.sortDirection}
+                sortField={view.sortField}
               />
             </div>
           ) : null}
@@ -254,7 +283,7 @@ export function DeckLibraryPanel({
             <WalletCards aria-hidden="true" size={24} />
             <span>{isSeasonWorkspace ? "Season deck" : "Deck"}</span>
           </button>
-          {view.visibleDecks.map((deck) => (
+          {view.pageDecks.map((deck) => (
             <article
               aria-label={`${deck.name} deck`}
               className={`psl-deck-home-card psl-deck-home-existing-card ${deckDropTargetClassName(deck.deckId)}`.trim()}
@@ -308,6 +337,32 @@ export function DeckLibraryPanel({
           {noMatchStatus}
         </div>
       )}
+      {totalPages > 1 ? (
+        <nav aria-label="Deck pages" className="psl-deck-library-pagination">
+          <span className="psl-deck-library-range">{rangeText}</span>
+          <button
+            aria-label="Previous deck page"
+            className="button psl-vault-page-button"
+            disabled={currentPage <= 1}
+            onClick={() => view.setPage(currentPage - 1)}
+            type="button"
+          >
+            &lt;
+          </button>
+          <span>
+            Page {currentPage} of {totalPages}
+          </span>
+          <button
+            aria-label="Next deck page"
+            className="button psl-vault-page-button"
+            disabled={currentPage >= totalPages}
+            onClick={() => view.setPage(currentPage + 1)}
+            type="button"
+          >
+            &gt;
+          </button>
+        </nav>
+      ) : null}
       {isLoadingDecks && decks.length === 0 ? <p className="psl-vault-empty-state">Loading decks.</p> : null}
     </section>
   );

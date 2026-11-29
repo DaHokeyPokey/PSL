@@ -128,6 +128,8 @@ class ProfileDeckResponse(BaseModel):
     position: int
     representative_card: ProfileDeckCardSummaryResponse | None = None
     color_identity: list[str] = Field(default_factory=list)
+    key_cards: list[ProfileDeckCardSummaryResponse]
+    mana_curve: list[int]
     created_at: datetime
     updated_at: datetime
 
@@ -148,6 +150,8 @@ class ProfileDeckResponse(BaseModel):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
         )
@@ -174,6 +178,8 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
             has_ownership_warnings=result.has_ownership_warnings,
@@ -288,6 +294,8 @@ class SeasonDeckResponse(BaseModel):
     position: int
     representative_card: ProfileDeckCardSummaryResponse | None = None
     color_identity: list[str] = Field(default_factory=list)
+    key_cards: list[ProfileDeckCardSummaryResponse]
+    mana_curve: list[int]
     stats: SeasonDeckStatsResponse
     created_at: datetime
     updated_at: datetime
@@ -312,6 +320,8 @@ class SeasonDeckResponse(BaseModel):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
@@ -345,6 +355,8 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
                 else None
             ),
             color_identity=list(result.color_identity),
+            key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
+            mana_curve=list(result.mana_curve),
             stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,

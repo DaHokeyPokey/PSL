@@ -2882,6 +2882,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Minimum Legal Card Count */
             minimum_legal_card_count: number;
             /** Name */
@@ -2920,6 +2924,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Minimum Legal Card Count */
             minimum_legal_card_count: number;
             /** Name */
@@ -3597,6 +3605,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Max Copies Per Card */
             max_copies_per_card: number | null;
             /** Minimum Legal Card Count */
@@ -3650,6 +3662,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Key Cards */
+            key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
+            /** Mana Curve */
+            mana_curve: number[];
             /** Max Copies Per Card */
             max_copies_per_card: number | null;
             /** Minimum Legal Card Count */

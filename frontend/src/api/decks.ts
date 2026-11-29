@@ -54,6 +54,9 @@ export interface ProfileDeckSummary {
   position: number;
   representativeCard: DeckCardSummary | null;
   colorIdentity: string[];
+  keyCards: DeckCardSummary[];
+  // Card counts by mana value 0 to 6, then 7+.
+  manaCurve: number[];
   createdAt: string;
   updatedAt: string;
 }
@@ -85,6 +88,8 @@ export interface SeasonDeckSummary {
   position: number;
   representativeCard: DeckCardSummary | null;
   colorIdentity: string[];
+  keyCards: DeckCardSummary[];
+  manaCurve: number[];
   stats: SeasonDeckStats;
   createdAt: string;
   updatedAt: string;
@@ -305,6 +310,8 @@ function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
+    keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
+    manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
   };
@@ -335,6 +342,8 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
+    keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
+    manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),
     stats: normalizeSeasonDeckStats(readRecord(deck, "stats")),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)

@@ -10050,6 +10050,7 @@ textarea.textarea:focus-visible,
 .psl-deck-library-table-toolbar {
   display: flex;
   justify-content: flex-start;
+  gap: 0.5rem;
 }
 
 .psl-deck-library-table-toolbar .button.psl-vault-toolbar-button,
@@ -10167,6 +10168,93 @@ textarea.textarea:focus-visible,
 .psl-deck-library-table-actions {
   display: flex;
   gap: 0.35rem;
+}
+
+/* Sortable headers read as header text; the arrow marks the sorted column. */
+.psl-deck-library-table-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.psl-deck-library-table-sort:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+.psl-deck-library-table-key-cards {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+
+.psl-deck-library-curve {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 1.5rem;
+  border-bottom: 1px solid rgba(184, 134, 47, 0.42);
+}
+
+.psl-deck-library-curve > span {
+  width: 0.35rem;
+  border-radius: 1px 1px 0 0;
+  background: var(--accent-gold);
+}
+
+.psl-deck-library-table-subtext {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-deck-library-columns {
+  position: relative;
+}
+
+.psl-deck-library-columns > summary {
+  display: inline-flex;
+  gap: 0.35rem;
+  width: auto;
+  min-height: 2.25rem;
+  list-style: none;
+}
+
+.psl-deck-library-columns > summary::-webkit-details-marker {
+  display: none;
+}
+
+.psl-deck-library-columns-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  display: grid;
+  gap: 0.35rem;
+  min-width: 10rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-deck-library-columns-menu legend {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-deck-library-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
 }
 
 /* Vault card thumbnails keep the portrait card shape; deck art above is a landscape crop. */

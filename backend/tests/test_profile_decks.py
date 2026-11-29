@@ -11,6 +11,7 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
+from app.modules.decks.schemas import ProfileDeckListEnvelope
 from app.modules.vault.models import ProfileVaultEntry
 from tests.support.db_fakes import FakeExecuteResult
 
@@ -264,6 +265,70 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
     assert len(db.executed_statements) == 3
 
 
+def test_list_profile_decks_summaries_add_key_cards_and_curve() -> None:
+    user_id = uuid.uuid4()
+    deck = make_deck(user_id=user_id, name="Dragons", sort_order=0)
+    empty = make_deck(user_id=user_id, name="Empty", sort_order=1)
+    set_record = make_set()
+
+    def card(name: str, rarity: str, cmc: str | None, type_line: str = "Creature") -> CardPrinting:
+        printing = make_card(set_record.id, name=name, collector_number="1", type_line=type_line)
+        printing.rarity = rarity
+        printing.cmc = None if cmc is None else Decimal(cmc)
+        return printing
+
+    # Rows arrive out of name order so the name tie-break (Arc before Cinder) is the rule, not input order.
+    cards = [
+        card("Mythic Land", "mythic", "0", type_line="Legendary Land"),
+        card("Cinder Mage", "rare", "3"),
+        card("Zap", "uncommon", "2.5", type_line="Instant"),
+        card("Bolt Mage", "rare", "4"),
+        card("Bolt Mage", "rare", "4"),
+        card("Arc Mage", "rare", "3"),
+        card("Odd Cost", "common", None),
+        card("Ancient Dragon", "mythic", "8"),
+    ]
+    rows: list[object] = [
+        (
+            ProfileDeckCard(
+                id=uuid.uuid4(),
+                profile_deck_id=deck.id,
+                card_printing_id=printing.id,
+                created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+            ),
+            printing,
+            set_record,
+        )
+        for printing in cards
+    ]
+    db = FakeDeckSession(execute_results=[[deck, empty], [(deck.id, len(cards))], rows])
+
+    results = asyncio.run(profile_decks.list_profile_decks(db, user_id=user_id))
+
+    # Rarity first, then mana value, then name; one per name; lands skipped.
+    assert [(key_card.name, key_set) for key_card, key_set in results[0].key_cards] == [
+        ("Ancient Dragon", set_record),
+        ("Bolt Mage", set_record),
+        ("Arc Mage", set_record),
+    ]
+    # Buckets 0..6 and 7+; lands and a missing mana value stay off the curve; 2.5 floors to 2.
+    assert results[0].mana_curve == (0, 0, 1, 2, 2, 0, 0, 1)
+    assert results[1].key_cards == ()
+    assert results[1].mana_curve == (0, 0, 0, 0, 0, 0, 0, 0)
+    assert len(db.executed_statements) == 3
+
+    payload = ProfileDeckListEnvelope.from_results(results).model_dump(mode="json")["decks"]
+    assert [key_card["name"] for key_card in payload[0]["key_cards"]] == [
+        "Ancient Dragon",
+        "Bolt Mage",
+        "Arc Mage",
+    ]
+    assert payload[0]["key_cards"][0]["image_uris"] == {"small": "https://example.com/card.png"}
+    assert payload[0]["mana_curve"] == [0, 0, 1, 2, 2, 0, 0, 1]
+    assert payload[1]["key_cards"] == []
+    assert payload[1]["mana_curve"] == [0, 0, 0, 0, 0, 0, 0, 0]
+
+
 def test_copy_profile_deck_uses_collision_safe_name_and_next_order() -> None:
     user_id = uuid.uuid4()
     source = make_deck(user_id=user_id, name="League 60", sort_order=0)
@@ -456,6 +521,8 @@ def test_save_profile_deck_cards_replaces_cards_and_groups_warnings() -> None:
     assert plains_group.has_ownership_warning is False
     assert plains_group.owned_quantity == 1
     assert plains_group.representative_card.id == plains.id
+    assert [key_card.name for key_card, _ in result.key_cards] == ["Lightning Bolt"]
+    assert result.mana_curve == (0, 3, 0, 0, 0, 0, 0, 0)
     assert db.commit_count == 1
     assert db.rollback_count == 0
     assert deck.updated_at == timestamp

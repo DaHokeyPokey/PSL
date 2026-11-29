@@ -2,7 +2,7 @@ import { cardTypeTags } from "./VaultCardPresentation";
 import { groupDeckCards } from "./deckCardGrouping";
 
 const MANA_COLORS = ["W", "U", "B", "R", "G", "C"] as const;
-const MANA_VALUE_BUCKETS = ["0", "1", "2", "3", "4", "5", "6", "7+"] as const;
+export const MANA_VALUE_BUCKETS = ["0", "1", "2", "3", "4", "5", "6", "7+"] as const;
 
 interface DeckAnalyticsStack {
   card: { colors: readonly string[]; manaValue: string; typeLine: string };
