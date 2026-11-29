@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import {
+  searchCards,
   searchSets,
   type CardSearchItem,
   type SetSearchItem
@@ -140,6 +141,7 @@ export function VaultSearchCardTile({
   imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
+  isUnowned = false,
   onDecreaseQuantity,
   onDragEnd,
   onDragStart,
@@ -158,6 +160,8 @@ export function VaultSearchCardTile({
   imageButtonLabel?: string;
   isSelected: boolean;
   isDraggable?: boolean;
+  // A printing the player does not own: dimmed at quantity 0 and never selected.
+  isUnowned?: boolean;
   onDecreaseQuantity?: () => void;
   onDragEnd?: () => void;
   onDragStart?: (event: DragEvent<HTMLElement>) => void;
@@ -191,7 +195,8 @@ export function VaultSearchCardTile({
     canFlip ? "psl-vault-search-card-tile-flippable" : null,
     isDraggable ? "psl-vault-search-card-tile-draggable" : null,
     selectionMode ? "psl-vault-search-card-tile-selection-mode" : null,
-    isSelected ? "psl-vault-search-card-tile-selected" : null
+    isSelected ? "psl-vault-search-card-tile-selected" : null,
+    isUnowned ? "psl-vault-card-unowned" : null
   ]
     .filter(Boolean)
     .join(" ");
@@ -218,6 +223,7 @@ export function VaultSearchCardTile({
             aria-label={`Select ${card.name}`}
             checked={isSelected}
             className="psl-vault-card-select-checkbox"
+            disabled={isUnowned}
             onChange={(event) => onSelectionChange(event.currentTarget.checked)}
             type="checkbox"
           />
@@ -239,15 +245,21 @@ export function VaultSearchCardTile({
         >
           <VaultCardImage card={card} className="psl-vault-search-card-image" faceIndex={shownFaceIndex} />
         </button>
-        <VaultSelectedCardOverlay
-          cardName={card.name}
-          isVisible={isActionOverlayVisible}
-          onDecreaseQuantity={onDecreaseQuantity}
-          onDelete={isSelected ? onDelete : undefined}
-          onIncreaseQuantity={onIncreaseQuantity}
-          selectedQuantity={selectedQuantity}
-          stackCount={stackCount}
-        />
+        {isUnowned ? (
+          <span aria-label={`${card.name} not owned`} className="psl-deck-card-stack-count">
+            x0
+          </span>
+        ) : (
+          <VaultSelectedCardOverlay
+            cardName={card.name}
+            isVisible={isActionOverlayVisible}
+            onDecreaseQuantity={onDecreaseQuantity}
+            onDelete={isSelected ? onDelete : undefined}
+            onIncreaseQuantity={onIncreaseQuantity}
+            selectedQuantity={selectedQuantity}
+            stackCount={stackCount}
+          />
+        )}
         {canFlip ? (
           <button
             aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
@@ -1043,6 +1055,7 @@ export function SourceResultControls({
   onPageSizeChange,
   order,
   orderAriaLabel = "Order source cards",
+  orderOptions = VAULT_CARD_ORDER_OPTIONS,
   pageNavLabel = "Vault source pages",
   pageSelectAriaLabel = "Vault source page",
   pageSize,
@@ -1061,6 +1074,7 @@ export function SourceResultControls({
   onPageSizeChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   order: VaultCardOrder;
   orderAriaLabel?: string;
+  orderOptions?: readonly { label: string; value: VaultCardOrder }[];
   pageNavLabel?: string;
   pageSelectAriaLabel?: string;
   pageSize: number;
@@ -1158,7 +1172,7 @@ export function SourceResultControls({
             onChange={onOrderChange}
             value={order}
           >
-            {VAULT_CARD_ORDER_OPTIONS.map((option) => (
+            {orderOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -1420,6 +1434,25 @@ export async function loadAllVaultSets(): Promise<VaultSetSearchItem[]> {
   return allSets;
 }
 
+// The card search API's largest page.
+const VAULT_SET_CARD_PAGE_SIZE = 200;
+
+// Every printing in the given sets, for the Vault's and Season Pool's unowned cards.
+export async function loadAllSetCards(setCodes: string[]): Promise<VaultCardSummary[]> {
+  const cards: VaultCardSummary[] = [];
+  let hasMore = true;
+
+  while (hasMore) {
+    const page = await searchCards({ limit: VAULT_SET_CARD_PAGE_SIZE, offset: cards.length, setCodes });
+    cards.push(...page.items.map(vaultCardFromSearchItem));
+    const { totalCount } = page.pagination;
+    // An empty page also stops, so a total that never fills cannot loop forever.
+    hasMore = page.items.length > 0 && (totalCount === undefined ? page.pagination.hasMore : cards.length < totalCount);
+  }
+
+  return cards;
+}
+
 export function vaultSetFromSearchItem(set: SetSearchItem): VaultSetSearchItem {
   return {
     code: set.code.toUpperCase(),
@@ -1446,6 +1479,7 @@ export function vaultCardFromSearchItem(card: CardSearchItem): VaultCardSummary 
     setCode: card.set.code.toUpperCase(),
     setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
+    setReleasedAt: card.set.releasedAt,
     toughness: card.toughness,
     typeLine: card.typeLine ?? ""
   };
@@ -1529,8 +1563,14 @@ export function cardMatchesManaValue(card: VaultCardSummary, manaValue: string):
   return card.manaValue === manaValue;
 }
 
-export function orderVaultCards<TCard extends VaultCardSummary>(cards: TCard[], order: VaultCardOrder): TCard[] {
-  return [...cards].sort((firstCard, secondCard) => compareVaultCards(firstCard, secondCard, order));
+export function orderVaultCards(cards: OwnedVaultCard[], order: VaultCardOrder): OwnedVaultCard[] {
+  return [...cards].sort((firstCard, secondCard) =>
+    order === "quantity_asc"
+      ? compareOwnedQuantities(firstCard, secondCard)
+      : order === "quantity_desc"
+        ? compareOwnedQuantities(secondCard, firstCard)
+        : compareVaultCards(firstCard, secondCard, order)
+  );
 }
 
 export function deckCardStackKey(card: VaultCardSummary): string {
@@ -1591,7 +1631,7 @@ export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSu
       code: card.setCode.toLowerCase(),
       id: `deck-set-${card.setCode.toLowerCase()}`,
       name: card.setName,
-      releasedAt: null,
+      releasedAt: card.setReleasedAt,
       iconSvgUri: card.setIconSvgUri
     },
     collectorNumber: card.collectorNumber,
@@ -1624,6 +1664,7 @@ export function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSu
     setCode: card.set.code.toUpperCase(),
     setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
+    setReleasedAt: card.set.releasedAt,
     toughness: null,
     typeLine: card.typeLine ?? ""
   };
@@ -1813,6 +1854,35 @@ export function createOwnedVaultCard(card: VaultCardSummary): OwnedVaultCard {
   };
 }
 
+const UNOWNED_OWNERSHIP_PREFIX = "unowned:";
+
+// Unowned printings never join the owned list; their own key keeps them out of selection and saves.
+export function unownedVaultCard(card: VaultCardSummary): OwnedVaultCard {
+  return {
+    ...card,
+    ownershipId: `${UNOWNED_OWNERSHIP_PREFIX}${card.cardId}`,
+    personalQuantity: 0,
+    seasonFloorQuantity: 0,
+    seasonHolds: [],
+    quantity: 0
+  };
+}
+
+export function isUnownedVaultCard(card: OwnedVaultCard): boolean {
+  return card.ownershipId.startsWith(UNOWNED_OWNERSHIP_PREFIX);
+}
+
+// Printings count each card once, since Season Pool entries are per finish.
+export function vaultCardTotalsLabel(
+  ownedCards: OwnedVaultCard[],
+  completion: { owned: number; total: number } | null
+): string {
+  const printings = new Set(ownedCards.map((card) => card.cardId)).size;
+  const copies = ownedCards.reduce((total, card) => total + card.quantity, 0);
+  const counts = `${printings} printing${printings === 1 ? "" : "s"} · ${copies} cop${copies === 1 ? "y" : "ies"}`;
+  return completion ? `${completion.owned} / ${completion.total} owned · ${counts}` : counts;
+}
+
 export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): OwnedVaultCard {
   return {
     cardId: entry.card.id,
@@ -1836,6 +1906,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     setCode: entry.card.set.code.toUpperCase(),
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
+    setReleasedAt: entry.card.set.releasedAt,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
   };
@@ -1864,6 +1935,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     setCode: entry.card.set.code.toUpperCase(),
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
+    setReleasedAt: entry.card.set.releasedAt,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
   };
@@ -1909,6 +1981,15 @@ export function compareVaultCards(
       return compareRarities(firstCard, secondCard);
     case "rarity_desc":
       return compareRarities(secondCard, firstCard);
+    case "set_asc":
+      return compareSets(firstCard, secondCard);
+    case "set_desc":
+      return compareSets(secondCard, firstCard);
+    case "released_asc":
+      return compareReleaseDates(firstCard, secondCard);
+    case "released_desc":
+      return compareReleaseDates(secondCard, firstCard);
+    // A card summary has no owned quantity; orderVaultCards sorts owned cards by it.
     case "name_asc":
     default:
       return compareCardNames(firstCard, secondCard);
@@ -1932,6 +2013,24 @@ export function compareManaValues(firstCard: VaultCardSummary, secondCard: Vault
 
 export function compareRarities(firstCard: VaultCardSummary, secondCard: VaultCardSummary): number {
   return rarityRank(firstCard) - rarityRank(secondCard) || compareCardNames(firstCard, secondCard);
+}
+
+export function compareSets(firstCard: VaultCardSummary, secondCard: VaultCardSummary): number {
+  return (
+    firstCard.setName.localeCompare(secondCard.setName, undefined, { sensitivity: "base" }) ||
+    compareCollectorNumbers(firstCard, secondCard)
+  );
+}
+
+// Release dates are YYYY-MM-DD, so they compare as text; an unknown date sorts as the oldest.
+export function compareReleaseDates(firstCard: VaultCardSummary, secondCard: VaultCardSummary): number {
+  return (
+    (firstCard.setReleasedAt ?? "").localeCompare(secondCard.setReleasedAt ?? "") || compareSets(firstCard, secondCard)
+  );
+}
+
+export function compareOwnedQuantities(firstCard: OwnedVaultCard, secondCard: OwnedVaultCard): number {
+  return firstCard.quantity - secondCard.quantity || compareCardNames(firstCard, secondCard);
 }
 
 export function numericManaValue(card: VaultCardSummary): number {

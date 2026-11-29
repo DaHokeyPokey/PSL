@@ -34,6 +34,7 @@ const STANDARD_CARD: VaultCardSummary = {
   setCode: "M10",
   setIconSvgUri: "https://svgs.scryfall.io/sets/m10.svg",
   setName: "Magic 2010",
+  setReleasedAt: null,
   toughness: "4",
   typeLine: "Creature - Angel"
 };
@@ -73,6 +74,7 @@ const SPARSE_CARD: VaultCardSummary = {
   setCode: "M10",
   setIconSvgUri: null,
   setName: "Magic 2010",
+  setReleasedAt: null,
   toughness: null,
   typeLine: "Basic Land - Plains"
 };

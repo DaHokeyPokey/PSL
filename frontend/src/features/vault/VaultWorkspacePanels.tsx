@@ -33,6 +33,7 @@ import {
 } from "./LibraryPrimitives";
 import {
       SourceResultControls,
+  isUnownedVaultCard,
   totalCardCountLabel,
   sourceCardSelectionKey,
   vaultCardSelectionKey,
@@ -50,6 +51,7 @@ import type { VaultCardFilterState } from "./useVaultCardFilters";
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
+  VAULT_OWNED_CARD_ORDER_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type DeckCardStack,
   type DeckPaneView,
@@ -141,7 +143,6 @@ export interface VaultWorkspaceRendererModel {
   enterDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
   enterVaultDropTarget: (event: DragEvent<HTMLElement>, pane: VaultPane) => void;
   filteredDeckCardTotal: number;
-  filteredOwnedCardTotal: number;
   finishDeckCardDrag: (fallbackSelectionIds?: string[]) => void;
   finishSourceCardDrag: (fallbackModule?: SourceModule | null, fallbackSelectionIds?: string[]) => void;
   handleCopyDeck: (deckToCopy: VaultDeck) => Promise<void>;
@@ -181,8 +182,9 @@ export interface VaultWorkspaceRendererModel {
   openPaneModule: (pane: VaultPane, module: VaultModule) => void;
   ownedCards: OwnedVaultCard[];
   paginatedDeckCardStacks: DeckCardStack[];
-  paginatedOwnedCards: OwnedVaultCard[];
   paginatedSearchCards: VaultCardSummary[];
+  // The Vault or Season Pool page: owned cards, plus unowned ones while they show.
+  paginatedVaultCards: OwnedVaultCard[];
   paneModule: (pane: VaultPane) => VaultModule | null;
   profileVaultError: string | null;
   vaultNotice: string | null;
@@ -230,7 +232,7 @@ export interface VaultWorkspaceRendererModel {
   updateDeckPage: (page: number) => void;
   updateDeckPageSize: (event: ChangeEvent<HTMLSelectElement>) => void;
   updateDeckSearchQuery: (value: string) => void;
-  updateModuleOrder: (module: SourceModule, event: ChangeEvent<HTMLSelectElement>) => void;
+  updateModuleOrder: (module: SourceModule, order: VaultCardOrder) => void;
   updateModulePage: (module: SourceModule, page: number) => void;
   updateModulePageSize: (module: SourceModule, event: ChangeEvent<HTMLSelectElement>) => void;
   updateModuleSearchQuery: (module: SourceModule, value: string) => void;
@@ -283,10 +285,16 @@ export interface VaultWorkspaceRendererModel {
   vaultSelectedSetCodes: string[];
   vaultSetFilterQuery: string;
   vaultDropTargetClassName: (pane: VaultPane) => string;
+  // "X / Y owned" while unowned cards show, then the filtered owned printings and copies.
+  vaultTotalsText: string;
+  showUnownedCards: boolean;
+  setShowUnownedCards: (show: boolean) => void;
+  // Why unowned cards are not showing yet (no set chosen, loading, or a load error).
+  unownedCardsStatus: string | null;
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {
-  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, filteredOwnedCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, seasonId, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedOwnedCards, paginatedSearchCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
+  const { activeDeck, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, isWorkspaceVaultLoaded, seasonId, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, ownedCards, paginatedDeckCardStacks, paginatedSearchCards, paginatedVaultCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
     searchExpandedSetGroups, searchOpenFilter, searchOrder, searchPageSize, searchPagination,
     searchSelectedCardIds, searchSelectedManaColors, searchSelectedManaValues, searchSelectedRarities,
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
@@ -297,7 +305,8 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     submittedSearchFilters, vaultSearchQuery,
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
-    vaultSetFilterQuery, vaultDropTargetClassName } = model;
+    vaultSetFilterQuery, vaultDropTargetClassName, vaultTotalsText, showUnownedCards, setShowUnownedCards,
+    unownedCardsStatus } = model;
 
 function renderPaneHome(pane: VaultPane): ReactNode {
     const availableModules = availableModulesForPaneHome(pane);
@@ -433,11 +442,21 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 />
               ) : null}
               {!isSearchModule ? (
-                <LibraryViewToggle
-                  ariaLabel={`${regionLabel} card view`}
-                  onChange={setVaultCardView}
-                  value={vaultCardView}
-                />
+                <>
+                  <label className="checkbox psl-vault-unowned-toggle">
+                    <input
+                      checked={showUnownedCards}
+                      onChange={(event) => setShowUnownedCards(event.currentTarget.checked)}
+                      type="checkbox"
+                    />{" "}
+                    Show unowned cards
+                  </label>
+                  <LibraryViewToggle
+                    ariaLabel={`${regionLabel} card view`}
+                    onChange={setVaultCardView}
+                    value={vaultCardView}
+                  />
+                </>
               ) : null}
               <LibraryDensityToggle
                 disabled={showVaultCardTable}
@@ -492,15 +511,16 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             resultControls={
               <SourceResultControls
                 currentPage={pagination.currentPage}
-                onOrderChange={(event) => updateModuleOrder(module, event)}
+                onOrderChange={(event) => updateModuleOrder(module, event.target.value as VaultCardOrder)}
                 onPageChange={(nextPage) => updateModulePage(module, nextPage)}
                 onPageSizeChange={(event) => updateModulePageSize(module, event)}
                 order={order}
+                orderOptions={isSearchModule ? undefined : VAULT_OWNED_CARD_ORDER_OPTIONS}
                 pageNavLabel={isSeasonWorkspace ? "Season Pool source pages" : undefined}
                 pageSelectAriaLabel={isSeasonWorkspace ? "Season Pool source page" : undefined}
                 pageSize={pageSize}
                 rangeText={pagination.rangeText}
-                totalCardCountText={!isSearchModule ? totalCardCountLabel(filteredOwnedCardTotal) : undefined}
+                totalCardCountText={!isSearchModule ? vaultTotalsText : undefined}
                 totalPages={pagination.totalPages}
               />
             }
@@ -577,9 +597,12 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           ) : (
             <VaultCardResultSurface
               beforeContent={
-                vaultNotice ? (
-                  <ToastNotification onDismiss={() => setVaultNotice(null)}>{vaultNotice}</ToastNotification>
-                ) : null
+                <>
+                  {vaultNotice ? (
+                    <ToastNotification onDismiss={() => setVaultNotice(null)}>{vaultNotice}</ToastNotification>
+                  ) : null}
+                  {unownedCardsStatus ? <p className="psl-vault-unowned-status">{unownedCardsStatus}</p> : null}
+                </>
               }
               className={cardScrollAreaClassName}
               fallback={
@@ -587,19 +610,14 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   <p className="psl-vault-empty-state">{`Loading ${regionLabel}.`}</p>
                 ) : profileVaultError ? (
                   <p className="psl-vault-empty-state">{profileVaultError}</p>
-                ) : ownedCards.length > 0 ? (
+                ) : ownedCards.length > 0 || showUnownedCards ? (
                   <p className="psl-vault-empty-state">{`No ${regionLabel} cards match this search.`}</p>
                 ) : (
                   <p className="psl-vault-empty-state">{`Your ${regionLabel} is empty.`}</p>
                 )
               }
-              hasResults={
-                !isLoadingProfileVault &&
-                profileVaultError === null &&
-                ownedCards.length > 0 &&
-                paginatedOwnedCards.length > 0
-              }
-              items={paginatedOwnedCards}
+              hasResults={!isLoadingProfileVault && profileVaultError === null && paginatedVaultCards.length > 0}
+              items={paginatedVaultCards}
               renderResults={
                 showVaultCardTable
                   ? (cards) => (
@@ -618,10 +636,12 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         onMouseDown={(event, card) =>
                           startSourceCardPointerDrag(event, vaultCardSelectionKey(card), "Vault")
                         }
+                        onOrderChange={(nextOrder) => updateModuleOrder("Vault", nextOrder)}
                         onSelect={setSelectedCard}
                         onSelectionChange={(card, isSelected) =>
                           toggleVaultCardSelection(vaultCardSelectionKey(card), isSelected)
                         }
+                        order={vaultOrder}
                         selectedQuantity={(card) =>
                           selectedSourceCardQuantity("Vault", vaultCardSelectionKey(card), card.quantity)
                         }
@@ -630,6 +650,20 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   : undefined
               }
               renderItem={(ownedCard: OwnedVaultCard) => {
+                if (isUnownedVaultCard(ownedCard)) {
+                  // Unowned printings only open their pop-up: no selection, drag, or delete.
+                  return (
+                    <VaultSearchCardTile
+                      card={ownedCard}
+                      isSelected={false}
+                      isUnowned
+                      key={ownedCard.ownershipId}
+                      onSelect={setSelectedCard}
+                      onSelectionChange={() => undefined}
+                      selectionMode={selectionMode}
+                    />
+                  );
+                }
                 const selectionId = vaultCardSelectionKey(ownedCard);
                 return (
                   <VaultSearchCardTile

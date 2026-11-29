@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
-import { searchCards } from "../../api/cards";
+import { searchCards, type CardSearchOrder } from "../../api/cards";
 import {
   copyProfileDeck,
   copySeasonDeck,
@@ -51,6 +51,8 @@ import {
   facetDeckCards,
   filterSetsForQuery,
   groupSetFilterItems,
+  isUnownedVaultCard,
+  loadAllSetCards,
   loadAllVaultSets,
   mergeProfileDeckSummaries,
   mergeSeasonDeckSummaries,
@@ -68,8 +70,10 @@ import {
   seasonVaultDeckFromSummary,
   setsForCards,
   sourceCardSelectionKey,
+  unownedVaultCard,
   vaultCardFromSearchItem,
   vaultCardSelectionKey,
+  vaultCardTotalsLabel,
   vaultDeckTotalCardCount,
   vaultPagination,
   vaultSearchPagination
@@ -109,6 +113,7 @@ function otherVaultPane(pane: VaultPane): VaultPane {
 export function VaultDeckBuilderPage({
   poolReloadKey = 0,
   seasonId,
+  seasonSets,
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
   const session = useAuthSession();
@@ -204,6 +209,10 @@ export function VaultDeckBuilderPage({
   const [setListError, setSetListError] = useState<string | null>(null);
   const [savedOwnedCards, setSavedOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
+  // Off on every load; unowned printings stay a separate list and never join ownedCards (AID-167).
+  const [showUnownedCards, setShowUnownedCards] = useState(false);
+  const [unownedSetCards, setUnownedSetCards] = useState<{ cards: VaultCardSummary[]; setKey: string } | null>(null);
+  const [unownedCardsError, setUnownedCardsError] = useState<string | null>(null);
   const [isLoadingProfileVault, setIsLoadingProfileVault] = useState(false);
   const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
   // Bumped by each Season Pool load, so only the latest one may change the pool.
@@ -297,17 +306,53 @@ export function VaultDeckBuilderPage({
     : null;
   const activeDeckStacks = activeDeckSummary ? activeDeckSummary.groups.map(deckCardStackFromGroup) : [];
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
-  const vaultSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(ownedCards), vaultSetFilterQuery));
+  // With unowned cards showing, the set filter offers every set (Vault) or every season set (Season Pool, AID-170),
+  // so a player can pick one they own nothing from.
+  const vaultSetFilterSets = !showUnownedCards
+    ? setsForCards(ownedCards)
+    : isSeasonWorkspace
+      ? (seasonSets ?? setsForCards(ownedCards))
+      : availableSets;
+  const vaultSetFilterItems = groupSetFilterItems(filterSetsForQuery(vaultSetFilterSets, vaultSetFilterQuery));
   const currentSearchFilters = searchFilters.snapshot;
   const currentVaultFilters = vaultFilters.snapshot;
   const currentDeckFilters = deckFilters.snapshot;
   const filteredOwnedCards = ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters));
+  // The season's sets, or the sets the submitted Vault filter chose; sorted so the same sets load once.
+  const unownedSetCodes = [
+    ...new Set(
+      (isSeasonWorkspace ? (seasonSets ?? []).map((set) => set.code) : submittedVaultFilters.setCodes).map((code) =>
+        code.toUpperCase()
+      )
+    )
+  ].sort();
+  const unownedSetKey = showUnownedCards ? unownedSetCodes.join(",") : "";
+  const loadedUnownedSetCards =
+    unownedSetKey && unownedSetCards?.setKey === unownedSetKey ? unownedSetCards.cards : null;
+  const ownedCardIds = new Set(ownedCards.map((ownedCard) => ownedCard.cardId));
+  const filteredUnownedCards = (loadedUnownedSetCards ?? [])
+    .filter((card) => !ownedCardIds.has(card.cardId))
+    .map(unownedVaultCard)
+    .filter((card) => cardMatchesVaultFilters(card, submittedVaultFilters));
+  const shownSetCodes = new Set(unownedSetCodes);
+  const ownedPrintingsInShownSets = new Set(
+    filteredOwnedCards.filter((ownedCard) => shownSetCodes.has(ownedCard.setCode)).map((ownedCard) => ownedCard.cardId)
+  ).size;
+  const vaultTotalsText = vaultCardTotalsLabel(
+    filteredOwnedCards,
+    loadedUnownedSetCards
+      ? { owned: ownedPrintingsInShownSets, total: ownedPrintingsInShownSets + filteredUnownedCards.length }
+      : null
+  );
+  const unownedCardsStatus = !showUnownedCards
+    ? null
+    : unownedSetKey === ""
+      ? isSeasonWorkspace
+        ? null
+        : "Choose a set and search to show its unowned cards."
+      : (unownedCardsError ?? (loadedUnownedSetCards ? null : "Loading unowned cards."));
   const filteredDeckCardStacks = activeDeckStacks.filter((deckCardStack) =>
     cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)
-  );
-  const filteredOwnedCardTotal = filteredOwnedCards.reduce(
-    (totalQuantity, ownedCard) => totalQuantity + ownedCard.quantity,
-    0
   );
   const filteredDeckCardTotal = filteredDeckCardStacks.reduce(
     (totalQuantity, deckCardStack) => totalQuantity + deckCardStack.quantity,
@@ -330,9 +375,11 @@ export function VaultDeckBuilderPage({
   );
   const paginatedSearchCards = searchResults?.items ?? [];
   const searchPagination = vaultSearchPagination(searchResults, searchPageSize, searchPage);
-  const sortedOwnedCards = orderVaultCards(filteredOwnedCards, vaultOrder);
-  const vaultPaginationState = vaultPagination(sortedOwnedCards.length, vaultPageSize, vaultPage);
-  const paginatedOwnedCards = paginateVaultCards(sortedOwnedCards, vaultPaginationState);
+  const sortedVaultCards = orderVaultCards([...filteredOwnedCards, ...filteredUnownedCards], vaultOrder);
+  const vaultPaginationState = vaultPagination(sortedVaultCards.length, vaultPageSize, vaultPage);
+  const paginatedVaultCards = paginateVaultCards(sortedVaultCards, vaultPaginationState);
+  // Selection, select-all, and drags only ever see owned cards.
+  const paginatedOwnedCards = paginatedVaultCards.filter((card) => !isUnownedVaultCard(card));
   const sortedDeckCardStacks = orderDeckCardStacks(filteredDeckCardStacks, deckOrder);
   const deckPagination = vaultPagination(sortedDeckCardStacks.length, deckPageSize, deckPage);
   const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
@@ -377,7 +424,30 @@ export function VaultDeckBuilderPage({
 
   useEffect(() => {
     setVaultPage(1);
-  }, [vaultOrder, vaultPageSize, setVaultPage]);
+  }, [showUnownedCards, vaultOrder, vaultPageSize, setVaultPage]);
+
+  useEffect(() => {
+    if (!unownedSetKey) {
+      return;
+    }
+
+    let isCurrent = true;
+    setUnownedCardsError(null);
+    loadAllSetCards(unownedSetKey.split(","))
+      .then((cards) => {
+        if (isCurrent) {
+          setUnownedSetCards({ cards, setKey: unownedSetKey });
+        }
+      })
+      .catch(() => {
+        if (isCurrent) {
+          setUnownedCardsError("We could not load unowned cards.");
+        }
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [unownedSetKey]);
 
   useEffect(() => {
     setSearchSelectedCardQuantities((currentQuantities) =>
@@ -1232,11 +1302,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setVaultPage(1);
   }
 
-  function updateModuleOrder(
-    module: Extract<VaultModule, "Search" | "Vault">,
-    event: ChangeEvent<HTMLSelectElement>
-  ) {
-    const nextOrder = event.target.value as VaultCardOrder;
+  function updateModuleOrder(module: Extract<VaultModule, "Search" | "Vault">, nextOrder: VaultCardOrder) {
     if (module === "Search") {
       setSearchSelectedCardIds([]);
       setSearchOrder(nextOrder);
@@ -1297,7 +1363,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         limit: pageSize,
         manaValues: filters.manaValues,
         offset: (page - 1) * pageSize,
-        order: order === "name_asc" ? undefined : order,
+        // Card Search offers only the API's orders (VAULT_CARD_ORDER_OPTIONS).
+        order: order === "name_asc" ? undefined : (order as CardSearchOrder),
         query: filters.query,
         rarities: filters.rarities,
         setCodes: filters.setCodes
@@ -1364,7 +1431,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     enterDeckDropTarget,
     enterVaultDropTarget,
     filteredDeckCardTotal,
-    filteredOwnedCardTotal,
     finishDeckCardDrag,
     finishSourceCardDrag,
     handleCopyDeck,
@@ -1404,8 +1470,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openPaneModule,
     ownedCards,
     paginatedDeckCardStacks,
-    paginatedOwnedCards,
     paginatedSearchCards,
+    paginatedVaultCards,
     paneModule,
     profileVaultError,
     vaultNotice,
@@ -1493,6 +1559,10 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     vaultSelectedSetCodes,
     vaultSetFilterQuery,
     vaultDropTargetClassName,
+    vaultTotalsText,
+    showUnownedCards,
+    setShowUnownedCards,
+    unownedCardsStatus,
   });
 
   // The deck can open in either pane: step 1 is the source pane, step 2 the deck pane.
