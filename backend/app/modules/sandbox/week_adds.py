@@ -89,7 +89,7 @@ async def fill_weekly_adds(
     added = count = 0
     try:
         allowance = await get_weekly_intake_allowance(
-            db, season_id=season_id, actor_user_id=user_id, week_number=week_number
+            db, season_id=season_id, actor_user_id=user_id, week_number=week_number, now=now
         )
         count = min(allowance.remaining_cards, allowance.season_remaining_cards)
         if count == 0:
