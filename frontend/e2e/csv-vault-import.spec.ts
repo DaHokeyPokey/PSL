@@ -195,10 +195,11 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   const vaultTable = vaultPanel.getByRole("table", { name: "Vault cards" });
   for (const { name, printing: key, setCode, quantity } of added) {
     // `has` resolves inside each row, so it must start from the page, not from `vaultTable`.
+    // The Set cell shows the set name; its code is only in the cell's title tooltip (#255).
     const row = vaultTable
       .getByRole("row")
       .filter({ has: page.getByRole("button", { name: `View details for ${name}` }) })
-      .filter({ hasText: setCode });
+      .filter({ has: page.locator(`td[title="${setCode}"]`) });
     await expect(row.getByRole("cell").nth(8), `${name} (${setCode}) Quantity column`).toHaveText(
       String(quantitiesOf(vaultBefore, key).total + quantity)
     );

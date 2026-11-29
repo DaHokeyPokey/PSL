@@ -34,6 +34,8 @@ export interface VaultCardSummary {
   power: string | null;
   rarity: string;
   setCode: string;
+  // Scryfall's one-color set image, drawn before the set name when present.
+  setIconSvgUri: string | null;
   setName: string;
   toughness: string | null;
   typeLine: string;

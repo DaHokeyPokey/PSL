@@ -12,6 +12,7 @@ export interface CardSetSummary {
   code: string;
   name: string;
   releasedAt: string | null;
+  iconSvgUri: string | null;
 }
 
 export interface CardSearchItem {
@@ -264,7 +265,8 @@ function normalizeCardSearchItem(value: unknown): CardSearchItem {
       id: readString(set, "id"),
       code: readString(set, "code"),
       name: readString(set, "name"),
-      releasedAt: readNullableString(set, "released_at")
+      releasedAt: readNullableString(set, "released_at"),
+      iconSvgUri: readNullableString(set, "icon_svg_uri")
     },
     collectorNumber: readString(item, "collector_number"),
     rarity: readNullableString(item, "rarity"),

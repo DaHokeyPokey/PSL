@@ -1374,6 +1374,17 @@
             "title": "Code",
             "type": "string"
           },
+          "icon_svg_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Svg Uri"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1400,7 +1411,8 @@
           "id",
           "code",
           "name",
-          "released_at"
+          "released_at",
+          "icon_svg_uri"
         ],
         "title": "CardSetSummary",
         "type": "object"

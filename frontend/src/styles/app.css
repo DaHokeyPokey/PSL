@@ -1991,6 +1991,18 @@ h3,
   color: #9e6c4c;
 }
 
+/* Scryfall's set images are black, so the dark theme inverts them. */
+.psl-set-symbol-image {
+  height: 1em;
+  margin-right: 0.35em;
+  vertical-align: middle;
+  filter: invert(1);
+}
+
+:root[data-psl-theme="light"] .psl-set-symbol-image {
+  filter: none;
+}
+
 .psl-rarity-tag {
   color: #151515;
   font-weight: 700;

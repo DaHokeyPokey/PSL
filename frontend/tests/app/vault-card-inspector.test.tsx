@@ -31,6 +31,7 @@ const STANDARD_CARD: VaultCardSummary = {
   power: "4",
   rarity: "Uncommon",
   setCode: "M10",
+  setIconSvgUri: "https://svgs.scryfall.io/sets/m10.svg",
   setName: "Magic 2010",
   toughness: "4",
   typeLine: "Creature - Angel"
@@ -69,6 +70,7 @@ const SPARSE_CARD: VaultCardSummary = {
   power: null,
   rarity: "",
   setCode: "M10",
+  setIconSvgUri: null,
   setName: "Magic 2010",
   toughness: null,
   typeLine: "Basic Land - Plains"
@@ -126,7 +128,13 @@ describe("Vault card inspector", () => {
     expect(within(rules).getByText("Flying, vigilance")).toBeTruthy();
     expect(within(rules).getByText("4 / 4")).toBeTruthy();
 
-    expect(within(printing).getByText("Magic 2010 (M10) #39")).toBeTruthy();
+    // Scryfall's set image sits before the set text; it is decorative because the set name stays as text.
+    const setSymbol = within(printing).getByText("Magic 2010 (M10) #39").firstElementChild;
+    expect(setSymbol?.tagName).toBe("IMG");
+    expect(setSymbol?.getAttribute("src")).toBe("https://svgs.scryfall.io/sets/m10.svg");
+    expect(setSymbol?.getAttribute("alt")).toBe("");
+    expect(setSymbol?.getAttribute("aria-hidden")).toBe("true");
+    expect(setSymbol?.className).toBe("psl-set-symbol-image");
     expect(within(printing).getByText("Uncommon")).toBeTruthy();
     for (const tag of ["Nonfoil", "Foil", "Creature", "Angel", "Flying", "Vigilance"]) {
       expect(within(printing).getByText(tag)).toBeTruthy();
@@ -163,7 +171,8 @@ describe("Vault card inspector", () => {
     expect(within(rules).getByText("Basic Land - Plains").querySelector(".ms-land")).toBeTruthy();
     expect(within(rules).queryByLabelText(/^Mana cost/)).toBeNull();
     expect(within(rules).queryByText(/\//)).toBeNull();
-    expect(within(printing).getByText("Magic 2010 (M10) #230")).toBeTruthy();
+    // No set image leaves the set text alone.
+    expect(within(printing).getByText("Magic 2010 (M10) #230").firstElementChild).toBeNull();
     expect(dialog.querySelector(".psl-card-keyword-tag")).toBeNull();
     expect(dialog.querySelector(".psl-card-inspector-oracle")).toBeNull();
   });
@@ -314,6 +323,15 @@ describe("Vault card symbols", () => {
     expect(icons).toHaveLength(1);
     expect(icons[0]?.className).toBe(`ms ms-${type} psl-card-type-icon`);
     expect(icons[0]?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("keeps Scryfall set images visible on both themes and ships no Keyrune", () => {
+    expect(normalizedAppStyles).toMatch(
+      /\.psl-set-symbol-image \{\n {2}height: 1em;\n {2}margin-right: 0\.35em;\n {2}vertical-align: middle;\n {2}filter: invert\(1\);\n\}/
+    );
+    expect(normalizedAppStyles).toContain(':root[data-psl-theme="light"] .psl-set-symbol-image {\n  filter: none;\n}');
+    // Keyrune's icons and CSS are GPL-3.0-only (D-047), so set symbols use Scryfall's images only.
+    expect(normalizedAppStyles.toLowerCase()).not.toContain("keyrune");
   });
 
   it("shows no type icon for an unknown or missing type", () => {

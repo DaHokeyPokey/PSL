@@ -26,6 +26,7 @@ class CardSetSummary(BaseModel):
     code: str
     name: str
     released_at: date | None
+    icon_svg_uri: str | None
 
     @classmethod
     def from_set(cls, set_record: ScryfallSet) -> Self:
@@ -34,6 +35,7 @@ class CardSetSummary(BaseModel):
             code=set_record.code,
             name=set_record.name,
             released_at=set_record.released_at,
+            icon_svg_uri=set_record.icon_svg_uri,
         )
 
 
