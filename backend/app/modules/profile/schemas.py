@@ -203,6 +203,12 @@ class ProfileVaultCardResponse(BaseModel):
         )
 
 
+class ProfileVaultSeasonHoldResponse(BaseModel):
+    season_id: uuid.UUID
+    season_name: str
+    quantity: int
+
+
 class ProfileVaultEntryResponse(BaseModel):
     id: uuid.UUID
     owner_user_id: uuid.UUID
@@ -211,6 +217,8 @@ class ProfileVaultEntryResponse(BaseModel):
     season_floor_quantity: int
     total_quantity: int
     updated_at: datetime
+    # The running seasons whose pools make up season_floor_quantity.
+    season_holds: list[ProfileVaultSeasonHoldResponse]
 
     @classmethod
     def from_result(cls, result: ProfileVaultEntryResult) -> Self:
@@ -223,6 +231,14 @@ class ProfileVaultEntryResponse(BaseModel):
             season_floor_quantity=entry.season_floor_quantity,
             total_quantity=result.total_quantity,
             updated_at=entry.updated_at,
+            season_holds=[
+                ProfileVaultSeasonHoldResponse(
+                    season_id=hold.season_id,
+                    season_name=hold.season_name,
+                    quantity=hold.quantity,
+                )
+                for hold in result.season_holds
+            ],
         )
 
 
@@ -235,6 +251,8 @@ class ProfileVaultOwnerResponse(BaseModel):
 class ProfileVaultDetailResponse(BaseModel):
     owner: ProfileVaultOwnerResponse
     items: list[ProfileVaultEntryResponse]
+    # Send it back with the next save; the save is refused (409) if the Vault changed since.
+    vault_version: str
 
     @classmethod
     def from_result(cls, result: ProfileVaultResult) -> Self:
@@ -245,6 +263,7 @@ class ProfileVaultDetailResponse(BaseModel):
                 display_name=result.owner.display_name,
             ),
             items=[ProfileVaultEntryResponse.from_result(item) for item in result.items],
+            vault_version=result.version,
         )
 
 
@@ -269,6 +288,9 @@ class ProfileVaultSaveItemRequest(BaseModel):
 
 class ProfileVaultSaveRequest(BaseModel):
     items: list[ProfileVaultSaveItemRequest]
+    # The vault_version the client loaded; a Vault changed since refuses the save (409).
+    # Optional for older clients. A SHA-256 hex digest is 64 characters.
+    vault_version: str | None = Field(default=None, max_length=64)
 
 
 class ProfileUpdateRequest(BaseModel):

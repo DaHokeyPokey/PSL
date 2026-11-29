@@ -57,6 +57,7 @@ from app.modules.vault.services import (
     update_card_pool_entry,
 )
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.support.season_api_fixtures import (
     SQLITE_CANCEL_MODELS,
     SQLiteSeasonSession,
@@ -667,8 +668,8 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [(card.id, CardFinish.NONFOIL, 2)],
             [(card, set_record)],
             [pool_entry],
-            [1],
             [profile_entry],
+            [1],
             [(card.id, CardFinish.NONFOIL, 1)],
             [(card, set_record)],
             [1],
@@ -996,7 +997,7 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [(card, set_record)], [], [5], []]
+        execute_results=[[season], [participant], [(card, set_record)], [], [], [5]]
     )
 
     result = asyncio.run(
@@ -1059,8 +1060,8 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [0],
             [],
             [],
-            [3],
             [],
+            [3],
         ]
     )
 
@@ -1652,8 +1653,8 @@ def test_record_commissioner_weekly_adjustment_after_week_end_updates_owner_tota
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
-            [5],
             [profile_entry],
+            [5],
         ]
     )
 
@@ -1730,8 +1731,8 @@ def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
-            [0],
             [profile_entry],
+            [0],
             [],
         ]
     )
@@ -1786,8 +1787,8 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
             [owner_participant],
             [(card, set_record)],
             [],
-            [4],
             [],
+            [4],
         ]
     )
 
@@ -1848,8 +1849,8 @@ def test_update_card_pool_entry_allows_admin_without_membership_to_edit_member()
             [owner_participant],
             [(card, set_record)],
             [],
-            [1],
             [profile_entry],
+            [1],
         ]
     )
 
@@ -1896,8 +1897,8 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             [actor_participant],
             [(card, set_record)],
             [pool_entry],
-            [1],
             [profile_entry],
+            [1],
         ]
     )
 
@@ -1954,8 +1955,8 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             [actor_participant],
             [(card, set_record)],
             [pool_entry],
-            [0],
             [profile_entry],
+            [0],
             [],
         ]
     )
@@ -2076,3 +2077,48 @@ def test_list_card_pool_requires_participant_or_admin_viewer() -> None:
                 offset=0,
             )
         )
+
+
+_SEASON_ID = uuid.uuid4()
+_INTAKE_WRITES: dict[str, Any] = {
+    "weekly submission": lambda db: card_pool_services.upsert_weekly_submission(
+        db, season_id=_SEASON_ID, actor_user_id=uuid.uuid4(), week_number=1, items=[]
+    ),
+    "single intake": lambda db: record_weekly_intake(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        week_number=1,
+        card_printing_id=uuid.uuid4(),
+        finish=CardFinish.NONFOIL,
+        quantity_delta=1,
+    ),
+    "commissioner adjustment": lambda db: record_commissioner_weekly_adjustment(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        owner_user_id=uuid.uuid4(),
+        week_number=1,
+        card_printing_id=uuid.uuid4(),
+        finish=CardFinish.NONFOIL,
+        quantity_delta=1,
+    ),
+}
+
+
+@pytest.mark.parametrize("write_intake", list(_INTAKE_WRITES.values()), ids=list(_INTAKE_WRITES))
+def test_every_intake_write_locks_its_season_for_share_before_anything_else(
+    write_intake: Any,
+) -> None:
+    # Cancel, finalize and archive lock the Season FOR UPDATE first; an intake write that
+    # locks pool and Vault rows before the Season can deadlock with them (#277 review R4).
+    db = FakeCardPoolSession(execute_results=[[]])
+
+    with pytest.raises(CardPoolNotFoundError):
+        asyncio.run(write_intake(db))
+
+    first_statement = str(
+        cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT)
+    )
+    assert "FROM seasons" in first_statement
+    assert first_statement.rstrip().endswith("FOR SHARE")

@@ -18,6 +18,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
+from app.modules.vault import profile_vault
 
 
 class FakeDb:
@@ -105,7 +106,9 @@ def make_card_printing(
     )
 
 
-def make_profile_vault_result(user: User) -> tuple[object, CardPrinting]:
+def make_profile_vault_result(
+    user: User, *, season_holds: tuple[object, ...] = ()
+) -> tuple[object, CardPrinting]:
     result_cls = getattr(profile_services, "ProfileVaultResult")
     entry_result_cls = getattr(profile_services, "ProfileVaultEntryResult")
     entry_cls = getattr(vault_models, "ProfileVaultEntry")
@@ -122,7 +125,11 @@ def make_profile_vault_result(user: User) -> tuple[object, CardPrinting]:
     )
     return result_cls(
         owner=user,
-        items=[entry_result_cls(entry=entry, card=card, set_record=set_record)],
+        items=[
+            entry_result_cls(
+                entry=entry, card=card, set_record=set_record, season_holds=season_holds
+            )
+        ],
     ), card
 
 
@@ -305,7 +312,15 @@ def test_get_profile_vault_returns_current_user_vault(
 ) -> None:
     fake_db = FakeDb()
     user = make_user()
-    result, card = make_profile_vault_result(user)
+    season_id = uuid.uuid4()
+    result, card = make_profile_vault_result(
+        user,
+        season_holds=(
+            profile_services.ProfileVaultSeasonHold(
+                season_id=season_id, season_name="Season Alpha", quantity=1
+            ),
+        ),
+    )
 
     async def fake_get_profile_vault(*args: object, **kwargs: object) -> object:
         assert args == (fake_db,)
@@ -331,9 +346,24 @@ def test_get_profile_vault_returns_current_user_vault(
     assert response.json()["vault"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
         "https://svgs.scryfall.io/sets/bro.svg"
     )
+    assert response.json()["vault"]["items"][0]["season_holds"] == [
+        {"season_id": str(season_id), "season_name": "Season Alpha", "quantity": 1}
+    ]
+    assert response.json()["vault"]["vault_version"] == (
+        profile_vault.profile_vault_version([item.entry for item in getattr(result, "items")])
+    )
 
 
-def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("sent_version", "passed_version"),
+    [({"vault_version": "loaded-version"}, "loaded-version"), ({}, None)],
+    ids=["with-version", "older-client-without-version"],
+)
+def test_save_profile_vault_passes_full_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    sent_version: dict[str, str],
+    passed_version: str | None,
+) -> None:
     fake_db = FakeDb()
     user = make_user()
     result, card = make_profile_vault_result(user)
@@ -363,14 +393,18 @@ def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch)
                     "card_printing_id": str(card.id),
                     "personal_quantity": 2,
                 }
-            ]
+            ],
+            **sent_version,
         },
     )
 
     assert response.status_code == 200
     assert seen["user_id"] == user.id
+    assert seen["vault_version"] == passed_version
     items = seen["items"]
     assert isinstance(items, list)
     assert len(items) == 1
     assert items[0].card_printing_id == card.id
     assert items[0].personal_quantity == 2
+    # The saved Vault's version comes back for the next save.
+    assert response.json()["vault"]["vault_version"] == getattr(result, "version")

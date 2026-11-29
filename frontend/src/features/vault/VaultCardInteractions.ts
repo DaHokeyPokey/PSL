@@ -6,7 +6,8 @@ import type {
   SetStateAction
 } from "react";
 
-import { saveProfileVault } from "../../api/profile";
+import { ApiClientError } from "../../api/client";
+import { loadProfileVault, saveProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { appendCardsToDraft } from "../decks/deckDrafts";
 import {
   addCardsToOwnedVault,
@@ -38,6 +39,25 @@ import type {
 } from "./vaultDeckBuilderTypes";
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
+
+const STALE_VAULT_NOTICE =
+  "Your Vault changed since this page loaded it. It has been reloaded; please make your change again.";
+
+// Names the running seasons whose pools keep the copies Delete could not remove.
+function heldCopiesNotice(deletedCards: OwnedVaultCard[]): string | null {
+  const heldCopies = deletedCards.reduce((total, ownedCard) => total + ownedCard.seasonFloorQuantity, 0);
+  if (heldCopies === 0) {
+    return null;
+  }
+  const seasonNames = [
+    ...new Set(deletedCards.flatMap((ownedCard) => ownedCard.seasonHolds.map((hold) => hold.seasonName)))
+  ];
+  const holders =
+    seasonNames.length > 0 ? new Intl.ListFormat("en", { type: "conjunction" }).format(seasonNames) : null;
+  return heldCopies === 1
+    ? `1 copy is held by ${holders ?? "a season pool"} and was not removed.`
+    : `${heldCopies} copies are held by ${holders ?? "season pools"} and were not removed.`;
+}
 type SourceModule = Extract<VaultModule, "Search" | "Vault">;
 type SourcePointerDragStart = { ids: string[]; module: SourceModule; x: number; y: number };
 type DeckPointerDragStart = { ids: string[]; x: number; y: number };
@@ -81,10 +101,13 @@ export interface VaultCardInteractionModel {
   setSourceDragModule: StateSetter<SourceModule | null>;
   setOwnedCards: StateSetter<OwnedVaultCard[]>;
   setSavedOwnedCards: StateSetter<OwnedVaultCard[]>;
+  savedVaultVersion: string | null;
+  setSavedVaultVersion: StateSetter<string | null>;
   setIsWorkspaceVaultLoaded: StateSetter<boolean>;
   setDecks: StateSetter<VaultDeck[]>;
   setSubmittedVaultFilters: StateSetter<VaultCardFilters>;
   setProfileVaultError: StateSetter<string | null>;
+  setVaultNotice: StateSetter<string | null>;
   setIsSavingProfileVault: StateSetter<boolean>;
   setVaultPage: StateSetter<number>;
   setIsDeleteSelectedDeckCardsDialogOpen: StateSetter<boolean>;
@@ -95,7 +118,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedOwnedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, setIsWorkspaceVaultLoaded, setProfileVaultError, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedOwnedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -162,6 +185,9 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   function deleteVaultCards(ownershipIds: string[]) {
     const ownershipIdSet = new Set(ownershipIds);
+    setVaultNotice(
+      heldCopiesNotice(ownedCards.filter((ownedCard) => ownershipIdSet.has(ownedCard.ownershipId)))
+    );
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
         if (!ownershipIdSet.has(ownedCard.ownershipId)) {
@@ -238,19 +264,34 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     );
   }
 
+  function takeSavedVault(vault: ProfileVaultDetail) {
+    const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
+    setSavedOwnedCards(nextOwnedCards);
+    setOwnedCards(nextOwnedCards);
+    setSavedVaultVersion(vault.version);
+    setIsWorkspaceVaultLoaded(true);
+    setVaultSelectedCardIds([]);
+    setSubmittedVaultFilters({ ...submittedVaultFilters });
+  }
+
   async function handleSaveVault() {
     setIsSavingProfileVault(true);
     setProfileVaultError(null);
     try {
-      const savedVault = await saveProfileVault(profileVaultSaveItems(ownedCards));
-      const nextOwnedCards = savedVault.items.map(ownedVaultCardFromProfileVaultEntry);
-      setSavedOwnedCards(nextOwnedCards);
-      setOwnedCards(nextOwnedCards);
-      setIsWorkspaceVaultLoaded(true);
-      setVaultSelectedCardIds([]);
-      setSubmittedVaultFilters({ ...submittedVaultFilters });
+      takeSavedVault(await saveProfileVault(profileVaultSaveItems(ownedCards), savedVaultVersion));
     } catch (caught) {
-      setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+      if (!(caught instanceof ApiClientError && caught.code === "profile_vault_stale")) {
+        setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+        return;
+      }
+      // The Vault changed since this page loaded it (a season ended, intake, another tab's
+      // save); the server refused the whole save, so start over from what it holds now.
+      try {
+        takeSavedVault(await loadProfileVault());
+        setVaultNotice(STALE_VAULT_NOTICE);
+      } catch (reloadCaught) {
+        setProfileVaultError(safeVaultPersistenceError(reloadCaught, "We could not load your Vault."));
+      }
     } finally {
       setIsSavingProfileVault(false);
     }

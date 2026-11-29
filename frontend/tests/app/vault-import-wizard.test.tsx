@@ -1878,7 +1878,8 @@ describe("Profile import wizard on the Vault page", () => {
             items: [
               { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 4, seasonFloorQuantity: 0 },
               { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
-            ]
+            ],
+            version: "vault-after-import"
           })
         ),
       pageFetch
@@ -1893,14 +1894,16 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(namedButton(vaultPanel, "Save Vault"));
 
     await waitFor(() => expect(savedBodies).toHaveLength(1));
-    const savedItems = (savedBodies[0] as { items: unknown[] }).items;
-    expect(savedItems).toHaveLength(2);
-    expect(savedItems).toEqual(
+    const savedBody = savedBodies[0] as { items: unknown[]; vault_version: string };
+    expect(savedBody.items).toHaveLength(2);
+    expect(savedBody.items).toEqual(
       expect.arrayContaining([
         { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
         { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
       ])
     );
+    // The import changed the Vault, so the save is made against the imported Vault's version.
+    expect(savedBody.vault_version).toBe("vault-after-import");
   });
 
   it("adds the imported deck to the page and opens it from the result", async () => {

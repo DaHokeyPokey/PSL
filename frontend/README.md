@@ -157,7 +157,7 @@ Focused regression coverage lives in `tests/app/vault-library-primitives.test.ts
 
 Saved vaults:
 
-- `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`.
+- `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`. Delete removes only personal copies; when running seasons still hold copies, the Vault names them (for example "2 copies are held by Season Alpha and were not removed."). Each save sends the `vault_version` from the last load, save or import; if the Vault changed since (a season ended or was cancelled, intake, another tab's save), the server refuses the save (`409` `profile_vault_stale`) and the Vault reloads and asks the player to make the change again.
 - Season detail supports permitted owner-targeted season-vault reads and writes through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` and `PUT /api/v1/seasons/{season_id}/card-pool/entries`.
 - The season playoffs surface routes `Season Vault / Decks` into the season details workspace rather than introducing a separate season-vault route.
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import Counter
 from collections.abc import Iterable
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.security import utc_now
@@ -15,8 +16,10 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
+from app.modules.seasons.models import Season
+from app.modules.seasons.shared import ENDED_SEASON_STATUSES
 from app.modules.users.models import User
-from app.modules.vault.models import ProfileVaultEntry
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
 # The quantity columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so an
 # entry's total must fit one.
@@ -48,6 +51,15 @@ class ProfileVaultSaveItem:
 
 
 @dataclass(frozen=True)
+class ProfileVaultSeasonHold:
+    """Copies of a card that one running season's pool holds in the owner's Vault."""
+
+    season_id: uuid.UUID
+    season_name: str
+    quantity: int
+
+
+@dataclass(frozen=True)
 class ProfileVaultImportItem:
     card_printing_id: uuid.UUID
     quantity: int
@@ -60,6 +72,7 @@ class ProfileVaultEntryResult:
     entry: ProfileVaultEntry
     card: CardPrinting
     set_record: ScryfallSet
+    season_holds: tuple[ProfileVaultSeasonHold, ...] = ()
 
     @property
     def total_quantity(self) -> int:
@@ -70,6 +83,10 @@ class ProfileVaultEntryResult:
 class ProfileVaultResult:
     owner: User
     items: list[ProfileVaultEntryResult]
+
+    @property
+    def version(self) -> str:
+        return profile_vault_version(item.entry for item in self.items)
 
 
 class ProfileVaultServiceError(Exception):
@@ -108,8 +125,30 @@ class ProfileVaultValidationError(ProfileVaultServiceError):
         super().__init__(status_code=422, code=code, message=message, details=details)
 
 
+class ProfileVaultStaleError(ProfileVaultServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="profile_vault_stale",
+            message="Your Vault changed since this page loaded it. Reload it and make your change again.",
+        )
+
+
 def profile_vault_total_quantity(entry: ProfileVaultEntry) -> int:
     return entry.personal_quantity + entry.season_floor_quantity
+
+
+def profile_vault_version(entries: Iterable[ProfileVaultEntry]) -> str:
+    """A digest of the owner's Vault rows, so a save can tell the Vault changed since its load.
+
+    Built from the rows a Vault read returns (total above 0); a 0/0 row reads as no row.
+    """
+    rows = sorted(
+        f"{entry.card_printing_id}:{entry.personal_quantity}:{entry.season_floor_quantity}"
+        for entry in entries
+        if profile_vault_total_quantity(entry) > 0
+    )
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 async def _load_user(
@@ -120,6 +159,25 @@ async def _load_user(
         statement = statement.with_for_update()
     result = await db.execute(statement)
     return cast(User | None, result.scalars().first())
+
+
+async def _lock_profile_vault_entries(
+    db: ProfileVaultDbSession, *criteria: ColumnElement[bool]
+) -> None:
+    """Lock the matching Vault rows in id order.
+
+    Writers that lock several Vault rows use this (the import takes its rows in id order
+    itself), so two of them never take the same rows in opposite orders. Id order alone does
+    not stop deadlocks with locks on other rows; writers that touch a season take, in order:
+    the Season (FOR UPDATE for cancel, finalize and archive; FOR SHARE for intake), then the
+    owner's intake lock, then the Vault rows here.
+    """
+    await db.execute(
+        select(ProfileVaultEntry.id)
+        .where(*criteria)
+        .order_by(ProfileVaultEntry.id)
+        .with_for_update()
+    )
 
 
 async def _load_profile_vault_card_and_set(
@@ -156,10 +214,47 @@ async def _load_profile_vault_results(
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
     )
     rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], result.all())
+    if not rows:
+        return []
+    season_holds = await _load_profile_vault_season_holds(db, user_id=user_id)
     return [
-        ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
+        ProfileVaultEntryResult(
+            entry=entry,
+            card=card,
+            set_record=set_record,
+            season_holds=tuple(season_holds.get(card.id, ())),
+        )
         for entry, card, set_record in rows
     ]
+
+
+async def _load_profile_vault_season_holds(
+    db: ProfileVaultDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> dict[uuid.UUID, list[ProfileVaultSeasonHold]]:
+    """The owner's pool copies per card and running season, in one grouped query."""
+    held_quantity = func.sum(SeasonCardPoolEntry.quantity)
+    result = await db.execute(
+        select(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name, held_quantity)
+        .join(Season, Season.id == SeasonCardPoolEntry.season_id)
+        .where(
+            SeasonCardPoolEntry.user_id == user_id,
+            # The same rule as the Vault floor: an ended season's copies are the player's own.
+            Season.status.not_in(ENDED_SEASON_STATUSES),
+        )
+        .group_by(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name)
+        .having(held_quantity > 0)
+        .order_by(Season.name, Season.id)
+    )
+    holds: dict[uuid.UUID, list[ProfileVaultSeasonHold]] = {}
+    for card_id, season_id, season_name, quantity in result.all():
+        holds.setdefault(card_id, []).append(
+            ProfileVaultSeasonHold(
+                season_id=season_id, season_name=season_name, quantity=int(quantity)
+            )
+        )
+    return holds
 
 
 async def get_profile_vault(
@@ -213,9 +308,16 @@ async def save_profile_vault(
     *,
     user_id: uuid.UUID,
     items: list[ProfileVaultSaveItem],
+    vault_version: str | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:
+    """Replace the owner's personal quantities with `items`.
+
+    `vault_version` is the version the client loaded; if the Vault has changed since (a
+    season ended or was cancelled, intake, another tab's save), the whole save is refused.
+    None (an older client) skips the check.
+    """
     timestamp = now or utc_now()
     try:
         user = await _load_user(db, user_id=user_id)
@@ -232,7 +334,16 @@ async def save_profile_vault(
                 )
             seen_card_ids.add(item.card_printing_id)
 
+        # Locked first, so a season floor sync (e.g. a cancel) finishes before this save reads.
+        # The lock and the read cover every one of the owner's entries, not only the sent cards.
+        await _lock_profile_vault_entries(db, ProfileVaultEntry.user_id == user.id)
         existing_results = await _load_profile_vault_results(db, user_id=user.id)
+        # A full replacement from an outdated Vault would drop or overwrite copies that
+        # changed since the client loaded it (#277).
+        if vault_version is not None and vault_version != profile_vault_version(
+            result.entry for result in existing_results
+        ):
+            raise ProfileVaultStaleError()
         existing_by_card_id = {result.card.id: result for result in existing_results}
         resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
         entries_to_delete: list[ProfileVaultEntry] = []
@@ -530,11 +641,14 @@ __all__ = [
     "ProfileVaultNotFoundError",
     "ProfileVaultResult",
     "ProfileVaultSaveItem",
+    "ProfileVaultSeasonHold",
     "ProfileVaultServiceError",
+    "ProfileVaultStaleError",
     "ProfileVaultValidationError",
     "check_import_row_count",
     "get_profile_vault",
     "import_profile_vault",
     "profile_vault_total_quantity",
+    "profile_vault_version",
     "save_profile_vault",
 ]

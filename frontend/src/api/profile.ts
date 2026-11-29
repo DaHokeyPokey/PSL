@@ -83,12 +83,20 @@ export interface ProfileVaultCard {
   imageUris: Record<string, unknown>;
 }
 
+// Copies of a card that one running season's pool holds; together they make up the floor.
+export interface ProfileVaultSeasonHold {
+  seasonId: string;
+  seasonName: string;
+  quantity: number;
+}
+
 export interface ProfileVaultEntry {
   id: string;
   ownerUserId: string;
   card: ProfileVaultCard;
   personalQuantity: number;
   seasonFloorQuantity: number;
+  seasonHolds: ProfileVaultSeasonHold[];
   totalQuantity: number;
   updatedAt: string;
 }
@@ -96,6 +104,8 @@ export interface ProfileVaultEntry {
 export interface ProfileVaultDetail {
   owner: ProfileVaultOwner;
   items: ProfileVaultEntry[];
+  // Sent back with the next save; the server refuses it (409) if the Vault changed since.
+  version: string | null;
 }
 
 export interface SaveProfileVaultItem {
@@ -149,13 +159,17 @@ export async function loadProfileVault(): Promise<ProfileVaultDetail> {
   return normalizeProfileVaultEnvelope(response);
 }
 
-export async function saveProfileVault(items: SaveProfileVaultItem[]): Promise<ProfileVaultDetail> {
+export async function saveProfileVault(
+  items: SaveProfileVaultItem[],
+  vaultVersion: string | null
+): Promise<ProfileVaultDetail> {
   const response = await apiFetch<unknown>("/profile/me/vault", {
     body: {
       items: items.map((item) => ({
         card_printing_id: item.cardPrintingId,
         personal_quantity: item.personalQuantity
-      }))
+      })),
+      vault_version: vaultVersion
     },
     method: "PUT"
   });
@@ -212,7 +226,8 @@ function normalizeProfileVault(value: unknown): ProfileVaultDetail {
       username: readString(owner, "username", INVALID_PROFILE_RESPONSE),
       displayName: readNullableString(owner, "display_name")
     },
-    items: readArray(vault, "items").map(normalizeProfileVaultEntry)
+    items: readArray(vault, "items").map(normalizeProfileVaultEntry),
+    version: readNullableString(vault, "vault_version")
   };
 }
 
@@ -243,8 +258,18 @@ function normalizeProfileVaultEntry(value: unknown): ProfileVaultEntry {
     },
     personalQuantity: readNumber(entry, "personal_quantity", INVALID_PROFILE_RESPONSE),
     seasonFloorQuantity: readNumber(entry, "season_floor_quantity", INVALID_PROFILE_RESPONSE),
+    seasonHolds: readArray(entry, "season_holds").map(normalizeProfileVaultSeasonHold),
     totalQuantity: readNumber(entry, "total_quantity", INVALID_PROFILE_RESPONSE),
     updatedAt: readString(entry, "updated_at", INVALID_PROFILE_RESPONSE)
+  };
+}
+
+function normalizeProfileVaultSeasonHold(value: unknown): ProfileVaultSeasonHold {
+  const hold = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    seasonId: readString(hold, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readString(hold, "season_name", INVALID_PROFILE_RESPONSE),
+    quantity: readNumber(hold, "quantity", INVALID_PROFILE_RESPONSE)
   };
 }
 

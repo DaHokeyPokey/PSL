@@ -36,10 +36,20 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
-from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+)
+from app.modules.vault.profile_vault import _lock_profile_vault_entries
+from app.modules.vault.services import (
+    _sync_profile_vault_floor,
+    move_ended_season_cards_to_profile_vaults,
+)
 
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
+    ENDED_SEASON_STATUSES,
     PUBLISHED_LIFECYCLE_STATUSES,
     RESERVED_LIFECYCLE_STATUSES,
     CommissionerSeasonFocusKind,
@@ -514,6 +524,7 @@ async def _delete_published_season_owned_rows(
     db: SeasonDbSession,
     *,
     season_id: uuid.UUID,
+    timestamp: datetime,
 ) -> None:
     season_schedule_ids = (
         select(SeasonSchedule.id).where(SeasonSchedule.season_id == season_id).scalar_subquery()
@@ -559,7 +570,30 @@ async def _delete_published_season_owned_rows(
             SeasonCardPoolWeeklyIntakeEntry.season_id == season_id
         )
     )
+    held_vault_cards = (
+        await db.execute(
+            select(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id)
+            .where(SeasonCardPoolEntry.season_id == season_id)
+            .distinct()
+        )
+    ).all()
     await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.season_id == season_id))
+    if len(held_vault_cards) > 1:
+        # These players' rows for these cards: a superset of the held keys, in two short lists.
+        await _lock_profile_vault_entries(
+            db,
+            ProfileVaultEntry.user_id.in_({user_id for user_id, _ in held_vault_cards}),
+            ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id in held_vault_cards}),
+        )
+    # Release this season's copies from each player's Vault; other seasons' copies stay.
+    # shortcut: ~2 queries per (player, card); switch to set-based SQL like migration 0032 if cancel gets slow.
+    for owner_user_id, card_printing_id in held_vault_cards:
+        await _sync_profile_vault_floor(
+            db,
+            owner_user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+            timestamp=timestamp,
+        )
     await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))
     await db.execute(
         delete(SeasonWeeklySnapshot).where(SeasonWeeklySnapshot.season_id == season_id)
@@ -615,7 +649,7 @@ async def cancel_upcoming_season(
         await db.execute(
             update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
         )
-        await _delete_published_season_owned_rows(db, season_id=season.id)
+        await _delete_published_season_owned_rows(db, season_id=season.id, timestamp=timestamp)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -1118,10 +1152,16 @@ async def archive_season(
         if season.regular_season_finalized_at is None:
             season.regular_season_finalized_at = timestamp
             season.regular_season_finalized_by_user_id = actor_user_id
+        # Finalizing the playoffs already moved a completed season's cards into the Vaults.
+        season_already_ended = season.status in ENDED_SEASON_STATUSES
         season.status = SeasonStatus.ARCHIVED
         season.archived_at = timestamp
         season.archived_by_user_id = actor_user_id
         await db.flush()
+        if not season_already_ended:
+            await move_ended_season_cards_to_profile_vaults(
+                db, season_id=season.id, timestamp=timestamp
+            )
 
         await write_audit_event(
             db,

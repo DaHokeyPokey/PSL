@@ -96,6 +96,7 @@ async def save_profile_vault(
             db,
             user_id=context.user.id,
             items=[item.to_service_item() for item in payload.items],
+            vault_version=payload.vault_version,
             request_id=request_context.request_id,
         )
     except profile_services.ProfileServiceError as exc:

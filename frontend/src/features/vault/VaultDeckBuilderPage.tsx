@@ -210,6 +210,9 @@ export function VaultDeckBuilderPage({
   const seasonPoolRequestRef = useRef(0);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+  // The saved Vault's version; each save sends it so the server can refuse a stale one.
+  const [savedVaultVersion, setSavedVaultVersion] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
   const [areDecksLoaded, setAreDecksLoaded] = useState(false);
   const [isLoadingDecks, setIsLoadingDecks] = useState(false);
@@ -437,6 +440,7 @@ export function VaultDeckBuilderPage({
     if (isSeasonWorkspace) {
       setSavedOwnedCards([]);
       setOwnedCards([]);
+      setSavedVaultVersion(null);
       setIsWorkspaceVaultLoaded(false);
       setProfileVaultError(null);
       return;
@@ -455,6 +459,7 @@ export function VaultDeckBuilderPage({
         const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
         setSavedOwnedCards(nextOwnedCards);
         setOwnedCards(nextOwnedCards);
+        setSavedVaultVersion(vault.version);
         setIsWorkspaceVaultLoaded(true);
         setProfileVaultError(null);
       } catch (caught) {
@@ -464,6 +469,7 @@ export function VaultDeckBuilderPage({
 
         setSavedOwnedCards([]);
         setOwnedCards([]);
+        setSavedVaultVersion(null);
         setIsWorkspaceVaultLoaded(false);
         setProfileVaultError(safeVaultPersistenceError(caught, "We could not load your Vault."));
       } finally {
@@ -523,6 +529,8 @@ export function VaultDeckBuilderPage({
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
     setOwnedCards(nextOwnedCards);
+    // The import changed the Vault, so the next save is checked against its version.
+    setSavedVaultVersion(vault.version);
     setIsWorkspaceVaultLoaded(true);
     setProfileVaultError(null);
   }
@@ -1031,8 +1039,11 @@ export function VaultDeckBuilderPage({
     setSubmittedVaultFilters,
     setOwnedCards,
     setSavedOwnedCards,
+    savedVaultVersion,
+    setSavedVaultVersion,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
+    setVaultNotice,
     setIsSavingProfileVault,
     setVaultPage,
     setIsDeleteSelectedDeckCardsDialogOpen,
@@ -1373,6 +1384,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     paginatedSearchCards,
     paneModule,
     profileVaultError,
+    vaultNotice,
+    setVaultNotice,
     releaseSourceCardsIntoDeck,
     releaseSourceCardsIntoVault,
     resetDeckFilters,

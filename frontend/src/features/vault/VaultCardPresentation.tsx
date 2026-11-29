@@ -1807,6 +1807,7 @@ export function createOwnedVaultCard(card: VaultCardSummary): OwnedVaultCard {
     ownershipId: `draft-${card.cardId}`,
     personalQuantity: 1,
     seasonFloorQuantity: 0,
+    seasonHolds: [],
     quantity: 1
   };
 }
@@ -1830,6 +1831,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     quantity: entry.totalQuantity,
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: entry.seasonFloorQuantity,
+    seasonHolds: entry.seasonHolds,
     setCode: entry.card.set.code.toUpperCase(),
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
@@ -1857,6 +1859,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     quantity: entry.quantity,
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: 0,
+    seasonHolds: [],
     setCode: entry.card.set.code.toUpperCase(),
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,

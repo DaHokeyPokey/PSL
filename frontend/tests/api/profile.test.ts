@@ -118,9 +118,11 @@ function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): un
           personal_quantity: personalQuantity,
           season_floor_quantity: seasonFloorQuantity,
           total_quantity: personalQuantity + seasonFloorQuantity,
-          updated_at: "2026-06-04T12:00:00Z"
+          updated_at: "2026-06-04T12:00:00Z",
+          season_holds: [{ season_id: "season-1", season_name: "Season Alpha", quantity: seasonFloorQuantity }]
         }
-      ]
+      ],
+      vault_version: `vault-${personalQuantity}-${seasonFloorQuantity}`
     }
   };
 }
@@ -229,11 +231,13 @@ describe("profile API", () => {
       id: "user-1",
       username: "planeswalker"
     });
+    expect(vault.version).toBe("vault-2-1");
     expect(vault.items[0]).toMatchObject({
       id: "profile-entry-1",
       ownerUserId: "user-1",
       personalQuantity: 2,
       seasonFloorQuantity: 1,
+      seasonHolds: [{ quantity: 1, seasonId: "season-1", seasonName: "Season Alpha" }],
       totalQuantity: 3,
       card: {
         collectorNumber: "16",
@@ -247,12 +251,15 @@ describe("profile API", () => {
     const fetchMock = vi.fn(async () => jsonResponse(profileVaultEnvelope(3, 1)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    const vault = await saveProfileVault([
-      {
-        cardPrintingId: "card-1",
-        personalQuantity: 3
-      }
-    ]);
+    const vault = await saveProfileVault(
+      [
+        {
+          cardPrintingId: "card-1",
+          personalQuantity: 3
+        }
+      ],
+      "vault-2-1"
+    );
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/profile/me/vault",
@@ -263,7 +270,8 @@ describe("profile API", () => {
               card_printing_id: "card-1",
               personal_quantity: 3
             }
-          ]
+          ],
+          vault_version: "vault-2-1"
         }),
         credentials: "include",
         method: "PUT"
@@ -271,6 +279,7 @@ describe("profile API", () => {
     );
     expect(vault.items[0].personalQuantity).toBe(3);
     expect(vault.items[0].totalQuantity).toBe(4);
+    expect(vault.version).toBe("vault-3-1");
   });
 
   it("uploads a raw avatar file to the profile avatar endpoint", async () => {

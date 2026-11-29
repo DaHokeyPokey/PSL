@@ -316,16 +316,19 @@ export function profileVaultEnvelope({
   card = PROFILE_VAULT_LIGHTNING_BOLT_CARD,
   items,
   personalQuantity = 2,
-  seasonFloorQuantity = 1
+  seasonFloorQuantity = 1,
+  version = "vault-v1"
 }: {
   card?: ProfileVaultCardFixture;
   items?: Array<{
     card: ProfileVaultCardFixture;
     personalQuantity: number;
     seasonFloorQuantity: number;
+    seasonHolds?: Array<{ seasonId: string; seasonName: string; quantity: number }>;
   }>;
   personalQuantity?: number;
   seasonFloorQuantity?: number;
+  version?: string;
 } = {}): unknown {
   const vaultItems = items ?? [{ card, personalQuantity, seasonFloorQuantity }];
   return {
@@ -361,8 +364,14 @@ export function profileVaultEnvelope({
         personal_quantity: item.personalQuantity,
         season_floor_quantity: item.seasonFloorQuantity,
         total_quantity: item.personalQuantity + item.seasonFloorQuantity,
-        updated_at: "2026-06-04T12:00:00Z"
-      }))
+        updated_at: "2026-06-04T12:00:00Z",
+        season_holds: (item.seasonHolds ?? []).map((hold) => ({
+          season_id: hold.seasonId,
+          season_name: hold.seasonName,
+          quantity: hold.quantity
+        }))
+      })),
+      vault_version: version
     }
   };
 }

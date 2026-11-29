@@ -3070,6 +3070,8 @@ export interface components {
             /** Items */
             items: components["schemas"]["ProfileVaultEntryResponse"][];
             owner: components["schemas"]["ProfileVaultOwnerResponse"];
+            /** Vault Version */
+            vault_version: string;
         };
         /** ProfileVaultEntryResponse */
         ProfileVaultEntryResponse: {
@@ -3088,6 +3090,8 @@ export interface components {
             personal_quantity: number;
             /** Season Floor Quantity */
             season_floor_quantity: number;
+            /** Season Holds */
+            season_holds: components["schemas"]["ProfileVaultSeasonHoldResponse"][];
             /** Total Quantity */
             total_quantity: number;
             /**
@@ -3126,6 +3130,20 @@ export interface components {
         ProfileVaultSaveRequest: {
             /** Items */
             items: components["schemas"]["ProfileVaultSaveItemRequest"][];
+            /** Vault Version */
+            vault_version?: string | null;
+        };
+        /** ProfileVaultSeasonHoldResponse */
+        ProfileVaultSeasonHoldResponse: {
+            /** Quantity */
+            quantity: number;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string;
         };
         /** ProfileVaultSummaryResponse */
         ProfileVaultSummaryResponse: {
