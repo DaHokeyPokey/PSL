@@ -1,4 +1,4 @@
-import { type MouseEvent, useContext, useEffect, useState } from "react";
+import { type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -30,6 +30,8 @@ export function SeasonVaultDeckBuilderPage() {
   const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
   const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
+  // Bumped on every season or week change, so a save can tell when the page has moved on.
+  const weeklyPeriodRef = useRef(0);
 
   useEffect(() => {
     if (!seasonId) {
@@ -79,6 +81,12 @@ export function SeasonVaultDeckBuilderPage() {
     }
 
     let isMounted = true;
+    // The page stays mounted across seasons and weeks: drop the last period's picks so they never open
+    // or save under this one, and keep Weekly Add shut until this period's submission loads.
+    weeklyPeriodRef.current += 1;
+    setWeeklySubmission(null);
+    setWeeklyDraftItems({});
+    setIsSavingWeeklyAdd(false);
     setWeeklySubmissionError(null);
     setIsWeeklyAddOpen(false);
     setIsWeeklyImportOpen(false);
@@ -148,6 +156,8 @@ export function SeasonVaultDeckBuilderPage() {
       return;
     }
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
+    const savePeriod = weeklyPeriodRef.current;
+    const isStillThisPeriod = () => weeklyPeriodRef.current === savePeriod;
     setWeeklyAddError(null);
     setIsSavingWeeklyAdd(true);
     void upsertWeeklySubmission({
@@ -160,6 +170,10 @@ export function SeasonVaultDeckBuilderPage() {
       }))
     })
       .then((submission) => {
+        // A save that lands after a season or week change belongs to the old period: leave this one alone.
+        if (!isStillThisPeriod()) {
+          return;
+        }
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
         setIsWeeklyAddOpen(false);
@@ -167,10 +181,14 @@ export function SeasonVaultDeckBuilderPage() {
         setWeeklyAddNotice(`Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`);
       })
       .catch((error: unknown) => {
-        setWeeklyAddError(safeWeeklyAddError(error));
+        if (isStillThisPeriod()) {
+          setWeeklyAddError(safeWeeklyAddError(error));
+        }
       })
       .finally(() => {
-        setIsSavingWeeklyAdd(false);
+        if (isStillThisPeriod()) {
+          setIsSavingWeeklyAdd(false);
+        }
       });
   }
 

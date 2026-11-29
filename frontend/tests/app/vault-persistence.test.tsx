@@ -1124,6 +1124,206 @@ describe("Vault and season persistence", () => {
     });
   });
 
+  it("keeps Weekly Add shut after switching seasons until the new season's submission loads", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    let releaseSeasonBSubmission: () => void = () => {};
+    const seasonBSubmissionLoad = new Promise<void>((resolve) => {
+      releaseSeasonBSubmission = resolve;
+    });
+    let seasonBLoaded = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-a")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-b")) {
+        seasonBLoaded = true;
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/season-a/card-pool/weekly-submission")) {
+        // Season A's week is used up, so only its saved picks open Weekly Add.
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
+            allowance_cards: 2,
+            submitted_cards: 2,
+            remaining_cards: 0,
+            season_submitted_cards: 2,
+            season_remaining_cards: 82,
+            eligible: false
+          })
+        );
+      }
+      if (url.pathname.endsWith("/season-b/card-pool/weekly-submission")) {
+        if (init?.method === "PUT") {
+          return jsonResponse(
+            weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+              allowance_cards: 4,
+              submitted_cards: 1,
+              remaining_cards: 3,
+              season_submitted_cards: 1,
+              season_remaining_cards: 83
+            })
+          );
+        }
+        await seasonBSubmissionLoad;
+        return jsonResponse(
+          weeklySubmissionEnvelope([], {
+            allowance_cards: 4,
+            submitted_cards: 0,
+            remaining_cards: 4,
+            season_submitted_cards: 0,
+            season_remaining_cards: 84
+          })
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const putCalls = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
+        <AppRoutes />
+        <SwitchSeasonButton to="/seasons/season-b/season-vault-deck-builder" />
+      </MemoryRouter>
+    );
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+
+    // Season B's details load, but its submission is held back.
+    await user.click(screen.getByRole("button", { name: "Switch season" }));
+    await waitFor(() => {
+      expect(seasonBLoaded).toBe(true);
+    });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-b/card-pool/weekly-submission?week_number=1",
+        expect.anything()
+      );
+    });
+    await user.click(weeklyAddButton);
+    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+    expect(putCalls()).toHaveLength(0);
+
+    // Once season B's own submission arrives, Weekly Add works for season B only.
+    releaseSeasonBSubmission();
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText("Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => {
+      expect(putCalls()).toHaveLength(1);
+    });
+    expect(putCalls()[0]?.[0]).toBe("/api/v1/seasons/season-b/card-pool/weekly-submission");
+    expect(putCalls()[0]?.[1]?.body).toBe(
+      JSON.stringify({
+        week_number: 1,
+        items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 1 }]
+      })
+    );
+  });
+
+  it("ignores a Weekly Add save that finishes after switching seasons", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    let finishSeasonASave: (response: Response) => void = () => {};
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-a") || url.pathname.endsWith("/seasons/season-b")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/season-a/card-pool/weekly-submission")) {
+        if (init?.method === "PUT") {
+          return new Promise<Response>((resolve) => {
+            finishSeasonASave = resolve;
+          });
+        }
+        return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+      }
+      if (url.pathname.endsWith("/season-b/card-pool/weekly-submission")) {
+        if (init?.method === "PUT") {
+          return jsonResponse(
+            weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+              allowance_cards: 4,
+              submitted_cards: 1,
+              remaining_cards: 3,
+              season_submitted_cards: 1,
+              season_remaining_cards: 83
+            })
+          );
+        }
+        return jsonResponse(
+          weeklySubmissionEnvelope([], {
+            allowance_cards: 4,
+            submitted_cards: 0,
+            remaining_cards: 4,
+            season_submitted_cards: 0,
+            season_remaining_cards: 84
+          })
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
+        <AppRoutes />
+        <SwitchSeasonButton to="/seasons/season-b/season-vault-deck-builder" />
+      </MemoryRouter>
+    );
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+
+    // Season A's save is still on the way when the player switches to season B.
+    await user.click(weeklyAddButton);
+    const seasonADialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(await within(seasonADialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(seasonADialog).getByRole("button", { name: "Save Weekly Add" }));
+    expect(await within(seasonADialog).findByRole("button", { name: "Saving…" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Switch season" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-b/card-pool/weekly-submission?week_number=1",
+        expect.anything()
+      );
+    });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText("Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+
+    finishSeasonASave(
+      jsonResponse(
+        weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+          ...EMPTY_WEEK_ALLOWANCE,
+          submitted_cards: 1,
+          remaining_cards: 5
+        })
+      )
+    );
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    // Only season B's own save closes its Weekly Add and confirms it.
+    expect(await screen.findByText("Weekly Add saved: 1 of 4 cards for week 1")).toBeTruthy();
+    expect(screen.queryByText("Weekly Add saved: 1 of 6 cards for week 1")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+  });
+
   it("keeps Season Pool read-only across densities and table view and preserves deck copy-limit feedback", async () => {
     const savedDeckCard = BASE_SEARCH_CARDS[0];
     const cardSummary = {
