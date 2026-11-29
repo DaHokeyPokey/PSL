@@ -316,7 +316,8 @@ export function profileVaultEnvelope({
   card = PROFILE_VAULT_LIGHTNING_BOLT_CARD,
   items,
   personalQuantity = 2,
-  seasonFloorQuantity = 1
+  seasonFloorQuantity = 1,
+  version = "vault-v1"
 }: {
   card?: ProfileVaultCardFixture;
   items?: Array<{
@@ -327,6 +328,7 @@ export function profileVaultEnvelope({
   }>;
   personalQuantity?: number;
   seasonFloorQuantity?: number;
+  version?: string;
 } = {}): unknown {
   const vaultItems = items ?? [{ card, personalQuantity, seasonFloorQuantity }];
   return {
@@ -368,7 +370,8 @@ export function profileVaultEnvelope({
           season_name: hold.seasonName,
           quantity: hold.quantity
         }))
-      }))
+      })),
+      vault_version: version
     }
   };
 }

@@ -5,7 +5,6 @@ type VaultQuantityCard = {
 
 type VaultSaveCard = VaultQuantityCard & {
   name: string;
-  seasonFloorQuantity: number;
 };
 
 type DeckCardState = {
@@ -77,8 +76,7 @@ export function profileVaultSaveItems(ownedCards: VaultSaveCard[]) {
     )
     .map((ownedCard) => ({
       cardPrintingId: ownedCard.cardId,
-      personalQuantity: ownedCard.personalQuantity,
-      seasonFloorQuantity: ownedCard.seasonFloorQuantity
+      personalQuantity: ownedCard.personalQuantity
     }));
 }
 

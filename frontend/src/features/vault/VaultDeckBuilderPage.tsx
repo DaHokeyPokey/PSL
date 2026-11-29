@@ -98,6 +98,9 @@ import {
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
 
+// The Vault pane lists every card until a search narrows it, as the Weekly Add mini Vault does.
+const NO_VAULT_FILTERS: VaultCardFilters = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
+
 function otherVaultPane(pane: VaultPane): VaultPane {
   return pane === "left" ? "right" : "left";
 }
@@ -193,7 +196,7 @@ export function VaultDeckBuilderPage({
     setFilterQuery: deckSetFilterQuery
   } = deckFilters;
   const [submittedSearchFilters, setSubmittedSearchFilters] = useState<VaultCardFilters | null>(null);
-  const [submittedVaultFilters, setSubmittedVaultFilters] = useState<VaultCardFilters | null>(null);
+  const [submittedVaultFilters, setSubmittedVaultFilters] = useState<VaultCardFilters>(NO_VAULT_FILTERS);
   const [availableSets, setAvailableSets] = useState<VaultSetSearchItem[]>([]);
   const [searchResults, setSearchResults] = useState<VaultSearchResults | null>(null);
   const [isSearchingSourceCards, setIsSearchingSourceCards] = useState(false);
@@ -208,6 +211,8 @@ export function VaultDeckBuilderPage({
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+  // The saved Vault's version; each save sends it so the server can refuse a stale one.
+  const [savedVaultVersion, setSavedVaultVersion] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
   const [areDecksLoaded, setAreDecksLoaded] = useState(false);
   const [isLoadingDecks, setIsLoadingDecks] = useState(false);
@@ -296,9 +301,7 @@ export function VaultDeckBuilderPage({
   const currentSearchFilters = searchFilters.snapshot;
   const currentVaultFilters = vaultFilters.snapshot;
   const currentDeckFilters = deckFilters.snapshot;
-  const filteredOwnedCards = submittedVaultFilters
-    ? ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters))
-    : [];
+  const filteredOwnedCards = ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters));
   const filteredDeckCardStacks = activeDeckStacks.filter((deckCardStack) =>
     cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)
   );
@@ -362,7 +365,8 @@ export function VaultDeckBuilderPage({
     visibleDeckSelectionIds.length > 0 &&
     visibleDeckSelectionIds.every((selectionId) => deckSelectedCardIds.includes(selectionId));
   const searchFiltersAreActive = searchFilters.filtersAreActive(submittedSearchFilters);
-  const vaultFiltersAreActive = vaultFilters.filtersAreActive(submittedVaultFilters);
+  const vaultFiltersAreActive =
+    vaultFilters.filtersAreActive() || Object.values(submittedVaultFilters).some((value) => value.length > 0);
   const deckFiltersAreActive = deckFilters.filtersAreActive();
   const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
@@ -436,6 +440,7 @@ export function VaultDeckBuilderPage({
     if (isSeasonWorkspace) {
       setSavedOwnedCards([]);
       setOwnedCards([]);
+      setSavedVaultVersion(null);
       setIsWorkspaceVaultLoaded(false);
       setProfileVaultError(null);
       return;
@@ -454,6 +459,7 @@ export function VaultDeckBuilderPage({
         const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
         setSavedOwnedCards(nextOwnedCards);
         setOwnedCards(nextOwnedCards);
+        setSavedVaultVersion(vault.version);
         setIsWorkspaceVaultLoaded(true);
         setProfileVaultError(null);
       } catch (caught) {
@@ -463,6 +469,7 @@ export function VaultDeckBuilderPage({
 
         setSavedOwnedCards([]);
         setOwnedCards([]);
+        setSavedVaultVersion(null);
         setIsWorkspaceVaultLoaded(false);
         setProfileVaultError(safeVaultPersistenceError(caught, "We could not load your Vault."));
       } finally {
@@ -522,6 +529,8 @@ export function VaultDeckBuilderPage({
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
     setOwnedCards(nextOwnedCards);
+    // The import changed the Vault, so the next save is checked against its version.
+    setSavedVaultVersion(vault.version);
     setIsWorkspaceVaultLoaded(true);
     setProfileVaultError(null);
   }
@@ -1030,6 +1039,8 @@ export function VaultDeckBuilderPage({
     setSubmittedVaultFilters,
     setOwnedCards,
     setSavedOwnedCards,
+    savedVaultVersion,
+    setSavedVaultVersion,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
     setVaultNotice,
@@ -1169,7 +1180,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
     setVaultSelectedCardIds([]);
     vaultFilters.resetFilters();
-    setSubmittedVaultFilters(null);
+    setSubmittedVaultFilters(NO_VAULT_FILTERS);
   }
 
   function resetDeckFilters() {
@@ -1446,7 +1457,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     selectedSourceCardQuantity,
     sourceSearchError,
     submittedSearchFilters,
-    submittedVaultFilters,
     vaultSearchQuery,
     vaultExpandedSetGroups,
     vaultOpenFilter,

@@ -26,18 +26,22 @@ import {
   addSearchCardToVault,
   addSearchCardToDeck,
   createDeckFromHome,
-  normalizedAppStyles
+  normalizedAppStyles,
+  paneContent,
+  submitPaneSearch
 
 } from "./vault-test-support";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 describe("Vault and season persistence", () => {
-  it("loads the saved profile vault and persists explicit vault saves", async () => {
+  it("loads the saved profile vault and saves each change against the version it last saw", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
-        return jsonResponse(profileVaultEnvelope({ personalQuantity: 3, seasonFloorQuantity: 1 }));
+        return jsonResponse(
+          profileVaultEnvelope({ personalQuantity: 3, seasonFloorQuantity: 1, version: "vault-v2" })
+        );
       }
       if (url.pathname.endsWith("/profile/me/vault")) {
         return jsonResponse(profileVaultEnvelope());
@@ -74,10 +78,32 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
-                personal_quantity: 3,
-                season_floor_quantity: 1
+                personal_quantity: 3
               }
-            ]
+            ],
+            vault_version: "vault-v1"
+          }),
+          method: "PUT"
+        })
+      );
+    });
+
+    // The next save is made against the version the first save returned.
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/vault",
+        expect.objectContaining({
+          body: JSON.stringify({
+            items: [
+              {
+                card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                personal_quantity: 4
+              }
+            ],
+            vault_version: "vault-v2"
           }),
           method: "PUT"
         })
@@ -152,10 +178,10 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
-                personal_quantity: 0,
-                season_floor_quantity: 1
+                personal_quantity: 0
               }
-            ]
+            ],
+            vault_version: "vault-v1"
           }),
           method: "PUT"
         })
@@ -220,7 +246,7 @@ describe("Vault and season persistence", () => {
     );
   });
 
-  it("reloads the Vault and says so when a season changed it after it was loaded", async () => {
+  it("reloads the Vault and says so when it changed after this page loaded it", async () => {
     const heldByAlpha = [{ quantity: 2, seasonId: "season-alpha", seasonName: "Season Alpha" }];
     let vaultLoads = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -230,7 +256,7 @@ describe("Vault and season persistence", () => {
           {
             error: {
               code: "profile_vault_stale",
-              message: "Your Vault changed since it was loaded. Reload it and make your change again."
+              message: "Your Vault changed since this page loaded it. Reload it and make your change again."
             }
           },
           { status: 409 }
@@ -251,7 +277,8 @@ describe("Vault and season persistence", () => {
                   }
                 : { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 0 },
               { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
-            ]
+            ],
+            version: vaultLoads === 1 ? "vault-before-season-end" : "vault-after-season-end"
           })
         );
       }
@@ -282,8 +309,7 @@ describe("Vault and season persistence", () => {
 
     await waitFor(() => {
       expect(within(vaultPanel).getByRole("status").textContent).toBe(
-        "Your Vault changed since it was loaded, for example because a season ended or was cancelled. " +
-          "It has been reloaded; please make your change again."
+        "Your Vault changed since this page loaded it. It has been reloaded; please make your change again."
       );
     });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -293,10 +319,10 @@ describe("Vault and season persistence", () => {
           items: [
             {
               card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
-              personal_quantity: 0,
-              season_floor_quantity: 2
+              personal_quantity: 0
             }
-          ]
+          ],
+          vault_version: "vault-before-season-end"
         }),
         method: "PUT"
       })
@@ -306,6 +332,70 @@ describe("Vault and season persistence", () => {
     expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).queryByRole("button", { name: "Discard Vault" })).toBeNull();
+  });
+
+  it("shows Loading Vault. while the Vault loads, then lists its cards without a search", async () => {
+    const heldVault: { release?: (response: Response) => void } = {};
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault")
+        ? new Promise<Response>((resolve) => {
+            heldVault.release = resolve;
+          })
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+
+    expect(within(vaultPanel).getByText("Loading Vault.")).toBeTruthy();
+    await waitFor(() => expect(heldVault.release).toBeDefined());
+    await act(async () => heldVault.release?.(jsonResponse(profileVaultEnvelope())));
+
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+  });
+
+  it("narrows the listed Vault only on Search, and Reset lists every card again", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault")
+        ? jsonResponse(
+            profileVaultEnvelope({
+              items: [
+                { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 1, seasonFloorQuantity: 0 },
+                { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+              ]
+            })
+          )
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const searchInput = within(paneContent(vaultPanel)).getByLabelText("Card search") as HTMLInputElement;
+    const resetButton = within(paneContent(vaultPanel)).getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    // Nothing to reset yet: the opening list is the unfiltered one.
+    expect(resetButton.disabled).toBe(true);
+
+    await user.type(searchInput, "Serra");
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    await submitPaneSearch(user, vaultPanel);
+    expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(resetButton.disabled).toBe(false);
+
+    await user.click(resetButton);
+    expect(searchInput.value).toBe("");
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(resetButton.disabled).toBe(true);
   });
 
   it("loads saved profile decks and explicitly saves deck changes", async () => {
@@ -1153,6 +1243,7 @@ describe("Vault and season persistence", () => {
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
     expect(heldLoads).toHaveLength(1);
+    expect(within(poolPanel).getByText("Loading Season Pool.")).toBeTruthy();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
@@ -1810,10 +1901,9 @@ describe("Vault and season persistence", () => {
 
     await user.click(seasonPoolHomeButton);
     const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
-    expect(within(seasonPoolPanel).getByText("Search to show Season Pool cards.")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Season Pool source pages" })).toBeTruthy();
 
-    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    // The pool lists its cards on open, with no search.
     const poolCard = await within(seasonPoolPanel).findByRole("article", { name: cardSummary.name });
     await user.click(within(poolCard).getByRole("checkbox", { name: `Select ${cardSummary.name}` }));
 
@@ -1974,7 +2064,7 @@ async function openWeeklyAddVault({
 }: {
   additionalSets?: SeasonSetFixture[];
   importPreview?: () => Response;
-  // Serves this many Lightning Bolts as the Season Pool and opens it, searched, beside Decks behind Weekly Add.
+  // Serves this many Lightning Bolts as the Season Pool and opens it beside Decks behind Weekly Add.
   pool?: SeasonPoolFixture;
   putResponse?: (body: WeeklyPutBody) => Response | Promise<Response>;
   submission: unknown;
@@ -2019,8 +2109,6 @@ async function openWeeklyAddVault({
   });
   if (pool) {
     await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
-    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
     await user.click(screen.getByRole("button", { name: "Open right Decks" }));
   }
   await user.click(weeklyAddButton);

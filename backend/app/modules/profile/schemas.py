@@ -251,6 +251,8 @@ class ProfileVaultOwnerResponse(BaseModel):
 class ProfileVaultDetailResponse(BaseModel):
     owner: ProfileVaultOwnerResponse
     items: list[ProfileVaultEntryResponse]
+    # Send it back with the next save; the save is refused (409) if the Vault changed since.
+    vault_version: str
 
     @classmethod
     def from_result(cls, result: ProfileVaultResult) -> Self:
@@ -261,6 +263,7 @@ class ProfileVaultDetailResponse(BaseModel):
                 display_name=result.owner.display_name,
             ),
             items=[ProfileVaultEntryResponse.from_result(item) for item in result.items],
+            vault_version=result.version,
         )
 
 
@@ -275,19 +278,19 @@ class ProfileVaultEnvelope(BaseModel):
 class ProfileVaultSaveItemRequest(BaseModel):
     card_printing_id: uuid.UUID
     personal_quantity: int = Field(ge=0)
-    # The season_floor_quantity the client loaded; a changed floor refuses the save (409).
-    season_floor_quantity: int | None = Field(default=None, ge=0)
 
     def to_service_item(self) -> ProfileVaultSaveItem:
         return ProfileVaultSaveItem(
             card_printing_id=self.card_printing_id,
             personal_quantity=self.personal_quantity,
-            season_floor_quantity=self.season_floor_quantity,
         )
 
 
 class ProfileVaultSaveRequest(BaseModel):
     items: list[ProfileVaultSaveItemRequest]
+    # The vault_version the client loaded; a Vault changed since refuses the save (409).
+    # Optional for older clients. A SHA-256 hex digest is 64 characters.
+    vault_version: str | None = Field(default=None, max_length=64)
 
 
 class ProfileUpdateRequest(BaseModel):

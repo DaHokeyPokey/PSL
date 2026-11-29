@@ -18,6 +18,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.profile import services as profile_services
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
+from app.modules.vault import profile_vault
 
 
 class FakeDb:
@@ -348,13 +349,24 @@ def test_get_profile_vault_returns_current_user_vault(
     assert response.json()["vault"]["items"][0]["season_holds"] == [
         {"season_id": str(season_id), "season_name": "Season Alpha", "quantity": 1}
     ]
+    assert response.json()["vault"]["vault_version"] == (
+        profile_vault.profile_vault_version([item.entry for item in getattr(result, "items")])
+    )
 
 
-def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("sent_version", "passed_version"),
+    [({"vault_version": "loaded-version"}, "loaded-version"), ({}, None)],
+    ids=["with-version", "older-client-without-version"],
+)
+def test_save_profile_vault_passes_full_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    sent_version: dict[str, str],
+    passed_version: str | None,
+) -> None:
     fake_db = FakeDb()
     user = make_user()
     result, card = make_profile_vault_result(user)
-    other_card_id = uuid.uuid4()
     seen: dict[str, object] = {}
 
     async def fake_save_profile_vault(*args: object, **kwargs: object) -> object:
@@ -380,24 +392,19 @@ def test_save_profile_vault_passes_full_payload(monkeypatch: pytest.MonkeyPatch)
                 {
                     "card_printing_id": str(card.id),
                     "personal_quantity": 2,
-                    "season_floor_quantity": 1,
-                },
-                # Older clients send no floor.
-                {
-                    "card_printing_id": str(other_card_id),
-                    "personal_quantity": 1,
-                },
-            ]
+                }
+            ],
+            **sent_version,
         },
     )
 
     assert response.status_code == 200
     assert seen["user_id"] == user.id
+    assert seen["vault_version"] == passed_version
     items = seen["items"]
     assert isinstance(items, list)
-    assert len(items) == 2
+    assert len(items) == 1
     assert items[0].card_printing_id == card.id
     assert items[0].personal_quantity == 2
-    assert items[0].season_floor_quantity == 1
-    assert items[1].card_printing_id == other_card_id
-    assert items[1].season_floor_quantity is None
+    # The saved Vault's version comes back for the next save.
+    assert response.json()["vault"]["vault_version"] == getattr(result, "version")

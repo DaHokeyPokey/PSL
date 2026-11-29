@@ -104,13 +104,13 @@ export interface ProfileVaultEntry {
 export interface ProfileVaultDetail {
   owner: ProfileVaultOwner;
   items: ProfileVaultEntry[];
+  // Sent back with the next save; the server refuses it (409) if the Vault changed since.
+  version: string | null;
 }
 
 export interface SaveProfileVaultItem {
   cardPrintingId: string;
   personalQuantity: number;
-  // The floor this Vault loaded; the server refuses the save (409) if it has changed since.
-  seasonFloorQuantity: number;
 }
 
 export interface ProfileDetail {
@@ -159,14 +159,17 @@ export async function loadProfileVault(): Promise<ProfileVaultDetail> {
   return normalizeProfileVaultEnvelope(response);
 }
 
-export async function saveProfileVault(items: SaveProfileVaultItem[]): Promise<ProfileVaultDetail> {
+export async function saveProfileVault(
+  items: SaveProfileVaultItem[],
+  vaultVersion: string | null
+): Promise<ProfileVaultDetail> {
   const response = await apiFetch<unknown>("/profile/me/vault", {
     body: {
       items: items.map((item) => ({
         card_printing_id: item.cardPrintingId,
-        personal_quantity: item.personalQuantity,
-        season_floor_quantity: item.seasonFloorQuantity
-      }))
+        personal_quantity: item.personalQuantity
+      })),
+      vault_version: vaultVersion
     },
     method: "PUT"
   });
@@ -223,7 +226,8 @@ function normalizeProfileVault(value: unknown): ProfileVaultDetail {
       username: readString(owner, "username", INVALID_PROFILE_RESPONSE),
       displayName: readNullableString(owner, "display_name")
     },
-    items: readArray(vault, "items").map(normalizeProfileVaultEntry)
+    items: readArray(vault, "items").map(normalizeProfileVaultEntry),
+    version: readNullableString(vault, "vault_version")
   };
 }
 

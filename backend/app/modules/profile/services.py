@@ -865,6 +865,7 @@ async def save_profile_vault(
     *,
     user_id: uuid.UUID,
     items: list[ProfileVaultSaveItem],
+    vault_version: str | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:
@@ -873,6 +874,7 @@ async def save_profile_vault(
             db,
             user_id=user_id,
             items=items,
+            vault_version=vault_version,
             request_id=request_id,
             now=now,
         )

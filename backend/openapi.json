@@ -3904,11 +3904,16 @@
           },
           "owner": {
             "$ref": "#/components/schemas/ProfileVaultOwnerResponse"
+          },
+          "vault_version": {
+            "title": "Vault Version",
+            "type": "string"
           }
         },
         "required": [
           "owner",
-          "items"
+          "items",
+          "vault_version"
         ],
         "title": "ProfileVaultDetailResponse",
         "type": "object"
@@ -4020,18 +4025,6 @@
             "minimum": 0.0,
             "title": "Personal Quantity",
             "type": "integer"
-          },
-          "season_floor_quantity": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Season Floor Quantity"
           }
         },
         "required": [
@@ -4049,6 +4042,18 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "vault_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault Version"
           }
         },
         "required": [

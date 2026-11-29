@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import Counter
 from collections.abc import Iterable
@@ -47,9 +48,6 @@ class ProfileVaultDbSession(Protocol):
 class ProfileVaultSaveItem:
     card_printing_id: uuid.UUID
     personal_quantity: int
-    # The floor the client loaded. A save against a floor that has changed since is
-    # refused; None (an older client) skips the check.
-    season_floor_quantity: int | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +83,10 @@ class ProfileVaultEntryResult:
 class ProfileVaultResult:
     owner: User
     items: list[ProfileVaultEntryResult]
+
+    @property
+    def version(self) -> str:
+        return profile_vault_version(item.entry for item in self.items)
 
 
 class ProfileVaultServiceError(Exception):
@@ -128,12 +130,25 @@ class ProfileVaultStaleError(ProfileVaultServiceError):
         super().__init__(
             status_code=409,
             code="profile_vault_stale",
-            message="Your Vault changed since it was loaded. Reload it and make your change again.",
+            message="Your Vault changed since this page loaded it. Reload it and make your change again.",
         )
 
 
 def profile_vault_total_quantity(entry: ProfileVaultEntry) -> int:
     return entry.personal_quantity + entry.season_floor_quantity
+
+
+def profile_vault_version(entries: Iterable[ProfileVaultEntry]) -> str:
+    """A digest of the owner's Vault rows, so a save can tell the Vault changed since its load.
+
+    Built from the rows a Vault read returns (total above 0); a 0/0 row reads as no row.
+    """
+    rows = sorted(
+        f"{entry.card_printing_id}:{entry.personal_quantity}:{entry.season_floor_quantity}"
+        for entry in entries
+        if profile_vault_total_quantity(entry) > 0
+    )
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 async def _load_user(
@@ -290,9 +305,16 @@ async def save_profile_vault(
     *,
     user_id: uuid.UUID,
     items: list[ProfileVaultSaveItem],
+    vault_version: str | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:
+    """Replace the owner's personal quantities with `items`.
+
+    `vault_version` is the version the client loaded; if the Vault has changed since (a
+    season ended or was cancelled, intake, another tab's save), the whole save is refused.
+    None (an older client) skips the check.
+    """
     timestamp = now or utc_now()
     try:
         user = await _load_user(db, user_id=user_id)
@@ -310,18 +332,16 @@ async def save_profile_vault(
             seen_card_ids.add(item.card_printing_id)
 
         # Locked first, so a season floor sync (e.g. a cancel) finishes before this save reads.
+        # The lock and the read cover every one of the owner's entries, not only the sent cards.
         await _lock_profile_vault_entries(db, ProfileVaultEntry.user_id == user.id)
         existing_results = await _load_profile_vault_results(db, user_id=user.id)
+        # A full replacement from an outdated Vault would drop or overwrite copies that
+        # changed since the client loaded it (#277).
+        if vault_version is not None and vault_version != profile_vault_version(
+            result.entry for result in existing_results
+        ):
+            raise ProfileVaultStaleError()
         existing_by_card_id = {result.card.id: result for result in existing_results}
-        # A tab loaded before a season ended or was cancelled would otherwise save over
-        # copies that moved into, or out of, the personal quantity since (#277).
-        for item in items:
-            if item.season_floor_quantity is None:
-                continue
-            existing = existing_by_card_id.get(item.card_printing_id)
-            stored_floor = existing.entry.season_floor_quantity if existing is not None else 0
-            if item.season_floor_quantity != stored_floor:
-                raise ProfileVaultStaleError()
         resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
         entries_to_delete: list[ProfileVaultEntry] = []
         change_metadata: list[dict[str, object]] = []
@@ -626,5 +646,6 @@ __all__ = [
     "get_profile_vault",
     "import_profile_vault",
     "profile_vault_total_quantity",
+    "profile_vault_version",
     "save_profile_vault",
 ]

@@ -271,7 +271,6 @@ export interface VaultWorkspaceRendererModel {
   ) => number;
   sourceSearchError: string | null;
   submittedSearchFilters: VaultCardFilters | null;
-  submittedVaultFilters: VaultCardFilters | null;
   vaultSearchQuery: string;
   vaultExpandedSetGroups: string[];
   vaultOpenFilter: VaultFilterName;
@@ -295,7 +294,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     allVisibleSearchCardsSelected, selectAllVisibleSearchCards, selectAllVisibleVaultCards,
     setDeckPaneView, setDeckSelectedCardIds, setDeckSuccess, setListError, setSearchSelectedCardIds,
     setSelectedCard, setVaultSelectedCardIds, selectedSourceCardQuantity, sourceSearchError,
-    submittedSearchFilters, submittedVaultFilters, vaultSearchQuery,
+    submittedSearchFilters, vaultSearchQuery,
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
     vaultSetFilterQuery, vaultDropTargetClassName } = model;
@@ -584,9 +583,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               }
               className={cardScrollAreaClassName}
               fallback={
-                submittedVaultFilters === null ? (
-                  <p className="psl-vault-empty-state">{`Search to show ${regionLabel} cards.`}</p>
-                ) : isLoadingProfileVault ? (
+                isLoadingProfileVault ? (
                   <p className="psl-vault-empty-state">{`Loading ${regionLabel}.`}</p>
                 ) : profileVaultError ? (
                   <p className="psl-vault-empty-state">{profileVaultError}</p>
@@ -597,7 +594,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 )
               }
               hasResults={
-                submittedVaultFilters !== null &&
                 !isLoadingProfileVault &&
                 profileVaultError === null &&
                 ownedCards.length > 0 &&

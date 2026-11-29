@@ -1102,8 +1102,10 @@ def test_profile_vault_domain_exports_are_vault_owned() -> None:
     assert callable(vault_profile_vault.save_profile_vault)
 
 
+@pytest.mark.parametrize("sends_version", [True, False], ids=["current-version", "no-version"])
 def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     monkeypatch: pytest.MonkeyPatch,
+    sends_version: bool,
 ) -> None:
     user = make_user()
     removed_set = make_set_record(code="one", name="Phyrexia: All Will Be One")
@@ -1156,23 +1158,25 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
 
     save_item_cls = getattr(profile_services, "ProfileVaultSaveItem")
     save_profile_vault = getattr(profile_services, "save_profile_vault")
+    # The version this client loaded matches the stored Vault; an older client sends none.
+    stored_version = vault_profile_vault.profile_vault_version([removed_entry, kept_entry])
+    loaded_version = stored_version if sends_version else None
     result = asyncio.run(
         save_profile_vault(
             cast(profile_services.ProfileDbSession, db),
             user_id=user.id,
             items=[
-                # The floor this client loaded matches the stored one, so the save goes through.
-                save_item_cls(
-                    card_printing_id=kept_card.id, personal_quantity=0, season_floor_quantity=2
-                ),
-                # A client that sends no floor (an older one) is not checked.
+                save_item_cls(card_printing_id=kept_card.id, personal_quantity=0),
                 save_item_cls(card_printing_id=added_card.id, personal_quantity=1),
             ],
+            vault_version=loaded_version,
             request_id="req-456",
         )
     )
 
     assert db.commit_count == 1
+    # The response carries the saved Vault's new version, for the client's next save.
+    assert result.version != stored_version
     items_by_card_id = {item.card.id: item for item in result.items}
     assert set(items_by_card_id) == {kept_card.id, added_card.id}
     assert items_by_card_id[kept_card.id].entry.personal_quantity == 0
@@ -1183,37 +1187,25 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     assert items_by_card_id[added_card.id].total_quantity == 1
 
 
-@pytest.mark.parametrize(
-    "stored_quantities",
-    [
-        # The season ended after the client loaded, so its 2 copies became personal.
-        (2, 0),
-        # The card is not in the Vault, which counts as a floor of 0.
-        None,
-    ],
-    ids=["floor-changed-since-load", "no-stored-entry"],
-)
-def test_save_profile_vault_refuses_a_save_made_against_an_older_season_floor(
-    stored_quantities: tuple[int, int] | None,
-) -> None:
+def test_save_profile_vault_refuses_a_save_made_against_an_older_vault_version() -> None:
     user = make_user()
     set_record = make_set_record()
     card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
-    stored_rows: list[object] = []
-    entry = None
-    if stored_quantities is not None:
-        entry = make_profile_vault_entry(
-            user_id=user.id,
-            card_printing_id=card.id,
-            personal_quantity=stored_quantities[0],
-            season_floor_quantity=stored_quantities[1],
-        )
-        stored_rows = [(entry, card, set_record)]
+    # The client loaded 2 copies held by a running season ...
+    loaded = make_profile_vault_entry(
+        user_id=user.id, card_printing_id=card.id, personal_quantity=0, season_floor_quantity=2
+    )
+    loaded_version = vault_profile_vault.profile_vault_version([loaded])
+    # ... then the season ended and moved them into the personal quantity.
+    stored = make_profile_vault_entry(
+        user_id=user.id, card_printing_id=card.id, personal_quantity=2, season_floor_quantity=0
+    )
     db = FakeSession(
         execute_results=[
             [user],
-            [entry.id] if entry is not None else [],  # the id-ordered row lock
-            stored_rows,
+            [stored.id],  # the id-ordered row lock
+            [(stored, card, set_record)],
+            [],  # no season holds
         ]
     )
 
@@ -1222,11 +1214,8 @@ def test_save_profile_vault_refuses_a_save_made_against_an_older_season_floor(
             profile_services.save_profile_vault(
                 cast(profile_services.ProfileDbSession, db),
                 user_id=user.id,
-                items=[
-                    profile_services.ProfileVaultSaveItem(
-                        card_printing_id=card.id, personal_quantity=0, season_floor_quantity=2
-                    )
-                ],
+                items=[],
+                vault_version=loaded_version,
                 request_id="req-stale",
             )
         )
@@ -1234,13 +1223,45 @@ def test_save_profile_vault_refuses_a_save_made_against_an_older_season_floor(
     assert exc_info.value.status_code == 409
     assert exc_info.value.code == "profile_vault_stale"
     # Nothing was written: the stored copies are untouched and only the failure is audited.
-    if entry is not None:
-        assert (entry.personal_quantity, entry.season_floor_quantity) == stored_quantities
+    assert (stored.personal_quantity, stored.season_floor_quantity) == (2, 0)
     assert db.rollback_count == 1
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [log.metadata_json for log in audit_logs] == [
-        {"reason": "profile_vault_stale", "item_count": 1}
+        {"reason": "profile_vault_stale", "item_count": 0}
     ]
+
+
+def test_the_vault_version_changes_with_any_entry_and_not_with_row_order() -> None:
+    user_id = uuid.uuid4()
+    first_card, second_card = uuid.uuid4(), uuid.uuid4()
+
+    def version(*quantities: tuple[uuid.UUID, int, int]) -> str:
+        return vault_profile_vault.profile_vault_version(
+            [
+                make_profile_vault_entry(
+                    user_id=user_id,
+                    card_printing_id=card_id,
+                    personal_quantity=personal,
+                    season_floor_quantity=floor,
+                )
+                for card_id, personal, floor in quantities
+            ]
+        )
+
+    loaded = version((first_card, 0, 2), (second_card, 1, 0))
+    assert version((second_card, 1, 0), (first_card, 0, 2)) == loaded
+    changed = {
+        # A season end moves the 2 copies into the personal quantity: same total.
+        "season end": version((first_card, 2, 0), (second_card, 1, 0)),
+        # Weekly intake adds a season copy.
+        "intake": version((first_card, 0, 3), (second_card, 1, 0)),
+        # Another tab's save changes a personal quantity.
+        "other save": version((first_card, 0, 2), (second_card, 2, 0)),
+        # A season adds a card this client has never seen.
+        "new card": version((first_card, 0, 2), (second_card, 1, 0), (uuid.uuid4(), 0, 1)),
+    }
+    assert loaded not in changed.values()
+    assert len(set(changed.values())) == len(changed)
 
 
 def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:

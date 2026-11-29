@@ -4034,6 +4034,35 @@ async def _vault_season_holds(
         }
 
 
+async def _load_vault_tab(
+    sessionmaker: Any, user_id: UUID
+) -> tuple[str, list[profile_vault.ProfileVaultSaveItem]]:
+    """A Vault tab's loaded version, and the save it sends to delete every card it shows."""
+    async with sessionmaker() as session:
+        vault = await profile_vault.get_profile_vault(
+            cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
+        )
+        return vault.version, [
+            profile_vault.ProfileVaultSaveItem(card_printing_id=item.card.id, personal_quantity=0)
+            for item in vault.items
+        ]
+
+
+async def _save_vault_tab(
+    sessionmaker: Any,
+    user_id: UUID,
+    items: list[profile_vault.ProfileVaultSaveItem],
+    vault_version: str,
+) -> None:
+    async with sessionmaker() as session:
+        await profile_vault.save_profile_vault(
+            cast(profile_vault.ProfileVaultDbSession, session),
+            user_id=user_id,
+            items=items,
+            vault_version=vault_version,
+        )
+
+
 @pytest.mark.usefixtures("postgres_engine")
 def test_the_vault_lists_each_cards_holds_by_running_season_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
@@ -4080,24 +4109,18 @@ def test_a_vault_tab_loaded_before_a_season_end_cannot_save_over_its_moved_copie
 ) -> None:
     sessionmaker = db_session.get_sessionmaker()
 
-    async def delete_everything(user_id: UUID) -> list[profile_vault.ProfileVaultSaveItem]:
-        """The save a Vault tab sends to delete every card it shows, with the floors it loaded."""
-        async with sessionmaker() as session:
-            vault = await profile_vault.get_profile_vault(
-                cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
-            )
-            return [
-                profile_vault.ProfileVaultSaveItem(
-                    card_printing_id=item.card.id,
-                    personal_quantity=0,
-                    season_floor_quantity=item.entry.season_floor_quantity,
-                )
-                for item in vault.items
-            ]
-
     async def save_from_a_stale_tab() -> None:
         world = await _seed_season_end_vault(sessionmaker)
-        stale_save = await delete_everything(world.one_id)
+        tab_version, tab_delete = await _load_vault_tab(sessionmaker, world.one_id)
+        # After the tab loaded, the season added a card the tab has never seen.
+        (late_card,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            session.add_all(
+                [
+                    _pool_entry(world.season_id, world.one_id, late_card, CardFinish.NONFOIL, 2),
+                    _vault_entry(world.one_id, late_card, 0, 2),
+                ]
+            )
         async with sessionmaker() as session:
             await season_services.archive_season(
                 session,
@@ -4105,31 +4128,49 @@ def test_a_vault_tab_loaded_before_a_season_end_cannot_save_over_its_moved_copie
                 actor_user_id=world.commissioner_id,
                 actor_is_admin=False,
             )
-        moved = {world.season_only: (4, 0), world.shared: (1, 2)}
+        moved = {world.season_only: (4, 0), world.shared: (1, 2), late_card: (2, 0)}
         assert await _vault_quantities(sessionmaker, world.one_id) == moved
 
-        async with sessionmaker() as session:
-            with pytest.raises(profile_vault.ProfileVaultServiceError) as refused:
-                await profile_vault.save_profile_vault(
-                    cast(profile_vault.ProfileVaultDbSession, session),
-                    user_id=world.one_id,
-                    items=stale_save,
-                )
+        # The tab's full-replacement delete would drop the unseen card's 2 moved copies.
+        with pytest.raises(profile_vault.ProfileVaultServiceError) as refused:
+            await _save_vault_tab(sessionmaker, world.one_id, tab_delete, tab_version)
         assert (refused.value.status_code, refused.value.code) == (409, "profile_vault_stale")
-        # The copies the season end made the player's own are all still there.
         assert await _vault_quantities(sessionmaker, world.one_id) == moved
 
         # After a reload the same delete goes through and keeps the running season's 2.
-        fresh_save = await delete_everything(world.one_id)
-        async with sessionmaker() as session:
-            await profile_vault.save_profile_vault(
-                cast(profile_vault.ProfileVaultDbSession, session),
-                user_id=world.one_id,
-                items=fresh_save,
-            )
+        fresh_version, fresh_delete = await _load_vault_tab(sessionmaker, world.one_id)
+        await _save_vault_tab(sessionmaker, world.one_id, fresh_delete, fresh_version)
         assert await _vault_quantities(sessionmaker, world.one_id) == {world.shared: (0, 2)}
 
     integration_loop.run_until_complete(save_from_a_stale_tab())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_vault_tab_loaded_before_another_tabs_save_cannot_overwrite_it_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def save_from_two_tabs() -> None:
+        world = await _seed_season_end_vault(sessionmaker)
+        tab_a_version, tab_a_delete = await _load_vault_tab(sessionmaker, world.one_id)
+        tab_b_version, _ = await _load_vault_tab(sessionmaker, world.one_id)
+
+        await _save_vault_tab(sessionmaker, world.one_id, tab_a_delete, tab_a_version)
+        after_tab_a = {world.season_only: (0, 3), world.shared: (0, 3)}
+        assert await _vault_quantities(sessionmaker, world.one_id) == after_tab_a
+
+        # Tab B still shows 1 own season_only and adds 1, which would undo tab A's delete.
+        tab_b_save = [
+            profile_vault.ProfileVaultSaveItem(card_printing_id=world.season_only, personal_quantity=2),
+            profile_vault.ProfileVaultSaveItem(card_printing_id=world.shared, personal_quantity=0),
+        ]
+        with pytest.raises(profile_vault.ProfileVaultServiceError) as refused:
+            await _save_vault_tab(sessionmaker, world.one_id, tab_b_save, tab_b_version)
+        assert (refused.value.status_code, refused.value.code) == (409, "profile_vault_stale")
+        assert await _vault_quantities(sessionmaker, world.one_id) == after_tab_a
+
+    integration_loop.run_until_complete(save_from_two_tabs())
 
 
 _VAULT_SEASON_END_REPAIR_REVISION = "20261129_0032"

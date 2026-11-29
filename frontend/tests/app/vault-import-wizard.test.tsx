@@ -1847,8 +1847,7 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(await within(dialog).findByRole("button", { name: "Open Vault" }));
 
     expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
-    // The Vault started empty; it lists its cards once its search runs.
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    // The Vault started empty; the open pane lists the imported cards with no search.
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true);
   });
@@ -1879,7 +1878,8 @@ describe("Profile import wizard on the Vault page", () => {
             items: [
               { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 4, seasonFloorQuantity: 0 },
               { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
-            ]
+            ],
+            version: "vault-after-import"
           })
         ),
       pageFetch
@@ -1894,14 +1894,16 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(namedButton(vaultPanel, "Save Vault"));
 
     await waitFor(() => expect(savedBodies).toHaveLength(1));
-    const savedItems = (savedBodies[0] as { items: unknown[] }).items;
-    expect(savedItems).toHaveLength(2);
-    expect(savedItems).toEqual(
+    const savedBody = savedBodies[0] as { items: unknown[]; vault_version: string };
+    expect(savedBody.items).toHaveLength(2);
+    expect(savedBody.items).toEqual(
       expect.arrayContaining([
-        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5, season_floor_quantity: 0 },
-        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1, season_floor_quantity: 0 }
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
       ])
     );
+    // The import changed the Vault, so the save is made against the imported Vault's version.
+    expect(savedBody.vault_version).toBe("vault-after-import");
   });
 
   it("adds the imported deck to the page and opens it from the result", async () => {
