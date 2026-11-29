@@ -1,4 +1,4 @@
-import type { ProfileDeckSummary } from "../../api/decks";
+import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
 import { vaultCardImageUri } from "./VaultCardPresentation";
 
@@ -7,7 +7,10 @@ export type DeckBoxContext = "profile" | "season";
 export type DeckBoxCardDeck = Pick<
   ProfileDeckSummary,
   "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity"
->;
+> & {
+  // Season decks only; profile decks have no match stats.
+  stats?: SeasonDeckStats | null;
+};
 
 export interface DeckBoxCardProps {
   context: DeckBoxContext;
@@ -91,6 +94,12 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
         <span className="psl-deck-box-card-count">
           {deck.cardCount} / {deck.minimumLegalCardCount} cards
         </span>
+        {deck.stats?.matchesPlayed ? (
+          // The same rounded rate the deck table shows.
+          <span className="psl-deck-box-card-record">
+            {deck.stats.matchWins}-{deck.stats.matchLosses} · {deck.stats.matchWinRate}
+          </span>
+        ) : null}
         <span className="psl-deck-box-card-context">{contextLabel}</span>
         <span className="psl-deck-box-card-identity">
           {identitySymbols.map((symbol) => (

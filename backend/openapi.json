@@ -5328,6 +5328,13 @@
             "title": "Mana Curve",
             "type": "array"
           },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonDeckMatchResponse"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
           "max_copies_per_card": {
             "anyOf": [
               {
@@ -5402,7 +5409,8 @@
           "minimum_size_shortfall",
           "has_ownership_warnings",
           "has_copy_limit_warnings",
-          "groups"
+          "groups",
+          "matches"
         ],
         "title": "SeasonDeckDetailResponse",
         "type": "object"
@@ -5433,6 +5441,57 @@
           "decks"
         ],
         "title": "SeasonDeckListEnvelope",
+        "type": "object"
+      },
+      "SeasonDeckMatchResponse": {
+        "properties": {
+          "game_losses": {
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_wins": {
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "is_playoff": {
+            "title": "Is Playoff",
+            "type": "boolean"
+          },
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "opponent_display_name": {
+            "title": "Opponent Display Name",
+            "type": "string"
+          },
+          "played_at": {
+            "format": "date-time",
+            "title": "Played At",
+            "type": "string"
+          },
+          "week_number": {
+            "description": "The regular-season week, or the playoff round when is_playoff is true.",
+            "title": "Week Number",
+            "type": "integer"
+          },
+          "won": {
+            "title": "Won",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "match_id",
+          "week_number",
+          "is_playoff",
+          "opponent_display_name",
+          "won",
+          "game_wins",
+          "game_losses",
+          "played_at"
+        ],
+        "title": "SeasonDeckMatchResponse",
         "type": "object"
       },
       "SeasonDeckResponse": {

@@ -1,5 +1,5 @@
 import type { SearchPagination } from "../../api/cards";
-import type { DeckCardSummary, SeasonDeckStats } from "../../api/decks";
+import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -80,6 +80,8 @@ export interface VaultDeck {
   savedCards: DeckCard[];
   // Season match stats; profile decks have none.
   stats: SeasonDeckStats | null;
+  // The season deck's counted matches, from its detail; null until loaded and for profile decks.
+  matches: SeasonDeckMatch[] | null;
   updatedAt: string;
 }
 

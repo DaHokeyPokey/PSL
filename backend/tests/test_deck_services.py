@@ -12,7 +12,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
-from app.modules.decks.schemas import SeasonDeckListEnvelope
+from app.modules.decks.schemas import SeasonDeckDetailEnvelope, SeasonDeckListEnvelope
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -22,6 +22,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
+    SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
@@ -259,6 +260,10 @@ DeckMatchRow = tuple[
     SeasonMatchResult,
     SeasonMatch,
     SeasonScheduleStatus,
+    SeasonScheduleKind,
+    int,
+    str | None,
+    str,
     SeasonParticipant,
     SeasonParticipant,
 ]
@@ -277,6 +282,10 @@ def make_deck_match_rows(
     result_attempt: int = 1,
     schedule_status: SeasonScheduleStatus = SeasonScheduleStatus.PUBLISHED,
     opponent_status: SeasonParticipantStatus = SeasonParticipantStatus.ACTIVE,
+    schedule_kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
+    round_number: int = 1,
+    opponent_username: str = "opponent",
+    opponent_display_name: str | None = "Opponent",
 ) -> list[DeckMatchRow]:
     """One match with the player's submissions, given as (season_deck_id, attempt_number)."""
     season_id = uuid.uuid4()
@@ -333,6 +342,10 @@ def make_deck_match_rows(
             result,
             match,
             schedule_status,
+            schedule_kind,
+            round_number,
+            opponent_display_name,
+            opponent_username,
             player_one,
             player_two,
         )
@@ -557,6 +570,164 @@ def test_list_season_decks_stats_drop_matches_standings_drop() -> None:
     stats = results[0].stats
     assert (stats.matches_played, stats.match_wins, stats.game_wins) == (1, 1, 2)
     assert stats.last_played_at == played_at
+
+
+def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    deck = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    late_week_three = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(deck.id, 1)],
+        submitted_at=datetime(2026, 6, 28, 20, 0, tzinfo=UTC),
+        round_number=3,
+        user_games=2,
+        opponent_games=0,
+        opponent_display_name="Cara",
+    )
+    early_week_three = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(deck.id, 1)],
+        submitted_at=datetime(2026, 6, 27, 20, 0, tzinfo=UTC),
+        round_number=3,
+        opponent_display_name="Bo",
+    )
+    week_one = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(deck.id, 1)],
+        submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+        won=False,
+        user_games=1,
+        opponent_games=2,
+        user_is_player_one=False,
+        opponent_username="dan",
+        opponent_display_name=None,
+    )
+    # Playoff rounds restart at 1, so they follow the regular season rather than week 1.
+    playoff = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(deck.id, 1)],
+        submitted_at=datetime(2026, 7, 11, 20, 0, tzinfo=UTC),
+        schedule_kind=SeasonScheduleKind.PLAYOFF,
+        opponent_display_name="Eve",
+    )
+    not_counted = [
+        *[
+            row
+            for status in (SeasonMatchResultStatus.PENDING, SeasonMatchResultStatus.FORFEIT)
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(deck.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                status=status,
+                round_number=2,
+            )
+        ],
+        # Reset, and the player never submitted the resolved attempt 2.
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(deck.id, 1)],
+            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+            result_attempt=2,
+            round_number=2,
+        ),
+    ]
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [make_participant(season_id=season.id, user_id=user_id)],
+            [deck],
+            [],
+            [*playoff, *late_week_three, *not_counted, *week_one, *early_week_three],
+        ]
+    )
+
+    result = asyncio.run(
+        deck_services.get_season_deck(
+            db,
+            season_id=season.id,
+            owner_user_id=user_id,
+            actor_user_id=user_id,
+            deck_id=deck.id,
+        )
+    )
+
+    payload = SeasonDeckDetailEnvelope.from_result(result).model_dump(mode="json")["deck"]
+
+    def entry(
+        rows: list[DeckMatchRow],
+        *,
+        week_number: int,
+        opponent: str,
+        won: bool,
+        games: tuple[int, int],
+        played_at: str,
+        is_playoff: bool = False,
+    ) -> dict[str, object]:
+        return {
+            "match_id": str(rows[0][2].id),
+            "week_number": week_number,
+            "is_playoff": is_playoff,
+            "opponent_display_name": opponent,
+            "won": won,
+            "game_wins": games[0],
+            "game_losses": games[1],
+            "played_at": played_at,
+        }
+
+    assert payload["matches"] == [
+        # No display name, so the opponent shows by username, as elsewhere in the app.
+        entry(
+            week_one,
+            week_number=1,
+            opponent="dan",
+            won=False,
+            games=(1, 2),
+            played_at="2026-06-13T20:00:00Z",
+        ),
+        entry(
+            early_week_three,
+            week_number=3,
+            opponent="Bo",
+            won=True,
+            games=(2, 1),
+            played_at="2026-06-27T20:00:00Z",
+        ),
+        entry(
+            late_week_three,
+            week_number=3,
+            opponent="Cara",
+            won=True,
+            games=(2, 0),
+            played_at="2026-06-28T20:00:00Z",
+        ),
+        entry(
+            playoff,
+            week_number=1,
+            opponent="Eve",
+            won=True,
+            games=(2, 1),
+            played_at="2026-07-11T20:00:00Z",
+            is_playoff=True,
+        ),
+    ]
+    # The stats count exactly the listed matches.
+    assert payload["stats"] == {
+        "matches_played": 4,
+        "match_wins": 3,
+        "match_losses": 1,
+        "game_wins": 7,
+        "game_losses": 4,
+        "match_win_rate": "75%",
+        "game_win_rate": "64%",
+        "last_played_at": "2026-07-11T20:00:00Z",
+    }
+    # Only the deck owner's own submissions name the deck.
+    matches_params = list(db.executed_statements[-1].compile().params.values())  # type: ignore[attr-defined]
+    assert user_id in matches_params
+    assert [deck.id] in matches_params
+    # The list stays on the deck detail; deck summaries carry the stats only.
+    assert "matches" not in SeasonDeckListEnvelope.from_results([result]).model_dump()["decks"][0]
 
 
 def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
