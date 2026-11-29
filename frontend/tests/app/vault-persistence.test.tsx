@@ -857,17 +857,142 @@ describe("Vault and season persistence", () => {
     );
     expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
     expect(within(dialog).getByText("No cards picked yet.")).toBeTruthy();
+    // The final pick's row is gone, so focus moves to a control that stays.
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hide cards" }));
+  });
+
+  it("moves focus after Remove to the next row's Remove, or the previous row's after the last row", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope(numberedPicks(3), {
+        ...EMPTY_WEEK_ALLOWANCE,
+        submitted_cards: 3,
+        remaining_cards: 3
+      })
+    });
+
+    await user.click(await within(dialog).findByRole("button", { name: "Remove Pick 2 from Weekly Add" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Remove Pick 3 from Weekly Add" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Pick 3 from Weekly Add" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Remove Pick 1 from Weekly Add" }));
+  });
+
+  it("goes back to page 1 and focuses the card toggle when Remove empties the last page", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope(numberedPicks(101), {
+        ...EMPTY_WEEK_ALLOWANCE,
+        allowance_cards: 120,
+        submitted_cards: 101
+      })
+    });
+    await user.click(await within(dialog).findByRole("button", { name: "Next" }));
+    expect(within(dialog).getByText("Selected: 101 cards.")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Pick 101 from Weekly Add" }));
+
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hide cards" }));
+    expect(within(dialog).getByText("Showing 1–100 of 100")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toHaveLength(100);
+    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+    expect(within(dialog).getByText("Selected: 100 cards.")).toBeTruthy();
+  });
+
+  it("keeps a zero-quantity pick listed until Remove, with its card unticked and out of the total", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
+    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
+
+    const ornithopterQuantity = within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement;
+    await user.clear(ornithopterQuantity);
+    await user.type(ornithopterQuantity, "0");
+
+    expect(ornithopterQuantity.valueAsNumber).toBe(0);
+    expect(weeklyAddPickRows(dialog).map(([, card]) => card)).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
+      false
+    );
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Ornithopter from Weekly Add" }));
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+  });
+
+  it("keeps the search, filter, order and quantities across Hide and Show, and saves while collapsed", async () => {
+    const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      putResponse: (body) =>
+        jsonResponse(
+          weeklySubmissionEnvelope(
+            body.items.map((item) => ({ card: ornithopterCard, finish: item.finish, quantity: item.quantity })),
+            { ...EMPTY_WEEK_ALLOWANCE, submitted_cards: 2, remaining_cards: 4, season_submitted_cards: 2, season_remaining_cards: 82 }
+          )
+        ),
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    const searchUrls = () =>
+      fetchMock.mock.calls.map(([input]) => requestUrl(input)).filter((url) => url.pathname.endsWith("/cards/search"));
+
+    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    await user.type(within(dialog).getByLabelText("Card search"), "Ornithopter");
+    await user.click(within(dialog).getByRole("button", { name: "Set" }));
+    await user.click(within(dialog).getByLabelText("Magic 2010 (M10)"));
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    expect(await within(dialog).findByText("1 out of 1 card")).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("Order source cards"), "name_desc");
+    await waitFor(() => {
+      expect(searchUrls().at(-1)?.searchParams.get("order")).toBe("name_desc");
+    });
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Ornithopter" }));
+    const ornithopterQuantity = within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement;
+    await user.clear(ornithopterQuantity);
+    await user.type(ornithopterQuantity, "2");
+    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
+    const setSummary = within(dialog).getByRole("button", { name: "Set" }).textContent;
+    expect(setSummary).not.toBe("All");
+    const searchCount = searchUrls().length;
+
+    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
+    await user.click(within(dialog).getByRole("button", { name: "Show cards" }));
+
+    expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("Ornithopter");
+    expect(within(dialog).getByRole("button", { name: "Set" }).textContent).toBe(setSummary);
+    expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe("name_desc");
+    expect(within(dialog).getByText("1 out of 1 card")).toBeTruthy();
+    // Showing the cards again reuses the submitted search instead of starting a new one.
+    expect(searchUrls()).toHaveLength(searchCount);
+    expect(ornithopterQuantity.valueAsNumber).toBe(2);
+    expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
+      true
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(await screen.findByText("Weekly Add saved: 2 of 6 cards for week 1")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+    const putBodies = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => init?.body);
+    expect(putBodies).toEqual([
+      JSON.stringify({
+        week_number: 1,
+        items: [{ card_printing_id: ornithopterCard.id, finish: "nonfoil", quantity: 2 }]
+      })
+    ]);
+    const reopened = await reopenWeeklyAdd(user);
+    expect(within(reopened).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
+    expect(weeklyAddPickRows(reopened)).toEqual([["2", "Ornithopter", "M10", "nonfoil", "Remove"]]);
   });
 
   it("pages more than 100 picks like the import review", async () => {
-    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
-    const picks = Array.from({ length: 101 }, (_, index) => ({
-      card: { ...boltCard, id: `pick-${index + 1}`, name: `Pick ${index + 1}` },
-      finish: "nonfoil",
-      quantity: 1
-    }));
     const { dialog, user } = await openWeeklyAddVault({
-      submission: weeklySubmissionEnvelope(picks, { ...EMPTY_WEEK_ALLOWANCE, allowance_cards: 120, submitted_cards: 101 })
+      submission: weeklySubmissionEnvelope(numberedPicks(101), {
+        ...EMPTY_WEEK_ALLOWANCE,
+        allowance_cards: 120,
+        submitted_cards: 101
+      })
     });
 
     expect(await within(dialog).findByText("Showing 1–100 of 101")).toBeTruthy();
@@ -2128,6 +2253,16 @@ function weeklyAddPickRows(dialog: HTMLElement) {
         .getAllByRole("cell")
         .map((cell) => cell.querySelector("input")?.value ?? cell.textContent)
     );
+}
+
+// Saved picks named Pick 1, Pick 2, … on copies of the M10 Lightning Bolt fixture.
+function numberedPicks(count: number) {
+  const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+  return Array.from({ length: count }, (_, index) => ({
+    card: { ...boltCard, id: `pick-${index + 1}`, name: `Pick ${index + 1}` },
+    finish: "nonfoil",
+    quantity: 1
+  }));
 }
 
 function weekTwoSeasonResponse({

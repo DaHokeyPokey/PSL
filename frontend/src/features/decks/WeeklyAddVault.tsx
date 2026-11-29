@@ -1,4 +1,5 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 
 import { searchCards, type CardSearchItem, type CardSearchResponse } from "../../api/cards";
 import type { CardFinish } from "../../api/vault";
@@ -58,6 +59,8 @@ export function WeeklyAddVault({
   // Not saved: the dialog unmounts this picker on close, so each opening starts expanded.
   const [showCards, setShowCards] = useState(true);
   const [picksPage, setPicksPage] = useState(0);
+  const cardsToggleRef = useRef<HTMLButtonElement>(null);
+  const picksBodyRef = useRef<HTMLTableSectionElement>(null);
   const { order, page, pageSize } = filters;
 
   useEffect(() => {
@@ -110,6 +113,7 @@ export function WeeklyAddVault({
   // Removing picks can shrink the list below the current page.
   const currentPicksPage = Math.min(picksPage, Math.max(Math.ceil(picks.length / PICKS_PAGE_SIZE) - 1, 0));
   const firstPick = currentPicksPage * PICKS_PAGE_SIZE;
+  const pagePicks = picks.slice(firstPick, firstPick + PICKS_PAGE_SIZE);
 
   function isSelected(cardId: string) {
     return (draftItems[cardId]?.quantity ?? 0) > 0;
@@ -141,6 +145,15 @@ export function WeeklyAddVault({
     });
   }
 
+  // Remove deletes the row holding the focused button, so focus the next row's Remove, else the previous row's.
+  // A page left empty falls back to page 1 or the empty text, so focus the card toggle instead.
+  function removePick(cardId: string, row: number) {
+    const pageEmpties = pagePicks.length === 1;
+    flushSync(() => removeCard(cardId));
+    const buttons = pageEmpties ? [] : Array.from(picksBodyRef.current?.querySelectorAll("button") ?? []);
+    (buttons[row] ?? buttons[row - 1] ?? cardsToggleRef.current)?.focus();
+  }
+
   return (
     <div className="psl-weekly-add-vault">
       <div>
@@ -149,6 +162,7 @@ export function WeeklyAddVault({
           aria-expanded={showCards}
           className="button psl-vault-toolbar-button"
           onClick={() => setShowCards((shown) => !shown)}
+          ref={cardsToggleRef}
           type="button"
         >
           {showCards ? "Hide cards" : "Show cards"}
@@ -274,8 +288,8 @@ export function WeeklyAddVault({
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {picks.slice(firstPick, firstPick + PICKS_PAGE_SIZE).map((item) => (
+              <tbody ref={picksBodyRef}>
+                {pagePicks.map((item, row) => (
                   <tr key={item.card.id}>
                     <td>
                       <input
@@ -294,7 +308,7 @@ export function WeeklyAddVault({
                       <button
                         aria-label={`Remove ${item.card.name} from Weekly Add`}
                         className="button is-small psl-vault-toolbar-button"
-                        onClick={() => removeCard(item.card.id)}
+                        onClick={() => removePick(item.card.id, row)}
                         type="button"
                       >
                         Remove
