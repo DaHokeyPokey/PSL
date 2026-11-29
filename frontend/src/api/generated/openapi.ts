@@ -3616,6 +3616,7 @@ export interface components {
              * Format: uuid
              */
             season_id: string;
+            stats: components["schemas"]["SeasonDeckStatsResponse"];
             /**
              * Updated At
              * Format: date-time
@@ -3666,11 +3667,31 @@ export interface components {
              * Format: uuid
              */
             season_id: string;
+            stats: components["schemas"]["SeasonDeckStatsResponse"];
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** SeasonDeckStatsResponse */
+        SeasonDeckStatsResponse: {
+            /** Game Losses */
+            game_losses: number;
+            /** Game Win Rate */
+            game_win_rate: string | null;
+            /** Game Wins */
+            game_wins: number;
+            /** Last Played At */
+            last_played_at: string | null;
+            /** Match Losses */
+            match_losses: number;
+            /** Match Win Rate */
+            match_win_rate: string | null;
+            /** Match Wins */
+            match_wins: number;
+            /** Matches Played */
+            matches_played: number;
         };
         /** SeasonDetailResponse */
         SeasonDetailResponse: {

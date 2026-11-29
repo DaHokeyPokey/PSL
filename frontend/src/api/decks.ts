@@ -62,6 +62,17 @@ export interface ProfileDeckDetail extends ProfileDeckSummary {
   groups: ProfileDeckCardGroup[];
 }
 
+export interface SeasonDeckStats {
+  matchesPlayed: number;
+  matchWins: number;
+  matchLosses: number;
+  gameWins: number;
+  gameLosses: number;
+  matchWinRate: string | null;
+  gameWinRate: string | null;
+  lastPlayedAt: string | null;
+}
+
 export interface SeasonDeckSummary {
   id: string;
   seasonId: string;
@@ -73,6 +84,7 @@ export interface SeasonDeckSummary {
   position: number;
   representativeCard: DeckCardSummary | null;
   colorIdentity: string[];
+  stats: SeasonDeckStats;
   createdAt: string;
   updatedAt: string;
 }
@@ -322,8 +334,22 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
+    stats: normalizeSeasonDeckStats(readRecord(deck, "stats")),
     createdAt: readString(deck, "created_at", INVALID_DECK_RESPONSE),
     updatedAt: readString(deck, "updated_at", INVALID_DECK_RESPONSE)
+  };
+}
+
+function normalizeSeasonDeckStats(stats: Record<string, unknown>): SeasonDeckStats {
+  return {
+    matchesPlayed: readNullableNumber(stats, "matches_played") ?? 0,
+    matchWins: readNullableNumber(stats, "match_wins") ?? 0,
+    matchLosses: readNullableNumber(stats, "match_losses") ?? 0,
+    gameWins: readNullableNumber(stats, "game_wins") ?? 0,
+    gameLosses: readNullableNumber(stats, "game_losses") ?? 0,
+    matchWinRate: readNullableString(stats, "match_win_rate"),
+    gameWinRate: readNullableString(stats, "game_win_rate"),
+    lastPlayedAt: readNullableString(stats, "last_played_at")
   };
 }
 

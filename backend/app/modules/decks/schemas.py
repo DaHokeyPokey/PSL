@@ -15,6 +15,7 @@ from app.modules.decks.services import (
     ProfileDeckResult,
     ProfileDeckSaveCard,
     SeasonDeckResult,
+    SeasonDeckStats,
 )
 
 
@@ -252,6 +253,30 @@ class SeasonDeckCardGroupResponse(ProfileDeckCardGroupResponse):
         )
 
 
+class SeasonDeckStatsResponse(BaseModel):
+    matches_played: int
+    match_wins: int
+    match_losses: int
+    game_wins: int
+    game_losses: int
+    match_win_rate: str | None
+    game_win_rate: str | None
+    last_played_at: datetime | None
+
+    @classmethod
+    def from_stats(cls, stats: SeasonDeckStats) -> Self:
+        return cls(
+            matches_played=stats.matches_played,
+            match_wins=stats.match_wins,
+            match_losses=stats.match_losses,
+            game_wins=stats.game_wins,
+            game_losses=stats.game_losses,
+            match_win_rate=stats.match_win_rate,
+            game_win_rate=stats.game_win_rate,
+            last_played_at=stats.last_played_at,
+        )
+
+
 class SeasonDeckResponse(BaseModel):
     id: uuid.UUID
     season_id: uuid.UUID
@@ -263,6 +288,7 @@ class SeasonDeckResponse(BaseModel):
     position: int
     representative_card: ProfileDeckCardSummaryResponse | None = None
     color_identity: list[str] = Field(default_factory=list)
+    stats: SeasonDeckStatsResponse
     created_at: datetime
     updated_at: datetime
 
@@ -286,6 +312,7 @@ class SeasonDeckResponse(BaseModel):
                 else None
             ),
             color_identity=list(result.color_identity),
+            stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
         )
@@ -318,6 +345,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
                 else None
             ),
             color_identity=list(result.color_identity),
+            stats=SeasonDeckStatsResponse.from_stats(result.stats),
             created_at=result.deck.created_at,
             updated_at=result.deck.updated_at,
             has_minimum_size_warning=result.has_minimum_size_warning,
@@ -391,4 +419,5 @@ __all__ = [
     "SeasonDeckEnvelope",
     "SeasonDeckListEnvelope",
     "SeasonDeckResponse",
+    "SeasonDeckStatsResponse",
 ]
