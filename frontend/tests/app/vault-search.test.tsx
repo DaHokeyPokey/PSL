@@ -659,17 +659,15 @@ describe("Vault ordering, totals, and unowned cards", () => {
     const poolPanel = screen.getByRole("region", { name: "Season Pool" });
     await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
     const setFilterButton = within(paneContent(poolPanel)).getByRole("button", { name: "Set" });
-    // The menu closes shortly after the pointer leaves it, so open it only when it is shut.
-    const openSetFilter = async () => {
-      if (setFilterButton.getAttribute("aria-expanded") !== "true") {
-        await user.click(setFilterButton);
-      }
-    };
+    // The menu closes 120 ms after the pointer leaves it, and a trigger click cancels that pending close,
+    // so the test always opens and closes it with the trigger instead of checking whether it is still open.
 
     // Off: only the owned set.
-    await openSetFilter();
+    await user.click(setFilterButton);
     expect(screen.getByRole("checkbox", { name: "Magic 2010 (M10)" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Edge of Eternities (EOE)" })).toBeNull();
+    await user.click(setFilterButton);
+    expect(setFilterButton.getAttribute("aria-expanded")).toBe("false");
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
     await waitFor(() => {
@@ -677,9 +675,12 @@ describe("Vault ordering, totals, and unowned cards", () => {
     });
 
     // On: every season set, including EOE, where nothing is owned.
-    await openSetFilter();
+    await user.click(setFilterButton);
     expect(screen.getByRole("checkbox", { name: "Magic 2010 (M10)" })).toBeTruthy();
-    await user.click(screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" }));
+    const eoeOption = screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" });
+    await user.click(eoeOption);
+    expect(eoeOption).toHaveProperty("checked", true);
+    // The filter applies in the same update as Search; the season's unowned cards are already loaded.
     await submitPaneSearch(user, poolPanel);
 
     expect(sourceTotal(poolPanel)).toBe("0 / 75 owned · 0 printings · 0 copies");
