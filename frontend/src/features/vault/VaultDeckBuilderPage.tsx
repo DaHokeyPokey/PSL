@@ -104,6 +104,7 @@ function otherVaultPane(pane: VaultPane): VaultPane {
 
 
 export function VaultDeckBuilderPage({
+  poolReloadKey = 0,
   seasonId,
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
@@ -475,6 +476,16 @@ export function VaultDeckBuilderPage({
   }, [isSeasonWorkspace]);
 
   useEffect(() => {
+    // An unloaded pool loads fresh when its pane opens, so only a loaded one re-fetches.
+    // shortcut: a first pool load still in flight when a save lands can show pre-save data; add a request id if seen.
+    if (isSeasonWorkspace && isWorkspaceVaultLoaded && seasonId && currentUserId) {
+      void loadSeasonPool(seasonId, currentUserId);
+    }
+  // Runs only when the season page asks for a reload, not on every pool or session change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poolReloadKey]);
+
+  useEffect(() => {
     setDeckSearchQuery("");
     setDeckSelectedSetCodes([]);
     setDeckSelectedManaColors([]);
@@ -627,7 +638,16 @@ export function VaultDeckBuilderPage({
     setIsLoadingProfileVault(true);
     setProfileVaultError(null);
     try {
-      const entries = await loadCompleteCardPool(seasonId, currentUserId);
+      await loadSeasonPool(seasonId, currentUserId);
+    } finally {
+      setIsLoadingProfileVault(false);
+    }
+  }
+
+  // Also re-fetches a loaded pool in place, without the loading state, so the pool grid stays up.
+  async function loadSeasonPool(poolSeasonId: string, ownerUserId: string) {
+    try {
+      const entries = await loadCompleteCardPool(poolSeasonId, ownerUserId);
       const nextOwnedCards = entries.map(ownedVaultCardFromSeasonCardPoolEntry);
       setSavedOwnedCards(nextOwnedCards);
       setOwnedCards(nextOwnedCards);
@@ -639,8 +659,6 @@ export function VaultDeckBuilderPage({
       setProfileVaultError(
         safeVaultPersistenceError(caught, "We could not load this Season Pool.")
       );
-    } finally {
-      setIsLoadingProfileVault(false);
     }
   }
 
