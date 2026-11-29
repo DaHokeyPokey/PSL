@@ -25,6 +25,7 @@ from app.modules.decks.schemas import (
     ProfileDeckEnvelope,
     ReorderSeasonDecksRequest,
     SaveSeasonDeckCardsRequest,
+    SeasonCardUsageEnvelope,
     SeasonDeckDetailEnvelope,
     SeasonDeckEnvelope,
     SeasonDeckListEnvelope,
@@ -548,6 +549,26 @@ async def get_season_deck(
     except deck_services.SeasonDeckServiceError as exc:
         _raise_deck_api_error(exc)
     return SeasonDeckDetailEnvelope.from_result(result)
+
+
+# Not under /decks, where /{season_id}/decks/{owner_user_id} would read the word as a user id.
+@router.get("/{season_id}/card-usage", response_model=SeasonCardUsageEnvelope)
+async def get_season_card_usage(
+    season_id: uuid.UUID,
+    name: Annotated[str, Query(min_length=1, max_length=255)],
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.read")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> SeasonCardUsageEnvelope:
+    try:
+        result = await deck_services.get_season_card_usage(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            card_name=name,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return SeasonCardUsageEnvelope.from_result(result)
 
 
 @router.put("/{season_id}/decks/{deck_id}/cards", response_model=SeasonDeckDetailEnvelope)

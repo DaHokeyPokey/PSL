@@ -516,6 +516,16 @@ export function VaultDeckBuilderPage({
     setOpenDeckFilter
   ]);
 
+  // The card pop-up counts the owned list and opens decks from its tags, so it loads whichever is missing.
+  useEffect(() => {
+    if (selectedCard) {
+      void ensureWorkspaceVaultLoaded();
+      void ensureDecksLoaded();
+    }
+  // Runs when a card opens, not on every load-state change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCard]);
+
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
@@ -543,10 +553,24 @@ export function VaultDeckBuilderPage({
 
   function openImportedDeck(deckId: string) {
     setIsImportWizardOpen(false);
-    // The wizard opens from the Vault pane, so the deck takes the other pane unless one already shows Decks.
-    if (leftPaneModule !== "Deck" && rightPaneModule !== "Deck") {
-      openPaneModule(leftPaneModule === "Vault" ? "right" : "left", "Deck");
+    showDeck(deckId);
+  }
+
+  function openDeckFromCardInspector(deckId: string) {
+    setSelectedCard(null);
+    showDeck(deckId);
+  }
+
+  // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
+  function showDeck(deckId: string) {
+    const openDeckPane: VaultPane | null =
+      leftPaneModule === "Deck" ? "left" : rightPaneModule === "Deck" ? "right" : null;
+    const deckPane = openDeckPane ?? (leftPaneModule === "Vault" ? "right" : "left");
+    if (!openDeckPane) {
+      openPaneModule(deckPane, "Deck");
     }
+    // Small screens show only the active pane, so the deck's pane becomes it.
+    setMobilePane(deckPane);
     openDeck(deckId);
   }
 
@@ -1677,7 +1701,21 @@ return (
         <p>This removes the selected deck stacks from the current draft.</p>
       </VaultConfirmationDialog>
       {selectedCard ? (
-        <VaultCardInspector card={selectedCard} onClose={() => setSelectedCard(null)} />
+        <VaultCardInspector
+          card={selectedCard}
+          onClose={() => setSelectedCard(null)}
+          usage={
+            isSeasonWorkspace && !seasonId
+              ? undefined
+              : {
+                  ownedCards: isWorkspaceVaultLoaded ? ownedCards : null,
+                  // The Vault or Season Pool load error; a retry clears it while it runs.
+                  ownedCardsError: profileVaultError,
+                  seasonId: isSeasonWorkspace ? seasonId : undefined,
+                  onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined
+                }
+          }
+        />
       ) : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (

@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { VaultCardInspector } from "../../src/features/vault/VaultCardInspector";
 import { CardTypeIcon, ManaSymbol } from "../../src/features/vault/VaultCardPresentation";
-import type { VaultCardSummary } from "../../src/features/vault/vaultDeckBuilderTypes";
+import type { OwnedVaultCard, VaultCardSummary } from "../../src/features/vault/vaultDeckBuilderTypes";
 import {
   COUNTERSPELL_CARD,
   TRANSFORM_SEARCH_CARD,
   normalizedAppStyles,
   openSourceFromHome,
   renderVaultRoute,
+  requestUrl,
   searchPaneCards,
   vaultRouteFetch
 } from "./vault-test-support";
@@ -248,7 +249,7 @@ describe("Vault card inspector", () => {
     );
   });
 
-  it("opens from Card Search without another request and returns focus to the card on Escape", async () => {
+  it("opens from Card Search on the loaded card and returns focus to the card on Escape", async () => {
     const fetchMock = vaultRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -266,7 +267,11 @@ describe("Vault card inspector", () => {
     fireEvent.click(detailsButton);
     const dialog = screen.getByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` });
     expect(within(inspectorRegions(dialog).rules).getByRole("heading", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
-    expect(fetchMock.mock.calls.length).toBe(requestCount);
+    // The card itself is not fetched again; the pop-up only reads which decks hold it (#258).
+    expect(fetchMock.mock.calls.slice(requestCount).map(([input]) => requestUrl(input).pathname)).toEqual([
+      "/api/v1/profile/me/decks/card-usage",
+      "/api/v1/profile/me/decks"
+    ]);
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` })).toBeNull();
@@ -280,6 +285,253 @@ describe("Vault card inspector", () => {
     expect(cssMediaBlock("(max-width: 768px)")).toMatch(
       /\n {2}\.psl-card-inspector-body \{\n {4}grid-template-columns: 1fr;/
     );
+  });
+});
+
+function ownedCopy(overrides: Partial<OwnedVaultCard> = {}): OwnedVaultCard {
+  return {
+    ...STANDARD_CARD,
+    finishes: [],
+    ownershipId: `owned-${overrides.cardId ?? STANDARD_CARD.cardId}-${overrides.finishes?.[0] ?? "any"}`,
+    personalQuantity: overrides.quantity ?? 1,
+    quantity: 1,
+    seasonFloorQuantity: 0,
+    seasonHolds: [],
+    ...overrides
+  };
+}
+
+// A Season Pool: entries are per finish, and only owned copies of the same card are printings.
+const SERRA_POOL: OwnedVaultCard[] = [
+  ownedCopy({ finishes: ["Nonfoil"], quantity: 1 }),
+  ownedCopy({ finishes: ["Foil"], quantity: 2 }),
+  ownedCopy({
+    cardId: "serra-angel-m11-40",
+    collectorNumber: "40",
+    finishes: ["Nonfoil"],
+    imageUris: { normal: "https://cards.example.test/serra-angel-m11.jpg" },
+    quantity: 1,
+    rarity: "Rare",
+    setCode: "M11",
+    setIconSvgUri: null,
+    setName: "Magic 2011"
+  }),
+  ownedCopy({ cardId: "serra-angel-m12-41", collectorNumber: "41", quantity: 0, setCode: "M12", setName: "Magic 2012" }),
+  ownedCopy({ ...SPARSE_CARD, quantity: 5 })
+];
+
+const PLAYED_RECORD = {
+  matches_played: 2,
+  match_wins: 1,
+  match_losses: 1,
+  game_wins: 2,
+  game_losses: 3,
+  match_win_rate: "50%",
+  game_win_rate: "40%",
+  last_played_at: "2026-07-11T20:00:00Z"
+};
+
+function usageFetch(body: unknown, init?: ResponseInit) {
+  return vi.fn(
+    async () => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, ...init })
+  );
+}
+
+describe("Vault card inspector usage", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("counts the shown printing's owned copies across finishes and switches between owned printings", async () => {
+    globalThis.fetch = usageFetch({ decks: [], record: PLAYED_RECORD }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    render(
+      <VaultCardInspector
+        card={STANDARD_CARD}
+        onClose={() => undefined}
+        usage={{ ownedCards: SERRA_POOL, seasonId: "season-1" }}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Serra Angel details" });
+    const { image, printing } = inspectorRegions(dialog);
+    expect(within(printing).getByText("You own 3")).toBeTruthy();
+    const printings = within(printing).getByRole("group", { name: "Printings you own" });
+    // The unowned M12 copy and other cards are not printings you own.
+    expect(within(printings).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Show Magic 2010 (M10) #39",
+      "Show Magic 2011 (M11) #40"
+    ]);
+    expect(within(printings).getByRole("button", { name: "Show Magic 2010 (M10) #39" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
+
+    await user.click(within(printings).getByRole("button", { name: "Show Magic 2011 (M11) #40" }));
+
+    expect(within(image).getByRole("img", { name: "Serra Angel" }).getAttribute("src")).toBe(
+      "https://cards.example.test/serra-angel-m11.jpg"
+    );
+    expect(within(printing).getByText("Magic 2011 (M11) #40")).toBeTruthy();
+    expect(within(printing).queryByText("Magic 2010 (M10) #39")).toBeNull();
+    expect(within(printing).getByText("Rare")).toBeTruthy();
+    expect(within(printing).getByText("You own 1")).toBeTruthy();
+    expect(within(printings).getByRole("button", { name: "Show Magic 2011 (M11) #40" }).getAttribute("aria-pressed")).toBe(
+      "true"
+    );
+    await screen.findByRole("heading", { name: "Card record" });
+  });
+
+  it("shows no printing switcher for one owned printing and a loading line, never 0, before the list loads", async () => {
+    globalThis.fetch = usageFetch({ decks: [] }) as unknown as typeof fetch;
+    const { rerender } = render(
+      <VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [ownedCopy()] }} />
+    );
+
+    let printing = inspectorRegions(screen.getByRole("dialog")).printing;
+    expect(within(printing).getByText("You own 1")).toBeTruthy();
+    expect(within(printing).queryByRole("group", { name: "Printings you own" })).toBeNull();
+
+    rerender(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: null }} />);
+    printing = inspectorRegions(screen.getByRole("dialog")).printing;
+    expect(within(printing).getByText("Loading your Vault…")).toBeTruthy();
+    expect(within(printing).queryByText(/You own/)).toBeNull();
+
+    rerender(
+      <VaultCardInspector
+        card={STANDARD_CARD}
+        onClose={() => undefined}
+        usage={{ ownedCards: null, seasonId: "season-1" }}
+      />
+    );
+    expect(within(inspectorRegions(screen.getByRole("dialog")).printing).getByText("Loading your Season Pool…")).toBeTruthy();
+
+    // A load that failed shows its error, not loading and never 0.
+    rerender(
+      <VaultCardInspector
+        card={STANDARD_CARD}
+        onClose={() => undefined}
+        usage={{ ownedCards: null, ownedCardsError: "We could not load this Season Pool.", seasonId: "season-1" }}
+      />
+    );
+    printing = inspectorRegions(screen.getByRole("dialog")).printing;
+    expect(within(printing).getByText("We could not load this Season Pool.")).toBeTruthy();
+    expect(within(printing).queryByText(/Loading your|You own/)).toBeNull();
+    await screen.findByText("Not in any of your decks.");
+  });
+
+  it("offers the only owned printing when the shown printing is not owned", async () => {
+    globalThis.fetch = usageFetch({ decks: [] }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const ownedReprint = SERRA_POOL[2] as OwnedVaultCard;
+    render(
+      <VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [ownedReprint] }} />
+    );
+
+    const { image, printing } = inspectorRegions(screen.getByRole("dialog", { name: "Serra Angel details" }));
+    expect(within(printing).getByText("You own 0")).toBeTruthy();
+    const printings = within(printing).getByRole("group", { name: "Printings you own" });
+    // Owned printings only, so the shown M10 printing is not listed.
+    expect(within(printings).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Show Magic 2011 (M11) #40"
+    ]);
+    const reprintButton = within(printings).getByRole("button", { name: "Show Magic 2011 (M11) #40" });
+    expect(reprintButton.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(reprintButton);
+
+    expect(within(image).getByRole("img", { name: "Serra Angel" }).getAttribute("src")).toBe(
+      "https://cards.example.test/serra-angel-m11.jpg"
+    );
+    expect(within(printing).getByText("Magic 2011 (M11) #40")).toBeTruthy();
+    expect(within(printing).getByText("You own 1")).toBeTruthy();
+    expect(reprintButton.getAttribute("aria-pressed")).toBe("true");
+    await screen.findByText("Not in any of your decks.");
+  });
+
+  it("tags each profile deck holding the card with its copies and opens the deck from its tag", async () => {
+    const fetchMock = usageFetch({
+      decks: [
+        { id: "deck-1", name: "Main", copy_count: 2 },
+        { id: "deck-2", name: "Sideboard Tech", copy_count: 1 }
+      ]
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const onOpenDeck = vi.fn();
+    const user = userEvent.setup();
+    render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [], onOpenDeck }} />);
+
+    const cardUse = screen.getByRole("group", { name: "Card use" });
+    expect(within(cardUse).getByText("Loading your decks…")).toBeTruthy();
+    const mainTag = await within(cardUse).findByRole("button", { name: "Open Main, 2 copies" });
+    expect(mainTag.textContent).toBe("Main ×2");
+    expect(within(cardUse).getByRole("button", { name: "Open Sideboard Tech, 1 copy" }).textContent).toBe(
+      "Sideboard Tech ×1"
+    );
+    // The Vault has no card record; that is the season workspace's.
+    expect(within(cardUse).queryByRole("heading", { name: "Card record" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/decks/card-usage?name=Serra+Angel",
+      expect.objectContaining({ credentials: "include" })
+    );
+
+    await user.click(mainTag);
+    expect(onOpenDeck).toHaveBeenCalledWith("deck-1");
+  });
+
+  it("keeps deck tags closed until the page can open the deck", async () => {
+    globalThis.fetch = usageFetch({ decks: [{ id: "deck-1", name: "Main", copy_count: 2 }] }) as unknown as typeof fetch;
+    render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [] }} />);
+
+    const tag = await screen.findByRole("button", { name: "Open Main, 2 copies" });
+    expect((tag as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the season card record with match win rate first and game win rate next to it", async () => {
+    const fetchMock = usageFetch({ decks: [{ id: "season-deck-1", name: "Season Burn", copy_count: 1 }], record: PLAYED_RECORD });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [], seasonId: "season-1" }} />
+    );
+
+    const cardUse = screen.getByRole("group", { name: "Card use" });
+    await within(cardUse).findByRole("heading", { name: "Card record" });
+    const record = cardUse.querySelector(".psl-deck-matches-record") as HTMLElement;
+    expect(record.firstElementChild?.tagName).toBe("STRONG");
+    expect(record.firstElementChild?.textContent).toBe("50%");
+    expect(within(record).getByText("match win rate")).toBeTruthy();
+    expect(within(record).getByText("1-1 record")).toBeTruthy();
+    expect(within(record).getByText("40% game win rate")).toBeTruthy();
+    expect(within(cardUse).getByRole("button", { name: "Open Season Burn, 1 copy" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-usage?name=Serra+Angel",
+      expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("says so when no counted match used the card", async () => {
+    globalThis.fetch = usageFetch({
+      decks: [],
+      record: { ...PLAYED_RECORD, matches_played: 0, match_wins: 0, match_losses: 0, game_wins: 0, game_losses: 0, match_win_rate: null, game_win_rate: null, last_played_at: null }
+    }) as unknown as typeof fetch;
+    render(
+      <VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [], seasonId: "season-1" }} />
+    );
+
+    const cardUse = screen.getByRole("group", { name: "Card use" });
+    expect(await within(cardUse).findByText("No counted matches with this card yet.")).toBeTruthy();
+    expect(within(cardUse).getByText("Not in any of your decks.")).toBeTruthy();
+    expect(cardUse.querySelector(".psl-deck-matches-record")).toBeNull();
+  });
+
+  it("says when the card's decks could not load", async () => {
+    globalThis.fetch = usageFetch(
+      { error: { code: "server_error", message: "Something went wrong." } },
+      { status: 500 }
+    ) as unknown as typeof fetch;
+    render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} usage={{ ownedCards: [] }} />);
+
+    expect(await screen.findByText("We could not load your decks for this card.")).toBeTruthy();
   });
 });
 

@@ -117,6 +117,20 @@ export interface SeasonDeckDetail extends SeasonDeckSummary {
   matches: SeasonDeckMatch[];
 }
 
+// A deck holding a card, for the card pop-up's deck tags.
+export interface DeckCardUsage {
+  deckId: string;
+  name: string;
+  // Copies of the card in the deck, all printings together.
+  copyCount: number;
+}
+
+export interface SeasonCardUsage {
+  decks: DeckCardUsage[];
+  // Matches where the card was in the player's submitted deck, counted as deck stats count them.
+  record: SeasonDeckStats;
+}
+
 export interface CreateProfileDeckPayload {
   name: string;
   minimumLegalCardCount: number;
@@ -135,6 +149,26 @@ export async function loadProfileDecks(): Promise<ProfileDeckSummary[]> {
   const response = await apiFetch<unknown>("/profile/me/decks");
   const body = requireRecord(response, INVALID_DECK_RESPONSE);
   return readArray(body, "decks").map(normalizeProfileDeckSummary);
+}
+
+// By card name, so every printing counts.
+export async function loadProfileDeckCardUsage(cardName: string): Promise<DeckCardUsage[]> {
+  const response = await apiFetch<unknown>(
+    `/profile/me/decks/card-usage?${new URLSearchParams({ name: cardName }).toString()}`
+  );
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return readArray(body, "decks").map(normalizeDeckCardUsage);
+}
+
+export async function loadSeasonCardUsage(seasonId: string, cardName: string): Promise<SeasonCardUsage> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/card-usage?${new URLSearchParams({ name: cardName }).toString()}`
+  );
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return {
+    decks: readArray(body, "decks").map(normalizeDeckCardUsage),
+    record: normalizeSeasonDeckStats(readRecord(body, "record"))
+  };
 }
 
 export async function createProfileDeck(
@@ -374,6 +408,15 @@ function normalizeSeasonDeckStats(stats: Record<string, unknown>): SeasonDeckSta
     matchWinRate: readNullableString(stats, "match_win_rate"),
     gameWinRate: readNullableString(stats, "game_win_rate"),
     lastPlayedAt: readNullableString(stats, "last_played_at")
+  };
+}
+
+function normalizeDeckCardUsage(value: unknown): DeckCardUsage {
+  const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    deckId: readString(deck, "id", INVALID_DECK_RESPONSE),
+    name: readString(deck, "name", INVALID_DECK_RESPONSE),
+    copyCount: readNumber(deck, "copy_count", INVALID_DECK_RESPONSE)
   };
 }
 

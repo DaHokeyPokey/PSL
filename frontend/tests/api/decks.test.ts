@@ -9,7 +9,9 @@ import {
   deleteSeasonDeck,
   exportSeasonDeckToProfile,
   loadProfileDeck,
+  loadProfileDeckCardUsage,
   loadProfileDecks,
+  loadSeasonCardUsage,
   loadSeasonDeck,
   loadSeasonDecks,
   reorderProfileDecks,
@@ -413,6 +415,56 @@ describe("deck API", () => {
       gameWinRate: null,
       lastPlayedAt: null
     });
+  });
+
+  it("loads the decks holding a card and its season record by card name", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ decks: [{ id: "deck-1", name: "Profile Burn", copy_count: 3 }] }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          decks: [{ id: "season-deck-1", name: "Season Burn", copy_count: 2 }],
+          record: {
+            matches_played: 2,
+            match_wins: 1,
+            match_losses: 1,
+            game_wins: 2,
+            game_losses: 3,
+            match_win_rate: "50%",
+            game_win_rate: "40%",
+            last_played_at: "2026-07-11T20:00:00Z"
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profileUsage = await loadProfileDeckCardUsage("Fire // Ice");
+    const seasonUsage = await loadSeasonCardUsage("season 1", "Fire // Ice");
+
+    expect(profileUsage).toEqual([{ deckId: "deck-1", name: "Profile Burn", copyCount: 3 }]);
+    expect(seasonUsage).toEqual({
+      decks: [{ deckId: "season-deck-1", name: "Season Burn", copyCount: 2 }],
+      record: {
+        matchesPlayed: 2,
+        matchWins: 1,
+        matchLosses: 1,
+        gameWins: 2,
+        gameLosses: 3,
+        matchWinRate: "50%",
+        gameWinRate: "40%",
+        lastPlayedAt: "2026-07-11T20:00:00Z"
+      }
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/profile/me/decks/card-usage?name=Fire+%2F%2F+Ice",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season%201/card-usage?name=Fire+%2F%2F+Ice",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("loads and mutates current-user profile decks through the profile deck endpoints", async () => {

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import NoReturn
+from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.errors import ApiError
 from app.db.session import get_db_session
@@ -12,6 +12,7 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import (
     CreateProfileDeckRequest,
+    ProfileDeckCardUsageEnvelope,
     ProfileDeckDetailEnvelope,
     ProfileDeckEnvelope,
     ProfileDeckListEnvelope,
@@ -105,6 +106,24 @@ async def copy_profile_deck(
     except deck_services.ProfileDeckServiceError as exc:
         _raise_api_error(exc)
     return ProfileDeckEnvelope.from_result(result)
+
+
+# Declared before /{deck_id}, which would otherwise read "card-usage" as a deck id.
+@router.get("/card-usage", response_model=ProfileDeckCardUsageEnvelope)
+async def list_profile_deck_card_usage(
+    name: Annotated[str, Query(min_length=1, max_length=255)],
+    context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.read")),
+    db: deck_services.ProfileDeckDbSession = Depends(get_db_session),
+) -> ProfileDeckCardUsageEnvelope:
+    try:
+        usages = await deck_services.list_profile_deck_card_usage(
+            db,
+            user_id=context.user.id,
+            card_name=name,
+        )
+    except deck_services.ProfileDeckServiceError as exc:
+        _raise_api_error(exc)
+    return ProfileDeckCardUsageEnvelope.from_usages(usages)
 
 
 @router.get("/{deck_id}", response_model=ProfileDeckDetailEnvelope)

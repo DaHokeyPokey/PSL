@@ -6,8 +6,10 @@ import {
   BASE_LIGHTNING_BOLT_CARD,
   BASE_SEARCH_CARDS,
   COUNTERSPELL_CARD,
+  PROMO_LIGHTNING_BOLT_CARD,
   SERRA_ANGEL_CARD,
   addSearchCardToDeck,
+  addSearchCardToVault,
   createDeckFromHome,
   dragEventInit,
   dragSelectedTileToTarget,
@@ -16,6 +18,9 @@ import {
   normalizedAppStyles,
   openDeckFromHome,
   openSourceFromHome,
+  profileDeckDetailEnvelope,
+  profileDeckEnvelope,
+  profileDeckListEnvelope,
   profileVaultEnvelope,
   renderSeasonVaultRoute,
   renderVaultRoute,
@@ -790,6 +795,244 @@ describe("Workspace pane collapse", () => {
     expect(desktop).toContain(".psl-vault-deck-workspace-right-collapsed {\n    grid-template-columns: minmax(0, 1fr) auto;");
     expect(desktop).toContain(".psl-vault-pane-collapsed > :not(.psl-vault-pane-toggle) {\n    display: none;");
     expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).not.toContain("collapsed");
+  });
+});
+
+const CARD_RECORD = {
+  matches_played: 2,
+  match_wins: 1,
+  match_losses: 1,
+  game_wins: 2,
+  game_losses: 3,
+  match_win_rate: "50%",
+  game_win_rate: "40%",
+  last_played_at: "2026-07-11T20:00:00Z"
+};
+
+function seasonCardUsageFetch(pool?: () => Promise<Response | null>) {
+  const baseFetch = seasonFetch();
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = requestUrl(input);
+    if (pathname.endsWith("/seasons/season-1/card-usage")) {
+      return jsonResponse({
+        decks: [{ id: "season-deck-1", name: "Copy Limit Deck", copy_count: 3 }],
+        record: CARD_RECORD
+      });
+    }
+    if (pool && pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+      const response = await pool();
+      if (response) {
+        return response;
+      }
+    }
+    return baseFetch(input, init);
+  });
+}
+
+describe("Card pop-up usage", () => {
+  it("counts the unsaved Vault draft, lists owned printings and opens a profile deck from its tag", async () => {
+    const baseFetch = profileFetch("owned-bolt");
+    const burn = (profileDeckEnvelope({ deckId: "deck-1", name: "Burn", cardCount: 2 }) as { deck: unknown }).deck;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (pathname.endsWith("/profile/me/decks/card-usage")) {
+        return jsonResponse({ decks: [{ id: "deck-1", name: "Burn", copy_count: 2 }] });
+      }
+      if (pathname.endsWith("/profile/me/decks/deck-1") && !init?.method) {
+        const bolt = {
+          cardId: "lightning-bolt-m10-146",
+          collectorNumber: "146",
+          manaCost: "{R}",
+          manaValue: "1",
+          name: "Lightning Bolt",
+          rarity: "common",
+          setCode: "M10",
+          setName: "Magic 2010",
+          typeLine: "Instant"
+        };
+        return jsonResponse(
+          profileDeckDetailEnvelope({
+            cards: [
+              { ...bolt, selectedCardId: "selected-1" },
+              { ...bolt, selectedCardId: "selected-2" }
+            ],
+            name: "Burn"
+          })
+        );
+      }
+      if (pathname.endsWith("/profile/me/decks") && !init?.method) {
+        return jsonResponse(profileDeckListEnvelope([burn]));
+      }
+      return baseFetch(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+    // Unsaved: a fourth copy of the saved printing, and another printing.
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    // The helper expects one tile per name, so the second printing is dragged in here.
+    const promoTile = await findNamedCardTile(searchPanel, PROMO_LIGHTNING_BOLT_CARD);
+    await user.click(within(promoTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(promoTile, vaultPanel);
+    await waitFor(() => {
+      expect(within(vaultPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
+    });
+    const tile = await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("button", { name: "View details for Lightning Bolt" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(dialog).getByText("You own 4")).toBeTruthy();
+    expect(within(within(dialog).getByRole("group", { name: "Printings you own" })).getAllByRole("button")).toHaveLength(2);
+    const tag = await within(dialog).findByRole("button", { name: "Open Burn, 2 copies" });
+    await waitFor(() => {
+      expect(tag).toHaveProperty("disabled", false);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/decks/card-usage?name=Lightning+Bolt",
+      expect.objectContaining({ credentials: "include" })
+    );
+
+    await user.click(tag);
+
+    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+    const deckPanel = await screen.findByRole("region", { name: "Burn" });
+    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    // The Vault pane stays open next to the deck.
+    expect(screen.getByRole("region", { name: "Vault" })).toBe(vaultPanel);
+  });
+
+  it("counts the Season Pool, shows the card record and opens the season deck from its tag", async () => {
+    const fetchMock = seasonCardUsageFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(dialog).getByText("You own 3")).toBeTruthy();
+    const tag = await within(dialog).findByRole("button", { name: "Open Copy Limit Deck, 3 copies" });
+    const cardUse = within(dialog).getByRole("group", { name: "Card use" });
+    expect(within(cardUse).getByRole("heading", { name: "Card record" })).toBeTruthy();
+    expect(within(cardUse).getByText("1-1 record")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-usage?name=Lightning+Bolt",
+      expect.objectContaining({ credentials: "include" })
+    );
+    await waitFor(() => {
+      expect(tag).toHaveProperty("disabled", false);
+    });
+
+    await user.click(tag);
+
+    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+    const deckPanel = await screen.findByRole("region", { name: "Copy Limit Deck" });
+    expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Season Pool" })).toBe(poolPanel);
+    // Small screens show only the active pane, so the new Deck pane becomes it.
+    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
+    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("brings an already-open Deck pane on the left into view on small screens", async () => {
+    globalThis.fetch = seasonCardUsageFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck", "left");
+    await within(deckPanel).findAllByRole("button", { name: "View details for Lightning Bolt" });
+    await user.click(screen.getByRole("button", { name: "Open right Season Pool" }));
+    // On a phone, the player has switched to the Season Pool.
+    await user.click(screen.getByRole("button", { name: "Season Pool workspace" }));
+    const leftPane = screen.getByRole("region", { name: "Left pane" });
+    expect(leftPane.className).not.toContain("psl-vault-mobile-pane-active");
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
+    const tag = await screen.findByRole("button", { name: "Open Copy Limit Deck, 3 copies" });
+    await waitFor(() => {
+      expect(tag).toHaveProperty("disabled", false);
+    });
+
+    await user.click(tag);
+
+    expect(leftPane.className).toContain("psl-vault-mobile-pane-active");
+    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("region", { name: "Copy Limit Deck" })).toBe(deckPanel);
+  });
+
+  it.each([
+    // The Vault pane's safe load error.
+    { vault: "error" as const, ownedLine: "The request could not be completed. Please try again." },
+    { vault: "empty" as const, ownedLine: "You own 0" }
+  ])("shows how the Vault load ended in the pop-up's owned line ($vault)", async ({ vault, ownedLine }) => {
+    globalThis.fetch = profileFetch(vault) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query ?? "");
+    await user.click(
+      await within(searchPanel).findByRole("button", { name: `View details for ${COUNTERSPELL_CARD.name}` })
+    );
+
+    const dialog = screen.getByRole("dialog", { name: `${COUNTERSPELL_CARD.name} details` });
+    const printing = within(dialog).getByRole("group", { name: "Card printing" });
+    expect(await within(printing).findByText(ownedLine)).toBeTruthy();
+    expect(within(printing).queryByText("Loading your Vault…")).toBeNull();
+    if (vault === "error") {
+      // A failed load is never shown as owning none.
+      expect(within(printing).queryByText(/You own/)).toBeNull();
+    }
+  });
+
+  it("starts the Season Pool load from the pop-up and shows loading, not 0, until it lands", async () => {
+    let poolFails = true;
+    let releasePool: () => void = () => undefined;
+    const fetchMock = seasonCardUsageFetch(async () => {
+      if (poolFails) {
+        return jsonResponse({ error: { code: "server_error", message: "Pool unavailable." } }, { status: 500 });
+      }
+      await new Promise<void>((resolve) => {
+        releasePool = resolve;
+      });
+      return null;
+    });
+    const poolLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/card-pools/user-1")).length;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    // The pool fails to load, so the deck opens without a Season Pool.
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const [details] = await within(deckPanel).findAllByRole("button", { name: "View details for Lightning Bolt" });
+    poolFails = false;
+    const loadsBeforePopUp = poolLoads();
+    await user.click(details as HTMLElement);
+
+    const dialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(dialog).getByText("Loading your Season Pool…")).toBeTruthy();
+    expect(within(dialog).queryByText(/You own/)).toBeNull();
+    await waitFor(() => {
+      expect(poolLoads()).toBe(loadsBeforePopUp + 1);
+    });
+
+    releasePool();
+
+    expect(await within(dialog).findByText("You own 3")).toBeTruthy();
   });
 });
 
