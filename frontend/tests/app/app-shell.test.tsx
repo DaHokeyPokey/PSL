@@ -394,9 +394,23 @@ describe("AppShell", () => {
     expect(screen.getByText("Packs Remaining")).toBeTruthy();
     expect(screen.getByText("1")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Vault" })).toBeNull();
-    expect(screen.queryByText("Cards Available")).toBeNull();
-    expect(screen.queryByText("Decks Created")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Vault Summary" })).toBeTruthy();
+    expect(screen.getByText("Cards Available").nextElementSibling?.textContent).toBe("127");
+    expect(screen.getByText("Decks Created").nextElementSibling?.textContent).toBe("3");
+    // The backend does not price cards yet, so the value stays hidden.
     expect(screen.queryByText("Total Vault Value")).toBeNull();
+    // A profile with no counted matches shows each dashboard panel's empty state.
+    for (const heading of [
+      "Recent Form",
+      "Recent Matches",
+      "Deck Spotlight",
+      "Win Rate By Season",
+      "Season History"
+    ]) {
+      expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+    }
+    expect(screen.getAllByText("No counted matches yet.")).toHaveLength(2);
+    expect(screen.getAllByText("No finished seasons yet.")).toHaveLength(2);
     expect(screen.getByText("League Stats")).toBeTruthy();
     expect(screen.getByText("Best Regular Season Finish")).toBeTruthy();
     expect(screen.getByText("Playoff Stats")).toBeTruthy();
@@ -413,7 +427,8 @@ describe("AppShell", () => {
     expect(screen.getByText("Championships")).toBeTruthy();
     expect(screen.queryByText("Best Playoff Finish")).toBeNull();
     expect(screen.getByText("League Insights")).toBeTruthy();
-    expect(screen.getByText("Insights coming soon.")).toBeTruthy();
+    expect(screen.queryByText("Insights coming soon.")).toBeNull();
+    expect(screen.getByText("Insights appear after your first counted matches.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByRole("button", { name: "Request a Feature" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Report a Bug" })).toBeNull();

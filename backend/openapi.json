@@ -3578,6 +3578,73 @@
         "title": "ProfileDeckSelectedCardResponse",
         "type": "object"
       },
+      "ProfileDeckSpotlightResponse": {
+        "properties": {
+          "color_identity": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Identity",
+            "type": "array"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Name"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse"
+          }
+        },
+        "required": [
+          "deck_id",
+          "season_id",
+          "season_name",
+          "name",
+          "representative_card",
+          "color_identity",
+          "stats"
+        ],
+        "title": "ProfileDeckSpotlightResponse",
+        "type": "object"
+      },
       "ProfileEnvelope": {
         "properties": {
           "profile": {
@@ -3588,6 +3655,75 @@
           "profile"
         ],
         "title": "ProfileEnvelope",
+        "type": "object"
+      },
+      "ProfileLeagueInsightsResponse": {
+        "properties": {
+          "most_played_color": {
+            "anyOf": [
+              {
+                "enum": [
+                  "W",
+                  "U",
+                  "B",
+                  "R",
+                  "G",
+                  "C"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "W, U, B, R, G, or C for colorless.",
+            "title": "Most Played Color"
+          },
+          "most_played_color_matches": {
+            "title": "Most Played Color Matches",
+            "type": "integer"
+          },
+          "sweep_matches": {
+            "title": "Sweep Matches",
+            "type": "integer"
+          },
+          "sweep_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The share of deck-counted matches won 2-0.",
+            "title": "Sweep Rate"
+          },
+          "sweeps": {
+            "title": "Sweeps",
+            "type": "integer"
+          },
+          "toughest_opponent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileOpponentRecordResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The opponent lost to most, over at least 2 matches."
+          }
+        },
+        "required": [
+          "most_played_color",
+          "most_played_color_matches",
+          "toughest_opponent",
+          "sweep_rate",
+          "sweeps",
+          "sweep_matches"
+        ],
+        "title": "ProfileLeagueInsightsResponse",
         "type": "object"
       },
       "ProfileLeagueStatsResponse": {
@@ -3633,6 +3769,35 @@
           "longest_win_streak"
         ],
         "title": "ProfileLeagueStatsResponse",
+        "type": "object"
+      },
+      "ProfileOpponentRecordResponse": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "wins",
+          "losses"
+        ],
+        "title": "ProfileOpponentRecordResponse",
         "type": "object"
       },
       "ProfileOpponentResponse": {
@@ -3711,6 +3876,80 @@
         "title": "ProfilePlayoffStatsResponse",
         "type": "object"
       },
+      "ProfileRecentMatchResponse": {
+        "properties": {
+          "deck_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck the player named; none for a forfeit.",
+            "title": "Deck Name"
+          },
+          "game_losses": {
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_wins": {
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "is_forfeit": {
+            "title": "Is Forfeit",
+            "type": "boolean"
+          },
+          "is_playoff": {
+            "title": "Is Playoff",
+            "type": "boolean"
+          },
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "opponent_display_name": {
+            "title": "Opponent Display Name",
+            "type": "string"
+          },
+          "round_label": {
+            "description": "The regular-season week or the playoff round.",
+            "title": "Round Label",
+            "type": "string"
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "title": "Season Name",
+            "type": "string"
+          },
+          "won": {
+            "title": "Won",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "match_id",
+          "season_id",
+          "season_name",
+          "round_label",
+          "is_playoff",
+          "opponent_display_name",
+          "won",
+          "is_forfeit",
+          "game_wins",
+          "game_losses",
+          "deck_name"
+        ],
+        "title": "ProfileRecentMatchResponse",
+        "type": "object"
+      },
       "ProfileResponse": {
         "properties": {
           "available_titles": {
@@ -3734,6 +3973,17 @@
           "current_season": {
             "$ref": "#/components/schemas/ProfileCurrentSeasonResponse"
           },
+          "deck_spotlight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckSpotlightResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most-played season deck, also the most-played deck insight."
+          },
           "display_name": {
             "anyOf": [
               {
@@ -3750,11 +4000,30 @@
             "title": "Id",
             "type": "string"
           },
+          "league_insights": {
+            "$ref": "#/components/schemas/ProfileLeagueInsightsResponse"
+          },
           "league_stats": {
             "$ref": "#/components/schemas/ProfileLeagueStatsResponse"
           },
           "playoff_stats": {
             "$ref": "#/components/schemas/ProfilePlayoffStatsResponse"
+          },
+          "recent_matches": {
+            "description": "The last 5 counted matches, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileRecentMatchResponse"
+            },
+            "title": "Recent Matches",
+            "type": "array"
+          },
+          "season_history": {
+            "description": "One row per season with a finalized regular season, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileSeasonHistoryResponse"
+            },
+            "title": "Season History",
+            "type": "array"
           },
           "selected_title": {
             "anyOf": [
@@ -3765,6 +4034,9 @@
                 "type": "null"
               }
             ]
+          },
+          "streak": {
+            "$ref": "#/components/schemas/ProfileStreakResponse"
           },
           "username": {
             "title": "Username",
@@ -3784,9 +4056,166 @@
           "current_season",
           "league_stats",
           "playoff_stats",
-          "vault_summary"
+          "vault_summary",
+          "streak",
+          "recent_matches",
+          "season_history",
+          "league_insights",
+          "deck_spotlight"
         ],
         "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProfileSeasonHistoryResponse": {
+        "properties": {
+          "finish": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The regular-season rank of the field.",
+            "title": "Finish"
+          },
+          "game_losses": {
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_win_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Win Rate"
+          },
+          "game_wins": {
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "match_losses": {
+            "title": "Match Losses",
+            "type": "integer"
+          },
+          "match_win_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Win Rate"
+          },
+          "match_wins": {
+            "title": "Match Wins",
+            "type": "integer"
+          },
+          "playoff_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playoff Result"
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "title": "Season Name",
+            "type": "string"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          }
+        },
+        "required": [
+          "season_id",
+          "season_name",
+          "set_name",
+          "finish",
+          "match_wins",
+          "match_losses",
+          "game_wins",
+          "game_losses",
+          "match_win_rate",
+          "game_win_rate",
+          "playoff_result"
+        ],
+        "title": "ProfileSeasonHistoryResponse",
+        "type": "object"
+      },
+      "ProfileStreakResponse": {
+        "properties": {
+          "best_win_streak": {
+            "title": "Best Win Streak",
+            "type": "integer"
+          },
+          "current_streak": {
+            "title": "Current Streak",
+            "type": "integer"
+          },
+          "current_streak_result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "W",
+                  "L"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Streak Result"
+          },
+          "recent_results": {
+            "description": "The last 10 results, oldest first, across all seasons with playoffs.",
+            "items": {
+              "enum": [
+                "W",
+                "L"
+              ],
+              "type": "string"
+            },
+            "title": "Recent Results",
+            "type": "array"
+          },
+          "worst_losing_streak": {
+            "title": "Worst Losing Streak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recent_results",
+          "current_streak_result",
+          "current_streak",
+          "best_win_streak",
+          "worst_losing_streak"
+        ],
+        "title": "ProfileStreakResponse",
         "type": "object"
       },
       "ProfileTitleOptionResponse": {

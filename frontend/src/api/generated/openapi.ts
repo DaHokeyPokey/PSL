@@ -3008,9 +3008,51 @@ export interface components {
              */
             selected_card_id: string;
         };
+        /** ProfileDeckSpotlightResponse */
+        ProfileDeckSpotlightResponse: {
+            /** Color Identity */
+            color_identity: string[];
+            /**
+             * Deck Id
+             * Format: uuid
+             */
+            deck_id: string;
+            /** Name */
+            name: string | null;
+            representative_card: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string | null;
+            stats: components["schemas"]["SeasonDeckStatsResponse"];
+        };
         /** ProfileEnvelope */
         ProfileEnvelope: {
             profile: components["schemas"]["ProfileResponse"];
+        };
+        /** ProfileLeagueInsightsResponse */
+        ProfileLeagueInsightsResponse: {
+            /**
+             * Most Played Color
+             * @description W, U, B, R, G, or C for colorless.
+             */
+            most_played_color: ("W" | "U" | "B" | "R" | "G" | "C") | null;
+            /** Most Played Color Matches */
+            most_played_color_matches: number;
+            /** Sweep Matches */
+            sweep_matches: number;
+            /**
+             * Sweep Rate
+             * @description The share of deck-counted matches won 2-0.
+             */
+            sweep_rate: string | null;
+            /** Sweeps */
+            sweeps: number;
+            /** @description The opponent lost to most, over at least 2 matches. */
+            toughest_opponent: components["schemas"]["ProfileOpponentRecordResponse"] | null;
         };
         /** ProfileLeagueStatsResponse */
         ProfileLeagueStatsResponse: {
@@ -3026,6 +3068,20 @@ export interface components {
             longest_win_streak: number;
             /** Most Wins In A Season */
             most_wins_in_a_season: number;
+        };
+        /** ProfileOpponentRecordResponse */
+        ProfileOpponentRecordResponse: {
+            /** Display Name */
+            display_name: string;
+            /** Losses */
+            losses: number;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Wins */
+            wins: number;
         };
         /** ProfileOpponentResponse */
         ProfileOpponentResponse: {
@@ -3054,6 +3110,43 @@ export interface components {
             /** Wins */
             wins: number;
         };
+        /** ProfileRecentMatchResponse */
+        ProfileRecentMatchResponse: {
+            /**
+             * Deck Name
+             * @description The deck the player named; none for a forfeit.
+             */
+            deck_name: string | null;
+            /** Game Losses */
+            game_losses: number;
+            /** Game Wins */
+            game_wins: number;
+            /** Is Forfeit */
+            is_forfeit: boolean;
+            /** Is Playoff */
+            is_playoff: boolean;
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /** Opponent Display Name */
+            opponent_display_name: string;
+            /**
+             * Round Label
+             * @description The regular-season week or the playoff round.
+             */
+            round_label: string;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string;
+            /** Won */
+            won: boolean;
+        };
         /** ProfileResponse */
         ProfileResponse: {
             /** Available Titles */
@@ -3061,6 +3154,8 @@ export interface components {
             /** Avatar Url */
             avatar_url: string | null;
             current_season: components["schemas"]["ProfileCurrentSeasonResponse"];
+            /** @description The most-played season deck, also the most-played deck insight. */
+            deck_spotlight: components["schemas"]["ProfileDeckSpotlightResponse"] | null;
             /** Display Name */
             display_name: string | null;
             /**
@@ -3068,12 +3163,71 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            league_insights: components["schemas"]["ProfileLeagueInsightsResponse"];
             league_stats: components["schemas"]["ProfileLeagueStatsResponse"];
             playoff_stats: components["schemas"]["ProfilePlayoffStatsResponse"];
+            /**
+             * Recent Matches
+             * @description The last 5 counted matches, newest first.
+             */
+            recent_matches: components["schemas"]["ProfileRecentMatchResponse"][];
+            /**
+             * Season History
+             * @description One row per season with a finalized regular season, oldest first.
+             */
+            season_history: components["schemas"]["ProfileSeasonHistoryResponse"][];
             selected_title: components["schemas"]["ProfileTitleOptionResponse"] | null;
+            streak: components["schemas"]["ProfileStreakResponse"];
             /** Username */
             username: string;
             vault_summary: components["schemas"]["ProfileVaultSummaryResponse"];
+        };
+        /** ProfileSeasonHistoryResponse */
+        ProfileSeasonHistoryResponse: {
+            /**
+             * Finish
+             * @description The regular-season rank of the field.
+             */
+            finish: string | null;
+            /** Game Losses */
+            game_losses: number;
+            /** Game Win Rate */
+            game_win_rate: string | null;
+            /** Game Wins */
+            game_wins: number;
+            /** Match Losses */
+            match_losses: number;
+            /** Match Win Rate */
+            match_win_rate: string | null;
+            /** Match Wins */
+            match_wins: number;
+            /** Playoff Result */
+            playoff_result: string | null;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string;
+            /** Set Name */
+            set_name: string | null;
+        };
+        /** ProfileStreakResponse */
+        ProfileStreakResponse: {
+            /** Best Win Streak */
+            best_win_streak: number;
+            /** Current Streak */
+            current_streak: number;
+            /** Current Streak Result */
+            current_streak_result: ("W" | "L") | null;
+            /**
+             * Recent Results
+             * @description The last 10 results, oldest first, across all seasons with playoffs.
+             */
+            recent_results: ("W" | "L")[];
+            /** Worst Losing Streak */
+            worst_losing_streak: number;
         };
         /** ProfileTitleOptionResponse */
         ProfileTitleOptionResponse: {

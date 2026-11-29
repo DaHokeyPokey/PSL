@@ -572,6 +572,27 @@ def test_list_season_decks_stats_drop_matches_standings_drop() -> None:
     assert stats.last_played_at == played_at
 
 
+def test_counted_matches_carry_the_season_submission_and_deck_name() -> None:
+    # The profile dashboard (#260) reads every season's counted matches in one call.
+    user_id = uuid.uuid4()
+    deck_id = uuid.uuid4()
+    rows = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(deck_id, 1)],
+        submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+    )
+    submission = rows[0][0]
+    submission.season_deck_name = "Main"
+    db = FakeDeckSession(execute_results=[list(rows)])
+
+    counted = asyncio.run(deck_services._load_counted_matches(db, user_id=user_id))
+
+    assert [
+        (counted_deck_id, deck_match.season_id, deck_match.submission_id, deck_match.deck_name)
+        for counted_deck_id, deck_match in counted
+    ] == [(deck_id, submission.season_id, submission.id, "Main")]
+
+
 def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
     user_id = uuid.uuid4()
     season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
