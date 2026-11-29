@@ -630,6 +630,34 @@ describe("Active deck workspace", () => {
     expect(within(matches).queryByText("This deck hasn't been played yet.")).toBeNull();
   });
 
+  it("doesn't call a played season deck unplayed when its detail fails to load", async () => {
+    const baseFetch = seasonFetch({
+      stats: {
+        matches_played: 3,
+        match_wins: 2,
+        match_losses: 1,
+        game_wins: 5,
+        game_losses: 3,
+        match_win_rate: "67%",
+        game_win_rate: "63%",
+        last_played_at: "2026-07-11T20:00:00Z"
+      }
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")
+        ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+
+    expect(await within(deckPanel).findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(within(deckPanel).queryByText("This deck hasn't been played yet.")).toBeNull();
+  });
+
   it("says so when a season deck hasn't been played, and leaves profile decks without a match list", async () => {
     globalThis.fetch = seasonFetch() as unknown as typeof fetch;
     const user = userEvent.setup();

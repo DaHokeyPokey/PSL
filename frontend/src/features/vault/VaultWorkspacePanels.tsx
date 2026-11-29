@@ -898,9 +898,10 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 ) : null}
                 {/* The whole draft, not the filtered page the cards below show. */}
                 <DeckAnalyticsPanel stacks={activeDeckStacks} />
-                {isSeasonWorkspace && seasonId && activeDeck && !isLoadingActiveDeck ? (
+                {/* matches stays null until the detail loads, so a failed load never reads as unplayed. */}
+                {isSeasonWorkspace && seasonId && activeDeck?.matches && !isLoadingActiveDeck ? (
                   <DeckMatchesPanel
-                    matches={activeDeck.matches ?? []}
+                    matches={activeDeck.matches}
                     seasonId={seasonId}
                     stats={activeDeck.stats}
                   />
