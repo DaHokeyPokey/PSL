@@ -28,7 +28,8 @@ describe("card search API", () => {
               id: "set-1",
               code: "m11",
               name: "Magic 2011",
-              released_at: "2010-07-16"
+              released_at: "2010-07-16",
+              icon_svg_uri: "https://svgs.scryfall.io/sets/m11.svg"
             },
             collector_number: "149",
             rarity: "common",
@@ -62,6 +63,7 @@ describe("card search API", () => {
     );
     expect(result.items[0].name).toBe("Lightning Bolt");
     expect(result.items[0].set.name).toBe("Magic 2011");
+    expect(result.items[0].set.iconSvgUri).toBe("https://svgs.scryfall.io/sets/m11.svg");
     expect(result.pagination.totalCount).toBe(332);
   });
 

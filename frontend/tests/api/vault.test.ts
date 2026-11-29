@@ -32,7 +32,8 @@ function cardPoolEnvelope(quantity = 3): unknown {
               id: "set-1",
               code: "fdn",
               name: "Foundations",
-              released_at: "2024-11-15"
+              released_at: "2024-11-15",
+              icon_svg_uri: "https://svgs.scryfall.io/sets/fdn.svg"
             },
             collector_number: "16",
             rarity: "common",
@@ -130,7 +131,7 @@ describe("card pool API", () => {
       card: {
         name: "Helpful Hunter",
         collectorNumber: "16",
-        set: { code: "fdn", name: "Foundations" }
+        set: { code: "fdn", iconSvgUri: "https://svgs.scryfall.io/sets/fdn.svg", name: "Foundations" }
       }
     });
   });

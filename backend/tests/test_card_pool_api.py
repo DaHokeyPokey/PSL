@@ -913,7 +913,7 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
     fake_db = FakeDb()
     actor = _user(username="viewer")
     owner = _user(username="owner", email="owner@example.com")
-    set_record = _set_record()
+    set_record = _set_record(icon_svg_uri="https://svgs.scryfall.io/sets/tst.svg")
     season = _season(set_record.id, actor.id)
     card = _card_record(set_record.id)
     entry = _pool_entry(
@@ -957,6 +957,9 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
         "display_name": "Player",
     }
     assert response.json()["pool"]["items"][0]["quantity"] == 4
+    assert response.json()["pool"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
+        "https://svgs.scryfall.io/sets/tst.svg"
+    )
     assert response.json()["pool"]["pagination"] == {
         "limit": 25,
         "offset": 0,

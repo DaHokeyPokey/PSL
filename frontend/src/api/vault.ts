@@ -17,6 +17,7 @@ export interface CardPoolCard {
     code: string;
     name: string;
     releasedAt: string | null;
+    iconSvgUri: string | null;
   };
   collectorNumber: string;
   rarity: string | null;
@@ -329,7 +330,8 @@ function normalizeCardPoolCard(value: unknown, errorMessage: string): CardPoolCa
       id: readString(set, "id", errorMessage),
       code: readString(set, "code", errorMessage),
       name: readString(set, "name", errorMessage),
-      releasedAt: readNullableString(set, "released_at")
+      releasedAt: readNullableString(set, "released_at"),
+      iconSvgUri: readNullableString(set, "icon_svg_uri")
     },
     collectorNumber: readString(card, "collector_number", errorMessage),
     rarity: readNullableString(card, "rarity"),

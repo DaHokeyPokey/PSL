@@ -2234,6 +2234,8 @@ export interface components {
         CardSetSummary: {
             /** Code */
             code: string;
+            /** Icon Svg Uri */
+            icon_svg_uri: string | null;
             /**
              * Id
              * Format: uuid

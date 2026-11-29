@@ -16,6 +16,7 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  searchCardFixture,
   searchPaneCards,
   vaultRouteFetch
 } from "./vault-test-support";
@@ -98,7 +99,7 @@ describe("Vault card table view", () => {
     const boltCells = within(tableRow(table, "Lightning Bolt")).getAllByRole("cell");
     expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
     expect(within(boltCells[3] as HTMLElement).getByRole("img", { name: "red mana" }).className).toBe("ms ms-cost ms-r");
-    expect(boltCells.slice(4, 9).map((cell) => cell.textContent)).toEqual(["1", "Instant", "M10", "Common", "3"]);
+    expect(boltCells.slice(4, 9).map((cell) => cell.textContent)).toEqual(["1", "Instant", "Magic 2010", "Common", "3"]);
     // A decorative card-type icon sits before the type text.
     expect(boltCells[5]?.firstElementChild?.className).toBe("ms ms-instant psl-card-type-icon");
     expect(boltCells[5]?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
@@ -121,6 +122,70 @@ describe("Vault card table view", () => {
 
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
     expect(within(searchPanel).queryByRole("group", { name: /card view/i })).toBeNull();
+  });
+
+  it("shows Scryfall's set image and the set name with the code in a tooltip, or the name alone without an image", async () => {
+    const instantFixture = (id: string, name: string, setCode: string, setName: string) =>
+      profileVaultCardFixture(
+        searchCardFixture({
+          colors: ["R"],
+          collectorNumber: "7",
+          id,
+          manaCost: "{R}",
+          manaValue: "1",
+          name,
+          rarity: "rare",
+          setCode,
+          setName,
+          typeLine: "Instant"
+        })
+      );
+    const promoCard = instantFixture("shock-slp-7", "Shock", "slp", "Secret Lair Promo");
+    const unknownSetCard = instantFixture("burst-pxyz-7", "Burst Lightning", "pxyz", "Unknown Promos");
+    const envelope = profileVaultEnvelope({
+      items: [
+        { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 1, seasonFloorQuantity: 0 },
+        { card: promoCard, personalQuantity: 1, seasonFloorQuantity: 0 },
+        { card: unknownSetCard, personalQuantity: 1, seasonFloorQuantity: 0 }
+      ]
+    }) as { vault: { items: Array<{ card: { set: Record<string, unknown> } }> } };
+    // Lightning Bolt and Shock come with Scryfall set images; the unknown promo set has none.
+    for (const [index, code] of [[0, "m10"], [1, "slp"]] as const) {
+      (envelope.vault.items[index] as { card: { set: Record<string, unknown> } }).card.set.icon_svg_uri =
+        `https://svgs.scryfall.io/sets/${code}.svg`;
+    }
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method
+        ? jsonResponse(envelope)
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openLoadedVault(user);
+    await user.click(
+      within(within(vaultPanel).getByRole("group", { name: "Vault card view" })).getByRole("button", {
+        name: "Table view"
+      })
+    );
+    const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    const setCell = (code: string) => table.querySelector(`td[title="${code}"]`) as HTMLElement;
+
+    for (const code of ["M10", "SLP"]) {
+      const symbol = setCell(code).firstElementChild;
+      expect(symbol?.tagName).toBe("IMG");
+      expect(symbol?.getAttribute("src")).toBe(`https://svgs.scryfall.io/sets/${code.toLowerCase()}.svg`);
+      expect(symbol?.getAttribute("alt")).toBe("");
+      expect(symbol?.getAttribute("aria-hidden")).toBe("true");
+      expect(symbol?.className).toBe("psl-set-symbol-image");
+    }
+    // No image leaves the plain text.
+    expect(setCell("PXYZ").firstElementChild).toBeNull();
+    // Symbols are decorative, so each cell's accessible name is just the set name.
+    for (const setName of ["Magic 2010", "Secret Lair Promo", "Unknown Promos"]) {
+      expect(within(table).getByRole("cell", { name: setName })).toBeTruthy();
+    }
   });
 
   it("keeps selection, inspect, and profile delete working across views", async () => {

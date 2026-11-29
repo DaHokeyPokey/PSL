@@ -868,6 +868,13 @@ export function CardTypeIcon({ typeLine }: { typeLine: string | null }) {
   return iconType ? <i aria-hidden="true" className={`ms ms-${iconType} psl-card-type-icon`} /> : null;
 }
 
+// Scryfall's one-color set image, or nothing. Decorative only: callers keep the set name as text.
+export function SetSymbol({ card }: { card: VaultCardSummary }) {
+  return card.setIconSvgUri ? (
+    <img alt="" aria-hidden="true" className="psl-set-symbol-image" draggable={false} src={card.setIconSvgUri} />
+  ) : null;
+}
+
 export function RarityTag({ rarity }: { rarity: string }) {
   return <span className={`tag psl-rarity-tag psl-rarity-tag-${rarityClassName(rarity)}`}>{rarity}</span>;
 }
@@ -1437,6 +1444,7 @@ export function vaultCardFromSearchItem(card: CardSearchItem): VaultCardSummary 
     power: card.power,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     toughness: card.toughness,
     typeLine: card.typeLine ?? ""
@@ -1583,7 +1591,8 @@ export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSu
       code: card.setCode.toLowerCase(),
       id: `deck-set-${card.setCode.toLowerCase()}`,
       name: card.setName,
-      releasedAt: null
+      releasedAt: null,
+      iconSvgUri: card.setIconSvgUri
     },
     collectorNumber: card.collectorNumber,
     rarity: card.rarity.toLowerCase(),
@@ -1613,6 +1622,7 @@ export function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSu
     power: null,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     toughness: null,
     typeLine: card.typeLine ?? ""
@@ -1805,6 +1815,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: entry.seasonFloorQuantity,
     setCode: entry.card.set.code.toUpperCase(),
+    setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
@@ -1831,6 +1842,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: 0,
     setCode: entry.card.set.code.toUpperCase(),
+    setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     toughness: null,
     typeLine: entry.card.typeLine ?? ""

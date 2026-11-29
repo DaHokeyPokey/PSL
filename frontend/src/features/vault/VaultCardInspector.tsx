@@ -4,6 +4,7 @@ import {
   CardTypeIcon,
   ManaCost,
   RarityTag,
+  SetSymbol,
   VaultCardImage,
   VaultTransformIcon,
   cardDisplayName,
@@ -134,6 +135,7 @@ export function VaultCardInspector({
           </div>
           <div aria-label="Card printing" className="psl-card-modal-details psl-card-modal-tag-stack" role="group">
             <p className="psl-card-modal-set-line">
+              <SetSymbol card={card} />
               {card.setName} ({card.setCode}) #{card.collectorNumber}
             </p>
             <div className="tags psl-card-modal-metadata">
