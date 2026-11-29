@@ -29,6 +29,13 @@ import {
   vaultRouteFetch,
   verifiedUserResponse
 } from "./vault-test-support";
+import type { CardPoolEntry } from "../../src/api/vault";
+import { buildSeasonDeckDraftSummary } from "../../src/features/decks/deckDrafts";
+import {
+  buildOwnedQuantityByCardIdMap,
+  deckCardSummaryFromVaultCard,
+  ownedVaultCardFromSeasonCardPoolEntry
+} from "../../src/features/vault/VaultCardPresentation";
 
 type VaultResponse = "owned-bolt" | "empty" | "error";
 
@@ -969,5 +976,48 @@ describe("Card pop-up usage", () => {
     releasePool();
 
     expect(await within(dialog).findByText("You own 3")).toBeTruthy();
+  });
+});
+
+describe("Season Pool ownership", () => {
+  function boltPoolEntry(finish: CardPoolEntry["finish"]): CardPoolEntry {
+    return {
+      id: `season-entry-lightning-bolt-${finish}`,
+      seasonId: "season-1",
+      ownerUserId: "user-1",
+      card: {
+        id: "lightning-bolt-m10-146",
+        name: "Lightning Bolt",
+        set: { id: "set-m10", code: "m10", name: "Magic 2010", releasedAt: null, iconSvgUri: null },
+        collectorNumber: "146",
+        rarity: "common",
+        manaCost: "{R}",
+        cmc: "1",
+        typeLine: "Instant",
+        oracleText: null,
+        imageUris: {}
+      },
+      finish,
+      quantity: 1,
+      updatedAt: "2026-06-05T12:00:00Z"
+    };
+  }
+
+  it.each([
+    { copies: 2, warned: false },
+    { copies: 3, warned: true }
+  ])("counts every finish of a printing toward ownership ($copies copies, 1 nonfoil + 1 foil held)", ({ copies, warned }) => {
+    // The Season Pool keeps one entry per finish; the backend sums them per printing.
+    const nonfoil = ownedVaultCardFromSeasonCardPoolEntry(boltPoolEntry("nonfoil"));
+    const foil = ownedVaultCardFromSeasonCardPoolEntry(boltPoolEntry("foil"));
+    const ownedQuantityByCardId = buildOwnedQuantityByCardIdMap([nonfoil, foil]);
+    expect(ownedQuantityByCardId).toEqual(new Map([["lightning-bolt-m10-146", 2]]));
+
+    const deckCards = Array.from({ length: copies }, () => ({
+      card: deckCardSummaryFromVaultCard(nonfoil),
+      selectedCardId: null
+    }));
+    const summary = buildSeasonDeckDraftSummary(deckCards, 40, ownedQuantityByCardId, null);
+    expect(summary.hasOwnershipWarnings).toBe(warned);
   });
 });
