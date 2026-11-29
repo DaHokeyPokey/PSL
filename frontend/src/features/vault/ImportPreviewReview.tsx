@@ -59,6 +59,48 @@ function choiceNote(row: PreviewRow, state: ImportRowState): string | null {
   return row.status === "ambiguous" && state.printingId !== null ? "Chosen by you" : null;
 }
 
+// The import's "Showing X–Y of Z" line, with Previous / Next past one page; page is zero-based and within range.
+export function RowPager({
+  onPageChange,
+  page,
+  pageSize,
+  total
+}: {
+  onPageChange: (page: number) => void;
+  page: number;
+  pageSize: number;
+  total: number;
+}) {
+  const pageCount = Math.ceil(total / pageSize);
+  const first = page * pageSize;
+  return (
+    <div className="psl-import-pager">
+      <p aria-live="polite">{`Showing ${first + 1}–${Math.min(first + pageSize, total)} of ${total}`}</p>
+      {/* aria-disabled, not disabled, so focus stays on the button at the first or last page. */}
+      {pageCount > 1 ? (
+        <>
+          <button
+            aria-disabled={page === 0}
+            className="button psl-vault-toolbar-button"
+            onClick={() => onPageChange(Math.max(page - 1, 0))}
+            type="button"
+          >
+            Previous
+          </button>
+          <button
+            aria-disabled={page === pageCount - 1}
+            className="button psl-vault-toolbar-button"
+            onClick={() => onPageChange(Math.min(page + 1, pageCount - 1))}
+            type="button"
+          >
+            Next
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function rowCount(count: number): string {
   return `${count} ${count === 1 ? "row" : "rows"}`;
 }
@@ -279,30 +321,7 @@ export function ImportPreviewReview({
               </tbody>
             </table>
           </div>
-          <div className="psl-import-pager">
-            <p aria-live="polite">{`Showing ${first + 1}–${first + pageRows.length} of ${rows.length}`}</p>
-            {/* aria-disabled, not disabled, so focus stays on the button at the first or last page. */}
-            {pageCount > 1 ? (
-              <>
-                <button
-                  aria-disabled={currentPage === 0}
-                  className="button psl-vault-toolbar-button"
-                  onClick={() => setPage(Math.max(currentPage - 1, 0))}
-                  type="button"
-                >
-                  Previous
-                </button>
-                <button
-                  aria-disabled={currentPage === pageCount - 1}
-                  className="button psl-vault-toolbar-button"
-                  onClick={() => setPage(Math.min(currentPage + 1, pageCount - 1))}
-                  type="button"
-                >
-                  Next
-                </button>
-              </>
-            ) : null}
-          </div>
+          <RowPager onPageChange={setPage} page={currentPage} pageSize={PAGE_SIZE} total={rows.length} />
         </>
       )}
     </div>

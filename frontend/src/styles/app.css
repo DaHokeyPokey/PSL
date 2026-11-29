@@ -9069,20 +9069,16 @@ html.psl-document-vault {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.psl-weekly-add-vault {
+.psl-weekly-add-vault,
+.psl-weekly-add-cards {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
 }
 
-.psl-weekly-add-selected {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-  gap: 0.5rem;
-}
-
-.psl-weekly-add-selected .field {
-  margin-bottom: 0;
+/* A Bulma input fills its cell, so without a width the picks table could squeeze the Qty column shut. */
+.psl-weekly-add-quantity {
+  width: 5rem;
 }
 
 .psl-import-summary {
