@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import CheckConstraint
 
 from app.db.base import Base
 from app.modules.seasons.models import (
@@ -509,3 +510,14 @@ def test_result_tables_capture_private_submissions_and_match_resolution() -> Non
         "season_match_results_season_status_idx",
         "season_match_results_match_idx",
     }.issubset(result_index_names)
+
+
+def test_playoff_bracket_size_check_allows_every_field_of_two_to_seventeen_players() -> None:
+    size_checks = [
+        constraint
+        for constraint in Base.metadata.tables["season_playoff_brackets"].constraints
+        if isinstance(constraint, CheckConstraint)
+        and constraint.name == "season_playoff_brackets_size_ck"
+    ]
+
+    assert [str(check.sqltext) for check in size_checks] == ["size BETWEEN 2 AND 17"]

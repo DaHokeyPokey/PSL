@@ -544,6 +544,70 @@ function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "p
   };
 }
 
+function playInBracketEnvelope(): unknown {
+  const seedUserIds = ["user-a", "user-b", "user-1", "user-c", "user-d", "user-e", "user-2"];
+  const slot = (seedNumber: number | null) =>
+    seedNumber === null ? [null, null] : [seedNumber, seedUserIds[seedNumber - 1]];
+  const match = (
+    matchNumber: number,
+    roundNumber: number,
+    label: string,
+    bracketStage: string,
+    playerOneSeed: number | null,
+    playerTwoSeed: number | null,
+    extra: Record<string, unknown> = {}
+  ) => {
+    const [playerOneSeedNumber, playerOneUserId] = slot(playerOneSeed);
+    const [playerTwoSeedNumber, playerTwoUserId] = slot(playerTwoSeed);
+    return {
+      id: `playoff-match-${matchNumber}`,
+      round_number: roundNumber,
+      match_number: matchNumber,
+      label,
+      bracket_stage: bracketStage,
+      match_id: playerOneUserId && playerTwoUserId ? `match-${matchNumber}` : null,
+      player_one_seed_number: playerOneSeedNumber,
+      player_one_user_id: playerOneUserId,
+      player_two_seed_number: playerTwoSeedNumber,
+      player_two_user_id: playerTwoUserId,
+      winner_user_id: null,
+      loser_user_id: null,
+      winner_place: null,
+      loser_place: null,
+      ...extra
+    };
+  };
+  const envelope = playoffBracketEnvelope("published") as { playoff_bracket: Record<string, unknown> };
+  return {
+    playoff_bracket: {
+      ...envelope.playoff_bracket,
+      size: 7,
+      seeds: seedUserIds.map((userId, index) => ({
+        id: `seed-${index + 1}`,
+        seed_number: index + 1,
+        user_id: userId,
+        season_participant_id: `participant-${userId}`,
+        final_place: null,
+        final_label: null
+      })),
+      matches: [
+        match(1, 1, "Play-in", "play_in", 6, 7, {
+          winner_user_id: "user-2",
+          loser_user_id: "user-e",
+          loser_place: 7
+        }),
+        match(2, 2, "Quarterfinal 1", "championship", 3, 7),
+        match(3, 2, "Quarterfinal 2", "championship", 4, 5),
+        match(4, 3, "Semifinal 1", "championship", 1, null),
+        match(5, 3, "Semifinal 2", "championship", 2, null),
+        match(6, 4, "Championship", "championship", null, null, { winner_place: 1, loser_place: 2 }),
+        match(7, 4, "3rd Place", "placement", null, null, { winner_place: 3, loser_place: 4 }),
+        match(8, 4, "5th Place", "placement", null, null, { winner_place: 5, loser_place: 6 })
+      ]
+    }
+  };
+}
+
 function regularSeasonSnapshotEnvelope(): unknown {
   return {
     regular_season_snapshot: {
@@ -1827,7 +1891,8 @@ describe("season routes", () => {
     expectSeasonInfoValue(info, "Playoff window", "2026-09-05 to 2026-09-12");
     expectSeasonInfoValue(info, "Week start", "Saturday");
     expectSeasonInfoValue(info, "Participants", "2 of 8");
-    expectSeasonInfoValue(info, "Playoff slots", "4");
+    expect(within(info).queryByText("Playoff slots")).toBeNull();
+    expectSeasonInfoValue(info, "Playoffs", "All players make the playoffs. With 8 players: an 8-player bracket.");
     expectSeasonInfoValue(info, "Deck minimum", "40 cards");
     expectSeasonInfoValue(info, "Initial packs", "6");
     expectSeasonInfoValue(info, "Season packs", "12");
@@ -1837,6 +1902,13 @@ describe("season routes", () => {
     expect(within(info).queryByText("Timezone")).toBeNull();
     expect(within(info).queryByText("Pending invites")).toBeNull();
     expect(within(info).queryByText("Commissioner counted")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Season rules" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "Playoffs: All players make the playoffs. With 8 players: an 8-player bracket."
+      )
+    ).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
 
     const schedule = screen.getByRole("region", { name: "Upcoming season schedule" });
     expect(within(schedule).getByRole("table", { name: "Upcoming season schedule" })).toBeTruthy();
@@ -1904,10 +1976,22 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/details");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    const settingsForm = screen.getByRole("button", { name: "Save settings" }).closest("form") as HTMLElement;
+    expect(within(settingsForm).queryByLabelText("Playoff slots")).toBeNull();
+    expect(within(settingsForm).getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    await user.clear(screen.getByLabelText("Participant limit"));
+    await user.type(screen.getByLabelText("Participant limit"), "9");
+    expect(
+      within(settingsForm).getByText("All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket.")
+    ).toBeTruthy();
     await user.clear(screen.getByLabelText("Deck minimum size"));
     await user.type(screen.getByLabelText("Deck minimum size"), "45");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ body: expect.stringContaining("\"playoff_slots\":4") })
+    );
     await user.click(screen.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
@@ -1982,7 +2066,12 @@ describe("season routes", () => {
 
     expect(within(overview as HTMLElement).getByText("2026-06-06 to 2026-08-29")).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Weeks begin Saturday.")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("4 single-elimination slots planned.")).toBeTruthy();
+    // Once the roster is final, the line counts the active players.
+    expect(
+      within(overview as HTMLElement).getByText(
+        "All players make the playoffs. With 2 players: a 2-player bracket."
+      )
+    ).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("No copy limit is configured.")).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("America/New_York")).toBeTruthy();
     expect(within(overview as HTMLElement).getByRole("heading", { name: "Schedule" })).toBeTruthy();
@@ -2014,6 +2103,31 @@ describe("season routes", () => {
     expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(screen.queryByText("Season history")).toBeNull();
+  });
+
+  it("shows the play-in before round 1, the play-in winner in its slot, and the byes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playInBracketEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByText("Seeds 1 and 2 have first-round byes.")).toBeTruthy();
+    const roundList = document.querySelector(".psl-playoff-round-list") as HTMLElement;
+    expect(
+      within(roundList)
+        .getAllByRole("heading", { level: 4 })
+        .map((heading) => heading.textContent)
+    ).toEqual(["Play-in", "Round 1", "Round 2", "Round 3"]);
+    expect(within(roundList).getByText("Loser earns 7th place.")).toBeTruthy();
+    // Seed 7 (Member) won the play-in and took seed 6's slot against seed 3 (Commissioner).
+    expect(within(roundList).getByText("Commissioner vs Member")).toBeTruthy();
   });
 
   it("shows finalized playoff placements to season members without manager controls", async () => {

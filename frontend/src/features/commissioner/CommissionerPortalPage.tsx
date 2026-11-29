@@ -676,7 +676,6 @@ function CommissionerDashboard() {
             )
           }
           schedule={schedule}
-          season={activeSeason}
           standings={standings}
           members={dashboard.members}
         />
@@ -1117,7 +1116,6 @@ function DashboardPlayoffPrepSection({
   onOpenPlayoff,
   onOpenRegularSeason,
   schedule,
-  season,
   standings
 }: {
   bracket: PlayoffBracket | null;
@@ -1128,14 +1126,14 @@ function DashboardPlayoffPrepSection({
   onOpenPlayoff: (playoffId: string) => void;
   onOpenRegularSeason: (playoffId: string) => void;
   schedule: SeasonSchedule | null;
-  season: SeasonDetail;
   standings: StandingRow[];
 }) {
   const matches = schedule?.matches ?? [];
   const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
   const finalMatchCount = matches.length - unresolvedMatches.length;
   const submittedPoolCount = members.filter((member) => member.totalCardPoolCount > 0).length;
-  const seedPreview = standings.slice(0, season.playoffSlots);
+  // Every player makes the playoffs, seeded by the standings.
+  const seedPreview = standings;
   const allScheduledMatchesClosed = schedule !== null && unresolvedMatches.length === 0;
   const canGeneratePlayoffBracket = allScheduledMatchesClosed && seedPreview.length > 0 && !isLoadingBracket;
 

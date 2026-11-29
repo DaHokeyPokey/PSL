@@ -21,6 +21,7 @@ import {
 import { loadCompleteCardPool, type CardPoolEntry } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "./seasonErrors";
 
@@ -557,7 +558,7 @@ function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
       label: "Participants",
       value: `${season.activeParticipantCount} of ${season.participantLimit}`
     },
-    { label: "Playoff slots", value: String(season.playoffSlots) },
+    { label: "Playoffs", value: playoffFormatSummary(playoffPlayerCount(season)) },
     { label: "Deck minimum", value: `${season.deckMinimumSize} cards` },
     { label: "Initial packs", value: String(season.initialPackCount) },
     { label: "Season packs", value: String(season.seasonPackCount) },
@@ -867,7 +868,7 @@ function SeasonRulesModal({
     `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
     `Deck minimum: ${season.deckMinimumSize} cards`,
     `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
-    `Playoff slots: ${season.playoffSlots}`,
+    `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
     `Playoff window: ${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
       season.playoffEndDate
     )}`

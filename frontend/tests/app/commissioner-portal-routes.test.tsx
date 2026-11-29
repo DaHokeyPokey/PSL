@@ -622,6 +622,8 @@ describe("Commissioner portal routes", () => {
             active_participant_count: 2,
             lifecycle_phase: "regular_season",
             name: "Current Season",
+            // The old playoff_slots setting no longer limits who is seeded.
+            playoff_slots: 1,
             status: "active"
           }),
           current_week_label: "Week 8",
@@ -672,6 +674,8 @@ describe("Commissioner portal routes", () => {
     const panel = await screen.findByLabelText("Playoff closeout and prep");
     expect(within(panel).getByRole("heading", { name: "Closeout & playoff prep" })).toBeTruthy();
     expect(within(panel).getByText("Seed preview")).toBeTruthy();
+    expect(await within(panel).findByText("Seed #1")).toBeTruthy();
+    expect(await within(panel).findByText("Seed #2")).toBeTruthy();
     expect(within(panel).getByText("Needs match cleanup")).toBeTruthy();
     expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
@@ -1656,6 +1660,8 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Playoff end date")).toBeNull();
     expect(screen.getByText("Participant limit")).toBeTruthy();
     expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.queryByText("Playoff slots")).toBeNull();
+    expect(screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Expand members" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByLabelText("Search members")).toBeNull();
 
@@ -1684,6 +1690,10 @@ describe("Commissioner portal routes", () => {
 
     const participantLimit = screen.getByLabelText("Participant limit") as HTMLSelectElement;
     fireEvent.change(participantLimit, { target: { value: "9" } });
+    expect(screen.queryByLabelText("Playoff slots")).toBeNull();
+    expect(
+      screen.getByText("All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket.")
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
 
     const cancelDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
@@ -1711,6 +1721,11 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
+    // The unused playoff_slots value goes back unchanged, so a locked season still saves.
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ body: expect.stringContaining("\"playoff_slots\":4") })
+    );
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
@@ -2686,7 +2701,9 @@ describe("Commissioner portal routes", () => {
     const seasonPacks = screen.getByLabelText("Season packs");
     const secondarySeasonPacks = screen.getByLabelText("Additional set packs");
     const playoffStartDate = screen.getByLabelText("Playoff start date");
-    const playoffSlots = screen.getByLabelText("Playoff slots");
+    // Every player makes the playoffs: a read-only line replaces the old Playoff slots field.
+    expect(screen.queryByLabelText("Playoff slots")).toBeNull();
+    const playoffFormat = screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.");
 
     expect(seasonName.closest(".psl-create-season-row-grid")).not.toBeNull();
     expect(seasonName.closest(".psl-create-season-span-6")).not.toBeNull();
@@ -2703,8 +2720,12 @@ describe("Commissioner portal routes", () => {
     expect(seasonPacks.closest(".psl-create-season-span-3")).not.toBeNull();
     expect(secondarySeasonPacks.closest(".psl-create-season-span-3")).not.toBeNull();
     expect(playoffStartDate.closest(".psl-create-season-span-4")).not.toBeNull();
-    expect(playoffSlots.closest(".psl-create-season-three-column-grid")).not.toBeNull();
-    expect(playoffSlots.closest(".psl-create-season-span-4")).not.toBeNull();
+    expect(playoffFormat.closest(".psl-create-season-three-column-grid")).not.toBeNull();
+    expect(playoffFormat.closest(".psl-create-season-span-4")).not.toBeNull();
+    fireEvent.change(participantLimit, { target: { value: "9" } });
+    expect(
+      screen.getByText("All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket.")
+    ).toBeTruthy();
     expect(normalizedAppStyles).toContain(".psl-create-season-row-grid {\n  display: grid;\n  grid-template-columns: repeat(12, minmax(0, 1fr));");
     expect(normalizedAppStyles).toContain(".psl-create-season-span-3 {");
     expect(normalizedAppStyles).toContain(".psl-create-season-span-4 {");

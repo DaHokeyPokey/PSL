@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -28,11 +28,16 @@ from app.modules.seasons.models import (
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
+    SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
 from app.modules.seasons.playoffs import (
+    PlayoffServiceError,
+    PlayoffValidationError,
+    _planned_matches,
+    _PlannedMatch,
     adjust_draft_playoff_seeds,
     advance_playoff_match_result,
     finalize_playoff_bracket,
@@ -41,6 +46,7 @@ from app.modules.seasons.playoffs import (
     publish_playoff_bracket,
     reopen_playoff_bracket,
 )
+from app.modules.seasons.shared import _playoff_round_count
 from app.modules.users.models import User, UserStatus
 
 
@@ -206,6 +212,8 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
             [],
             [],
             list(participant_rows),
+            # No reserved season blocks setting the empty playoff end date.
+            [],
         ]
     )
 
@@ -1385,3 +1393,428 @@ def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
 
     error = raised.value
     assert getattr(error, "blockers", ()) == ("playoff_result_activity_started",)
+
+
+# Today's 2/4/6/8 plans, copied verbatim from before every-player playoffs: they must not change.
+_TODAYS_PLANS: dict[int, tuple[_PlannedMatch, ...]] = {
+    2: (
+        _PlannedMatch(1, 1, "Championship", "championship", 1, 2, winner_place=1, loser_place=2),
+    ),
+    4: (
+        _PlannedMatch(1, 1, "Semifinal 1", "championship", 1, 4, 3, "player_one", 4, "player_one"),
+        _PlannedMatch(2, 1, "Semifinal 2", "championship", 2, 3, 3, "player_two", 4, "player_two"),
+        _PlannedMatch(3, 2, "Championship", "championship", winner_place=1, loser_place=2),
+        _PlannedMatch(4, 2, "3rd Place", "placement", winner_place=3, loser_place=4),
+    ),
+    6: (
+        _PlannedMatch(
+            1, 1, "Quarterfinal 1", "championship", 3, 6, 3, "player_two", 7, "player_one"
+        ),
+        _PlannedMatch(
+            2, 1, "Quarterfinal 2", "championship", 4, 5, 4, "player_two", 7, "player_two"
+        ),
+        _PlannedMatch(
+            3, 2, "Semifinal 1", "championship", 1, None, 5, "player_one", 6, "player_one"
+        ),
+        _PlannedMatch(
+            4, 2, "Semifinal 2", "championship", 2, None, 5, "player_two", 6, "player_two"
+        ),
+        _PlannedMatch(5, 3, "Championship", "championship", winner_place=1, loser_place=2),
+        _PlannedMatch(6, 3, "3rd Place", "placement", winner_place=3, loser_place=4),
+        _PlannedMatch(7, 3, "5th Place", "placement", winner_place=5, loser_place=6),
+    ),
+    8: (
+        _PlannedMatch(
+            1, 1, "Quarterfinal 1", "championship", 1, 8, 5, "player_one", 7, "player_one"
+        ),
+        _PlannedMatch(
+            2, 1, "Quarterfinal 2", "championship", 4, 5, 5, "player_two", 7, "player_two"
+        ),
+        _PlannedMatch(
+            3, 1, "Quarterfinal 3", "championship", 2, 7, 6, "player_one", 8, "player_one"
+        ),
+        _PlannedMatch(
+            4, 1, "Quarterfinal 4", "championship", 3, 6, 6, "player_two", 8, "player_two"
+        ),
+        _PlannedMatch(
+            5,
+            2,
+            "Semifinal 1",
+            "championship",
+            winner_to_match=9,
+            winner_to_slot="player_one",
+            loser_to_match=10,
+            loser_to_slot="player_one",
+        ),
+        _PlannedMatch(
+            6,
+            2,
+            "Semifinal 2",
+            "championship",
+            winner_to_match=9,
+            winner_to_slot="player_two",
+            loser_to_match=10,
+            loser_to_slot="player_two",
+        ),
+        _PlannedMatch(
+            7,
+            2,
+            "5th Place Semifinal 1",
+            "placement",
+            winner_to_match=11,
+            winner_to_slot="player_one",
+            loser_to_match=12,
+            loser_to_slot="player_one",
+        ),
+        _PlannedMatch(
+            8,
+            2,
+            "5th Place Semifinal 2",
+            "placement",
+            winner_to_match=11,
+            winner_to_slot="player_two",
+            loser_to_match=12,
+            loser_to_slot="player_two",
+        ),
+        _PlannedMatch(9, 3, "Championship", "championship", winner_place=1, loser_place=2),
+        _PlannedMatch(10, 3, "3rd Place", "placement", winner_place=3, loser_place=4),
+        _PlannedMatch(11, 3, "5th Place", "placement", winner_place=5, loser_place=6),
+        _PlannedMatch(12, 3, "7th Place", "placement", winner_place=7, loser_place=8),
+    ),
+}
+
+
+@pytest.mark.parametrize("size", sorted(_TODAYS_PLANS))
+def test_todays_two_four_six_and_eight_player_brackets_are_unchanged(size: int) -> None:
+    assert _planned_matches(size) == _TODAYS_PLANS[size]
+
+
+def _play_plan(size: int) -> dict[int, int]:
+    """Plays a plan where the better seed always wins and returns each seed's final place."""
+    plan = _planned_matches(size)
+    round_by_number = {match.match_number: match.round_number for match in plan}
+    slots: dict[tuple[int, str], int | None] = {}
+    for match in plan:
+        slots[(match.match_number, "player_one")] = match.player_one_seed
+        slots[(match.match_number, "player_two")] = match.player_two_seed
+    places: dict[int, int] = {}
+    for match in sorted(plan, key=lambda item: (item.round_number, item.match_number)):
+        one = slots[(match.match_number, "player_one")]
+        two = slots[(match.match_number, "player_two")]
+        assert one is not None and two is not None, f"{match.label} is missing a player"
+        for seed, to_match, to_slot, place in (
+            (min(one, two), match.winner_to_match, match.winner_to_slot, match.winner_place),
+            (max(one, two), match.loser_to_match, match.loser_to_slot, match.loser_place),
+        ):
+            # Every outcome goes to exactly one later slot or one final place.
+            assert (to_match is None) != (place is None), match.label
+            if to_match is not None and to_slot is not None:
+                assert round_by_number[to_match] > match.round_number
+                assert slots[(to_match, to_slot)] is None
+                slots[(to_match, to_slot)] = seed
+            elif place is not None:
+                assert seed not in places
+                places[seed] = place
+    return places
+
+
+@pytest.mark.parametrize("size", range(2, 18))
+def test_every_player_gets_a_final_place_in_the_real_number_of_playoff_weeks(size: int) -> None:
+    plan = _planned_matches(size)
+
+    assert _play_plan(size) == {seed: seed for seed in range(1, size + 1)}
+    assert max(match.round_number for match in plan) == _playoff_round_count(size)
+
+
+@pytest.mark.parametrize("size", range(3, 18, 2))
+def test_an_odd_field_opens_with_a_play_in_between_the_two_lowest_seeds(size: int) -> None:
+    play_in, *bracket = _planned_matches(size)
+    even_plan = _planned_matches(size - 1)
+
+    assert (play_in.match_number, play_in.round_number) == (1, 1)
+    assert (play_in.label, play_in.bracket_stage) == ("Play-in", "play_in")
+    assert (play_in.player_one_seed, play_in.player_two_seed) == (size - 1, size)
+    assert (play_in.winner_place, play_in.loser_place, play_in.loser_to_match) == (None, size, None)
+    # The rest is the bracket of the field minus one, a week later, with the winner in the
+    # lowest seed's slot.
+    assert [match.label for match in bracket] == [match.label for match in even_plan]
+    assert all(match.round_number >= 2 for match in bracket)
+    lowest_seed_entry = next(
+        match for match in even_plan if size - 1 in (match.player_one_seed, match.player_two_seed)
+    )
+    assert play_in.winner_to_match == lowest_seed_entry.match_number + 1
+    assert play_in.winner_to_slot == (
+        "player_one" if lowest_seed_entry.player_one_seed == size - 1 else "player_two"
+    )
+    assert all(
+        size - 1 not in (match.player_one_seed, match.player_two_seed) for match in bracket
+    )
+
+
+@pytest.mark.parametrize("size", [10, 12, 14, 16])
+def test_ten_to_sixteen_player_brackets_give_the_top_seeds_first_round_byes(size: int) -> None:
+    first_round_seeds = {
+        seed
+        for match in _planned_matches(size)
+        if match.round_number == 1
+        for seed in (match.player_one_seed, match.player_two_seed)
+    }
+
+    assert set(range(1, size + 1)) - first_round_seeds == set(range(1, 17 - size))
+
+
+def _next_reserved_season(actor_user_id: uuid.UUID, *, season_start_date: date) -> Season:
+    return _season(
+        actor_user_id,
+        name="Next Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=season_start_date,
+        season_end_date=season_start_date + timedelta(days=55),
+        playoff_start_date=season_start_date + timedelta(days=63),
+        playoff_end_date=season_start_date + timedelta(days=71),
+    )
+
+
+def _nine_player_generation_session(
+    season: Season,
+    *,
+    actor: User,
+    users: tuple[User, ...],
+    reserved_seasons: list[object] | None = None,
+) -> FakePlayoffSession:
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    execute_results: list[list[object]] = [
+        [season],
+        [manager],
+        [],
+        [_regular_schedule(season.id)],
+        [],
+        [],
+        [(_participant(season_id=season.id, user_id=user.id), user) for user in users],
+    ]
+    if reserved_seasons is not None:
+        # The reserved seasons the extended playoff window is checked against.
+        execute_results.append(reserved_seasons)
+    return FakePlayoffSession(execute_results=execute_results)
+
+
+@pytest.mark.parametrize(
+    ("stored_end_date", "next_season_start", "expected_end_date"),
+    [
+        # 8-player dates end 2099-09-22; nine players need until 09-29, and the next season
+        # starts after the archive week that follows it.
+        (date(2099, 9, 22), date(2099, 10, 7), date(2099, 9, 29)),
+        # A stored end that already covers the bracket is never shortened or rechecked.
+        (date(2099, 10, 31), None, date(2099, 10, 31)),
+    ],
+)
+def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_the_end_date(
+    stored_end_date: date,
+    next_season_start: date | None,
+    expected_end_date: date,
+) -> None:
+    actor = _user(0, username="commissioner")
+    # The old playoff_slots setting no longer decides who qualifies.
+    season = _season(actor.id, playoff_slots=4, playoff_end_date=stored_end_date)
+    users = tuple(_user(index) for index in range(1, 10))
+    db = _nine_player_generation_session(
+        season,
+        actor=actor,
+        users=users,
+        reserved_seasons=(
+            [_next_reserved_season(actor.id, season_start_date=next_season_start)]
+            if next_season_start is not None
+            else None
+        ),
+    )
+
+    result = asyncio.run(
+        generate_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            now=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.bracket.size == 9
+    assert [seed.user_id for seed in result.seeds] == [user.id for user in users]
+    matches_by_label = {match.label: match for match in result.matches}
+    play_in = matches_by_label["Play-in"]
+    assert (play_in.round_number, play_in.bracket_stage) == (1, "play_in")
+    assert (play_in.player_one_user_id, play_in.player_two_user_id) == (users[7].id, users[8].id)
+    assert play_in.loser_place == 9
+    assert play_in.winner_to_match_id == matches_by_label["Quarterfinal 1"].id
+    assert play_in.winner_to_slot == "player_two"
+    assert matches_by_label["Quarterfinal 1"].player_one_user_id == users[0].id
+    assert matches_by_label["Quarterfinal 1"].player_two_user_id is None
+    assert matches_by_label["Championship"].round_number == 4
+    rounds = sorted(
+        (item for item in db.added if isinstance(item, SeasonScheduleRound)),
+        key=lambda item: item.round_number,
+    )
+    assert [item.round_start_date for item in rounds] == [
+        date(2099, 9, 7),
+        date(2099, 9, 14),
+        date(2099, 9, 21),
+        date(2099, 9, 28),
+    ]
+    # The play-in and the three quarterfinals whose players are already known.
+    assert len([item for item in db.added if isinstance(item, SeasonMatch)]) == 4
+    assert season.playoff_end_date == expected_end_date
+    assert db.commit_count == 1
+    assert db.execute_results == []
+
+
+def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season() -> None:
+    actor = _user(0, username="commissioner")
+    # 8-player dates end 2099-09-22, so the archive week ends 09-29, the day before the next
+    # season starts. Nine players need until 09-29, and that pushes the archive week into it.
+    season = _season(actor.id, playoff_end_date=date(2099, 9, 22))
+    users = tuple(_user(index) for index in range(1, 10))
+    db = _nine_player_generation_session(
+        season,
+        actor=actor,
+        users=users,
+        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=date(2099, 9, 30))],
+    )
+
+    with pytest.raises(PlayoffServiceError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                now=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (409, "season_lifecycle_conflict")
+    assert "2099-09-29" in raised.value.message
+    assert season.playoff_end_date == date(2099, 9, 22)
+    # Nothing is written: no schedule, rounds, bracket, seeds, matches, notice or audit row.
+    assert db.added == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_generate_playoff_bracket_refuses_more_than_seventeen_players() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    users = tuple(_user(index) for index in range(1, 19))
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [],
+            [_regular_schedule(season.id)],
+            [],
+            [],
+            [(_participant(season_id=season.id, user_id=user.id), user) for user in users],
+        ]
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert raised.value.code == "playoff_field_too_large"
+    assert raised.value.message == "Playoffs support at most 17 players."
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_finalize_playoff_bracket_places_the_play_in_loser_last() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    users = tuple(_user(index) for index in range(1, 4))
+    seeds = tuple(
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=index,
+            season_participant_id=uuid.uuid4(),
+            user_id=user.id,
+        )
+        for index, user in enumerate(users, start=1)
+    )
+    play_in = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Play-in",
+        bracket_stage="play_in",
+        player_one_user_id=users[1].id,
+        player_two_user_id=users[2].id,
+        winner_user_id=users[1].id,
+        loser_user_id=users[2].id,
+        loser_place=3,
+        match_id=uuid.uuid4(),
+    )
+    championship = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=2,
+        match_number=2,
+        label="Championship",
+        bracket_stage="championship",
+        player_one_user_id=users[0].id,
+        player_two_user_id=users[1].id,
+        winner_user_id=users[0].id,
+        loser_user_id=users[1].id,
+        winner_place=1,
+        loser_place=2,
+        match_id=uuid.uuid4(),
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [play_in, championship],
+            list(seeds),
+        ]
+    )
+
+    asyncio.run(
+        finalize_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            now=datetime(2099, 9, 20, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert [(seed.final_place, seed.final_label) for seed in seeds] == [
+        (1, "Champion"),
+        (2, "Runner-up"),
+        (3, "3rd place"),
+    ]

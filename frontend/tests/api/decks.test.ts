@@ -315,6 +315,60 @@ describe("deck API", () => {
     expect(seasonDeck?.colorIdentity).toEqual(["R"]);
   });
 
+  it("maps season deck match stats and treats missing stats as no matches", async () => {
+    const stats = {
+      matches_played: 3,
+      match_wins: 2,
+      match_losses: 1,
+      game_wins: 4,
+      game_losses: 3,
+      match_win_rate: "67%",
+      game_win_rate: "57%",
+      last_played_at: "2026-06-27T20:00:00Z"
+    };
+    const seasonDecks = seasonDeckListEnvelope() as { decks: Record<string, unknown>[] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ decks: [{ ...seasonDecks.decks[0], stats }, seasonDecks.decks[0]] })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          deck: {
+            ...(seasonDeckDetailEnvelope() as { deck: Record<string, unknown> }).deck,
+            stats
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const [playedDeck, newDeck] = await loadSeasonDecks("season-1", "user-1");
+    const detail = await loadSeasonDeck("season-1", "user-1", "season-deck-1");
+
+    const expectedStats = {
+      matchesPlayed: 3,
+      matchWins: 2,
+      matchLosses: 1,
+      gameWins: 4,
+      gameLosses: 3,
+      matchWinRate: "67%",
+      gameWinRate: "57%",
+      lastPlayedAt: "2026-06-27T20:00:00Z"
+    };
+    expect(playedDeck?.stats).toEqual(expectedStats);
+    expect(detail.stats).toEqual(expectedStats);
+    expect(newDeck?.stats).toEqual({
+      matchesPlayed: 0,
+      matchWins: 0,
+      matchLosses: 0,
+      gameWins: 0,
+      gameLosses: 0,
+      matchWinRate: null,
+      gameWinRate: null,
+      lastPlayedAt: null
+    });
+  });
+
   it("loads and mutates current-user profile decks through the profile deck endpoints", async () => {
     const fetchMock = vi
       .fn()

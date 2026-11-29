@@ -19,6 +19,7 @@ import {
 } from "../../api/seasons";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
+import { playoffFormatSummary } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 interface CreateSeasonFormState {
@@ -82,7 +83,6 @@ const MAX_COPIES_OPTIONS = [
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 15);
-const PLAYOFF_SLOT_OPTIONS = ["2", "4", "6", "8"];
 const WEEK_DAY_OPTIONS: WeekDay[] = [
   "saturday",
   "sunday",
@@ -787,13 +787,10 @@ export function CreateSeasonForm() {
                   required
                   value={form.playoffEndDate}
                 />
-                <SelectField
-                  className="psl-create-season-span-4"
-                  label="Playoff slots"
-                  onChange={(value) => updateField("playoffSlots", value)}
-                  options={PLAYOFF_SLOT_OPTIONS}
-                  value={form.playoffSlots}
-                />
+                <div className="field psl-create-season-field psl-create-season-span-4">
+                  <span className="label">Playoff format</span>
+                  <p>{playoffFormatSummary(numberField(form.participantLimit, 8))}</p>
+                </div>
               </div>
             </fieldset>
           </div>

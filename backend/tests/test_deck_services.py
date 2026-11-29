@@ -12,11 +12,17 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.schemas import SeasonDeckListEnvelope
 from app.modules.seasons.models import (
     Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
@@ -240,7 +246,312 @@ def test_list_season_decks_includes_visual_metadata() -> None:
     assert results[0].representative_card is card
     assert results[0].representative_set is set_record
     assert results[0].color_identity == ("W", "B")
-    assert len(db.executed_statements) == 5
+    assert len(db.executed_statements) == 6
+
+
+DeckMatchRow = tuple[
+    SeasonResultSubmission,
+    SeasonMatchResult,
+    SeasonMatch,
+    SeasonScheduleStatus,
+    SeasonParticipant,
+    SeasonParticipant,
+]
+
+
+def make_deck_match_rows(
+    *,
+    user_id: uuid.UUID,
+    submissions: list[tuple[uuid.UUID | None, int]],
+    submitted_at: datetime,
+    won: bool = True,
+    user_games: int = 2,
+    opponent_games: int = 1,
+    user_is_player_one: bool = True,
+    status: SeasonMatchResultStatus = SeasonMatchResultStatus.CONFIRMED,
+    result_attempt: int = 1,
+    schedule_status: SeasonScheduleStatus = SeasonScheduleStatus.PUBLISHED,
+    opponent_status: SeasonParticipantStatus = SeasonParticipantStatus.ACTIVE,
+) -> list[DeckMatchRow]:
+    """One match with the player's submissions, given as (season_deck_id, attempt_number)."""
+    season_id = uuid.uuid4()
+    user_participant = make_participant(season_id=season_id, user_id=user_id)
+    opponent_participant = make_participant(season_id=season_id, user_id=uuid.uuid4())
+    opponent_participant.status = opponent_status
+    opponent_id = opponent_participant.user_id
+    player_one, player_two = (
+        (user_participant, opponent_participant)
+        if user_is_player_one
+        else (opponent_participant, user_participant)
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=uuid.uuid4(),
+        round_id=uuid.uuid4(),
+        is_bye=False,
+        player_one_participant_id=player_one.id,
+        player_two_participant_id=player_two.id,
+        player_one_user_id=player_one.user_id,
+        player_two_user_id=player_two.user_id,
+    )
+    resolved = status in {SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT}
+    player_one_games, player_two_games = (
+        (user_games, opponent_games) if user_is_player_one else (opponent_games, user_games)
+    )
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=match.season_id,
+        schedule_id=match.schedule_id,
+        match_id=match.id,
+        status=status,
+        attempt_number=result_attempt,
+        winner_user_id=(user_id if won else opponent_id) if resolved else None,
+        player_one_game_wins=player_one_games if resolved else None,
+        player_two_game_wins=player_two_games if resolved else None,
+    )
+    return [
+        (
+            SeasonResultSubmission(
+                id=uuid.uuid4(),
+                season_id=match.season_id,
+                schedule_id=match.schedule_id,
+                match_id=match.id,
+                user_id=user_id,
+                attempt_number=attempt_number,
+                winner_user_id=user_id if won else opponent_id,
+                player_one_game_wins=player_one_games,
+                player_two_game_wins=player_two_games,
+                season_deck_id=season_deck_id,
+                submitted_at=submitted_at,
+            ),
+            result,
+            match,
+            schedule_status,
+            player_one,
+            player_two,
+        )
+        for season_deck_id, attempt_number in submissions
+    ]
+
+
+def list_season_decks_with_match_rows(
+    *,
+    user_id: uuid.UUID,
+    season: Season,
+    decks: list[SeasonDeck],
+    match_rows: list[DeckMatchRow],
+) -> tuple[list[deck_services.SeasonDeckResult], FakeDeckSession]:
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [make_participant(season_id=season.id, user_id=user_id)],
+            list(decks),
+            [],
+            [],
+            list(match_rows),
+        ]
+    )
+    results = asyncio.run(
+        deck_services.list_season_decks(
+            db,
+            season_id=season.id,
+            owner_user_id=user_id,
+            actor_user_id=user_id,
+        )
+    )
+    return results, db
+
+
+def test_list_season_decks_reports_match_stats_across_weeks() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    spare = make_season_deck(season_id=season.id, user_id=user_id, name="Spare", sort_order=1)
+    match_rows = [
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+            user_games=2,
+            opponent_games=1,
+        ),
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 27, 20, 0, tzinfo=UTC),
+            user_games=2,
+            opponent_games=0,
+        ),
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+            won=False,
+            user_games=0,
+            opponent_games=2,
+            user_is_player_one=False,
+        ),
+    ]
+
+    results, db = list_season_decks_with_match_rows(
+        user_id=user_id,
+        season=season,
+        decks=[main, spare],
+        match_rows=match_rows,
+    )
+
+    assert [result.deck.id for result in results] == [main.id, spare.id]
+    main_stats = SeasonDeckListEnvelope.from_results(results).model_dump(mode="json")["decks"][0][
+        "stats"
+    ]
+    assert main_stats == {
+        "matches_played": 3,
+        "match_wins": 2,
+        "match_losses": 1,
+        "game_wins": 4,
+        "game_losses": 3,
+        "match_win_rate": "67%",
+        "game_win_rate": "57%",
+        "last_played_at": "2026-06-27T20:00:00Z",
+    }
+    spare_stats = results[1].stats
+    assert (spare_stats.matches_played, spare_stats.match_wins, spare_stats.match_losses) == (
+        0,
+        0,
+        0,
+    )
+    assert (spare_stats.game_wins, spare_stats.game_losses) == (0, 0)
+    assert spare_stats.match_win_rate is None
+    assert spare_stats.game_win_rate is None
+    assert spare_stats.last_played_at is None
+    # One grouped stats query for every deck, scoped to the deck owner's submissions.
+    assert len(db.executed_statements) == 6
+    stats_params = list(db.executed_statements[5].compile().params.values())  # type: ignore[attr-defined]
+    assert user_id in stats_params
+    assert [main.id, spare.id] in stats_params
+
+
+def test_list_season_decks_stats_ignore_results_that_do_not_count() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    played_at = datetime(2026, 6, 13, 20, 0, tzinfo=UTC)
+    match_rows = [
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=played_at,
+        ),
+        *[
+            row
+            for status in (
+                SeasonMatchResultStatus.PENDING,
+                SeasonMatchResultStatus.DISPUTED,
+                SeasonMatchResultStatus.CANCELLED,
+                SeasonMatchResultStatus.FORFEIT,
+            )
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(main.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                status=status,
+            )
+        ],
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+            schedule_status=SeasonScheduleStatus.REPLACED,
+        ),
+    ]
+
+    results, _ = list_season_decks_with_match_rows(
+        user_id=user_id,
+        season=season,
+        decks=[main],
+        match_rows=match_rows,
+    )
+
+    stats = results[0].stats
+    assert (stats.matches_played, stats.match_wins, stats.match_losses) == (1, 1, 0)
+    assert (stats.game_wins, stats.game_losses) == (2, 1)
+    assert stats.last_played_at == played_at
+
+
+def test_list_season_decks_stats_use_the_resolved_attempt_deck() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    spare = make_season_deck(season_id=season.id, user_id=user_id, name="Spare", sort_order=1)
+    match_rows = [
+        # Reset and re-submitted: attempt 1 named Main, the resolved attempt 2 named Spare.
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1), (spare.id, 2)],
+            submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+            result_attempt=2,
+        ),
+        # Reset, but the player never submitted the resolved attempt 2: counts toward no deck.
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+            result_attempt=2,
+        ),
+    ]
+
+    results, _ = list_season_decks_with_match_rows(
+        user_id=user_id,
+        season=season,
+        decks=[main, spare],
+        match_rows=match_rows,
+    )
+
+    main_stats, spare_stats = results[0].stats, results[1].stats
+    assert main_stats.matches_played == 0
+    assert main_stats.last_played_at is None
+    assert (spare_stats.matches_played, spare_stats.match_wins, spare_stats.game_wins) == (1, 1, 2)
+    assert spare_stats.last_played_at == datetime(2026, 6, 13, 20, 0, tzinfo=UTC)
+
+
+def test_list_season_decks_stats_drop_matches_standings_drop() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    played_at = datetime(2026, 6, 13, 20, 0, tzinfo=UTC)
+    match_rows = [
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=played_at,
+        ),
+        # Standings drop a match once either player is no longer an active participant.
+        *[
+            row
+            for opponent_status in (
+                SeasonParticipantStatus.REMOVED,
+                SeasonParticipantStatus.BANNED,
+            )
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(main.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                opponent_status=opponent_status,
+            )
+        ],
+    ]
+
+    results, _ = list_season_decks_with_match_rows(
+        user_id=user_id,
+        season=season,
+        decks=[main],
+        match_rows=match_rows,
+    )
+
+    stats = results[0].stats
+    assert (stats.matches_played, stats.match_wins, stats.game_wins) == (1, 1, 2)
+    assert stats.last_played_at == played_at
 
 
 def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
@@ -513,6 +824,13 @@ def test_get_season_deck_allows_commissioner_to_read_member_deck() -> None:
             [season_deck],
             [(season_card, card, set_record)],
             [pool_entry],
+            list(
+                make_deck_match_rows(
+                    user_id=member_id,
+                    submissions=[(season_deck.id, 1)],
+                    submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+                )
+            ),
         ]
     )
 
@@ -529,6 +847,7 @@ def test_get_season_deck_allows_commissioner_to_read_member_deck() -> None:
     assert result.deck.id == season_deck.id
     assert result.deck.user_id == member_id
     assert result.card_count == 1
+    assert (result.stats.matches_played, result.stats.match_win_rate) == (1, "100%")
 
 
 def test_profile_deck_service_facade_reexports_profile_module() -> None:
