@@ -497,14 +497,15 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Ornithopter" })).toBeTruthy();
 
-    // The picker widens the dialog and lays the typed quantities out in a grid.
+    // The picker widens the dialog; its collapsible card section keeps the picker's spacing.
     expect(dialog.querySelector(".psl-weekly-add-vault")).not.toBeNull();
     expect(normalizedAppStyles).toMatch(
       /\.psl-vault-modal:has\(\.psl-weekly-add-vault\) \{\n {2}width: min\(72rem, 100%\);\n {2}max-height: calc\(100dvh - 2rem\);\n {2}overflow-y: auto;\n {2}grid-template-columns: minmax\(0, 1fr\);/
     );
     expect(normalizedAppStyles).toMatch(
-      /\.psl-weekly-add-selected \{\n {2}display: grid;\n {2}grid-template-columns: repeat\(auto-fill, minmax\(12rem, 1fr\)\);/
+      /\.psl-weekly-add-vault,\n\.psl-weekly-add-cards \{\n {2}display: grid;\n {2}gap: 0\.75rem;\n {2}min-width: 0;/
     );
+    expect(normalizedAppStyles).toMatch(/\.psl-weekly-add-quantity \{\n {2}width: 5rem;/);
   });
 
   it("keeps every search inside the season sets after a filter and Reset", async () => {
@@ -628,6 +629,10 @@ describe("Vault and season persistence", () => {
     expect(within(reopened).getByText("Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
     expect(within(reopened).getByText("Season: 13 used, 71 left.")).toBeTruthy();
     expect((within(reopened).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
+    expect(weeklyAddPickRows(reopened)).toEqual([
+      ["2", "Lightning Bolt", "M10", "nonfoil", "Remove"],
+      ["2", "Ornithopter", "M10", "nonfoil", "Remove"]
+    ]);
     const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(putCalls).toHaveLength(1);
     expect(putCalls[0]?.[1]?.body).toBe(
@@ -802,6 +807,111 @@ describe("Vault and season persistence", () => {
       false
     );
     expect(within(dialog).getByRole("button", { name: "Add Lightning Bolt" })).toBeTruthy();
+  });
+
+  it("lists the picks in the import's table, in the order picked, and totals an edited quantity", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "foil", quantity: 1 }], WEEKLY_ALLOWANCE)
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Ornithopter" }));
+    const table = within(dialog).getByRole("table", { name: "Weekly Add picks" });
+    expect(table.className).toBe("table is-fullwidth is-narrow psl-import-review-table");
+    expect(table.parentElement?.className).toBe("table-container");
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Qty",
+      "Card",
+      "Set",
+      "Finish",
+      "Remove"
+    ]);
+    expect(weeklyAddPickRows(dialog)).toEqual([
+      ["1", "Lightning Bolt", "M10", "foil", "Remove"],
+      ["1", "Ornithopter", "M10", "nonfoil", "Remove"]
+    ]);
+    expect(within(dialog).getByText("Showing 1–2 of 2").parentElement?.className).toBe("psl-import-pager");
+    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+
+    const ornithopterQuantity = within(table).getByLabelText("Ornithopter quantity") as HTMLInputElement;
+    expect(ornithopterQuantity.type).toBe("number");
+    expect(ornithopterQuantity.min).toBe("0");
+    await user.clear(ornithopterQuantity);
+    await user.type(ornithopterQuantity, "3");
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+  });
+
+  it("takes a pick out with Remove and unticks its card", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(await within(dialog).findByText("No cards picked yet.")).toBeTruthy();
+    expect(within(dialog).queryByRole("table", { name: "Weekly Add picks" })).toBeNull();
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(within(dialog).queryByText("No cards picked yet.")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+
+    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
+      false
+    );
+    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(within(dialog).getByText("No cards picked yet.")).toBeTruthy();
+  });
+
+  it("pages more than 100 picks like the import review", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const picks = Array.from({ length: 101 }, (_, index) => ({
+      card: { ...boltCard, id: `pick-${index + 1}`, name: `Pick ${index + 1}` },
+      finish: "nonfoil",
+      quantity: 1
+    }));
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope(picks, { ...EMPTY_WEEK_ALLOWANCE, allowance_cards: 120, submitted_cards: 101 })
+    });
+
+    expect(await within(dialog).findByText("Showing 1–100 of 101")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toHaveLength(100);
+    expect(within(dialog).getByRole("button", { name: "Previous" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    expect(within(dialog).getByText("Showing 101–101 of 101")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Pick 101", "M10", "nonfoil", "Remove"]]);
+    expect(within(dialog).getByRole("button", { name: "Next" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("hides and shows the card section but keeps the allowance, picks and Save, and reopens expanded", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const toggle = within(dialog).getByRole("button", { name: "Hide cards" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const section = document.getElementById(toggle.getAttribute("aria-controls") ?? "") as HTMLElement;
+    expect(within(section).getByLabelText("Card search")).toBeTruthy();
+    expect(within(section).getByRole("button", { name: "Select all Weekly Add cards" })).toBeTruthy();
+    expect(within(section).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    await user.click(toggle);
+    expect(toggle.textContent).toBe("Show cards");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(dialog).queryByLabelText("Card search")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
+    expect(within(dialog).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(dialog).getByText("Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
+    expect(within(dialog).getByRole("button", { name: "Save Weekly Add" })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Show cards" }));
+    expect(within(dialog).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopened = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(reopened).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(reopened).getByLabelText("Card search")).toBeTruthy();
   });
 
   it("shows Saving… on a disabled save button and blocks the dialog until the save finishes", async () => {
@@ -2005,6 +2115,19 @@ async function reopenWeeklyAdd(user: ReturnType<typeof userEvent.setup>) {
   });
   await user.click(screen.getByRole("button", { name: "Weekly Add" }));
   return screen.findByRole("dialog", { name: "Weekly Add" });
+}
+
+// Each picks-table row as its cells' text, with the Qty cell as its input's value.
+function weeklyAddPickRows(dialog: HTMLElement) {
+  const table = within(dialog).getByRole("table", { name: "Weekly Add picks" });
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.querySelector("input")?.value ?? cell.textContent)
+    );
 }
 
 function weekTwoSeasonResponse({
