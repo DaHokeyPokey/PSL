@@ -135,9 +135,8 @@ def make_profile_vault_entry(
     card_printing_id: uuid.UUID,
     personal_quantity: int,
     season_floor_quantity: int,
-) -> object:
-    entry_cls = getattr(vault_models, "ProfileVaultEntry")
-    return entry_cls(
+) -> vault_models.ProfileVaultEntry:
+    return vault_models.ProfileVaultEntry(
         id=uuid.uuid4(),
         user_id=user_id,
         card_printing_id=card_printing_id,
