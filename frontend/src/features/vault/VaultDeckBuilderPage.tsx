@@ -203,6 +203,8 @@ export function VaultDeckBuilderPage({
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [isLoadingProfileVault, setIsLoadingProfileVault] = useState(false);
   const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
+  // Bumped by each Season Pool load, so only the latest one may change the pool.
+  const seasonPoolRequestRef = useRef(0);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
@@ -476,9 +478,8 @@ export function VaultDeckBuilderPage({
   }, [isSeasonWorkspace]);
 
   useEffect(() => {
-    // An unloaded pool loads fresh when its pane opens, so only a loaded one re-fetches.
-    // shortcut: a first pool load still in flight when a save lands can show pre-save data; add a request id if seen.
-    if (isSeasonWorkspace && isWorkspaceVaultLoaded && seasonId && currentUserId) {
+    // An unloaded pool loads fresh when its pane opens, so only a loaded or loading one re-fetches.
+    if (isSeasonWorkspace && (isWorkspaceVaultLoaded || isLoadingProfileVault) && seasonId && currentUserId) {
       void loadSeasonPool(seasonId, currentUserId);
     }
   // Runs only when the season page asks for a reload, not on every pool or session change.
@@ -637,28 +638,38 @@ export function VaultDeckBuilderPage({
 
     setIsLoadingProfileVault(true);
     setProfileVaultError(null);
-    try {
-      await loadSeasonPool(seasonId, currentUserId);
-    } finally {
-      setIsLoadingProfileVault(false);
-    }
+    await loadSeasonPool(seasonId, currentUserId);
   }
 
   // Also re-fetches a loaded pool in place, without the loading state, so the pool grid stays up.
+  // Only the latest load commits, success or failure; an older one that answers late changes nothing.
   async function loadSeasonPool(poolSeasonId: string, ownerUserId: string) {
+    const request = ++seasonPoolRequestRef.current;
+    const isLatest = () => seasonPoolRequestRef.current === request;
     try {
       const entries = await loadCompleteCardPool(poolSeasonId, ownerUserId);
+      if (!isLatest()) {
+        return;
+      }
       const nextOwnedCards = entries.map(ownedVaultCardFromSeasonCardPoolEntry);
       setSavedOwnedCards(nextOwnedCards);
       setOwnedCards(nextOwnedCards);
       setIsWorkspaceVaultLoaded(true);
     } catch (caught) {
+      if (!isLatest()) {
+        return;
+      }
       setSavedOwnedCards([]);
       setOwnedCards([]);
       setIsWorkspaceVaultLoaded(false);
       setProfileVaultError(
         safeVaultPersistenceError(caught, "We could not load this Season Pool.")
       );
+    } finally {
+      // A reload that overtakes the first load also ends that load's loading state.
+      if (isLatest()) {
+        setIsLoadingProfileVault(false);
+      }
     }
   }
 
