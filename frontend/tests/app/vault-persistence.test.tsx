@@ -26,7 +26,9 @@ import {
   addSearchCardToVault,
   addSearchCardToDeck,
   createDeckFromHome,
-  normalizedAppStyles
+  normalizedAppStyles,
+  paneContent,
+  submitPaneSearch
 
 } from "./vault-test-support";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -156,6 +158,70 @@ describe("Vault and season persistence", () => {
         })
       );
     });
+  });
+
+  it("shows Loading Vault. while the Vault loads, then lists its cards without a search", async () => {
+    const heldVault: { release?: (response: Response) => void } = {};
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault")
+        ? new Promise<Response>((resolve) => {
+            heldVault.release = resolve;
+          })
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+
+    expect(within(vaultPanel).getByText("Loading Vault.")).toBeTruthy();
+    await waitFor(() => expect(heldVault.release).toBeDefined());
+    await act(async () => heldVault.release?.(jsonResponse(profileVaultEnvelope())));
+
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+  });
+
+  it("narrows the listed Vault only on Search, and Reset lists every card again", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault")
+        ? jsonResponse(
+            profileVaultEnvelope({
+              items: [
+                { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 1, seasonFloorQuantity: 0 },
+                { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+              ]
+            })
+          )
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const searchInput = within(paneContent(vaultPanel)).getByLabelText("Card search") as HTMLInputElement;
+    const resetButton = within(paneContent(vaultPanel)).getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    // Nothing to reset yet: the opening list is the unfiltered one.
+    expect(resetButton.disabled).toBe(true);
+
+    await user.type(searchInput, "Serra");
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    await submitPaneSearch(user, vaultPanel);
+    expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(resetButton.disabled).toBe(false);
+
+    await user.click(resetButton);
+    expect(searchInput.value).toBe("");
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(resetButton.disabled).toBe(true);
   });
 
   it("loads saved profile decks and explicitly saves deck changes", async () => {
@@ -1003,6 +1069,7 @@ describe("Vault and season persistence", () => {
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
     expect(heldLoads).toHaveLength(1);
+    expect(within(poolPanel).getByText("Loading Season Pool.")).toBeTruthy();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
@@ -1660,10 +1727,9 @@ describe("Vault and season persistence", () => {
 
     await user.click(seasonPoolHomeButton);
     const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
-    expect(within(seasonPoolPanel).getByText("Search to show Season Pool cards.")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Season Pool source pages" })).toBeTruthy();
 
-    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    // The pool lists its cards on open, with no search.
     const poolCard = await within(seasonPoolPanel).findByRole("article", { name: cardSummary.name });
     await user.click(within(poolCard).getByRole("checkbox", { name: `Select ${cardSummary.name}` }));
 
@@ -1824,7 +1890,7 @@ async function openWeeklyAddVault({
 }: {
   additionalSets?: SeasonSetFixture[];
   importPreview?: () => Response;
-  // Serves this many Lightning Bolts as the Season Pool and opens it, searched, beside Decks behind Weekly Add.
+  // Serves this many Lightning Bolts as the Season Pool and opens it beside Decks behind Weekly Add.
   pool?: SeasonPoolFixture;
   putResponse?: (body: WeeklyPutBody) => Response | Promise<Response>;
   submission: unknown;
@@ -1869,8 +1935,6 @@ async function openWeeklyAddVault({
   });
   if (pool) {
     await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
-    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
     await user.click(screen.getByRole("button", { name: "Open right Decks" }));
   }
   await user.click(weeklyAddButton);

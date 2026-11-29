@@ -209,10 +209,8 @@ describe("Vault navigation and home", () => {
     expect(paneHeading(rightPaneContent, "Vault")).toBeTruthy();
     expect(queryPaneHeading(rightPaneContent, "Right pane")).toBeNull();
     expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
-    expect(within(vaultPanel).getByText("Search to show Vault cards.")).toBeTruthy();
-    const rightVaultPane = vaultPanel.parentElement as HTMLElement;
-    await user.click(within(rightVaultPane).getByRole("button", { name: "Search" }));
-    expect(within(vaultPanel).getByText("Your Vault is empty.")).toBeTruthy();
+    // The Vault lists on open, with no search, so an empty one says so straight away.
+    expect(await within(vaultPanel).findByText("Your Vault is empty.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Right home" }));
     expect(paneHeading(rightPaneContent, "Right pane")).toBeTruthy();
