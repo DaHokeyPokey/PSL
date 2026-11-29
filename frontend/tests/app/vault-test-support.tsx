@@ -323,6 +323,7 @@ export function profileVaultEnvelope({
     card: ProfileVaultCardFixture;
     personalQuantity: number;
     seasonFloorQuantity: number;
+    seasonHolds?: Array<{ seasonId: string; seasonName: string; quantity: number }>;
   }>;
   personalQuantity?: number;
   seasonFloorQuantity?: number;
@@ -361,7 +362,12 @@ export function profileVaultEnvelope({
         personal_quantity: item.personalQuantity,
         season_floor_quantity: item.seasonFloorQuantity,
         total_quantity: item.personalQuantity + item.seasonFloorQuantity,
-        updated_at: "2026-06-04T12:00:00Z"
+        updated_at: "2026-06-04T12:00:00Z",
+        season_holds: (item.seasonHolds ?? []).map((hold) => ({
+          season_id: hold.seasonId,
+          season_name: hold.seasonName,
+          quantity: hold.quantity
+        }))
       }))
     }
   };

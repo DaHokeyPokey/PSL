@@ -36,15 +36,15 @@ describe("Vault deck builder state helpers", () => {
     expect(profileVaultDraftIsDirty(saved, [saved[0]])).toBe(true);
   });
 
-  it("sorts profile vault save items without mutating cards", () => {
+  it("sorts profile vault save items, with the floors they loaded, without mutating cards", () => {
     const cards = [
-      { cardId: "z", name: "Zephyr", personalQuantity: 1 },
-      { cardId: "a", name: "angel", personalQuantity: 2 }
+      { cardId: "z", name: "Zephyr", personalQuantity: 1, seasonFloorQuantity: 0 },
+      { cardId: "a", name: "angel", personalQuantity: 2, seasonFloorQuantity: 3 }
     ];
 
     expect(profileVaultSaveItems(cards)).toEqual([
-      { cardPrintingId: "a", personalQuantity: 2 },
-      { cardPrintingId: "z", personalQuantity: 1 }
+      { cardPrintingId: "a", personalQuantity: 2, seasonFloorQuantity: 3 },
+      { cardPrintingId: "z", personalQuantity: 1, seasonFloorQuantity: 0 }
     ]);
     expect(cards.map((card) => card.cardId)).toEqual(["z", "a"]);
   });

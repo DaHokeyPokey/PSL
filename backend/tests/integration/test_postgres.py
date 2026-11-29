@@ -3871,6 +3871,7 @@ async def _seed_season_end_vault(sessionmaker: Any) -> SimpleNamespace:
     return SimpleNamespace(
         commissioner_id=commissioner_id,
         season_id=season_id,
+        running_season_id=running_season_id,
         one_id=one_id,
         two_id=two_id,
         season_only=season_only,
@@ -4016,6 +4017,119 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
         assert await _vault_quantities(sessionmaker, world.one_id) == {card: (3, 0)}
 
     integration_loop.run_until_complete(edit_around_the_season_copies())
+
+
+async def _vault_season_holds(
+    sessionmaker: Any, user_id: UUID
+) -> dict[UUID, list[tuple[UUID, str, int]]]:
+    async with sessionmaker() as session:
+        vault = await profile_vault.get_profile_vault(
+            cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
+        )
+        return {
+            item.card.id: [
+                (hold.season_id, hold.season_name, hold.quantity) for hold in item.season_holds
+            ]
+            for item in vault.items
+        }
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_the_vault_lists_each_cards_holds_by_running_season_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def list_holds_around_a_season_end() -> None:
+        world = await _seed_season_end_vault(sessionmaker)
+        ending, running = world.season_id, world.running_season_id
+        async with sessionmaker() as session:
+            seasons = await session.execute(
+                select(Season.id, Season.name).where(Season.id.in_([ending, running]))
+            )
+            names = {season_id: name for season_id, name in seasons}
+
+        # Both finishes of one season add up, and a card two seasons hold lists both.
+        assert await _vault_season_holds(sessionmaker, world.one_id) == {
+            world.season_only: [(ending, names[ending], 3)],
+            world.shared: sorted(
+                [(ending, names[ending], 1), (running, names[running], 2)],
+                key=lambda hold: hold[1],
+            ),
+        }
+
+        async with sessionmaker() as session:
+            await season_services.archive_season(
+                session,
+                season_id=ending,
+                actor_user_id=world.commissioner_id,
+                actor_is_admin=False,
+            )
+        # An ended season holds nothing; only the running season's copies stay listed.
+        assert await _vault_season_holds(sessionmaker, world.one_id) == {
+            world.season_only: [],
+            world.shared: [(running, names[running], 2)],
+        }
+
+    integration_loop.run_until_complete(list_holds_around_a_season_end())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_vault_tab_loaded_before_a_season_end_cannot_save_over_its_moved_copies_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def delete_everything(user_id: UUID) -> list[profile_vault.ProfileVaultSaveItem]:
+        """The save a Vault tab sends to delete every card it shows, with the floors it loaded."""
+        async with sessionmaker() as session:
+            vault = await profile_vault.get_profile_vault(
+                cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
+            )
+            return [
+                profile_vault.ProfileVaultSaveItem(
+                    card_printing_id=item.card.id,
+                    personal_quantity=0,
+                    season_floor_quantity=item.entry.season_floor_quantity,
+                )
+                for item in vault.items
+            ]
+
+    async def save_from_a_stale_tab() -> None:
+        world = await _seed_season_end_vault(sessionmaker)
+        stale_save = await delete_everything(world.one_id)
+        async with sessionmaker() as session:
+            await season_services.archive_season(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.commissioner_id,
+                actor_is_admin=False,
+            )
+        moved = {world.season_only: (4, 0), world.shared: (1, 2)}
+        assert await _vault_quantities(sessionmaker, world.one_id) == moved
+
+        async with sessionmaker() as session:
+            with pytest.raises(profile_vault.ProfileVaultServiceError) as refused:
+                await profile_vault.save_profile_vault(
+                    cast(profile_vault.ProfileVaultDbSession, session),
+                    user_id=world.one_id,
+                    items=stale_save,
+                )
+        assert (refused.value.status_code, refused.value.code) == (409, "profile_vault_stale")
+        # The copies the season end made the player's own are all still there.
+        assert await _vault_quantities(sessionmaker, world.one_id) == moved
+
+        # After a reload the same delete goes through and keeps the running season's 2.
+        fresh_save = await delete_everything(world.one_id)
+        async with sessionmaker() as session:
+            await profile_vault.save_profile_vault(
+                cast(profile_vault.ProfileVaultDbSession, session),
+                user_id=world.one_id,
+                items=fresh_save,
+            )
+        assert await _vault_quantities(sessionmaker, world.one_id) == {world.shared: (0, 2)}
+
+    integration_loop.run_until_complete(save_from_a_stale_tab())
 
 
 _VAULT_SEASON_END_REPAIR_REVISION = "20261129_0032"

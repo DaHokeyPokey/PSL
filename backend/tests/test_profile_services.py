@@ -1046,6 +1046,54 @@ def test_get_profile_vault_returns_saved_items_with_total_quantities() -> None:
     assert result.items[0].total_quantity == 3
 
 
+def test_get_profile_vault_lists_each_cards_holds_by_running_season() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    held_card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    own_card = make_card_printing(set_record.id, name="Shivan Dragon", collector_number="10")
+    held_entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=held_card.id,
+        personal_quantity=0,
+        season_floor_quantity=3,
+    )
+    own_entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=own_card.id,
+        personal_quantity=1,
+        season_floor_quantity=0,
+    )
+    alpha_id = uuid.uuid4()
+    beta_id = uuid.uuid4()
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [(held_entry, held_card, set_record), (own_entry, own_card, set_record)],
+            # The grouped holds query: one row per card and running season.
+            [
+                (held_card.id, alpha_id, "Season Alpha", 2),
+                (held_card.id, beta_id, "Season Beta", 1),
+            ],
+        ]
+    )
+
+    result = asyncio.run(
+        vault_profile_vault.get_profile_vault(
+            cast(vault_profile_vault.ProfileVaultDbSession, db),
+            user_id=user.id,
+        )
+    )
+
+    hold = vault_profile_vault.ProfileVaultSeasonHold
+    assert [item.season_holds for item in result.items] == [
+        (
+            hold(season_id=alpha_id, season_name="Season Alpha", quantity=2),
+            hold(season_id=beta_id, season_name="Season Beta", quantity=1),
+        ),
+        (),
+    ]
+
+
 def test_profile_vault_domain_exports_are_vault_owned() -> None:
     assert profile_services.ProfileVaultSaveItem is vault_profile_vault.ProfileVaultSaveItem
     assert profile_services.ProfileVaultEntryResult is vault_profile_vault.ProfileVaultEntryResult
@@ -1096,6 +1144,7 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
                 (removed_entry, removed_card, removed_set),
                 (kept_entry, kept_card, kept_set),
             ],
+            [],  # no season holds
             [(added_card, added_set)],
         ]
     )
@@ -1112,7 +1161,11 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
             cast(profile_services.ProfileDbSession, db),
             user_id=user.id,
             items=[
-                save_item_cls(card_printing_id=kept_card.id, personal_quantity=0),
+                # The floor this client loaded matches the stored one, so the save goes through.
+                save_item_cls(
+                    card_printing_id=kept_card.id, personal_quantity=0, season_floor_quantity=2
+                ),
+                # A client that sends no floor (an older one) is not checked.
                 save_item_cls(card_printing_id=added_card.id, personal_quantity=1),
             ],
             request_id="req-456",
@@ -1128,6 +1181,66 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     assert items_by_card_id[added_card.id].entry.personal_quantity == 1
     assert items_by_card_id[added_card.id].entry.season_floor_quantity == 0
     assert items_by_card_id[added_card.id].total_quantity == 1
+
+
+@pytest.mark.parametrize(
+    "stored_quantities",
+    [
+        # The season ended after the client loaded, so its 2 copies became personal.
+        (2, 0),
+        # The card is not in the Vault, which counts as a floor of 0.
+        None,
+    ],
+    ids=["floor-changed-since-load", "no-stored-entry"],
+)
+def test_save_profile_vault_refuses_a_save_made_against_an_older_season_floor(
+    stored_quantities: tuple[int, int] | None,
+) -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    stored_rows: list[object] = []
+    entry = None
+    if stored_quantities is not None:
+        entry = make_profile_vault_entry(
+            user_id=user.id,
+            card_printing_id=card.id,
+            personal_quantity=stored_quantities[0],
+            season_floor_quantity=stored_quantities[1],
+        )
+        stored_rows = [(entry, card, set_record)]
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [entry.id] if entry is not None else [],  # the id-ordered row lock
+            stored_rows,
+        ]
+    )
+
+    with pytest.raises(profile_services.ProfileServiceError) as exc_info:
+        asyncio.run(
+            profile_services.save_profile_vault(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                items=[
+                    profile_services.ProfileVaultSaveItem(
+                        card_printing_id=card.id, personal_quantity=0, season_floor_quantity=2
+                    )
+                ],
+                request_id="req-stale",
+            )
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "profile_vault_stale"
+    # Nothing was written: the stored copies are untouched and only the failure is audited.
+    if entry is not None:
+        assert (entry.personal_quantity, entry.season_floor_quantity) == stored_quantities
+    assert db.rollback_count == 1
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [log.metadata_json for log in audit_logs] == [
+        {"reason": "profile_vault_stale", "item_count": 1}
+    ]
 
 
 def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:

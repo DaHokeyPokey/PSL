@@ -1,5 +1,6 @@
 import type { SearchPagination } from "../../api/cards";
 import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
+import type { ProfileVaultSeasonHold } from "../../api/profile";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -45,6 +46,7 @@ export interface OwnedVaultCard extends VaultCardSummary {
   ownershipId: string;
   personalQuantity: number;
   seasonFloorQuantity: number;
+  seasonHolds: ProfileVaultSeasonHold[];
   quantity: number;
 }
 

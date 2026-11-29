@@ -130,6 +130,7 @@ class VaultSummary:
 ProfileVaultSaveItem = vault_profile_vault.ProfileVaultSaveItem
 ProfileVaultEntryResult = vault_profile_vault.ProfileVaultEntryResult
 ProfileVaultResult = vault_profile_vault.ProfileVaultResult
+ProfileVaultSeasonHold = vault_profile_vault.ProfileVaultSeasonHold
 
 
 @dataclass(frozen=True)
@@ -1126,6 +1127,7 @@ __all__ = [
     "ProfileVaultEntryResult",
     "ProfileVaultResult",
     "ProfileVaultSaveItem",
+    "ProfileVaultSeasonHold",
     "VaultSummary",
     "get_avatar_file",
     "get_profile",

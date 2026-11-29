@@ -29,6 +29,7 @@ from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits, routes
+from app.modules.seasons.models import Season
 from app.modules.users.models import User
 from app.modules.vault import profile_vault
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
@@ -133,6 +134,8 @@ def vault() -> Generator[Vault]:
                 CardPrinting,
                 User,
                 ProfileVaultEntry,
+                # The Vault read lists each card's holds by running season.
+                Season,
                 SeasonCardPoolEntry,
                 AuditLog,
             ),

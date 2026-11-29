@@ -74,7 +74,8 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
-                personal_quantity: 3
+                personal_quantity: 3,
+                season_floor_quantity: 1
               }
             ]
           }),
@@ -151,7 +152,8 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
-                personal_quantity: 0
+                personal_quantity: 0,
+                season_floor_quantity: 1
               }
             ]
           }),
@@ -161,14 +163,22 @@ describe("Vault and season persistence", () => {
     });
   });
 
-  it("says how many copies a season pool still holds when Delete cannot remove them", async () => {
+  it("names the seasons that still hold copies when Delete cannot remove them", async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/profile/me/vault")) {
         return jsonResponse(
           profileVaultEnvelope({
             items: [
-              { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 0, seasonFloorQuantity: 3 },
+              {
+                card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+                personalQuantity: 0,
+                seasonFloorQuantity: 3,
+                seasonHolds: [
+                  { quantity: 2, seasonId: "season-alpha", seasonName: "Season Alpha" },
+                  { quantity: 1, seasonId: "season-beta", seasonName: "Season Beta" }
+                ]
+              },
               { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
             ]
           })
@@ -206,8 +216,96 @@ describe("Vault and season persistence", () => {
 
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
-      "3 copies are held by season pools and were not removed."
+      "3 copies are held by Season Alpha and Season Beta and were not removed."
     );
+  });
+
+  it("reloads the Vault and says so when a season changed it after it was loaded", async () => {
+    const heldByAlpha = [{ quantity: 2, seasonId: "season-alpha", seasonName: "Season Alpha" }];
+    let vaultLoads = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse(
+          {
+            error: {
+              code: "profile_vault_stale",
+              message: "Your Vault changed since it was loaded. Reload it and make your change again."
+            }
+          },
+          { status: 409 }
+        );
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        vaultLoads += 1;
+        // Season Alpha ended after the first load, so its 2 copies became the player's own.
+        return jsonResponse(
+          profileVaultEnvelope({
+            items: [
+              vaultLoads === 1
+                ? {
+                    card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+                    personalQuantity: 0,
+                    seasonFloorQuantity: 2,
+                    seasonHolds: heldByAlpha
+                  }
+                : { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 0 },
+              { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+            ]
+          })
+        );
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" }));
+    await waitFor(() => {
+      expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    });
+    await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+
+    await waitFor(() => {
+      expect(within(vaultPanel).getByRole("status").textContent).toBe(
+        "Your Vault changed since it was loaded, for example because a season ended or was cancelled. " +
+          "It has been reloaded; please make your change again."
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/vault",
+      expect.objectContaining({
+        body: JSON.stringify({
+          items: [
+            {
+              card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+              personal_quantity: 0,
+              season_floor_quantity: 2
+            }
+          ]
+        }),
+        method: "PUT"
+      })
+    );
+    // The reloaded Vault replaces the draft: the refused delete is gone, nothing is left to save.
+    expect(vaultLoads).toBe(2);
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(vaultPanel).queryByRole("button", { name: "Discard Vault" })).toBeNull();
   });
 
   it("loads saved profile decks and explicitly saves deck changes", async () => {

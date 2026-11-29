@@ -1898,8 +1898,8 @@ describe("Profile import wizard on the Vault page", () => {
     expect(savedItems).toHaveLength(2);
     expect(savedItems).toEqual(
       expect.arrayContaining([
-        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
-        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5, season_floor_quantity: 0 },
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1, season_floor_quantity: 0 }
       ])
     );
   });

@@ -3936,6 +3936,13 @@
             "title": "Season Floor Quantity",
             "type": "integer"
           },
+          "season_holds": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileVaultSeasonHoldResponse"
+            },
+            "title": "Season Holds",
+            "type": "array"
+          },
           "total_quantity": {
             "title": "Total Quantity",
             "type": "integer"
@@ -3953,7 +3960,8 @@
           "personal_quantity",
           "season_floor_quantity",
           "total_quantity",
-          "updated_at"
+          "updated_at",
+          "season_holds"
         ],
         "title": "ProfileVaultEntryResponse",
         "type": "object"
@@ -4012,6 +4020,18 @@
             "minimum": 0.0,
             "title": "Personal Quantity",
             "type": "integer"
+          },
+          "season_floor_quantity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Floor Quantity"
           }
         },
         "required": [
@@ -4035,6 +4055,30 @@
           "items"
         ],
         "title": "ProfileVaultSaveRequest",
+        "type": "object"
+      },
+      "ProfileVaultSeasonHoldResponse": {
+        "properties": {
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "title": "Season Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season_id",
+          "season_name",
+          "quantity"
+        ],
+        "title": "ProfileVaultSeasonHoldResponse",
         "type": "object"
       },
       "ProfileVaultSummaryResponse": {

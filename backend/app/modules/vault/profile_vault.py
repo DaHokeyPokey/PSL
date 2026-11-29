@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
 
-from sqlalchemy import ColumnElement, delete, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.security import utc_now
@@ -15,8 +15,10 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
+from app.modules.seasons.models import Season
+from app.modules.seasons.shared import ENDED_SEASON_STATUSES
 from app.modules.users.models import User
-from app.modules.vault.models import ProfileVaultEntry
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
 # The quantity columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so an
 # entry's total must fit one.
@@ -45,6 +47,18 @@ class ProfileVaultDbSession(Protocol):
 class ProfileVaultSaveItem:
     card_printing_id: uuid.UUID
     personal_quantity: int
+    # The floor the client loaded. A save against a floor that has changed since is
+    # refused; None (an older client) skips the check.
+    season_floor_quantity: int | None = None
+
+
+@dataclass(frozen=True)
+class ProfileVaultSeasonHold:
+    """Copies of a card that one running season's pool holds in the owner's Vault."""
+
+    season_id: uuid.UUID
+    season_name: str
+    quantity: int
 
 
 @dataclass(frozen=True)
@@ -60,6 +74,7 @@ class ProfileVaultEntryResult:
     entry: ProfileVaultEntry
     card: CardPrinting
     set_record: ScryfallSet
+    season_holds: tuple[ProfileVaultSeasonHold, ...] = ()
 
     @property
     def total_quantity(self) -> int:
@@ -106,6 +121,15 @@ class ProfileVaultValidationError(ProfileVaultServiceError):
         details: dict[str, object] | None = None,
     ) -> None:
         super().__init__(status_code=422, code=code, message=message, details=details)
+
+
+class ProfileVaultStaleError(ProfileVaultServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="profile_vault_stale",
+            message="Your Vault changed since it was loaded. Reload it and make your change again.",
+        )
 
 
 def profile_vault_total_quantity(entry: ProfileVaultEntry) -> int:
@@ -172,10 +196,47 @@ async def _load_profile_vault_results(
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
     )
     rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], result.all())
+    if not rows:
+        return []
+    season_holds = await _load_profile_vault_season_holds(db, user_id=user_id)
     return [
-        ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
+        ProfileVaultEntryResult(
+            entry=entry,
+            card=card,
+            set_record=set_record,
+            season_holds=tuple(season_holds.get(card.id, ())),
+        )
         for entry, card, set_record in rows
     ]
+
+
+async def _load_profile_vault_season_holds(
+    db: ProfileVaultDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> dict[uuid.UUID, list[ProfileVaultSeasonHold]]:
+    """The owner's pool copies per card and running season, in one grouped query."""
+    held_quantity = func.sum(SeasonCardPoolEntry.quantity)
+    result = await db.execute(
+        select(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name, held_quantity)
+        .join(Season, Season.id == SeasonCardPoolEntry.season_id)
+        .where(
+            SeasonCardPoolEntry.user_id == user_id,
+            # The same rule as the Vault floor: an ended season's copies are the player's own.
+            Season.status.not_in(ENDED_SEASON_STATUSES),
+        )
+        .group_by(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name)
+        .having(held_quantity > 0)
+        .order_by(Season.name, Season.id)
+    )
+    holds: dict[uuid.UUID, list[ProfileVaultSeasonHold]] = {}
+    for card_id, season_id, season_name, quantity in result.all():
+        holds.setdefault(card_id, []).append(
+            ProfileVaultSeasonHold(
+                season_id=season_id, season_name=season_name, quantity=int(quantity)
+            )
+        )
+    return holds
 
 
 async def get_profile_vault(
@@ -252,6 +313,15 @@ async def save_profile_vault(
         await _lock_profile_vault_entries(db, ProfileVaultEntry.user_id == user.id)
         existing_results = await _load_profile_vault_results(db, user_id=user.id)
         existing_by_card_id = {result.card.id: result for result in existing_results}
+        # A tab loaded before a season ended or was cancelled would otherwise save over
+        # copies that moved into, or out of, the personal quantity since (#277).
+        for item in items:
+            if item.season_floor_quantity is None:
+                continue
+            existing = existing_by_card_id.get(item.card_printing_id)
+            stored_floor = existing.entry.season_floor_quantity if existing is not None else 0
+            if item.season_floor_quantity != stored_floor:
+                raise ProfileVaultStaleError()
         resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
         entries_to_delete: list[ProfileVaultEntry] = []
         change_metadata: list[dict[str, object]] = []
@@ -548,7 +618,9 @@ __all__ = [
     "ProfileVaultNotFoundError",
     "ProfileVaultResult",
     "ProfileVaultSaveItem",
+    "ProfileVaultSeasonHold",
     "ProfileVaultServiceError",
+    "ProfileVaultStaleError",
     "ProfileVaultValidationError",
     "check_import_row_count",
     "get_profile_vault",

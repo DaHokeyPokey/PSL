@@ -203,6 +203,12 @@ class ProfileVaultCardResponse(BaseModel):
         )
 
 
+class ProfileVaultSeasonHoldResponse(BaseModel):
+    season_id: uuid.UUID
+    season_name: str
+    quantity: int
+
+
 class ProfileVaultEntryResponse(BaseModel):
     id: uuid.UUID
     owner_user_id: uuid.UUID
@@ -211,6 +217,8 @@ class ProfileVaultEntryResponse(BaseModel):
     season_floor_quantity: int
     total_quantity: int
     updated_at: datetime
+    # The running seasons whose pools make up season_floor_quantity.
+    season_holds: list[ProfileVaultSeasonHoldResponse]
 
     @classmethod
     def from_result(cls, result: ProfileVaultEntryResult) -> Self:
@@ -223,6 +231,14 @@ class ProfileVaultEntryResponse(BaseModel):
             season_floor_quantity=entry.season_floor_quantity,
             total_quantity=result.total_quantity,
             updated_at=entry.updated_at,
+            season_holds=[
+                ProfileVaultSeasonHoldResponse(
+                    season_id=hold.season_id,
+                    season_name=hold.season_name,
+                    quantity=hold.quantity,
+                )
+                for hold in result.season_holds
+            ],
         )
 
 
@@ -259,11 +275,14 @@ class ProfileVaultEnvelope(BaseModel):
 class ProfileVaultSaveItemRequest(BaseModel):
     card_printing_id: uuid.UUID
     personal_quantity: int = Field(ge=0)
+    # The season_floor_quantity the client loaded; a changed floor refuses the save (409).
+    season_floor_quantity: int | None = Field(default=None, ge=0)
 
     def to_service_item(self) -> ProfileVaultSaveItem:
         return ProfileVaultSaveItem(
             card_printing_id=self.card_printing_id,
             personal_quantity=self.personal_quantity,
+            season_floor_quantity=self.season_floor_quantity,
         )
 
 

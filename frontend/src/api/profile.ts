@@ -83,12 +83,20 @@ export interface ProfileVaultCard {
   imageUris: Record<string, unknown>;
 }
 
+// Copies of a card that one running season's pool holds; together they make up the floor.
+export interface ProfileVaultSeasonHold {
+  seasonId: string;
+  seasonName: string;
+  quantity: number;
+}
+
 export interface ProfileVaultEntry {
   id: string;
   ownerUserId: string;
   card: ProfileVaultCard;
   personalQuantity: number;
   seasonFloorQuantity: number;
+  seasonHolds: ProfileVaultSeasonHold[];
   totalQuantity: number;
   updatedAt: string;
 }
@@ -101,6 +109,8 @@ export interface ProfileVaultDetail {
 export interface SaveProfileVaultItem {
   cardPrintingId: string;
   personalQuantity: number;
+  // The floor this Vault loaded; the server refuses the save (409) if it has changed since.
+  seasonFloorQuantity: number;
 }
 
 export interface ProfileDetail {
@@ -154,7 +164,8 @@ export async function saveProfileVault(items: SaveProfileVaultItem[]): Promise<P
     body: {
       items: items.map((item) => ({
         card_printing_id: item.cardPrintingId,
-        personal_quantity: item.personalQuantity
+        personal_quantity: item.personalQuantity,
+        season_floor_quantity: item.seasonFloorQuantity
       }))
     },
     method: "PUT"
@@ -243,8 +254,18 @@ function normalizeProfileVaultEntry(value: unknown): ProfileVaultEntry {
     },
     personalQuantity: readNumber(entry, "personal_quantity", INVALID_PROFILE_RESPONSE),
     seasonFloorQuantity: readNumber(entry, "season_floor_quantity", INVALID_PROFILE_RESPONSE),
+    seasonHolds: readArray(entry, "season_holds").map(normalizeProfileVaultSeasonHold),
     totalQuantity: readNumber(entry, "total_quantity", INVALID_PROFILE_RESPONSE),
     updatedAt: readString(entry, "updated_at", INVALID_PROFILE_RESPONSE)
+  };
+}
+
+function normalizeProfileVaultSeasonHold(value: unknown): ProfileVaultSeasonHold {
+  const hold = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    seasonId: readString(hold, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readString(hold, "season_name", INVALID_PROFILE_RESPONSE),
+    quantity: readNumber(hold, "quantity", INVALID_PROFILE_RESPONSE)
   };
 }
 

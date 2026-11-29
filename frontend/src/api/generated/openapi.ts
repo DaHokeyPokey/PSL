@@ -3088,6 +3088,8 @@ export interface components {
             personal_quantity: number;
             /** Season Floor Quantity */
             season_floor_quantity: number;
+            /** Season Holds */
+            season_holds: components["schemas"]["ProfileVaultSeasonHoldResponse"][];
             /** Total Quantity */
             total_quantity: number;
             /**
@@ -3121,11 +3123,25 @@ export interface components {
             card_printing_id: string;
             /** Personal Quantity */
             personal_quantity: number;
+            /** Season Floor Quantity */
+            season_floor_quantity?: number | null;
         };
         /** ProfileVaultSaveRequest */
         ProfileVaultSaveRequest: {
             /** Items */
             items: components["schemas"]["ProfileVaultSaveItemRequest"][];
+        };
+        /** ProfileVaultSeasonHoldResponse */
+        ProfileVaultSeasonHoldResponse: {
+            /** Quantity */
+            quantity: number;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string;
         };
         /** ProfileVaultSummaryResponse */
         ProfileVaultSummaryResponse: {

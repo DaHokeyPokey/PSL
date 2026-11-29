@@ -6,7 +6,8 @@ import type {
   SetStateAction
 } from "react";
 
-import { saveProfileVault } from "../../api/profile";
+import { ApiClientError } from "../../api/client";
+import { loadProfileVault, saveProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { appendCardsToDraft } from "../decks/deckDrafts";
 import {
   addCardsToOwnedVault,
@@ -38,6 +39,26 @@ import type {
 } from "./vaultDeckBuilderTypes";
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
+
+const STALE_VAULT_NOTICE =
+  "Your Vault changed since it was loaded, for example because a season ended or was cancelled. " +
+  "It has been reloaded; please make your change again.";
+
+// Names the running seasons whose pools keep the copies Delete could not remove.
+function heldCopiesNotice(deletedCards: OwnedVaultCard[]): string | null {
+  const heldCopies = deletedCards.reduce((total, ownedCard) => total + ownedCard.seasonFloorQuantity, 0);
+  if (heldCopies === 0) {
+    return null;
+  }
+  const seasonNames = [
+    ...new Set(deletedCards.flatMap((ownedCard) => ownedCard.seasonHolds.map((hold) => hold.seasonName)))
+  ];
+  const holders =
+    seasonNames.length > 0 ? new Intl.ListFormat("en", { type: "conjunction" }).format(seasonNames) : null;
+  return heldCopies === 1
+    ? `1 copy is held by ${holders ?? "a season pool"} and was not removed.`
+    : `${heldCopies} copies are held by ${holders ?? "season pools"} and were not removed.`;
+}
 type SourceModule = Extract<VaultModule, "Search" | "Vault">;
 type SourcePointerDragStart = { ids: string[]; module: SourceModule; x: number; y: number };
 type DeckPointerDragStart = { ids: string[]; x: number; y: number };
@@ -163,15 +184,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   function deleteVaultCards(ownershipIds: string[]) {
     const ownershipIdSet = new Set(ownershipIds);
-    const heldCopies = ownedCards
-      .filter((ownedCard) => ownershipIdSet.has(ownedCard.ownershipId))
-      .reduce((total, ownedCard) => total + ownedCard.seasonFloorQuantity, 0);
     setVaultNotice(
-      heldCopies === 0
-        ? null
-        : heldCopies === 1
-          ? "1 copy is held by a season pool and was not removed."
-          : `${heldCopies} copies are held by season pools and were not removed.`
+      heldCopiesNotice(ownedCards.filter((ownedCard) => ownershipIdSet.has(ownedCard.ownershipId)))
     );
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
@@ -249,21 +263,35 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     );
   }
 
+  function takeSavedVault(vault: ProfileVaultDetail) {
+    const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
+    setSavedOwnedCards(nextOwnedCards);
+    setOwnedCards(nextOwnedCards);
+    setIsWorkspaceVaultLoaded(true);
+    setVaultSelectedCardIds([]);
+    if (submittedVaultFilters) {
+      setSubmittedVaultFilters({ ...submittedVaultFilters });
+    }
+  }
+
   async function handleSaveVault() {
     setIsSavingProfileVault(true);
     setProfileVaultError(null);
     try {
-      const savedVault = await saveProfileVault(profileVaultSaveItems(ownedCards));
-      const nextOwnedCards = savedVault.items.map(ownedVaultCardFromProfileVaultEntry);
-      setSavedOwnedCards(nextOwnedCards);
-      setOwnedCards(nextOwnedCards);
-      setIsWorkspaceVaultLoaded(true);
-      setVaultSelectedCardIds([]);
-      if (submittedVaultFilters) {
-        setSubmittedVaultFilters({ ...submittedVaultFilters });
-      }
+      takeSavedVault(await saveProfileVault(profileVaultSaveItems(ownedCards)));
     } catch (caught) {
-      setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+      if (!(caught instanceof ApiClientError && caught.code === "profile_vault_stale")) {
+        setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
+        return;
+      }
+      // A season ended, was cancelled or added cards since this Vault loaded; the server
+      // refused the whole save, so start over from what it holds now.
+      try {
+        takeSavedVault(await loadProfileVault());
+        setVaultNotice(STALE_VAULT_NOTICE);
+      } catch (reloadCaught) {
+        setProfileVaultError(safeVaultPersistenceError(reloadCaught, "We could not load your Vault."));
+      }
     } finally {
       setIsSavingProfileVault(false);
     }

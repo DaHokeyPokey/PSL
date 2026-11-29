@@ -118,7 +118,8 @@ function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): un
           personal_quantity: personalQuantity,
           season_floor_quantity: seasonFloorQuantity,
           total_quantity: personalQuantity + seasonFloorQuantity,
-          updated_at: "2026-06-04T12:00:00Z"
+          updated_at: "2026-06-04T12:00:00Z",
+          season_holds: [{ season_id: "season-1", season_name: "Season Alpha", quantity: seasonFloorQuantity }]
         }
       ]
     }
@@ -234,6 +235,7 @@ describe("profile API", () => {
       ownerUserId: "user-1",
       personalQuantity: 2,
       seasonFloorQuantity: 1,
+      seasonHolds: [{ quantity: 1, seasonId: "season-1", seasonName: "Season Alpha" }],
       totalQuantity: 3,
       card: {
         collectorNumber: "16",
@@ -250,7 +252,8 @@ describe("profile API", () => {
     const vault = await saveProfileVault([
       {
         cardPrintingId: "card-1",
-        personalQuantity: 3
+        personalQuantity: 3,
+        seasonFloorQuantity: 1
       }
     ]);
 
@@ -261,7 +264,8 @@ describe("profile API", () => {
           items: [
             {
               card_printing_id: "card-1",
-              personal_quantity: 3
+              personal_quantity: 3,
+              season_floor_quantity: 1
             }
           ]
         }),

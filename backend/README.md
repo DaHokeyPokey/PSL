@@ -105,8 +105,8 @@ Public usernames, set at registration and in profile edits, go through `validate
 Current-user routes under `/api/v1/profile`:
 
 - `GET /api/v1/profile/me` - returns the current user's profile aggregate, including assigned titles, selected title, avatar reference, current-season summary, finalized league stats, finalized playoff stats, and the Vault summary.
-- `GET /api/v1/profile/me/vault` - returns the current user's saved profile vault with owner metadata, exact card-printing identity, personal quantity, season-floor quantity, and effective total quantity.
-- `PUT /api/v1/profile/me/vault` - replaces the current user's saved profile vault through an explicit all-or-nothing save payload keyed by exact card printing.
+- `GET /api/v1/profile/me/vault` - returns the current user's saved profile vault with owner metadata, exact card-printing identity, personal quantity, season-floor quantity, effective total quantity, and `season_holds`: the running seasons whose pools make up the floor, as `{season_id, season_name, quantity}`.
+- `PUT /api/v1/profile/me/vault` - replaces the current user's saved profile vault through an explicit all-or-nothing save payload keyed by exact card printing. Each item may carry the `season_floor_quantity` the client loaded; if any differs from the stored floor (no entry counts as 0), the whole save is refused with `409` `profile_vault_stale` and nothing is written.
 - `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
 - `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as image bytes with `image/png`, `image/jpeg`, or `image/webp` content type; accepted images are decoded and deterministically re-encoded server-side with display metadata stripped, EXIF orientation applied, and animation rejected.
 - `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
