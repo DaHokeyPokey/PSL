@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 
@@ -856,6 +856,164 @@ describe("Vault and season persistence", () => {
     );
   });
 
+  it("shows the cards a Weekly Add saves in the open Season Pool and keeps the Decks pane", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const pool = { quantity: 0 };
+    const { decksPanel, dialog, poolPanel, user } = await openWeeklyAddVault({
+      pool,
+      putResponse: () => {
+        pool.quantity = 1;
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          })
+        );
+      },
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(await within(poolPanel).findByText("Your Season Pool is empty.")).toBeTruthy();
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    // Only the pool data refreshes: the same Decks pane stays open beside it.
+    expect(screen.getByRole("region", { name: "Decks" })).toBe(decksPanel);
+  });
+
+  it.each([
+    {
+      change: "lowers",
+      poolAfterSave: 2,
+      poolBeforeSave: 3,
+      poolShows: (panel: HTMLElement) => within(panel).findByLabelText("2 cards in Lightning Bolt stack")
+    },
+    {
+      change: "removes",
+      poolAfterSave: 0,
+      poolBeforeSave: 1,
+      poolShows: (panel: HTMLElement) => within(panel).findByText("Your Season Pool is empty.")
+    }
+  ])("$change the card in the open Season Pool when a Weekly Add pick is taken out", async ({
+    poolAfterSave,
+    poolBeforeSave,
+    poolShows
+  }) => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const pool = { quantity: poolBeforeSave };
+    const { dialog, poolPanel, user } = await openWeeklyAddVault({
+      pool,
+      putResponse: () => {
+        pool.quantity = poolAfterSave;
+        return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+      },
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], WEEKLY_ALLOWANCE)
+    });
+    expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(await poolShows(poolPanel)).toBeTruthy();
+  });
+
+  it("does not reload or change the Season Pool when a Weekly Add save fails", async () => {
+    const pool = { quantity: 1 };
+    const { dialog, fetchMock, poolPanel, user } = await openWeeklyAddVault({
+      pool,
+      putResponse: () =>
+        jsonResponse(
+          { error: { code: "weekly_intake_window_closed", message: "Weekly intake edits are closed for this week." } },
+          { status: 422 }
+        ),
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    const poolLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/card-pools/user-1")).length;
+    const poolLoadsBeforeSave = poolLoads();
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await within(dialog).findByRole("alert");
+
+    expect(poolLoads()).toBe(poolLoadsBeforeSave);
+    expect(within(poolPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  it.each([
+    { outcome: "loads", settle: (load: HeldPoolLoad) => load.release() },
+    { outcome: "fails", settle: (load: HeldPoolLoad) => load.fail() }
+  ])("keeps the newer Season Pool when an older Weekly Add reload $outcome after it", async ({ settle }) => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const pool: SeasonPoolFixture = { quantity: 1 };
+    const poolAfterEachSave = [2, 3];
+    const { dialog, poolPanel, user } = await openWeeklyAddVault({
+      pool,
+      putResponse: () => {
+        pool.quantity = poolAfterEachSave.shift() ?? 0;
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          })
+        );
+      },
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    const heldLoads = holdPoolLoads(pool);
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(1));
+    // A second save of the same week starts a second reload while the first is still out.
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+
+    await settlePoolLoads(() => heldLoads[1]!.release());
+    expect(await within(poolPanel).findByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+    await settlePoolLoads(() => settle(heldLoads[0]!));
+
+    expect(within(poolPanel).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+    expect(within(poolPanel).queryByText("We could not load this Season Pool.")).toBeNull();
+  });
+
+  it("shows the saved Weekly Add in a Season Pool whose first load was still out when the save landed", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const pool: SeasonPoolFixture = { quantity: 1 };
+    const heldLoads = holdPoolLoads(pool);
+    const { dialog, poolPanel, user } = await openWeeklyAddVault({
+      pool,
+      putResponse: () => {
+        pool.quantity = 2;
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          })
+        );
+      },
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(heldLoads).toHaveLength(1);
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText("Weekly Add saved: 1 of 6 cards for week 1");
+    // The first load answers with the pre-save pool, then whatever the save started answers.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    await settlePoolLoads(() => heldLoads.slice(1).forEach((load) => load.release()));
+
+    expect(await within(poolPanel).findByLabelText("2 cards in Lightning Bolt stack")).toBeTruthy();
+  });
+
   it("opens Weekly Add for this week's saved picks when nothing is left to add", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     // As loaded after a reload: the week is used up, so the server marks it ineligible.
@@ -1660,11 +1818,14 @@ function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
 async function openWeeklyAddVault({
   additionalSets = [],
   importPreview,
+  pool,
   putResponse,
   submission
 }: {
   additionalSets?: SeasonSetFixture[];
   importPreview?: () => Response;
+  // Serves this many Lightning Bolts as the Season Pool and opens it, searched, beside Decks behind Weekly Add.
+  pool?: SeasonPoolFixture;
   putResponse?: (body: WeeklyPutBody) => Response | Promise<Response>;
   submission: unknown;
 }) {
@@ -1672,6 +1833,13 @@ async function openWeeklyAddVault({
     const url = requestUrl(input);
     if (url.pathname.endsWith("/imports/preview") && importPreview) {
       return importPreview();
+    }
+    if (pool && url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+      const response = jsonResponse(seasonPoolEnvelope(pool.quantity));
+      return pool.hold ? pool.hold(response) : response;
+    }
+    if (pool && url.pathname.endsWith("/seasons/season-1/decks/user-1")) {
+      return jsonResponse({ decks: [] });
     }
     if (url.pathname.endsWith("/seasons/season-1")) {
       // No start date keeps the current week at 1 whatever the clock says.
@@ -1699,9 +1867,71 @@ async function openWeeklyAddVault({
       true
     );
   });
+  if (pool) {
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const seasonPoolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(within(seasonPoolPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+  }
   await user.click(weeklyAddButton);
   const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-  return { dialog, fetchMock, user };
+  return {
+    decksPanel: screen.queryByRole("region", { name: "Decks" }) as HTMLElement,
+    dialog,
+    fetchMock,
+    poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
+    user
+  };
+}
+
+type SeasonPoolFixture = {
+  quantity: number;
+  hold?: (response: Response) => Promise<Response>;
+};
+
+type HeldPoolLoad = { fail: () => void; release: () => void };
+
+// Holds every later Season Pool load until the test settles it; each answers with the pool as it stood when asked.
+function holdPoolLoads(pool: SeasonPoolFixture): HeldPoolLoad[] {
+  const heldLoads: HeldPoolLoad[] = [];
+  pool.hold = (response) =>
+    new Promise((resolve, reject) => {
+      heldLoads.push({ fail: () => reject(new TypeError("Failed to fetch")), release: () => resolve(response) });
+    });
+  return heldLoads;
+}
+
+// Settles held loads inside act and lets their results reach the page.
+async function settlePoolLoads(settle: () => void) {
+  await act(async () => {
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function seasonPoolEnvelope(quantity: number) {
+  const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+  return {
+    pool: {
+      season_id: "season-1",
+      owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+      items:
+        quantity > 0
+          ? [
+              {
+                id: "season-entry-lightning-bolt",
+                season_id: "season-1",
+                owner_user_id: "user-1",
+                card: boltCard,
+                finish: "nonfoil",
+                quantity,
+                updated_at: "2026-06-05T12:00:00Z"
+              }
+            ]
+          : [],
+      pagination: { limit: 100, offset: 0, has_more: false }
+    }
+  };
 }
 
 async function reopenWeeklyAdd(user: ReturnType<typeof userEvent.setup>) {

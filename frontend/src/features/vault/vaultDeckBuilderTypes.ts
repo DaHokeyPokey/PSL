@@ -101,6 +101,8 @@ export interface VaultSearchResults {
 }
 
 export interface VaultDeckBuilderPageProps {
+  // Bumped by the season page after a Weekly Add save so a loaded Season Pool re-fetches in place.
+  poolReloadKey?: number;
   seasonId?: string;
   workspaceMode?: DeckWorkspaceMode;
 }
