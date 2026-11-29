@@ -14,6 +14,7 @@ from app.modules.decks.services import (
     ProfileDeckCardResult,
     ProfileDeckResult,
     ProfileDeckSaveCard,
+    SeasonDeckMatch,
     SeasonDeckResult,
     SeasonDeckStats,
 )
@@ -283,6 +284,32 @@ class SeasonDeckStatsResponse(BaseModel):
         )
 
 
+class SeasonDeckMatchResponse(BaseModel):
+    match_id: uuid.UUID
+    week_number: int = Field(
+        description="The regular-season week, or the playoff round when is_playoff is true."
+    )
+    is_playoff: bool
+    opponent_display_name: str
+    won: bool
+    game_wins: int
+    game_losses: int
+    played_at: datetime
+
+    @classmethod
+    def from_match(cls, match: SeasonDeckMatch) -> Self:
+        return cls(
+            match_id=match.match_id,
+            week_number=match.week_number,
+            is_playoff=match.is_playoff,
+            opponent_display_name=match.opponent_display_name,
+            won=match.won,
+            game_wins=match.game_wins,
+            game_losses=match.game_losses,
+            played_at=match.played_at,
+        )
+
+
 class SeasonDeckResponse(BaseModel):
     id: uuid.UUID
     season_id: uuid.UUID
@@ -334,6 +361,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
     has_ownership_warnings: bool
     has_copy_limit_warnings: bool
     groups: list[SeasonDeckCardGroupResponse]
+    matches: list[SeasonDeckMatchResponse]
 
     @classmethod
     def from_result(cls, result: SeasonDeckResult) -> Self:
@@ -365,6 +393,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
             has_ownership_warnings=result.has_ownership_warnings,
             has_copy_limit_warnings=result.has_copy_limit_warnings,
             groups=[SeasonDeckCardGroupResponse.from_result(group) for group in result.groups],
+            matches=[SeasonDeckMatchResponse.from_match(match) for match in result.matches],
         )
 
 
@@ -430,6 +459,7 @@ __all__ = [
     "SeasonDeckDetailResponse",
     "SeasonDeckEnvelope",
     "SeasonDeckListEnvelope",
+    "SeasonDeckMatchResponse",
     "SeasonDeckResponse",
     "SeasonDeckStatsResponse",
 ]

@@ -302,7 +302,8 @@ export function DeckLibraryPanel({
                   id: deck.deckId,
                   minimumLegalCardCount: deck.deckSize,
                   name: deck.name,
-                  representativeCard: deck.representativeCard
+                  representativeCard: deck.representativeCard,
+                  stats: deck.stats
                 }}
                 onOpen={openDeck}
               />

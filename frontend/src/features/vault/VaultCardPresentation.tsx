@@ -1690,7 +1690,9 @@ export function mergeSeasonDeckSummaries(currentDecks: VaultDeck[], summaries: S
       ...seasonVaultDeckFromSummary(summary),
       cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
       savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
-      isLoaded: existingDeck?.isLoaded ?? false
+      isLoaded: existingDeck?.isLoaded ?? false,
+      // Summaries carry no match list; keep the one a loaded detail brought.
+      matches: existingDeck?.matches ?? null
     };
   });
   const mergedDeckIds = new Set(mergedDecks.map((deck) => deck.deckId));
@@ -1707,6 +1709,7 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
     isLoaded: false,
     keyCards: summary.keyCards,
     manaCurve: summary.manaCurve,
+    matches: null,
     maxCopiesPerCard: null,
     name: summary.name,
     ownerUserId: null,
@@ -1745,6 +1748,7 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
     isLoaded: false,
     keyCards: summary.keyCards,
     manaCurve: summary.manaCurve,
+    matches: null,
     maxCopiesPerCard: summary.maxCopiesPerCard,
     name: summary.name,
     ownerUserId: summary.ownerUserId,
@@ -1766,6 +1770,7 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
     isLoaded: true,
     keyCards: detail.keyCards,
     manaCurve: detail.manaCurve,
+    matches: detail.matches,
     maxCopiesPerCard: detail.maxCopiesPerCard,
     name: detail.name,
     ownerUserId: detail.ownerUserId,

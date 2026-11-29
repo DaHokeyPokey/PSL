@@ -475,6 +475,7 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
     isLoaded: false,
     keyCards: [],
     manaCurve: EMPTY_CURVE,
+    matches: null,
     maxCopiesPerCard: null,
     name: `Deck ${String(index).padStart(2, "0")}`,
     ownerUserId: "user-1",
@@ -599,6 +600,21 @@ describe("Deck Library table columns, sorting, and pages", () => {
         .getAllByRole("option")
         .map((option) => option.textContent)
     ).toEqual(["Library order", "Deck name", "Card count", "Last updated"]);
+  });
+
+  it("shows the record and match win rate on played season deck boxes only", () => {
+    const boxText = (library: HTMLElement, deckName: string) =>
+      within(library).getByRole("button", { name: new RegExp(`^${deckName}.*cards`) }).textContent;
+    const season = renderPanel({ decks: SEASON_DECKS, isSeasonWorkspace: true, libraryView: "grid" });
+
+    expect(boxText(season.library, "Aggro")).toContain("2-1 · 67%");
+    expect(boxText(season.library, "Delver")).toContain("3-0 · 100%");
+    // No matches, no record.
+    expect(boxText(season.library, "Control")).not.toContain("·");
+    season.view.unmount();
+
+    const profile = renderPanel({ decks: SEASON_DECKS.map((deck) => ({ ...deck, stats: null })), libraryView: "grid" });
+    expect(boxText(profile.library, "Aggro")).not.toContain("·");
   });
 
   it("sorts from headers in both directions, sets aria-sort, and keeps the sort dropdown in step", async () => {

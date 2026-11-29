@@ -1316,6 +1316,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSearchingSourceCards,
     isSeasonWorkspace,
     isWorkspaceVaultLoaded,
+    seasonId: seasonId ?? null,
     libraryDensity,
     setLibraryDensity,
     vaultCardView,

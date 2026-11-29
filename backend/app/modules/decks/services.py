@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
@@ -59,9 +59,12 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonResultSubmission,
     SeasonSchedule,
+    SeasonScheduleKind,
+    SeasonScheduleRound,
     SeasonScheduleStatus,
 )
 from app.modules.seasons.standings import is_standings_participant
+from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
 from app.modules.vault.services import _load_allowed_season_set_ids
 
@@ -94,6 +97,19 @@ class SeasonDeckStats:
 
 
 @dataclass(frozen=True)
+class SeasonDeckMatch:
+    match_id: uuid.UUID
+    # The regular-season week, or the playoff round when is_playoff.
+    week_number: int
+    is_playoff: bool
+    opponent_display_name: str
+    won: bool
+    game_wins: int
+    game_losses: int
+    played_at: datetime
+
+
+@dataclass(frozen=True)
 class SeasonDeckResult:
     deck: SeasonDeck
     season: Season
@@ -111,6 +127,8 @@ class SeasonDeckResult:
     key_cards: tuple[tuple[CardPrinting, ScryfallSet], ...] = ()
     mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
     stats: SeasonDeckStats = SeasonDeckStats()
+    # Loaded for the deck detail only; summaries leave it empty.
+    matches: tuple[SeasonDeckMatch, ...] = ()
 
 
 class SeasonDeckServiceError(Exception):
@@ -297,29 +315,42 @@ async def _load_season_deck_summary_metadata(
     }
 
 
-async def _load_season_deck_stats(
+async def _load_season_deck_matches(
     db: DeckDbSession,
     *,
     user_id: uuid.UUID,
     deck_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, SeasonDeckStats]:
+) -> dict[uuid.UUID, list[SeasonDeckMatch]]:
+    """The matches each deck counts, by week then time; deck stats and the deck's match list."""
     if not deck_ids:
         return {}
 
     player_one = aliased(SeasonParticipant)
     player_two = aliased(SeasonParticipant)
+    opponent = aliased(User)
+    opponent_user_id = case(
+        (SeasonMatch.player_one_user_id == user_id, SeasonMatch.player_two_user_id),
+        else_=SeasonMatch.player_one_user_id,
+    )
     result = await db.execute(
         select(
             SeasonResultSubmission,
             SeasonMatchResult,
             SeasonMatch,
             SeasonSchedule.status,
+            SeasonSchedule.kind,
+            SeasonScheduleRound.round_number,
+            # The name columns only; the opponent's account row stays unloaded.
+            opponent.display_name,
+            opponent.username,
             player_one,
             player_two,
         )
         .join(SeasonMatchResult, SeasonMatchResult.match_id == SeasonResultSubmission.match_id)
         .join(SeasonMatch, SeasonMatch.id == SeasonResultSubmission.match_id)
         .join(SeasonSchedule, SeasonSchedule.id == SeasonMatch.schedule_id)
+        .join(SeasonScheduleRound, SeasonScheduleRound.id == SeasonMatch.round_id)
+        .join(opponent, opponent.id == opponent_user_id)
         .join(player_one, player_one.id == SeasonMatch.player_one_participant_id)
         .join(player_two, player_two.id == SeasonMatch.player_two_participant_id)
         .where(
@@ -334,14 +365,28 @@ async def _load_season_deck_stats(
                 SeasonMatchResult,
                 SeasonMatch,
                 SeasonScheduleStatus,
+                SeasonScheduleKind,
+                int,
+                str | None,
+                str,
                 SeasonParticipant,
                 SeasonParticipant,
             ]
         ],
         result.all(),
     )
-    stats_by_deck_id: dict[uuid.UUID, SeasonDeckStats] = {}
-    for submission, match_result, match, schedule_status, *players in rows:
+    matches_by_deck_id: dict[uuid.UUID, list[SeasonDeckMatch]] = defaultdict(list)
+    for (
+        submission,
+        match_result,
+        match,
+        schedule_status,
+        schedule_kind,
+        round_number,
+        opponent_display_name,
+        opponent_username,
+        *players,
+    ) in rows:
         # Standings count confirmed and forfeit results; a forfeit plays no games, so it is left out.
         # Only the player's submission for the resolved attempt names the deck they used.
         # Same participant rule as standings; both players are on this match's schedule.
@@ -359,25 +404,56 @@ async def _load_season_deck_stats(
             or match_result.player_two_game_wins is None
         ):
             continue
-        won = match_result.winner_user_id == user_id
-        games_won, games_lost = (
+        game_wins, game_losses = (
             (match_result.player_one_game_wins, match_result.player_two_game_wins)
             if match.player_one_user_id == user_id
             else (match_result.player_two_game_wins, match_result.player_one_game_wins)
         )
-        current = stats_by_deck_id.get(submission.season_deck_id, SeasonDeckStats())
-        stats_by_deck_id[submission.season_deck_id] = SeasonDeckStats(
-            match_wins=current.match_wins + (1 if won else 0),
-            match_losses=current.match_losses + (0 if won else 1),
-            game_wins=current.game_wins + games_won,
-            game_losses=current.game_losses + games_lost,
-            last_played_at=(
-                submission.submitted_at
-                if current.last_played_at is None
-                else max(current.last_played_at, submission.submitted_at)
+        matches_by_deck_id[submission.season_deck_id].append(
+            SeasonDeckMatch(
+                match_id=match.id,
+                week_number=round_number,
+                is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
+                # The name the app shows for a player everywhere else.
+                opponent_display_name=opponent_display_name or opponent_username,
+                won=match_result.winner_user_id == user_id,
+                game_wins=game_wins,
+                game_losses=game_losses,
+                played_at=submission.submitted_at,
+            )
+        )
+    # Playoff rounds restart at 1, so the regular season comes first.
+    return {
+        deck_id: sorted(
+            matches,
+            key=lambda deck_match: (
+                deck_match.is_playoff,
+                deck_match.week_number,
+                deck_match.played_at,
             ),
         )
-    return stats_by_deck_id
+        for deck_id, matches in matches_by_deck_id.items()
+    }
+
+
+def _season_deck_stats(matches: list[SeasonDeckMatch]) -> SeasonDeckStats:
+    return SeasonDeckStats(
+        match_wins=sum(1 for deck_match in matches if deck_match.won),
+        match_losses=sum(1 for deck_match in matches if not deck_match.won),
+        game_wins=sum(deck_match.game_wins for deck_match in matches),
+        game_losses=sum(deck_match.game_losses for deck_match in matches),
+        last_played_at=max((deck_match.played_at for deck_match in matches), default=None),
+    )
+
+
+async def _load_season_deck_stats(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, SeasonDeckStats]:
+    matches_by_deck_id = await _load_season_deck_matches(db, user_id=user_id, deck_ids=deck_ids)
+    return {deck_id: _season_deck_stats(matches) for deck_id, matches in matches_by_deck_id.items()}
 
 
 async def _load_season_card_pool_entries(
@@ -470,7 +546,7 @@ def _build_season_deck_result(
     season: Season,
     detail_rows: list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]],
     season_pool_entries: list[SeasonCardPoolEntry],
-    stats: SeasonDeckStats,
+    matches: list[SeasonDeckMatch],
 ) -> SeasonDeckResult:
     owned_quantity_by_printing_id: dict[uuid.UUID, int] = defaultdict(int)
     for entry in season_pool_entries:
@@ -501,7 +577,8 @@ def _build_season_deck_result(
         color_identity=summary_metadata.color_identity,
         key_cards=summary_metadata.key_cards,
         mana_curve=summary_metadata.mana_curve,
-        stats=stats,
+        stats=_season_deck_stats(matches),
+        matches=tuple(matches),
     )
 
 
@@ -748,7 +825,7 @@ async def get_season_deck(
         user_id=owner_user_id,
         card_printing_ids={card.id for _, card, _ in detail_rows},
     )
-    stats_by_deck_id = await _load_season_deck_stats(
+    matches_by_deck_id = await _load_season_deck_matches(
         db,
         user_id=owner_user_id,
         deck_ids=[deck.id],
@@ -758,7 +835,7 @@ async def get_season_deck(
         season=season,
         detail_rows=detail_rows,
         season_pool_entries=season_pool_entries,
-        stats=stats_by_deck_id.get(deck.id, SeasonDeckStats()),
+        matches=matches_by_deck_id.get(deck.id, []),
     )
 
 
@@ -873,7 +950,7 @@ async def save_season_deck_cards(
             user_id=actor_user_id,
             card_printing_ids={card.id for _, card, _ in final_rows},
         )
-        stats_by_deck_id = await _load_season_deck_stats(
+        matches_by_deck_id = await _load_season_deck_matches(
             db,
             user_id=actor_user_id,
             deck_ids=[deck.id],
@@ -883,7 +960,7 @@ async def save_season_deck_cards(
             season=season,
             detail_rows=final_rows,
             season_pool_entries=season_pool_entries,
-            stats=stats_by_deck_id.get(deck.id, SeasonDeckStats()),
+            matches=matches_by_deck_id.get(deck.id, []),
         )
         await write_audit_event(
             db,
@@ -1215,6 +1292,7 @@ __all__ = [
     "ProfileDeckSaveCard",
     "ProfileDeckServiceError",
     "ProfileDeckValidationError",
+    "SeasonDeckMatch",
     "SeasonDeckNotFoundError",
     "SeasonDeckResult",
     "SeasonDeckServiceError",
