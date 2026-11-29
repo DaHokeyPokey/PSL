@@ -531,12 +531,14 @@ async def _sync_profile_vault_floor(
     timestamp: datetime,
 ) -> dict[str, int | str]:
     """Set the profile vault floor to the season pool total; return the audit metadata."""
-    season_floor_quantity = await _load_total_season_floor_quantity(
+    # The row lock first, then the sum in a new statement: under READ COMMITTED the sum then
+    # sees whatever the writer we waited for committed, such as another season ending (#277).
+    profile_entry = await _load_profile_vault_entry(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card_printing_id,
     )
-    profile_entry = await _load_profile_vault_entry(
+    season_floor_quantity = await _load_total_season_floor_quantity(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card_printing_id,

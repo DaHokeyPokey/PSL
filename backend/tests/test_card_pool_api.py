@@ -652,8 +652,8 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [(card.id, CardFinish.NONFOIL, 2)],
             [(card, set_record)],
             [pool_entry],
-            [1],
             [profile_entry],
+            [1],
             [(card.id, CardFinish.NONFOIL, 1)],
             [(card, set_record)],
             [1],
@@ -978,7 +978,7 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [(card, set_record)], [], [5], []]
+        execute_results=[[season], [participant], [(card, set_record)], [], [], [5]]
     )
 
     result = asyncio.run(
@@ -1040,8 +1040,8 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [0],
             [0],
             [],
-            [3],
             [],
+            [3],
         ]
     )
 
@@ -1332,8 +1332,8 @@ def test_record_commissioner_weekly_adjustment_after_week_end_updates_owner_tota
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
-            [5],
             [profile_entry],
+            [5],
         ]
     )
 
@@ -1410,8 +1410,8 @@ def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
-            [0],
             [profile_entry],
+            [0],
             [],
         ]
     )
@@ -1466,8 +1466,8 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
             [owner_participant],
             [(card, set_record)],
             [],
-            [4],
             [],
+            [4],
         ]
     )
 
@@ -1528,8 +1528,8 @@ def test_update_card_pool_entry_allows_admin_without_membership_to_edit_member()
             [owner_participant],
             [(card, set_record)],
             [],
-            [1],
             [profile_entry],
+            [1],
         ]
     )
 
@@ -1576,8 +1576,8 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             [actor_participant],
             [(card, set_record)],
             [pool_entry],
-            [1],
             [profile_entry],
+            [1],
         ]
     )
 
@@ -1634,8 +1634,8 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             [actor_participant],
             [(card, set_record)],
             [pool_entry],
-            [0],
             [profile_entry],
+            [0],
             [],
         ]
     )

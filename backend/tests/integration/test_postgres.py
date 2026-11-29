@@ -32,7 +32,7 @@ from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
-from app.modules.auth.models import AccountActionToken, AccountActionTokenType
+from app.modules.auth.models import AccountActionToken, AccountActionTokenType, GlobalRole
 from app.modules.auth.sessions import create_user_session
 from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.enums import CardFinish
@@ -90,7 +90,11 @@ from app.modules.seasons.models import (
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import profile_vault
 from app.modules.vault import services as vault_services
-from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+)
 from tests.support.season_api_fixtures import _season_deck
 
 pytestmark = pytest.mark.integration
@@ -4279,6 +4283,125 @@ def test_a_vault_tab_loaded_before_another_tabs_save_cannot_overwrite_it_in_post
         assert await _vault_quantities(sessionmaker, world.one_id) == after_tab_a
 
     integration_loop.run_until_complete(save_from_two_tabs())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_an_intake_in_another_season_during_a_season_end_keeps_the_vault_floor_right_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review R5 on #277: an intake's floor sum taken before it waits for the Vault row would
+    # still count the ending season's copies the season end has just made personal.
+    sessionmaker = db_session.get_sessionmaker()
+    lock_vault_entries = profile_vault._lock_profile_vault_entries
+    season_end_locked_the_vault = asyncio.Event()
+    resume_season_end = asyncio.Event()
+
+    async def pause_after_the_first_vault_prelock(*args: Any, **kwargs: Any) -> None:
+        await lock_vault_entries(*args, **kwargs)
+        if not season_end_locked_the_vault.is_set():
+            season_end_locked_the_vault.set()
+            await resume_season_end.wait()
+
+    async def race() -> SimpleNamespace:
+        world = await _seed_season_end_vault(sessionmaker)
+        ending, running = world.season_id, world.running_season_id
+        # One Vault row both seasons hold: 3 from the ending season, 2 from the running one.
+        (card,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            set_id = await session.scalar(select(CardPrinting.set_id).where(CardPrinting.id == card))
+            await session.execute(
+                update(Season).where(Season.id == running).values(selected_set_id=set_id)
+            )
+            session.add(
+                SeasonParticipant(
+                    season_id=running,
+                    user_id=world.one_id,
+                    role=SeasonParticipantRole.MEMBER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=datetime.now(UTC),
+                )
+            )
+            session.add_all(
+                [
+                    _pool_entry(ending, world.one_id, card, CardFinish.NONFOIL, 3),
+                    _pool_entry(running, world.one_id, card, CardFinish.NONFOIL, 2),
+                    _vault_entry(world.one_id, card, 0, 5),
+                    SeasonCardPoolWeeklyIntakeEntry(
+                        season_id=ending,
+                        user_id=world.one_id,
+                        week_number=1,
+                        card_printing_id=card,
+                        finish=CardFinish.NONFOIL,
+                        quantity_delta=3,
+                        entry_type="player_add",
+                        created_by_user_id=world.one_id,
+                    ),
+                ]
+            )
+
+        async def end_the_season() -> None:
+            async with sessionmaker() as session:
+                await season_services.archive_season(
+                    session,
+                    season_id=ending,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                )
+
+        async def add_one_in_the_running_season() -> None:
+            async with sessionmaker() as session:
+                await vault_services.record_commissioner_weekly_adjustment(
+                    session,
+                    season_id=running,
+                    actor_user_id=world.commissioner_id,
+                    actor_global_roles=(GlobalRole.ADMIN,),
+                    owner_user_id=world.one_id,
+                    week_number=1,
+                    card_printing_id=card,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=1,
+                )
+
+        monkeypatch.setattr(
+            vault_services, "_lock_profile_vault_entries", pause_after_the_first_vault_prelock
+        )
+        # The season end holds the Vault row, its ended status flushed but not committed.
+        ending_the_season = asyncio.create_task(end_the_season())
+        await asyncio.wait_for(season_end_locked_the_vault.wait(), timeout=30)
+        # The intake flushes its pool row, then waits for the Vault row.
+        adding = asyncio.create_task(add_one_in_the_running_season())
+        await _wait_for_a_blocked_connection(sessionmaker)
+        resume_season_end.set()
+        await ending_the_season
+        await adding
+
+        async with sessionmaker() as session:
+            ending_pool = await session.scalar(
+                select(func.sum(SeasonCardPoolEntry.quantity)).where(
+                    SeasonCardPoolEntry.season_id == ending,
+                    SeasonCardPoolEntry.card_printing_id == card,
+                )
+            )
+            ending_intake_rows = await session.scalar(
+                select(func.count())
+                .select_from(SeasonCardPoolWeeklyIntakeEntry)
+                .where(
+                    SeasonCardPoolWeeklyIntakeEntry.season_id == ending,
+                    SeasonCardPoolWeeklyIntakeEntry.card_printing_id == card,
+                )
+            )
+        vault = await _vault_quantities(sessionmaker, world.one_id)
+        return SimpleNamespace(
+            card_vault=vault[card], ending_pool=ending_pool, ending_intake_rows=ending_intake_rows
+        )
+
+    outcome = integration_loop.run_until_complete(race())
+
+    # The ended season's 3 are personal once; the floor is only the running season's 2 + 1.
+    assert outcome.card_vault == (3, 3)
+    # The ended season keeps its pool and intake rows for its history.
+    assert (outcome.ending_pool, outcome.ending_intake_rows) == (3, 1)
 
 
 _VAULT_SEASON_END_REPAIR_REVISION = "20261129_0032"
