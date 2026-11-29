@@ -882,6 +882,42 @@ describe("Vault and season persistence", () => {
     expect((within(wizard).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it.each([
+    {
+      cap: "week",
+      allowance: { allowance_cards: 5, submitted_cards: 0, remaining_cards: 5, season_submitted_cards: 0, season_remaining_cards: 84 },
+      totals: "Import total: 2 cards. 1 left this week, 80 left this season."
+    },
+    {
+      cap: "season",
+      allowance: { allowance_cards: 6, submitted_cards: 0, remaining_cards: 6, season_submitted_cards: 79, season_remaining_cards: 5 },
+      totals: "Import total: 2 cards. 2 left this week, 1 left this season."
+    }
+  ])("counts unsaved Weekly Add picks against what an import may add this $cap", async ({ allowance, cap, totals }) => {
+    const { dialog, user } = await openWeeklyAddVault({
+      importPreview: () =>
+        jsonResponse(
+          weeklyAddPreviewEnvelope([previewRow(1, 2, importPrinting("ornithopter-m10-221", "Ornithopter", ["nonfoil"]))])
+        ),
+      submission: weeklySubmissionEnvelope([], allowance)
+    });
+    // Four picks not saved yet leave 1 card to import.
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
+    await user.clear(boltQuantity);
+    await user.type(boltQuantity, "4");
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "2 Ornithopter");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+
+    expect(await within(wizard).findByText(totals)).toBeTruthy();
+    expect(within(wizard).getByText(`Too many cards to import: 1 left this ${cap}.`)).toBeTruthy();
+    expect((within(wizard).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("never searches the previous season's sets after switching seasons on the same page", async () => {
     let releaseSeasonB: () => void = () => {};
     const seasonBLoad = new Promise<void>((resolve) => {

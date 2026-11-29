@@ -683,6 +683,30 @@ def test_weekly_add_preview_is_not_found_for_a_non_member(
     assert parse_calls == []
 
 
+def test_weekly_add_file_preview_checks_the_membership_before_reading_the_body(
+    catalog: Catalog, season: WeeklyAddSeason, parse_calls: list[object]
+) -> None:
+    async def receive() -> Message:
+        raise AssertionError("the request body was read")
+
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(
+            routes.preview_file_import(
+                _request(receive),
+                ImportDestination.SEASON_WEEKLY_ADD,
+                filename="deck.txt",
+                worksheet=None,
+                season_id=season.id,
+                # The write permission, but neither an active member nor an admin (D-040).
+                context=_verified_context(permissions=("season_vault.write",)),
+                db=catalog.db,
+            )
+        )
+
+    assert (caught.value.status_code, caught.value.code) == (404, "card_pool_not_found")
+    assert parse_calls == []
+
+
 def test_weekly_add_preview_is_open_to_an_admin_outside_the_season(
     catalog: Catalog, season: WeeklyAddSeason
 ) -> None:
