@@ -934,7 +934,7 @@ class SeasonPlayoffBracket(Base):
     __tablename__ = "season_playoff_brackets"
     __table_args__ = (
         UniqueConstraint("season_id", name="season_playoff_brackets_season_uq"),
-        CheckConstraint("size IN (2, 4, 6, 8)", name="season_playoff_brackets_size_ck"),
+        CheckConstraint("size BETWEEN 2 AND 17", name="season_playoff_brackets_size_ck"),
         Index("season_playoff_brackets_season_status_idx", "season_id", "status"),
         Index("season_playoff_brackets_schedule_idx", "schedule_id"),
     )

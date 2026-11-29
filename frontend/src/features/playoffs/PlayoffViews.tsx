@@ -34,6 +34,8 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
+const PLAY_IN_STAGE = "play_in";
+
 interface PlayoffPanelProps {
   participants: SeasonParticipant[];
   season: SeasonDetail;
@@ -710,7 +712,9 @@ function PlayoffBracketSurface({
   showMatchLinks?: boolean;
 }) {
   const groupedMatches = groupMatchesByRound(bracket.matches);
-  const hasSixPlayerByes = bracket.size === 6;
+  const byeSeeds = firstRoundByeSeeds(bracket);
+  // A play-in takes the first playoff week, so the bracket's own rounds count from the next one.
+  const playInRounds = bracket.matches.some((match) => match.bracketStage === PLAY_IN_STAGE) ? 1 : 0;
   return (
     <section
       className={compact ? "psl-playoff-surface is-compact" : "psl-commissioner-panel psl-playoff-surface"}
@@ -728,8 +732,8 @@ function PlayoffBracketSurface({
         </div>
       ) : null}
 
-      {hasSixPlayerByes ? (
-        <div className="notification is-info is-light">Seeds 1 and 2 have first-round byes.</div>
+      {byeSeeds.length > 0 ? (
+        <div className="notification is-info is-light">{byeNotice(byeSeeds)}</div>
       ) : null}
 
       <FinalPlacements bracket={bracket} participants={participants} />
@@ -745,7 +749,9 @@ function PlayoffBracketSurface({
       <div className="psl-playoff-round-list">
         {groupedMatches.map(([roundNumber, matches]) => (
           <article className="psl-playoff-round" key={roundNumber}>
-            <h4 className="title is-6">Round {roundNumber}</h4>
+            <h4 className="title is-6">
+              {roundNumber <= playInRounds ? "Play-in" : `Round ${roundNumber - playInRounds}`}
+            </h4>
             <div className="psl-playoff-match-list">
               {matches.map((match) => (
                 <PlayoffMatchCard
@@ -936,6 +942,31 @@ function groupMatchesByRound(matches: PlayoffMatch[]): Array<[number, PlayoffMat
       roundNumber,
       [...roundMatches].sort((first, second) => first.matchNumber - second.matchNumber)
     ] as [number, PlayoffMatch[]]);
+}
+
+// Seeds that play neither the play-in nor the bracket's first round, read from the generated matches.
+function firstRoundByeSeeds(bracket: PlayoffBracket): number[] {
+  const bracketMatches = bracket.matches.filter((match) => match.bracketStage !== PLAY_IN_STAGE);
+  if (bracketMatches.length === 0) {
+    return [];
+  }
+  const firstRound = Math.min(...bracketMatches.map((match) => match.roundNumber));
+  const playingSeeds = new Set(
+    bracket.matches
+      .filter((match) => match.bracketStage === PLAY_IN_STAGE || match.roundNumber === firstRound)
+      .flatMap((match) => [match.playerOneSeedNumber, match.playerTwoSeedNumber])
+  );
+  return sortedSeeds(bracket)
+    .map((seed) => seed.seedNumber)
+    .filter((seedNumber) => !playingSeeds.has(seedNumber));
+}
+
+function byeNotice(seedNumbers: number[]): string {
+  if (seedNumbers.length === 1) {
+    return `Seed ${seedNumbers[0]} has a first-round bye.`;
+  }
+  const leading = seedNumbers.slice(0, -1).join(", ");
+  return `Seeds ${leading} and ${seedNumbers[seedNumbers.length - 1]} have first-round byes.`;
 }
 
 function participantName(userId: string, participants: SeasonParticipant[]): string {

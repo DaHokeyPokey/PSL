@@ -26,10 +26,12 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.seasons.snapshots import (
+    _build_leaderboard_snapshot,
     capture_final_snapshot,
     capture_weekly_snapshot,
     get_weekly_snapshot_standings,
 )
+from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
@@ -988,3 +990,25 @@ def test_final_snapshot_is_idempotent_for_season() -> None:
     assert db.flush_count == 0
     assert db.commit_count == 0
     assert db.rollback_count == 0
+
+
+def test_snapshot_leaderboard_seeds_every_player_regardless_of_playoff_slots() -> None:
+    rows = tuple(
+        StandingRow(
+            rank=rank,
+            user=_user(username=f"player-{rank}"),
+            match_wins=3 - rank,
+            match_losses=rank - 1,
+            game_wins=0,
+            total_points=3 * (3 - rank),
+        )
+        for rank in range(1, 4)
+    )
+
+    leaderboard = _build_leaderboard_snapshot(rows)
+
+    assert [(entry["seed_number"], entry["username"]) for entry in leaderboard] == [
+        (1, "player-1"),
+        (2, "player-2"),
+        (3, "player-3"),
+    ]

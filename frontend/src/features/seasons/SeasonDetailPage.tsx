@@ -28,6 +28,7 @@ import { CardPoolDetail, loadCardPool } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
+import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
@@ -444,6 +445,9 @@ export function SeasonDetailPage() {
             onSearchSets={handleSetSearch}
             onSelectSet={handleSelectSet}
             onSetSearchQueryChange={setSetSearchQuery}
+            playoffFormat={playoffFormatSummary(
+              playoffPlayerCount(season, numberField(settingsForm.participantLimit, 8))
+            )}
             setSearchQuery={setSearchQuery}
             setSearchResults={setSearchResults}
           />
@@ -522,7 +526,7 @@ function CurrentSeasonOverview({
           value={`${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
             season.playoffEndDate
           )}`}
-          detail={`${season.playoffSlots} single-elimination slots planned.`}
+          detail={playoffFormatSummary(playoffPlayerCount(season))}
         />
         <SeasonOverviewItem
           label="Deck rules"
@@ -880,6 +884,7 @@ function SeasonSettingsFields({
   onSearchSets,
   onSelectSet,
   onSetSearchQueryChange,
+  playoffFormat,
   setSearchQuery,
   setSearchResults
 }: {
@@ -889,6 +894,7 @@ function SeasonSettingsFields({
   onSearchSets: () => void;
   onSelectSet: (set: SetSearchItem) => void;
   onSetSearchQueryChange: (query: string) => void;
+  playoffFormat: string;
   setSearchQuery: string;
   setSearchResults: SetSearchResponse | null;
 }) {
@@ -1098,17 +1104,8 @@ function SeasonSettingsFields({
           />
         </div>
         <div className="column">
-          <label className="label" htmlFor="playoff-slots">
-            Playoff slots
-          </label>
-          <input
-            className="input"
-            id="playoff-slots"
-            min={2}
-            onChange={(event) => update("playoffSlots", event.target.value)}
-            type="number"
-            value={form.playoffSlots}
-          />
+          <span className="label">Playoff format</span>
+          <p>{playoffFormat}</p>
         </div>
       </div>
     </>

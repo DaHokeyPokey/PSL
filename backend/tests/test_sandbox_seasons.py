@@ -38,7 +38,7 @@ def _midday(day: date) -> datetime:
 
 
 def _boundary_season() -> Season:
-    # Twelve full weeks, then 4-slot playoffs with no stored end: the derived end is 2026-09-09.
+    # Twelve full weeks, then 4-player playoffs with no stored end: the derived end is 2026-09-09.
     return _season(
         uuid.uuid4(),
         uuid.uuid4(),
@@ -47,7 +47,7 @@ def _boundary_season() -> Season:
         season_end_date=date(2026, 8, 23),
         playoff_start_date=date(2026, 9, 1),
         playoff_end_date=None,
-        playoff_slots=4,
+        participant_limit=4,
     )
 
 

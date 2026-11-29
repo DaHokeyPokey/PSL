@@ -10,6 +10,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import services as season_services
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
     SeasonInvite,
@@ -749,3 +750,101 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
     assert audit_logs[0].metadata_json["snapshot_hooks"] == ["regular_season", "playoffs"]
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+@pytest.mark.parametrize(
+    ("player_count", "playoff_end_date"),
+    [
+        (2, date(2099, 9, 8)),
+        (3, date(2099, 9, 15)),
+        (4, date(2099, 9, 15)),
+        (5, date(2099, 9, 22)),
+        (6, date(2099, 9, 22)),
+        (8, date(2099, 9, 22)),
+        (9, date(2099, 9, 29)),
+        (16, date(2099, 9, 29)),
+        (17, date(2099, 10, 6)),
+    ],
+)
+def test_derived_playoff_end_date_counts_every_playoff_week_including_a_play_in(
+    player_count: int,
+    playoff_end_date: date,
+) -> None:
+    assert (
+        season_services.derive_playoff_end_date(
+            playoff_start_date=date(2099, 9, 7),
+            player_count=player_count,
+        )
+        == playoff_end_date
+    )
+
+
+def test_season_dates_without_a_playoff_end_date_follow_the_participant_limit() -> None:
+    # Nine players: a play-in, then three rounds of an eight-player bracket.
+    season = _season(
+        uuid.uuid4(),
+        None,
+        status=SeasonStatus.ACTIVE,
+        playoff_slots=2,
+        participant_limit=9,
+    )
+
+    assert season_lifecycle._season_completion_date(season) == date(2099, 9, 29)
+    assert season_shared._season_lifecycle_window(season) == (date(2099, 6, 1), date(2099, 10, 6))
+    lifecycle = season_shared._lifecycle_state(season, now=datetime(2099, 7, 1, 12, 0, tzinfo=UTC))
+    assert lifecycle.auto_archive_due_at == date(2099, 10, 6)
+
+
+def test_settings_save_refuses_a_playoff_end_date_before_the_generated_bracket_ends() -> None:
+    actor_user_id = uuid.uuid4()
+    # Generating a nine-player bracket moved the end from 2099-09-22 to 09-29; a tab loaded
+    # before that still sends 09-22 along with an unrelated change.
+    season = _season(
+        actor_user_id,
+        None,
+        status=SeasonStatus.ACTIVE,
+        playoff_end_date=date(2099, 9, 29),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [_participant(season.id, actor_user_id)],
+            [],
+            # The start of the bracket's last round.
+            [date(2099, 9, 28)],
+        ]
+    )
+
+    with pytest.raises(season_services.SeasonServiceError) as raised:
+        asyncio.run(
+            season_lifecycle.update_season_settings(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+                selected_set_id=None,
+                secondary_selected_set_id=None,
+                name=None,
+                season_start_date=season.season_start_date,
+                week_start_day=season.week_start_day,
+                business_timezone=season.business_timezone,
+                season_end_date=season.season_end_date,
+                playoff_start_date=season.playoff_start_date,
+                playoff_end_date=date(2099, 9, 22),
+                playoff_slots=season.playoff_slots,
+                participant_limit=season.participant_limit,
+                deck_minimum_size=45,
+                initial_pack_count=season.initial_pack_count,
+                season_pack_count=season.season_pack_count,
+                secondary_season_pack_count=season.secondary_season_pack_count,
+                max_copies_per_card=season.max_copies_per_card,
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (409, "playoff_end_date_before_bracket")
+    assert "2099-09-29" in raised.value.message
+    assert "Refresh" in raised.value.message
+    assert season.playoff_end_date == date(2099, 9, 29)
+    assert season.deck_minimum_size == 40
+    assert db.commit_count == 0
+    assert db.rollback_count == 1

@@ -475,11 +475,8 @@ def _build_standings_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, o
     ]
 
 
-def _build_leaderboard_snapshot(
-    rows: tuple[StandingRow, ...],
-    *,
-    playoff_slots: int,
-) -> list[dict[str, object]]:
+def _build_leaderboard_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, object]]:
+    # Every player makes the playoffs, so every standings row is a seed.
     return [
         {
             "seed_number": index,
@@ -490,7 +487,7 @@ def _build_leaderboard_snapshot(
             "total_points": row.total_points,
             "power_ranking": row.power_ranking,
         }
-        for index, row in enumerate(rows[:playoff_slots], start=1)
+        for index, row in enumerate(rows, start=1)
     ]
 
 
@@ -656,7 +653,7 @@ async def _build_snapshot_json(
             round_rows=round_rows,
         ),
         "standings": _build_standings_snapshot(standings),
-        "leaderboard": _build_leaderboard_snapshot(standings, playoff_slots=season.playoff_slots),
+        "leaderboard": _build_leaderboard_snapshot(standings),
         "history": _build_history_snapshot(history_rows),
     }
 
