@@ -6,7 +6,7 @@ on:
       retention_count:
         description: Number of newest eligible untagged history versions to retain
         required: false
-        default: "20"
+        default: "5"
         type: string
       dry_run:
         description: Report DELETE candidates without deleting versions
@@ -29,10 +29,12 @@ on:
         default: ""
         type: string
   # Weekly scheduled runs are dry-run unless the repository variable
-  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true" and .github/ghcr-protection.json on
-  # main lists a deployed digest. Manual destructive cleanup still requires dry_run=false
-  # and the exact confirmation above. The script re-reads the protection file from main
-  # before every deletion group, so protection updates take effect mid-run.
+  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true". They treat the images the current
+  # beta and latest tags point at as deployed, because production pulls one of them, and
+  # stay report-only if neither tag exists and .github/ghcr-protection.json on main lists no
+  # deployed digest. Manual destructive cleanup still requires dry_run=false and the exact
+  # confirmation above. The script re-reads the protection file from main before every
+  # deletion group, so protection updates take effect mid-run.
   schedule:
     - cron: "17 3 * * 0"
 
@@ -52,7 +54,7 @@ jobs:
       packages: write
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '20' }}
+      GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '5' }}
       GHCR_DRY_RUN_INPUT: ${{ inputs.dry_run }}
       GHCR_DELETE_CONFIRMATION: ${{ inputs.confirm_deletion }}
       GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }}

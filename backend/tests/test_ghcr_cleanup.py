@@ -86,13 +86,13 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_twenty() -> None:
-    history = [version(index, index) for index in range(1, 22)]
+def test_default_retention_count_is_five() -> None:
+    history = [version(index, index) for index in range(1, 7)]
 
     plan = classify_versions(history)
 
-    assert DEFAULT_RETENTION_COUNT == 20
-    assert len(plan.historical_retained) == 20
+    assert DEFAULT_RETENTION_COUNT == 5
+    assert len(plan.historical_retained) == 5
     assert len(plan.deletion_candidates) == 1
     assert plan.deletion_candidates[0].id == 1
 
@@ -789,14 +789,20 @@ def scheduled_run_fakes(
     deleted: list[int],
     *,
     file_deployed: frozenset[str] = frozenset(),
+    latest: str | None = None,
+    beta: str | None = None,
 ) -> None:
+    moving_tags = {"beta": beta, "latest": latest}
+
     def snapshot(*args: object) -> Snapshot:
         deployed = args[4]
         assert isinstance(deployed, frozenset)
         return Snapshot(
             versions=versions,
             plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
-            current_tag_digests=frozenset(),
+            # Match FakeRegistry, as the real snapshot resolves beta/latest from the registry;
+            # otherwise the per-delete guard reports "package state changed".
+            current_tag_digests=frozenset(item for item in moving_tags.values() if item),
             protected_digests=frozenset(),
             deployed_digests=deployed,
             related_digests=frozenset(),
@@ -826,7 +832,7 @@ def scheduled_run_fakes(
             pass
 
         def resolve_tag(self, tag: str) -> str | None:
-            return None
+            return moving_tags.get(tag)
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -870,7 +876,31 @@ def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run
     assert deleted == []
     assert "execution mode: dry-run" in output
     assert "scheduled deletion enabled: true" in output
-    assert "no deployed digest configured" in output
+    assert "no beta or latest tag and no deployed digest configured; running report-only" in output
+
+
+def test_enabled_scheduled_run_treats_current_beta_and_latest_as_deployed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Production pulls :latest or :beta, so an empty protection file still lets the weekly run delete.
+    latest = version(1, 1, image_digest=digest("l"))
+    beta = version(2, 2, image_digest=digest("b"))
+    old = version(3, 3)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(
+        monkeypatch, (latest, beta, old), deleted, latest=latest.digest, beta=beta.digest
+    )
+
+    result = run(cleanup_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == [old.id]
+    assert "execution mode: destructive" in output
+    assert (
+        f"configured deployed digests: {' '.join(sorted((latest.digest, beta.digest)))}" in output
+    )
 
 
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -973,8 +1003,8 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "20"' in workflow
-    assert "inputs.retention_count || '20'" in workflow
+    assert 'default: "5"' in workflow
+    assert "inputs.retention_count || '5'" in workflow
     assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
     # Durable protection is re-read from the committed file before each delete, not job env.
     assert "vars.GHCR_DEPLOYED_DIGESTS" not in workflow
@@ -1315,6 +1345,33 @@ def test_protection_refresh_removing_deployed_digest_stops_scheduled_deletion(
     run(retention_one_args())
 
     assert packages.deleted == []
+
+
+def test_scheduled_run_with_empty_protection_file_deletes_behind_current_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The beta/latest digests found at start authorize every refresh, revalidation and guard.
+    packages, named = historical_closure_fixture(monkeypatch, [file_protection()])
+    for tag, name in (("latest", "newest"), ("beta", "deployed")):
+        item = named[name]
+        replace_version(
+            packages,
+            PackageVersion(
+                id=item.id,
+                digest=item.digest,
+                tags=(tag,),
+                created_at=item.created_at,
+                metadata_complete=True,
+            ),
+        )
+        packages.registry.tags[tag] = item.digest
+
+    result = run(cleanup_args())
+
+    assert result == 0
+    group_ids = {named["old_index"].id, named["child"].id, named["attestation"].id}
+    assert set(packages.deleted) == group_ids
+    assert {item.id for item in packages.versions} == {named["newest"].id, named["deployed"].id}
 
 
 def test_failed_delete_inside_group_stops_the_run(
