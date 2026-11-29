@@ -114,7 +114,7 @@ Current-user routes under `/api/v1/profile`:
 
 The 5 MB avatar limit applies to uploaded request bytes before normalization; server-generated output remains bounded by the existing pixel-dimension and decoder protections.
 
-`/vault` is the user's long-lived main collection. `GET/PUT /profile/me/vault` are explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure.
+`/vault` is the user's long-lived main collection. `GET/PUT /profile/me/vault` are explicit saved-vault reads and writes keyed by exact card printing, with separate `personal_quantity` and `season_floor_quantity` values plus audit coverage on save success and save failure. `season_floor_quantity` counts only the pool copies of seasons that have not ended. When a season ends (its playoffs are finalized or it is archived, whichever comes first), the same transaction moves each player's pool copies of that season into `personal_quantity` once, so the Vault total stays the same and the main Vault manages those copies from then on; the season's own pool rows stay for its history.
 
 Known gap: the `/api/v1/profile/me` aggregate still reports `vault_summary.decks_created = 0`; `backend/app/modules/profile/services.py` does not yet count persisted decks.
 
@@ -324,7 +324,7 @@ Season routes under the configured API prefix, currently `/api/v1`:
 - `PUT /api/v1/seasons/{season_id}/settings` - updates season settings for commissioners/Admins.
 - `DELETE /api/v1/seasons/{season_id}/draft` - deletes an unpublished draft for its commissioner or an Admin.
 - `POST /api/v1/seasons/{season_id}/publish` - publishes a draft season when required settings are complete and no draft/scheduled/active/completed lifecycle conflict exists.
-- `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it.
+- `POST /api/v1/seasons/{season_id}/archive` - archives a season after the playoff end date when archive hooks allow it. Archiving a season whose playoffs were never finalized moves its cards into the players' own Vault copies; a completed season's cards already moved when its playoffs were finalized.
 - `POST /api/v1/seasons/{season_id}/cancel` - cancels and deletes a published scheduled or active current season for its commissioner or an Admin. In the same transaction it recalculates each member's profile Vault season floor, so copies only that season held leave the Vault; personal copies and other seasons' copies stay.
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins.

@@ -3823,3 +3823,316 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
     assert integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
+
+
+async def _seed_season_end_vault(sessionmaker: Any) -> SimpleNamespace:
+    """A two-player season past its playoffs whose cards are locked in both players' Vaults.
+
+    Player one owns 1 copy of `season_only` and holds 3 more from the season (2 nonfoil, 1
+    foil), and holds 1 `shared` from the season next to 2 from a running season. Player two
+    holds 2 `season_only` from the season.
+    """
+    today = season_shared._business_today(datetime.now(UTC))
+    # Its playoffs ended 10 days ago, so it can be archived.
+    commissioner_id, (one_id, two_id), season_id = await _insert_ranked_season(
+        sessionmaker, player_count=2, today=today - timedelta(days=40)
+    )
+    season_only, shared = await _seed_vault_floor_printings(sessionmaker, 2)
+    running_season_id = uuid4()
+    async with sessionmaker.begin() as session:
+        set_id = await session.scalar(
+            select(CardPrinting.set_id).where(CardPrinting.id == season_only)
+        )
+        await session.execute(
+            update(Season).where(Season.id == season_id).values(selected_set_id=set_id)
+        )
+        session.add(
+            Season(
+                id=running_season_id,
+                name=f"Integration Season {running_season_id.hex[:12]}",
+                status=SeasonStatus.SCHEDULED,
+                created_by_user_id=one_id,
+                participant_limit=8,
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                _pool_entry(season_id, one_id, season_only, CardFinish.NONFOIL, 2),
+                _pool_entry(season_id, one_id, season_only, CardFinish.FOIL, 1),
+                _pool_entry(season_id, one_id, shared, CardFinish.NONFOIL, 1),
+                _pool_entry(running_season_id, one_id, shared, CardFinish.NONFOIL, 2),
+                _pool_entry(season_id, two_id, season_only, CardFinish.NONFOIL, 2),
+                _vault_entry(one_id, season_only, 1, 3),
+                _vault_entry(one_id, shared, 0, 3),
+                _vault_entry(two_id, season_only, 0, 2),
+            ]
+        )
+    return SimpleNamespace(
+        commissioner_id=commissioner_id,
+        season_id=season_id,
+        one_id=one_id,
+        two_id=two_id,
+        season_only=season_only,
+        shared=shared,
+    )
+
+
+async def _finalize_two_player_playoffs(sessionmaker: Any, world: SimpleNamespace) -> None:
+    generated = await _generate_and_publish_playoffs(
+        sessionmaker, season_id=world.season_id, commissioner_id=world.commissioner_id
+    )
+    async with sessionmaker() as session:
+        final = (
+            await session.execute(
+                select(SeasonMatch).where(SeasonMatch.schedule_id == generated.schedule.id)
+            )
+        ).scalar_one()
+    assert final.player_one_user_id is not None
+    async with sessionmaker() as session:
+        await result_services.resolve_match_result(
+            session,
+            season_id=world.season_id,
+            match_id=final.id,
+            actor_user_id=world.commissioner_id,
+            actor_global_roles=(),
+            score=result_services.MatchResultScore(
+                winner_user_id=final.player_one_user_id,
+                player_one_game_wins=2,
+                player_two_game_wins=0,
+            ),
+        )
+    async with sessionmaker() as session:
+        await playoff_services.finalize_playoff_bracket(
+            session,
+            season_id=world.season_id,
+            actor_user_id=world.commissioner_id,
+            actor_global_roles=(),
+        )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    "finalize_first", [True, False], ids=["playoffs-finalized", "archived-without-finalizing"]
+)
+def test_a_season_end_makes_its_cards_the_players_own_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    finalize_first: bool,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def end_the_season() -> None:
+        world = await _seed_season_end_vault(sessionmaker)
+        # The same totals, and only the running season's 2 `shared` copies stay locked.
+        player_one_after = {world.season_only: (4, 0), world.shared: (1, 2)}
+        player_two_after = {world.season_only: (2, 0)}
+        if finalize_first:
+            await _finalize_two_player_playoffs(sessionmaker, world)
+            assert await _vault_quantities(sessionmaker, world.one_id) == player_one_after
+            assert await _vault_quantities(sessionmaker, world.two_id) == player_two_after
+
+        # Archiving moves the cards only when finalizing the playoffs has not already.
+        async with sessionmaker() as session:
+            await season_services.archive_season(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.commissioner_id,
+                actor_is_admin=False,
+            )
+        assert await _vault_quantities(sessionmaker, world.one_id) == player_one_after
+        assert await _vault_quantities(sessionmaker, world.two_id) == player_two_after
+        # The season keeps its own pool rows for its history.
+        async with sessionmaker() as session:
+            season_pool_total = await session.scalar(
+                select(func.sum(SeasonCardPoolEntry.quantity)).where(
+                    SeasonCardPoolEntry.season_id == world.season_id
+                )
+            )
+        assert season_pool_total == 6
+
+        # The moved copies are the player's own now, so the main Vault can delete them.
+        async with sessionmaker() as session:
+            await profile_vault.save_profile_vault(
+                cast(profile_vault.ProfileVaultDbSession, session),
+                user_id=world.one_id,
+                items=[],
+            )
+        assert await _vault_quantities(sessionmaker, world.one_id) == {world.shared: (0, 2)}
+
+    integration_loop.run_until_complete(end_the_season())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def edit_around_the_season_copies() -> None:
+        world = await _seed_sandbox_week(sessionmaker)
+        (card,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            set_id = await session.scalar(
+                select(CardPrinting.set_id).where(CardPrinting.id == card)
+            )
+            await session.execute(
+                update(Season).where(Season.id == world.season_id).values(selected_set_id=set_id)
+            )
+            session.add_all(
+                [
+                    _pool_entry(world.season_id, world.one_id, card, CardFinish.NONFOIL, 2),
+                    _vault_entry(world.one_id, card, 0, 2),
+                ]
+            )
+
+        async def save_own_copies(quantity: int) -> dict[UUID, tuple[int, int]]:
+            async with sessionmaker() as session:
+                await profile_vault.save_profile_vault(
+                    cast(profile_vault.ProfileVaultDbSession, session),
+                    user_id=world.one_id,
+                    items=[
+                        profile_vault.ProfileVaultSaveItem(
+                            card_printing_id=card, personal_quantity=quantity
+                        )
+                    ],
+                )
+            return await _vault_quantities(sessionmaker, world.one_id)
+
+        # Adding 3 shows 5, with the season's 2 locked.
+        assert await save_own_copies(3) == {card: (3, 2)}
+        # Removing never goes below the season's 2.
+        assert await save_own_copies(0) == {card: (0, 2)}
+        assert await save_own_copies(3) == {card: (3, 2)}
+        # When the season pool removes its 2, the Vault shows the player's 3.
+        async with sessionmaker() as session:
+            await vault_services.update_card_pool_entry(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.one_id,
+                card_printing_id=card,
+                finish=CardFinish.NONFOIL,
+                quantity=0,
+            )
+        assert await _vault_quantities(sessionmaker, world.one_id) == {card: (3, 0)}
+
+    integration_loop.run_until_complete(edit_around_the_season_copies())
+
+
+_VAULT_SEASON_END_REPAIR_REVISION = "20261129_0032"
+
+
+def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    repair = _alembic_scripts().get_revision(_VAULT_SEASON_END_REPAIR_REVISION)
+    assert repair is not None
+    before_repair = repair.down_revision
+    assert isinstance(before_repair, str)
+    untouched_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    player_id, other_player_id = uuid4(), uuid4()
+    completed_id, archived_id, running_id = uuid4(), uuid4(), uuid4()
+
+    async def seed() -> list[UUID]:
+        cards = await _seed_vault_floor_printings(sessionmaker, 6)
+        cancelled, cancelled_with_personal, completed, archived_and_running, no_entry, correct = (
+            cards
+        )
+        async with sessionmaker.begin() as session:
+            for user_id in (player_id, other_player_id):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            for season_id, status in (
+                (completed_id, SeasonStatus.COMPLETED),
+                (archived_id, SeasonStatus.ARCHIVED),
+                (running_id, SeasonStatus.ACTIVE),
+            ):
+                session.add(
+                    Season(
+                        id=season_id,
+                        name=f"Integration Season {season_id.hex[:12]}",
+                        status=status,
+                        created_by_user_id=player_id,
+                        participant_limit=8,
+                    )
+                )
+            await session.flush()
+            session.add_all(
+                [
+                    # A cancelled season used to hold these; its pool rows are gone.
+                    _vault_entry(player_id, cancelled, 0, 2),
+                    _vault_entry(player_id, cancelled_with_personal, 3, 1),
+                    # A completed season's 2 (both finishes) become the player's own.
+                    _pool_entry(completed_id, player_id, completed, CardFinish.NONFOIL, 1),
+                    _pool_entry(completed_id, player_id, completed, CardFinish.FOIL, 1),
+                    _vault_entry(player_id, completed, 1, 2),
+                    # The archived 1 moves, the running 2 stay locked, 2 stale copies drop.
+                    _pool_entry(
+                        archived_id, player_id, archived_and_running, CardFinish.NONFOIL, 1
+                    ),
+                    _pool_entry(running_id, player_id, archived_and_running, CardFinish.NONFOIL, 2),
+                    _vault_entry(player_id, archived_and_running, 0, 5),
+                    # Ended-season copies with no Vault entry get one.
+                    _pool_entry(completed_id, player_id, no_entry, CardFinish.NONFOIL, 2),
+                    # Already right: only running seasons in the floor.
+                    _pool_entry(running_id, player_id, correct, CardFinish.NONFOIL, 2),
+                    _pool_entry(running_id, other_player_id, correct, CardFinish.NONFOIL, 4),
+                ]
+            )
+            for user_id, personal, floor in ((player_id, 1, 2), (other_player_id, 0, 4)):
+                entry = _vault_entry(user_id, correct, personal, floor)
+                entry.updated_at = untouched_at
+                session.add(entry)
+        return cards
+
+    async def correct_entry_updated_at(correct: UUID) -> set[datetime]:
+        async with sessionmaker() as session:
+            return set(
+                await session.scalars(
+                    select(ProfileVaultEntry.updated_at).where(
+                        ProfileVaultEntry.card_printing_id == correct
+                    )
+                )
+            )
+
+    downgraded = _run_alembic("downgrade", before_repair)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        _, cancelled_with_personal, completed, archived_and_running, no_entry, correct = (
+            integration_loop.run_until_complete(seed())
+        )
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+
+    expected = {
+        cancelled_with_personal: (3, 0),
+        completed: (3, 0),
+        archived_and_running: (1, 2),
+        no_entry: (2, 0),
+        correct: (1, 2),
+    }
+    assert (
+        integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
+    )
+    assert integration_loop.run_until_complete(
+        _vault_quantities(sessionmaker, other_player_id)
+    ) == {correct: (0, 4)}
+    assert integration_loop.run_until_complete(correct_entry_updated_at(correct)) == {untouched_at}
+
+    # Running the repair again moves nothing a second time.
+    assert _run_alembic("downgrade", before_repair).returncode == 0
+    rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+    assert (
+        integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
+    )

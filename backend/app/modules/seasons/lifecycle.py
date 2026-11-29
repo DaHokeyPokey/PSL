@@ -42,10 +42,14 @@ from app.modules.vault.models import (
     SeasonCardPoolWeeklyIntakeEntry,
 )
 from app.modules.vault.profile_vault import _lock_profile_vault_entries
-from app.modules.vault.services import _sync_profile_vault_floor
+from app.modules.vault.services import (
+    _sync_profile_vault_floor,
+    move_ended_season_cards_to_profile_vaults,
+)
 
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
+    ENDED_SEASON_STATUSES,
     PUBLISHED_LIFECYCLE_STATUSES,
     RESERVED_LIFECYCLE_STATUSES,
     CommissionerSeasonFocusKind,
@@ -582,6 +586,7 @@ async def _delete_published_season_owned_rows(
             ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id in held_vault_cards}),
         )
     # Release this season's copies from each player's Vault; other seasons' copies stay.
+    # shortcut: ~2 queries per (player, card); switch to set-based SQL like migration 0032 if cancel gets slow.
     for owner_user_id, card_printing_id in held_vault_cards:
         await _sync_profile_vault_floor(
             db,
@@ -1147,10 +1152,16 @@ async def archive_season(
         if season.regular_season_finalized_at is None:
             season.regular_season_finalized_at = timestamp
             season.regular_season_finalized_by_user_id = actor_user_id
+        # Finalizing the playoffs already moved a completed season's cards into the Vaults.
+        season_already_ended = season.status in ENDED_SEASON_STATUSES
         season.status = SeasonStatus.ARCHIVED
         season.archived_at = timestamp
         season.archived_by_user_id = actor_user_id
         await db.flush()
+        if not season_already_ended:
+            await move_ended_season_cards_to_profile_vaults(
+                db, season_id=season.id, timestamp=timestamp
+            )
 
         await write_audit_event(
             db,

@@ -36,10 +36,15 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import ARCHIVE_GRACE_PERIOD, derive_playoff_end_date
+from app.modules.seasons.shared import (
+    ARCHIVE_GRACE_PERIOD,
+    ENDED_SEASON_STATUSES,
+    derive_playoff_end_date,
+)
 from app.modules.seasons.snapshots import capture_final_snapshot
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User
+from app.modules.vault.services import move_ended_season_cards_to_profile_vaults
 
 SlotName = Literal["player_one", "player_two"]
 
@@ -195,6 +200,12 @@ async def _require_manager_or_admin(
     )
     if participant is None or participant.role is not SeasonParticipantRole.COMMISSIONER:
         raise PlayoffForbiddenError()
+
+
+def _refuse_archived_season(season: Season) -> None:
+    # Archived seasons are frozen, and their cards are already the players' own Vault copies.
+    if season.status is SeasonStatus.ARCHIVED:
+        raise PlayoffValidationError(("season_already_archived",))
 
 
 async def _load_bracket(
@@ -1174,6 +1185,7 @@ async def publish_playoff_bracket(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if bracket is None:
             raise PlayoffNotFoundError()
@@ -1441,6 +1453,7 @@ async def finalize_playoff_bracket(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if bracket is None:
             raise PlayoffNotFoundError()
@@ -1483,6 +1496,8 @@ async def finalize_playoff_bracket(
         )
         season.playoffs_finalized_at = timestamp
         season.playoffs_finalized_by_user_id = actor_user_id
+        # An archive that came first already moved the season's cards into the Vaults.
+        season_already_ended = season.status in ENDED_SEASON_STATUSES
         season.status = SeasonStatus.COMPLETED
         await _notify_actor(
             db,
@@ -1505,6 +1520,10 @@ async def finalize_playoff_bracket(
             metadata={"champion_user_id": str(champion.user_id)},
         )
         await db.flush()
+        if not season_already_ended:
+            await move_ended_season_cards_to_profile_vaults(
+                db, season_id=season.id, timestamp=timestamp
+            )
         await db.commit()
         return PlayoffBracketResult(
             bracket=bracket,
@@ -1543,6 +1562,7 @@ async def reopen_playoff_bracket(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if bracket is None:
             raise PlayoffNotFoundError()

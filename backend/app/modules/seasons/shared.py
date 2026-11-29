@@ -57,6 +57,10 @@ RESERVED_LIFECYCLE_STATUSES = (
     SeasonStatus.COMPLETED,
 )
 
+# A season has ended once its playoffs are finalized or it is archived; its cards are then
+# the players' own Vault copies and no longer locked.
+ENDED_SEASON_STATUSES = (SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED)
+
 CommissionerSeasonFocusKind = Literal["current", "upcoming", "latest_completed", "none"]
 
 SeasonInviteCandidateStatus = Literal["accepted", "declined", "inviteable", "pending"]

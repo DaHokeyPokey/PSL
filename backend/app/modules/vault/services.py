@@ -26,7 +26,7 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
-from app.modules.seasons.shared import _business_today
+from app.modules.seasons.shared import ENDED_SEASON_STATUSES, _business_today
 from app.modules.users.models import User
 from app.modules.vault.models import (
     ProfileVaultEntry,
@@ -234,9 +234,13 @@ async def _load_total_season_floor_quantity(
     card_printing_id: uuid.UUID,
 ) -> int:
     result = await db.execute(
-        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0)).where(
+        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0))
+        .join(Season, Season.id == SeasonCardPoolEntry.season_id)
+        .where(
             SeasonCardPoolEntry.user_id == owner_user_id,
             SeasonCardPoolEntry.card_printing_id == card_printing_id,
+            # Only running seasons lock copies; an ended season's copies are the player's own.
+            Season.status.not_in(ENDED_SEASON_STATUSES),
         )
     )
     quantity = result.scalars().first()
@@ -575,6 +579,67 @@ async def _sync_profile_vault_floor(
         "profile_personal_quantity": profile_personal_quantity,
         "profile_total_quantity": profile_total_quantity,
     }
+
+
+async def move_ended_season_cards_to_profile_vaults(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    timestamp: datetime,
+) -> None:
+    """Make an ended season's pool copies its players' own Vault copies.
+
+    Call it once, in the transaction that ends the season, after its ended status is flushed,
+    so the floor sync no longer counts it. Every card keeps its Vault total; the season's pool
+    rows stay as they are for its history.
+    """
+    season_cards = (
+        await db.execute(
+            select(
+                SeasonCardPoolEntry.user_id,
+                SeasonCardPoolEntry.card_printing_id,
+                func.sum(SeasonCardPoolEntry.quantity),
+            )
+            .where(SeasonCardPoolEntry.season_id == season_id)
+            .group_by(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id)
+            .having(func.sum(SeasonCardPoolEntry.quantity) > 0)
+        )
+    ).all()
+    if not season_cards:
+        return
+    # These players' rows for these cards: a superset of the held keys, in two short lists.
+    await _lock_profile_vault_entries(
+        db,
+        ProfileVaultEntry.user_id.in_({user_id for user_id, _, _ in season_cards}),
+        ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id, _ in season_cards}),
+    )
+    # shortcut: ~3 queries per (player, card); switch to set-based SQL like migration 0032 if finalize/archive gets slow.
+    for owner_user_id, card_printing_id, quantity in season_cards:
+        entry = await _load_profile_vault_entry(
+            db,
+            owner_user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+        )
+        if entry is None:
+            db.add(
+                ProfileVaultEntry(
+                    id=uuid.uuid4(),
+                    user_id=owner_user_id,
+                    card_printing_id=card_printing_id,
+                    personal_quantity=int(quantity),
+                    season_floor_quantity=0,
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                )
+            )
+        else:
+            entry.personal_quantity += int(quantity)
+        await _sync_profile_vault_floor(
+            db,
+            owner_user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+            timestamp=timestamp,
+        )
 
 
 async def update_card_pool_entry(

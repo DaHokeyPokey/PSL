@@ -357,7 +357,22 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
         assert db.commit_count == 1
         assert db.rollback_count == 0
 
-def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> None:
+
+@pytest.mark.parametrize(
+    ("other_season_status", "two_season_vault_before", "two_season_vault_after"),
+    [
+        # A running season keeps its own 2 copies locked.
+        (SeasonStatus.SCHEDULED, (0, 4), (0, 2)),
+        # An ended season's 2 copies already moved to personal, so none stay locked.
+        (SeasonStatus.COMPLETED, (2, 2), (2, 0)),
+    ],
+    ids=["other-season-running", "other-season-ended"],
+)
+def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
+    other_season_status: SeasonStatus,
+    two_season_vault_before: tuple[int, int],
+    two_season_vault_after: tuple[int, int],
+) -> None:
     actor_id = uuid.uuid4()
     player_id = uuid.uuid4()
     target_season_id = uuid.uuid4()
@@ -369,9 +384,9 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> No
     engine = _cancel_cleanup_engine()
     with Session(engine) as sqlite_session:
         _create_cancel_cleanup_sqlite_tables(sqlite_session, _CANCEL_MODELS_WITH_VAULT)
-        for season_id, name in (
-            (target_season_id, "Target Season"),
-            (other_season_id, "Other Season"),
+        for season_id, name, status in (
+            (target_season_id, "Target Season", SeasonStatus.SCHEDULED),
+            (other_season_id, "Other Season", other_season_status),
         ):
             _insert_sqlite_row(
                 sqlite_session,
@@ -379,7 +394,7 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> No
                 id=_uuid_sql(season_id),
                 name=name,
                 slug=name.lower().replace(" ", "-"),
-                status=SeasonStatus.SCHEDULED.value,
+                status=status.value,
                 created_by_user_id=_uuid_sql(actor_id),
                 season_start_date="2099-06-01",
                 week_start_day=WeekDay.SATURDAY.value,
@@ -425,7 +440,7 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> No
         for card_id, personal_quantity, season_floor_quantity in (
             (season_only_card_id, 0, 2),
             (personal_card_id, 3, 1),
-            (two_season_card_id, 0, 4),
+            (two_season_card_id, *two_season_vault_before),
         ):
             _insert_sqlite_row(
                 sqlite_session,
@@ -457,10 +472,11 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults() -> No
                 )
             )
         }
-        # The season-only card drops out, personal copies stay, the other season keeps its 2.
+        # The season-only card drops out, personal copies stay, and the other season's
+        # copies stay locked only while that season runs.
         assert vault == {
             _uuid_sql(personal_card_id): (3, 0),
-            _uuid_sql(two_season_card_id): (0, 2),
+            _uuid_sql(two_season_card_id): two_season_vault_after,
         }
         assert db.commit_count == 1
         assert db.rollback_count == 0

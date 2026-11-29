@@ -1239,6 +1239,8 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
             [bracket],
             [championship],
             list(seeds),
+            # The season's card pool: no cards to move into the Vaults.
+            [],
         ]
     )
     timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
@@ -1267,6 +1269,60 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
     assert len(notifications) == 1
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_finalize"]
+
+
+@pytest.mark.parametrize(
+    ("playoff_write", "bracket_status", "reads_schedule"),
+    [
+        (publish_playoff_bracket, SeasonPlayoffBracketStatus.DRAFT, True),
+        (reopen_playoff_bracket, SeasonPlayoffBracketStatus.PUBLISHED, True),
+        (finalize_playoff_bracket, SeasonPlayoffBracketStatus.PUBLISHED, False),
+    ],
+    ids=["publish", "reopen", "finalize"],
+)
+def test_playoff_bracket_writes_are_refused_on_an_archived_season(
+    playoff_write: Any,
+    bracket_status: SeasonPlayoffBracketStatus,
+    reads_schedule: bool,
+) -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id, status=SeasonStatus.ARCHIVED)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=bracket_status)
+    # Without the archived check each write goes on: its schedule (publish and reopen read
+    # it), then empty matches and results.
+    later_reads: list[list[object]] = [[schedule]] if reads_schedule else []
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            *later_reads,
+            *([] for _ in range(8)),
+        ]
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            playoff_write(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    # Archived seasons are frozen: nothing changes, and their cards stay with the players.
+    assert raised.value.blockers == ("season_already_archived",)
+    assert season.status is SeasonStatus.ARCHIVED
+    assert bracket.status is bracket_status
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
 
@@ -1800,6 +1856,8 @@ def test_finalize_playoff_bracket_places_the_play_in_loser_last() -> None:
             [bracket],
             [play_in, championship],
             list(seeds),
+            # The season's card pool: no cards to move into the Vaults.
+            [],
         ]
     )
 
