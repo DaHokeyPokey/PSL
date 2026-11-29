@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-DEFAULT_RETENTION_COUNT = 20
+DEFAULT_RETENTION_COUNT = 5
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
 REGISTRY_REPOSITORY = "dahokeypokey/psl"
@@ -1126,7 +1126,8 @@ def _authorized_deletion(args: argparse.Namespace, deployed_digests: frozenset[s
     if event_name == "workflow_dispatch":
         return os.environ.get("GHCR_DELETE_CONFIRMATION") == DELETE_CONFIRMATION
     if event_name == "schedule":
-        # Unattended deletion needs a durable deployed digest; otherwise stay report-only.
+        # Unattended deletion needs a deployed digest (current beta/latest or the protection
+        # file); otherwise stay report-only.
         return _scheduled_deletion_enabled() and bool(deployed_digests)
     return False
 
@@ -1167,6 +1168,14 @@ def run(args: argparse.Namespace) -> int:
         protected_digests, deployed_digests = _load_protection(
             packages, manual_protected, manual_deployed
         )
+        if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+            # Production pulls :latest or :beta, so the images they point at now count as
+            # deployed; keeping them with the manual digests protects them for the whole run.
+            for tag in ("beta", "latest"):
+                tag_digest = registry.resolve_tag(tag)
+                if tag_digest is not None:
+                    manual_deployed |= {tag_digest}
+            deployed_digests |= manual_deployed
         initial = _snapshot(
             packages,
             registry,
@@ -1193,7 +1202,10 @@ def run(args: argparse.Namespace) -> int:
         and _scheduled_deletion_enabled()
         and not deployed_digests
     ):
-        print("SKIP     scheduled deletion  no deployed digest configured; running report-only")
+        print(
+            "SKIP     scheduled deletion  no beta or latest tag and no deployed digest configured;"
+            " running report-only"
+        )
     for decision in initial.plan.decisions:
         if decision.action is DecisionAction.DELETE:
             suffix = "dry-run" if dry_run else "pending revalidation"
