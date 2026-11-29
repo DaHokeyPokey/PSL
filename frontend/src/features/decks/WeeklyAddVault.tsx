@@ -13,6 +13,7 @@ import {
   VaultSelectionActions
 } from "../vault/VaultCardPresentation";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
+import type { ImportedPrintingRow } from "../vault/importReconciliation";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
 import {
   VAULT_MANA_FILTERS,
@@ -250,6 +251,35 @@ export function WeeklyAddVault({
       ) : null}
     </div>
   );
+}
+
+// Imported rows (#248) add to the picks already there; a new pick takes the row's finish hint when its printing has it.
+export function addImportedRows(draft: WeeklyAddDraft, rows: ImportedPrintingRow[]): WeeklyAddDraft {
+  const next = { ...draft };
+  for (const { finishHint, printing, quantity } of rows) {
+    const item = next[printing.id];
+    const hinted = printing.finishes.find((finish): finish is CardFinish => finish === finishHint);
+    next[printing.id] = {
+      // The preview has only the printing summary, as a saved submission has (see draftItemsFromSubmission).
+      card: item?.card ?? {
+        ...printing,
+        cmc: null,
+        colorIdentity: [],
+        colors: [],
+        imageUris: {},
+        keywords: [],
+        layout: null,
+        manaCost: null,
+        oracleText: null,
+        power: null,
+        toughness: null,
+        typeLine: null
+      },
+      finish: item?.finish ?? hinted ?? preferredFinish(printing.finishes),
+      quantity: (item?.quantity ?? 0) + quantity
+    };
+  }
+  return next;
 }
 
 function preferredFinish(finishes: string[]): CardFinish {

@@ -1708,7 +1708,8 @@
         "description": "Where resolved rows are headed; it sets the printing policy (#110, AID-048).",
         "enum": [
           "profile_vault",
-          "profile_deck"
+          "profile_deck",
+          "season_weekly_add"
         ],
         "title": "ImportDestination",
         "type": "string"
@@ -2111,6 +2112,18 @@
         "properties": {
           "destination": {
             "$ref": "#/components/schemas/ImportDestination"
+          },
+          "season_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Id"
           },
           "text": {
             "title": "Text",
@@ -11508,7 +11521,7 @@
     },
     "/api/v1/imports/preview/file": {
       "post": {
-        "description": "Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.",
+        "description": "Preview the raw file bytes in the request body; `filename`'s suffix picks the parser.\n\n`season_id` is required for `season_weekly_add`, whose rows are matched to that season's sets.",
         "operationId": "preview_file_import_api_v1_imports_preview_file_post",
         "parameters": [
           {
@@ -11545,6 +11558,23 @@
                 }
               ],
               "title": "Worksheet"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
             }
           }
         ],

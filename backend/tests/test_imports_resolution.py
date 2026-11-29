@@ -716,3 +716,73 @@ def test_deck_inference_picks_the_same_printing_on_every_run_and_row_order(
 
     assert runs[0] == runs[1] == runs[2]
     assert [_summary(r) for r in reversed(reversed_run)] == runs[0]
+
+
+def _resolve_for_season(
+    catalog: Catalog, season_set_ids: set[uuid.UUID], *rows: ImportRow
+) -> list[tuple[ResolutionStatus, uuid.UUID | None, str | None, list[uuid.UUID], int]]:
+    catalog.statements.clear()
+    resolutions = asyncio.run(
+        resolve_for_destination(
+            SQLiteSeasonSession(catalog.session),
+            rows,
+            ImportDestination.SEASON_WEEKLY_ADD,
+            season_set_ids=season_set_ids,
+        )
+    )
+    return [
+        (r.status, _printing_id(r), _code(r), _candidate_ids(r), r.candidate_count)
+        for r in resolutions
+    ]
+
+
+def test_a_weekly_add_import_only_matches_printings_in_the_season_sets(catalog: Catalog) -> None:
+    p = catalog.printings
+    tst, old = p["bolt"].set_id, p["opt_old"].set_id
+    exact, ambiguous, unresolved = (
+        ResolutionStatus.EXACT,
+        ResolutionStatus.AMBIGUOUS,
+        ResolutionStatus.UNRESOLVED,
+    )
+    not_in_season = "import_printing_not_in_season"
+    rows = (
+        _row(1, scryfall_id=p["bolt"].scryfall_id),
+        _row(2, set_code="tst", collector_number="99"),
+        _named_row(3, "Opt"),
+        _named_row(4, "Opt", "dup"),
+        _named_row(5, "Lightning Helix"),
+        _named_row(6, "Forbidden Card"),
+        _named_row(7, "Unknown Card"),
+    )
+
+    # Only season printings are candidates and counted; one left is exact, as for any name.
+    assert _resolve_for_season(catalog, {old}, *rows) == [
+        (unresolved, None, not_in_season, [], 0),
+        (unresolved, None, "import_printing_not_allowed", [], 0),
+        (exact, p["opt_old"].id, None, [], 0),
+        (exact, p["opt_old"].id, None, [], 0),
+        (unresolved, None, not_in_season, [], 0),
+        (unresolved, None, "import_printing_not_allowed", [], 0),
+        (unresolved, None, "import_unknown_card_name", [], 0),
+    ]
+    season_opts = [p["opt_tst_30"].id, p["opt_tst_31"].id, p["opt_old"].id]
+    assert _resolve_for_season(catalog, {tst, old}, *rows) == [
+        (exact, p["bolt"].id, None, [], 0),
+        (unresolved, None, "import_printing_not_allowed", [], 0),
+        (ambiguous, None, "import_ambiguous_card_name", season_opts, 3),
+        # A set code outside the season falls back to every season set.
+        (ambiguous, None, "import_ambiguous_card_name", season_opts, 3),
+        (exact, p["helix"].id, None, [], 0),
+        (unresolved, None, "import_printing_not_allowed", [], 0),
+        (unresolved, None, "import_unknown_card_name", [], 0),
+    ]
+    (row,) = asyncio.run(
+        resolve_for_destination(
+            SQLiteSeasonSession(catalog.session),
+            rows[:1],
+            ImportDestination.SEASON_WEEKLY_ADD,
+            season_set_ids={old},
+        )
+    )
+    assert row.issue is not None
+    assert row.issue.message == "Not in this season's sets."

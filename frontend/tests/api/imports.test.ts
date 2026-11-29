@@ -191,6 +191,24 @@ describe("imports API", () => {
     ]);
   });
 
+  it("sends the season id with a Weekly Add text or file preview", async () => {
+    const fetchMock = mockFetch(() => jsonResponse(previewEnvelope({ destination: "season_weekly_add" })));
+    const file = new File(["Name,Quantity\nOpt,1\n"], "cards.csv", { type: "text/csv" });
+
+    const preview = await previewImportText("season_weekly_add", "1 Opt", "season-1");
+    await previewImportFile("season_weekly_add", file, null, "season-1");
+
+    const [textUrl, textInit] = fetchMock.mock.calls[0] ?? [];
+    expect(textUrl).toBe("/api/v1/imports/preview");
+    expect(textInit?.body).toBe(JSON.stringify({ destination: "season_weekly_add", text: "1 Opt", season_id: "season-1" }));
+    const [fileUrl] = fetchMock.mock.calls[1] ?? [];
+    const query = new URL(String(fileUrl), "http://localhost").searchParams;
+    expect(query.get("destination")).toBe("season_weekly_add");
+    expect(query.get("season_id")).toBe("season-1");
+    expect(query.has("worksheet")).toBe(false);
+    expect(preview.destination).toBe("season_weekly_add");
+  });
+
   it("commits reviewed rows to the Profile Vault and returns the normalized Vault", async () => {
     const fetchMock = mockFetch(() =>
       jsonResponse({

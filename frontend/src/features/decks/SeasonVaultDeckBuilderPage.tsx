@@ -6,9 +6,10 @@ import { loadWeeklySubmission, upsertWeeklySubmission, type WeeklySubmission } f
 import { NavbarTitleContext } from "../../app/AppShell";
 import { appNow } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ImportWizardDialog } from "../vault/ImportWizardDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
-import { WeeklyAddVault, type WeeklyAddDraft } from "./WeeklyAddVault";
+import { addImportedRows, WeeklyAddVault, type WeeklyAddDraft } from "./WeeklyAddVault";
 
 export function SeasonVaultDeckBuilderPage() {
   const location = useLocation();
@@ -21,6 +22,7 @@ export function SeasonVaultDeckBuilderPage() {
   const [weeklySubmissionError, setWeeklySubmissionError] = useState<string | null>(null);
   const [currentWeekNumber, setCurrentWeekNumber] = useState(1);
   const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
+  const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
   const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
 
@@ -74,6 +76,7 @@ export function SeasonVaultDeckBuilderPage() {
     let isMounted = true;
     setWeeklySubmissionError(null);
     setIsWeeklyAddOpen(false);
+    setIsWeeklyImportOpen(false);
     void loadWeeklySubmission({ seasonId, weekNumber: currentWeekNumber })
       .then((submission) => {
         if (isMounted) {
@@ -180,6 +183,14 @@ export function SeasonVaultDeckBuilderPage() {
               Cancel
             </button>
             <button
+              className="button is-light"
+              disabled={!showWeeklyAddPicker}
+              onClick={() => setIsWeeklyImportOpen(true)}
+              type="button"
+            >
+              Import
+            </button>
+            <button
               className="button is-primary"
               disabled={!showWeeklyAddPicker || overageMessage !== null}
               onClick={saveWeeklyAdd}
@@ -221,6 +232,18 @@ export function SeasonVaultDeckBuilderPage() {
           <p>Nothing to add this week.</p>
         )}
       </ConfirmationDialog>
+      {/* Opened only from the Weekly Add dialog, so its allowance gate applies; a sibling, so keys never reach that dialog. */}
+      {isWeeklyImportOpen && allowance ? (
+        <ImportWizardDialog
+          onClose={() => setIsWeeklyImportOpen(false)}
+          weeklyAdd={{
+            cardsLeftThisSeason: Math.max(0, allowance.seasonRemainingCards - addedCards),
+            cardsLeftThisWeek: Math.max(0, allowance.remainingCards - addedCards),
+            onConfirm: (rows) => setWeeklyDraftItems((current) => addImportedRows(current, rows)),
+            seasonId
+          }}
+        />
+      ) : null}
       <VaultDeckBuilderPage seasonId={seasonId} workspaceMode="season" />
     </>
   );

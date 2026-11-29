@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ImportDestination, ImportPreview } from "../../../src/api/imports";
 import {
   importCommitRows,
+  importedPrintingRows,
   importReadiness,
   initialRowStates,
   sectionExclusionReason,
@@ -167,6 +168,22 @@ describe("import row reconciliation", () => {
     expect(importCommitRows(preview(rows), [included("exact-1"), included("ambiguous-2"), excluded(null)])).toEqual([
       { cardPrintingId: "exact-1", lineNumber: 1, quantity: 4, section: "mainboard" },
       { cardPrintingId: "ambiguous-2", lineNumber: 2, quantity: 2, section: "commander" }
+    ]);
+  });
+
+  it("hands Weekly Add each included row's chosen printing with its quantity and finish hint", () => {
+    const rows = [
+      { ...EXACT, quantity: 4, finishHint: "foil" },
+      { ...AMBIGUOUS, quantity: 2 },
+      { ...AMBIGUOUS, quantity: 3 },
+      { ...EXACT, quantity: 5 },
+      UNRESOLVED
+    ];
+    const states = [included("exact-1"), included("ambiguous-2"), included(null), excluded("exact-1"), included(null)];
+
+    expect(importedPrintingRows(preview(rows, "season_weekly_add"), states)).toEqual([
+      { finishHint: "foil", printing: printing("exact-1"), quantity: 4 },
+      { finishHint: null, printing: printing("ambiguous-2"), quantity: 2 }
     ]);
   });
 });

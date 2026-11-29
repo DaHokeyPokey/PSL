@@ -776,7 +776,146 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Nothing to add this week.")).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
     expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/cards/search"))).toBe(false);
+  });
+
+  it("imports a card list into the Weekly Add selection, adding to picks already there", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      importPreview: () =>
+        jsonResponse(
+          weeklyAddPreviewEnvelope([
+            previewRow(1, 2, importPrinting("lightning-bolt-m10-146", "Lightning Bolt", ["nonfoil", "foil"])),
+            previewRow(2, 1, importPrinting("ornithopter-m10-221", "Ornithopter", ["nonfoil", "foil"]), "foil"),
+            {
+              ...previewRow(3, 1, null),
+              card_name: "Pyroblast",
+              status: "unresolved",
+              issue: { code: "import_printing_not_in_season", message: "Not in this season's sets." }
+            }
+          ])
+        ),
+      putResponse: (body) =>
+        jsonResponse(
+          weeklySubmissionEnvelope(
+            body.items.map((item) => ({
+              card: BASE_SEARCH_CARDS.find((card) => card.id === item.card_printing_id),
+              finish: item.finish,
+              quantity: item.quantity
+            })),
+            { ...WEEKLY_ALLOWANCE, submitted_cards: 4, remaining_cards: 2 }
+          )
+        ),
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], WEEKLY_ALLOWANCE)
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    // The destination is fixed to this season's Weekly Add.
+    expect(within(wizard).queryByRole("radiogroup", { name: "Destination" })).toBeNull();
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "2 Lightning Bolt");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+
+    expect(await within(wizard).findByText("Not in this season's sets.")).toBeTruthy();
+    const previewCall = fetchMock.mock.calls.find(([input]) => requestUrl(input).pathname.endsWith("/imports/preview"));
+    expect(JSON.parse(String(previewCall?.[1]?.body))).toEqual({
+      destination: "season_weekly_add",
+      text: "2 Lightning Bolt",
+      season_id: "season-1"
+    });
+    expect(within(wizard).getByText("Import total: 3 cards. 5 left this week, 74 left this season.")).toBeTruthy();
+    const continueButton = within(wizard).getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(continueButton.disabled).toBe(true);
+    await user.click(within(wizard).getByRole("button", { name: "Import resolved rows only" }));
+    await user.click(continueButton);
+    await user.click(within(wizard).getByRole("button", { name: "Add to Weekly Add" }));
+
+    expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
+    expect((within(dialog).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("3");
+    expect((within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement).value).toBe("1");
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    // Nothing is saved until the player saves Weekly Add as usual.
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true);
+    });
+    const putCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(putCall?.[1]?.body).toBe(
+      JSON.stringify({
+        week_number: 1,
+        items: [
+          { card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 3 },
+          { card_printing_id: "ornithopter-m10-221", finish: "foil", quantity: 1 }
+        ]
+      })
+    );
+  });
+
+  it.each([
+    {
+      cap: "week",
+      allowance: { allowance_cards: 2, submitted_cards: 0, remaining_cards: 2, season_submitted_cards: 0, season_remaining_cards: 84 }
+    },
+    {
+      cap: "season",
+      allowance: { allowance_cards: 6, submitted_cards: 0, remaining_cards: 6, season_submitted_cards: 82, season_remaining_cards: 2 }
+    }
+  ])("blocks importing more cards than are left this $cap", async ({ allowance, cap }) => {
+    const { dialog, user } = await openWeeklyAddVault({
+      importPreview: () =>
+        jsonResponse(
+          weeklyAddPreviewEnvelope([previewRow(1, 3, importPrinting("ornithopter-m10-221", "Ornithopter", ["nonfoil"]))])
+        ),
+      submission: weeklySubmissionEnvelope([], allowance)
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "3 Ornithopter");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+
+    expect(await within(wizard).findByText(`Too many cards to import: 2 left this ${cap}.`)).toBeTruthy();
+    expect((within(wizard).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    {
+      cap: "week",
+      allowance: { allowance_cards: 5, submitted_cards: 0, remaining_cards: 5, season_submitted_cards: 0, season_remaining_cards: 84 },
+      totals: "Import total: 2 cards. 1 left this week, 80 left this season."
+    },
+    {
+      cap: "season",
+      allowance: { allowance_cards: 6, submitted_cards: 0, remaining_cards: 6, season_submitted_cards: 79, season_remaining_cards: 5 },
+      totals: "Import total: 2 cards. 2 left this week, 1 left this season."
+    }
+  ])("counts unsaved Weekly Add picks against what an import may add this $cap", async ({ allowance, cap, totals }) => {
+    const { dialog, user } = await openWeeklyAddVault({
+      importPreview: () =>
+        jsonResponse(
+          weeklyAddPreviewEnvelope([previewRow(1, 2, importPrinting("ornithopter-m10-221", "Ornithopter", ["nonfoil"]))])
+        ),
+      submission: weeklySubmissionEnvelope([], allowance)
+    });
+    // Four picks not saved yet leave 1 card to import.
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
+    await user.clear(boltQuantity);
+    await user.type(boltQuantity, "4");
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "2 Ornithopter");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+
+    expect(await within(wizard).findByText(totals)).toBeTruthy();
+    expect(within(wizard).getByText(`Too many cards to import: 1 left this ${cap}.`)).toBeTruthy();
+    expect((within(wizard).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("never searches the previous season's sets after switching seasons on the same page", async () => {
@@ -1127,17 +1266,91 @@ function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFi
   };
 }
 
+const WEEKLY_ALLOWANCE: WeeklyAllowanceFixture = {
+  allowance_cards: 6,
+  submitted_cards: 1,
+  remaining_cards: 5,
+  season_submitted_cards: 10,
+  season_remaining_cards: 74
+};
+
+function importPrinting(id: string, name: string, finishes: string[]) {
+  return {
+    id,
+    name,
+    collector_number: "1",
+    rarity: "common",
+    finishes,
+    set: { id: "set-m10", code: "m10", name: "Magic 2010", released_at: null }
+  };
+}
+
+function previewRow(
+  lineNumber: number,
+  quantity: number,
+  printing: ReturnType<typeof importPrinting> | null,
+  finishHint: string | null = null
+) {
+  return {
+    line_number: lineNumber,
+    status: "exact",
+    issue: null,
+    source_text: `${quantity} ${printing?.name ?? "Card"}`,
+    quantity,
+    card_name: printing?.name ?? null,
+    section: "collection",
+    set_code: null,
+    collector_number: null,
+    scryfall_id: null,
+    finish_hint: finishHint,
+    source_metadata: {},
+    printing,
+    candidates: [],
+    candidate_count: 0
+  };
+}
+
+function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
+  const count = (status: string) => rows.filter((row) => row.status === status).length;
+  return {
+    preview: {
+      status: "ready",
+      destination: "season_weekly_add",
+      source_format: "text",
+      filename: null,
+      provider_hint: null,
+      worksheets: [],
+      selected_worksheet: null,
+      total_rows: rows.length,
+      counts: {
+        exact: count("exact"),
+        inferred: 0,
+        ambiguous: 0,
+        unresolved: count("unresolved"),
+        unsupported: 0,
+        parse_error: 0
+      },
+      rows
+    }
+  };
+}
+
 async function openWeeklyAddVault({
   additionalSets = [],
+  importPreview,
   putResponse,
   submission
 }: {
   additionalSets?: SeasonSetFixture[];
+  importPreview?: () => Response;
   putResponse?: (body: WeeklyPutBody) => Response;
   submission: unknown;
 }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
+    if (url.pathname.endsWith("/imports/preview") && importPreview) {
+      return importPreview();
+    }
     if (url.pathname.endsWith("/seasons/season-1")) {
       // No start date keeps the current week at 1 whatever the clock says.
       return weekTwoSeasonResponse({ additionalSets, seasonStartDate: null });

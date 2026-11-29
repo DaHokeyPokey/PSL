@@ -42,6 +42,8 @@ class ImportPreviewRowStatus(StrEnum):
 class ImportTextPreviewRequest(BaseModel):
     text: str
     destination: ImportDestination
+    # Required for `season_weekly_add`, whose rows are matched to this season's sets.
+    season_id: uuid.UUID | None = None
 
 
 class ImportCommitRow(BaseModel):

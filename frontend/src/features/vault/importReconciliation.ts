@@ -1,9 +1,13 @@
 import type { ImportDeckCommitPayload, ImportDestination, ImportPreview } from "../../api/imports";
 
 type PreviewRow = ImportPreview["rows"][number];
+type Printing = NonNullable<PreviewRow["printing"]>;
 
 // The user's reconciliation of one preview row, kept by the row's position in `preview.rows`.
 export type ImportRowState = { excluded: boolean; printingId: string | null };
+
+// A row confirmed into Weekly Add (#248): the printing the user settled on, its quantity and finish hint.
+export type ImportedPrintingRow = { finishHint: string | null; printing: Printing; quantity: number };
 
 // Rows that can never import, whatever printing id they carry.
 const UNIMPORTABLE: readonly PreviewRow["status"][] = ["unresolved", "parse_error", "unsupported"];
@@ -75,5 +79,18 @@ export function importCommitRows(
         section: row.section ?? "unknown"
       }
     ];
+  });
+}
+
+// The included rows with their chosen printing's details, which only the preview carries; Weekly Add has no commit.
+export function importedPrintingRows(preview: ImportPreview, states: readonly ImportRowState[]): ImportedPrintingRow[] {
+  return preview.rows.flatMap((row, position) => {
+    const state = states[position];
+    const printing = [row.printing, ...row.candidates].find(
+      (option): option is Printing => option !== null && option.id === state?.printingId
+    );
+    return state && !state.excluded && printing
+      ? [{ finishHint: row.finishHint, printing, quantity: row.quantity ?? 0 }]
+      : [];
   });
 }

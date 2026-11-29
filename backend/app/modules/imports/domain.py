@@ -30,6 +30,8 @@ class ImportDestination(StrEnum):
 
     PROFILE_VAULT = "profile_vault"
     PROFILE_DECK = "profile_deck"
+    # Preview only: the rows join the player's Weekly Add draft, which its own save checks (#248).
+    SEASON_WEEKLY_ADD = "season_weekly_add"
 
 
 class SourceSection(StrEnum):

@@ -901,6 +901,29 @@ async def get_weekly_submission(
     )
 
 
+async def get_weekly_add_import_set_ids(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+) -> set[uuid.UUID]:
+    """The sets a Weekly Add import preview may match: the ones weekly intake allows (#248).
+
+    Only active season members and admins may ask; anyone else gets the not-found error.
+    """
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    return await _load_allowed_season_set_ids(db, season=season)
+
+
 async def upsert_weekly_submission(
     db: CardPoolDbSession,
     *,
@@ -1192,6 +1215,7 @@ __all__ = [
     "CardPoolValidationError",
     "WeeklyIntakeAllowance",
     "WeeklyIntakeResult",
+    "get_weekly_add_import_set_ids",
     "get_weekly_intake_allowance",
     "list_card_pool",
     "record_commissioner_weekly_adjustment",
