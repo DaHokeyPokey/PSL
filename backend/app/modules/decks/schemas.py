@@ -10,10 +10,12 @@ from pydantic import BaseModel, Field
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.decks.services import (
+    DeckCardUsage,
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
     ProfileDeckResult,
     ProfileDeckSaveCard,
+    SeasonCardUsageResult,
     SeasonDeckMatch,
     SeasonDeckResult,
     SeasonDeckStats,
@@ -421,6 +423,41 @@ class SeasonDeckListEnvelope(BaseModel):
         return cls(decks=[SeasonDeckResponse.from_result(result) for result in results])
 
 
+class DeckCardUsageResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    copy_count: int = Field(description="Copies of the card in the deck, all printings together.")
+
+    @classmethod
+    def from_usage(cls, usage: DeckCardUsage) -> Self:
+        return cls(id=usage.deck_id, name=usage.name, copy_count=usage.copy_count)
+
+
+class ProfileDeckCardUsageEnvelope(BaseModel):
+    decks: list[DeckCardUsageResponse]
+
+    @classmethod
+    def from_usages(cls, usages: list[DeckCardUsage]) -> Self:
+        return cls(decks=[DeckCardUsageResponse.from_usage(usage) for usage in usages])
+
+
+class SeasonCardUsageEnvelope(BaseModel):
+    decks: list[DeckCardUsageResponse]
+    record: SeasonDeckStatsResponse = Field(
+        description=(
+            "Matches where the card was in the player's submitted deck, counted as deck stats "
+            "count them."
+        )
+    )
+
+    @classmethod
+    def from_result(cls, result: SeasonCardUsageResult) -> Self:
+        return cls(
+            decks=[DeckCardUsageResponse.from_usage(usage) for usage in result.decks],
+            record=SeasonDeckStatsResponse.from_stats(result.record),
+        )
+
+
 class CreateSeasonDeckRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
@@ -439,8 +476,10 @@ class ReorderSeasonDecksRequest(BaseModel):
 
 __all__ = [
     "CreateProfileDeckRequest",
+    "DeckCardUsageResponse",
     "ProfileDeckCardGroupResponse",
     "ProfileDeckCardSummaryResponse",
+    "ProfileDeckCardUsageEnvelope",
     "ProfileDeckDetailEnvelope",
     "ProfileDeckDetailResponse",
     "ProfileDeckEnvelope",
@@ -454,6 +493,7 @@ __all__ = [
     "SaveProfileDeckCardsRequest",
     "SaveSeasonDeckCardRequest",
     "SaveSeasonDeckCardsRequest",
+    "SeasonCardUsageEnvelope",
     "SeasonDeckCardGroupResponse",
     "SeasonDeckDetailEnvelope",
     "SeasonDeckDetailResponse",

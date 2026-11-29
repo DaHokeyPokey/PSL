@@ -1,4 +1,5 @@
-"""PostgreSQL coverage of season deck stats (#253, AID-125) and a deck's match list (#257).
+"""PostgreSQL coverage of season deck stats (#253, AID-125), a deck's match list (#257) and the
+card pop-up's deck usage and card record (#258).
 
 Seeds a season with published regular-season and playoff schedules, results in the states
 that matter and submissions naming decks, then lists the decks and loads one deck's detail
@@ -19,9 +20,15 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import session as db_session
+from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import SeasonDeck
-from app.modules.decks.schemas import SeasonDeckDetailEnvelope, SeasonDeckListEnvelope
+from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.schemas import (
+    ProfileDeckCardUsageEnvelope,
+    SeasonCardUsageEnvelope,
+    SeasonDeckDetailEnvelope,
+    SeasonDeckListEnvelope,
+)
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -32,6 +39,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
+    SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -406,3 +414,271 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
         assert detail["stats"] == listed[0]["stats"]
 
     integration_loop.run_until_complete(check_stats())
+
+
+def _snapshot(
+    submission: SeasonResultSubmission,
+    card: CardPrinting,
+    card_set: ScryfallSet,
+) -> SeasonResultSubmissionDeckCard:
+    assert submission.season_deck_id is not None
+    return SeasonResultSubmissionDeckCard(
+        id=uuid4(),
+        season_id=submission.season_id,
+        schedule_id=submission.schedule_id,
+        match_id=submission.match_id,
+        submission_id=submission.id,
+        season_deck_id=submission.season_deck_id,
+        card_printing_id=card.id,
+        card_name=card.name,
+        set_code=card_set.code,
+        collector_number=card.collector_number,
+    )
+
+
+def test_card_usage_counts_matches_where_the_card_was_in_the_submitted_deck_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    owner, rival = _user(), _user()
+    season = Season(
+        id=uuid4(),
+        name=f"Card Usage {uuid4().hex[:12]}",
+        status=SeasonStatus.ACTIVE,
+        created_by_user_id=owner.id,
+        season_start_date=date(2026, 6, 13),
+        season_end_date=date(2026, 7, 4),
+        playoff_start_date=date(2026, 7, 11),
+        playoff_end_date=date(2026, 7, 18),
+        participant_limit=8,
+    )
+    me, rival_seat = _participant(season, owner), _participant(season, rival)
+    regular, playoff = (
+        SeasonSchedule(
+            id=uuid4(),
+            season_id=season.id,
+            kind=kind,
+            status=SeasonScheduleStatus.PUBLISHED,
+            version=1,
+        )
+        for kind in (SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF)
+    )
+    week_one, week_two, week_three, week_four = (
+        SeasonScheduleRound(
+            id=uuid4(),
+            schedule_id=regular.id,
+            round_number=number,
+            label=f"Week {number}",
+        )
+        for number in (1, 2, 3, 4)
+    )
+    final = SeasonScheduleRound(id=uuid4(), schedule_id=playoff.id, round_number=1, label="Final")
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"u{uuid4().hex[:8]}",
+        name="Card Usage Set",
+        set_type="expansion",
+    )
+    bolt, bolt_reprint, shock = (
+        CardPrinting(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            set_id=card_set.id,
+            name=name,
+            search_name=name.casefold(),
+            collector_number=number,
+        )
+        for name, number in (("Lightning Bolt", "1"), ("Lightning Bolt", "2"), ("Shock", "3"))
+    )
+    main = SeasonDeck(id=uuid4(), season_id=season.id, user_id=owner.id, name="Main", sort_order=0)
+    spare = SeasonDeck(
+        id=uuid4(), season_id=season.id, user_id=owner.id, name="Spare", sort_order=1
+    )
+    rival_deck = SeasonDeck(
+        id=uuid4(), season_id=season.id, user_id=rival.id, name="Rival Burn", sort_order=0
+    )
+    burn, aggro, control, rival_profile = (
+        ProfileDeck(
+            id=uuid4(),
+            user_id=user.id,
+            name=name,
+            minimum_legal_card_count=60,
+            sort_order=sort_order,
+        )
+        for user, name, sort_order in (
+            (owner, "Burn", 1),
+            (owner, "Aggro", 0),
+            (owner, "Control", 2),
+            (rival, "Rival Profile", 0),
+        )
+    )
+    # Main holds three Bolts across two printings and Spare one; Control has no Bolt, and the
+    # rival's decks are not the owner's.
+    deck_cards = [
+        *(
+            SeasonDeckCard(id=uuid4(), season_deck_id=deck.id, card_printing_id=card.id)
+            for deck, card in (
+                (main, bolt),
+                (main, bolt),
+                (main, bolt_reprint),
+                (main, shock),
+                (spare, bolt_reprint),
+                (rival_deck, bolt),
+            )
+        ),
+        *(
+            ProfileDeckCard(id=uuid4(), profile_deck_id=deck.id, card_printing_id=card.id)
+            for deck, card in (
+                (aggro, bolt),
+                (aggro, bolt_reprint),
+                (burn, bolt_reprint),
+                (control, shock),
+                (rival_profile, bolt),
+            )
+        ),
+    ]
+
+    win = _match(week_one, season, me, rival_seat)
+    loss = _match(week_two, season, me, rival_seat)
+    forfeit = _match(week_three, season, me, rival_seat, SeasonMatchStatus.FORFEIT)
+    reset = _match(week_four, season, me, rival_seat)
+    playoff_final = _match(final, season, me, rival_seat)
+    win_result, loss_result, forfeit_result, reset_result, final_result = (
+        _result(win, SeasonMatchResultStatus.CONFIRMED, winner=owner.id, games=(2, 1)),
+        _result(loss, SeasonMatchResultStatus.CONFIRMED, winner=rival.id, games=(0, 2)),
+        _result(forfeit, SeasonMatchResultStatus.FORFEIT, winner=owner.id, games=(2, 0)),
+        # Reset once, so attempt 2 is the resolved one.
+        _result(
+            reset, SeasonMatchResultStatus.CONFIRMED, winner=owner.id, games=(2, 0), attempt=2
+        ),
+        _result(playoff_final, SeasonMatchResultStatus.CONFIRMED, winner=rival.id, games=(0, 2)),
+    )
+
+    def submit(
+        result: SeasonMatchResult,
+        match: SeasonMatch,
+        user: User,
+        deck: SeasonDeck,
+        submitted_at: datetime,
+        attempt: int = 1,
+    ) -> SeasonResultSubmission:
+        assert result.winner_user_id is not None
+        assert result.player_one_game_wins is not None
+        assert result.player_two_game_wins is not None
+        return _submission(
+            match,
+            user,
+            deck,
+            winner=result.winner_user_id,
+            games=(result.player_one_game_wins, result.player_two_game_wins),
+            submitted_at=submitted_at,
+            attempt=attempt,
+        )
+
+    win_submission = submit(
+        win_result, win, owner, main, datetime(2026, 6, 13, 20, 0, tzinfo=UTC)
+    )
+    rival_win_submission = submit(
+        win_result, win, rival, rival_deck, datetime(2026, 6, 13, 21, 0, tzinfo=UTC)
+    )
+    loss_submission = submit(
+        loss_result, loss, owner, main, datetime(2026, 6, 20, 20, 0, tzinfo=UTC)
+    )
+    forfeit_submission = submit(
+        forfeit_result, forfeit, owner, main, datetime(2026, 6, 27, 20, 0, tzinfo=UTC)
+    )
+    replaced_submission = submit(
+        reset_result, reset, owner, spare, datetime(2026, 7, 3, 20, 0, tzinfo=UTC)
+    )
+    resolved_submission = submit(
+        reset_result, reset, owner, main, datetime(2026, 7, 4, 20, 0, tzinfo=UTC), attempt=2
+    )
+    final_submission = submit(
+        final_result, playoff_final, owner, main, datetime(2026, 7, 11, 20, 0, tzinfo=UTC)
+    )
+    submissions = [
+        win_submission,
+        rival_win_submission,
+        loss_submission,
+        forfeit_submission,
+        replaced_submission,
+        resolved_submission,
+        final_submission,
+    ]
+    snapshots = [
+        _snapshot(submission, card, card_set)
+        for submission, card in (
+            # Two printings, three copies, in one submitted deck still count the match once.
+            (win_submission, bolt),
+            (win_submission, bolt_reprint),
+            (win_submission, bolt_reprint),
+            # The rival's Bolt is the rival's record, not the owner's.
+            (rival_win_submission, bolt),
+            # A loss without the card, a forfeit, and the attempt the reset replaced are left out.
+            (loss_submission, shock),
+            (forfeit_submission, bolt),
+            (replaced_submission, bolt_reprint),
+            (resolved_submission, shock),
+            # Playoff matches count.
+            (final_submission, bolt_reprint),
+        )
+    ]
+
+    async def check_card_usage() -> None:
+        sessionmaker = db_session.get_sessionmaker()
+        async with sessionmaker.begin() as session:
+            # One flush per group, so each row's foreign keys exist before it lands.
+            for group in (
+                [owner, rival, card_set],
+                [season, bolt, bolt_reprint, shock, burn, aggro, control, rival_profile],
+                [me, rival_seat, regular, playoff, main, spare, rival_deck],
+                [week_one, week_two, week_three, week_four, final, *deck_cards],
+                [win, loss, forfeit, reset, playoff_final],
+                [win_result, loss_result, forfeit_result, reset_result, final_result],
+                submissions,
+                snapshots,
+            ):
+                session.add_all(group)
+                await session.flush()
+
+        async with sessionmaker() as session:
+            season_usage = await deck_services.get_season_card_usage(
+                session,
+                season_id=season.id,
+                actor_user_id=owner.id,
+                card_name="Lightning BOLT",
+            )
+            profile_usage = await deck_services.list_profile_deck_card_usage(
+                session,
+                user_id=owner.id,
+                card_name="lightning bolt",
+            )
+
+        assert SeasonCardUsageEnvelope.from_result(season_usage).model_dump(mode="json") == {
+            "decks": [
+                {"id": str(main.id), "name": "Main", "copy_count": 3},
+                {"id": str(spare.id), "name": "Spare", "copy_count": 1},
+            ],
+            # The week 1 win and the playoff final loss.
+            "record": {
+                "matches_played": 2,
+                "match_wins": 1,
+                "match_losses": 1,
+                "game_wins": 2,
+                "game_losses": 3,
+                "match_win_rate": "50%",
+                "game_win_rate": "40%",
+                "last_played_at": "2026-07-11T20:00:00Z",
+            },
+        }
+        # The owner's profile decks in deck order, printings counted together.
+        assert ProfileDeckCardUsageEnvelope.from_usages(profile_usage).model_dump(mode="json") == {
+            "decks": [
+                {"id": str(aggro.id), "name": "Aggro", "copy_count": 2},
+                {"id": str(burn.id), "name": "Burn", "copy_count": 1},
+            ]
+        }
+
+    integration_loop.run_until_complete(check_card_usage())

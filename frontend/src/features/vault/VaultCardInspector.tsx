@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import {
+  loadProfileDeckCardUsage,
+  loadSeasonCardUsage,
+  type DeckCardUsage,
+  type SeasonDeckStats
+} from "../../api/decks";
+import { MatchRecordLine } from "./DeckMatchesPanel";
+import {
   CardTypeIcon,
   ManaCost,
   RarityTag,
@@ -14,23 +21,36 @@ import {
   vaultCardFaceDetails,
   vaultCardFaceImageUri
 } from "./VaultCardPresentation";
-import type { VaultCardSummary } from "./vaultDeckBuilderTypes";
+import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
 
 export function VaultCardInspector({
   card,
-  onClose
+  onClose,
+  usage
 }: {
   card: VaultCardSummary;
   onClose: () => void;
+  // The player's copies, decks and record for the card (#258); left out, only the printed card shows.
+  usage?: VaultCardInspectorUsage;
 }) {
   const displayName = cardDisplayName(card.name);
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
+  const [shownPrintingId, setShownPrintingId] = useState(card.cardId);
+  const [cardUsage, setCardUsage] = useState<CardUsageState>({ status: "loading" });
   const dialogRef = useRef<HTMLElement>(null);
-  const faceDetails = vaultCardFaceDetails(card, shownFaceIndex);
-  const canFlip = vaultCardFaceImageUri(card, 1) !== null;
+  const ownedCards = usage?.ownedCards ?? null;
+  const ownedPrintings = ownedCards ? ownedPrintingsOfCard(card, ownedCards) : [];
+  const shownPrinting = ownedPrintings.find((printing) => printing.card.cardId === shownPrintingId);
+  const shownCard = shownPrintingId !== card.cardId && shownPrinting ? withPrinting(card, shownPrinting) : card;
+  const shownOwnedCount =
+    ownedPrintings.find((printing) => printing.card.cardId === shownCard.cardId)?.quantity ?? 0;
+  const faceDetails = vaultCardFaceDetails(shownCard, shownFaceIndex);
+  const canFlip = vaultCardFaceImageUri(shownCard, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
   const typeTags = cardTypeTags(faceDetails.typeLine);
   const keywordTags = faceDetails.keywords;
+  const hasUsage = usage !== undefined;
+  const usageSeasonId = usage?.seasonId;
 
   // Same focus contract as ConfirmationDialog: focus moves in on open and back to the opener on close.
   useEffect(() => {
@@ -38,6 +58,33 @@ export function VaultCardInspector({
     dialogFocusables(dialogRef.current)[0]?.focus();
     return () => opener?.focus();
   }, []);
+
+  // By card name, so every printing counts; the season workspace adds the card record.
+  useEffect(() => {
+    if (!hasUsage) {
+      return;
+    }
+
+    let isCurrent = true;
+    const request: Promise<{ decks: DeckCardUsage[]; record: SeasonDeckStats | null }> = usageSeasonId
+      ? loadSeasonCardUsage(usageSeasonId, card.name)
+      : loadProfileDeckCardUsage(card.name).then((decks) => ({ decks, record: null }));
+    request.then(
+      (loaded) => {
+        if (isCurrent) {
+          setCardUsage({ status: "loaded", ...loaded });
+        }
+      },
+      () => {
+        if (isCurrent) {
+          setCardUsage({ status: "error" });
+        }
+      }
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [card.name, hasUsage, usageSeasonId]);
 
   function toggleFace() {
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
@@ -95,7 +142,7 @@ export function VaultCardInspector({
             <div
               className={`psl-card-modal-image-frame${canFlip ? " psl-card-modal-image-frame-flippable" : ""}`}
             >
-              <VaultCardImage card={card} className="psl-card-modal-image" faceIndex={shownFaceIndex} />
+              <VaultCardImage card={shownCard} className="psl-card-modal-image" faceIndex={shownFaceIndex} />
               {canFlip ? (
                 <button
                   aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
@@ -135,12 +182,33 @@ export function VaultCardInspector({
           </div>
           <div aria-label="Card printing" className="psl-card-modal-details psl-card-modal-tag-stack" role="group">
             <p className="psl-card-modal-set-line">
-              <SetSymbol card={card} />
-              {card.setName} ({card.setCode}) #{card.collectorNumber}
+              <SetSymbol card={shownCard} />
+              {shownCard.setName} ({shownCard.setCode}) #{shownCard.collectorNumber}
             </p>
+            {usage ? (
+              <p className="psl-card-inspector-owned">
+                {ownedCards ? `You own ${shownOwnedCount}` : `Loading your ${usage.seasonId ? "Season Pool" : "Vault"}…`}
+              </p>
+            ) : null}
+            {ownedPrintings.length > 1 ? (
+              <div aria-label="Printings you own" className="tags psl-card-inspector-choices" role="group">
+                {ownedPrintings.map(({ card: printing }) => (
+                  <button
+                    aria-label={`Show ${printing.setName} (${printing.setCode}) #${printing.collectorNumber}`}
+                    aria-pressed={printing.cardId === shownCard.cardId}
+                    className="tag psl-card-inspector-choice"
+                    key={printing.cardId}
+                    onClick={() => setShownPrintingId(printing.cardId)}
+                    type="button"
+                  >
+                    {printing.setCode} #{printing.collectorNumber}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="tags psl-card-modal-metadata">
-              {card.rarity ? <RarityTag rarity={card.rarity} /> : null}
-              {card.finishes.map((finish) => (
+              {shownCard.rarity ? <RarityTag rarity={shownCard.rarity} /> : null}
+              {shownCard.finishes.map((finish) => (
                 <span className="tag is-success is-light" key={finish}>
                   {finish}
                 </span>
@@ -165,8 +233,112 @@ export function VaultCardInspector({
               </div>
             ) : null}
           </div>
+          {usage ? <CardUseDetails cardUsage={cardUsage} onOpenDeck={usage.onOpenDeck} /> : null}
         </div>
       </section>
+    </div>
+  );
+}
+
+export interface VaultCardInspectorUsage {
+  // The open table's owned list (the Vault draft or the Season Pool); null until it loads.
+  ownedCards: readonly OwnedVaultCard[] | null;
+  // Set in the season workspace: that season's decks and the card record. Unset, the profile decks.
+  seasonId?: string;
+  // Unset until the page has its deck list, so a tag only opens a deck the page can load.
+  onOpenDeck?: (deckId: string) => void;
+}
+
+type CardUsageState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "loaded"; decks: DeckCardUsage[]; record: SeasonDeckStats | null };
+
+interface OwnedPrinting {
+  card: OwnedVaultCard;
+  finishes: string[];
+  quantity: number;
+}
+
+// Owned printings of the card, matched by name. Pool entries are per finish, so each printing's
+// copies add up.
+function ownedPrintingsOfCard(card: VaultCardSummary, ownedCards: readonly OwnedVaultCard[]): OwnedPrinting[] {
+  const printings = new Map<string, OwnedPrinting>();
+  for (const owned of ownedCards) {
+    if (owned.name !== card.name || owned.quantity <= 0) {
+      continue;
+    }
+    const printing = printings.get(owned.cardId);
+    if (printing) {
+      printing.quantity += owned.quantity;
+      printing.finishes = [...new Set([...printing.finishes, ...owned.finishes])];
+    } else {
+      printings.set(owned.cardId, { card: owned, finishes: owned.finishes, quantity: owned.quantity });
+    }
+  }
+  return [...printings.values()];
+}
+
+// Another printing changes the image, set line and printing tags; the card's rules stay.
+function withPrinting(card: VaultCardSummary, printing: OwnedPrinting): VaultCardSummary {
+  const { cardId, collectorNumber, imageUris, rarity, setCode, setIconSvgUri, setName } = printing.card;
+  return {
+    ...card,
+    cardId,
+    collectorNumber,
+    finishes: printing.finishes,
+    imageUris,
+    rarity,
+    setCode,
+    setIconSvgUri,
+    setName
+  };
+}
+
+function CardUseDetails({
+  cardUsage,
+  onOpenDeck
+}: {
+  cardUsage: CardUsageState;
+  onOpenDeck?: (deckId: string) => void;
+}) {
+  return (
+    <div aria-label="Card use" className="psl-card-modal-details psl-card-inspector-usage" role="group">
+      <h3 className="psl-card-inspector-usage-title">In your decks</h3>
+      {cardUsage.status === "loading" ? <p>Loading your decks…</p> : null}
+      {cardUsage.status === "error" ? <p>We could not load your decks for this card.</p> : null}
+      {cardUsage.status === "loaded" ? (
+        <>
+          {cardUsage.decks.length === 0 ? (
+            <p>Not in any of your decks.</p>
+          ) : (
+            <div className="tags psl-card-inspector-choices">
+              {cardUsage.decks.map((deck) => (
+                <button
+                  aria-label={`Open ${deck.name}, ${deck.copyCount} ${deck.copyCount === 1 ? "copy" : "copies"}`}
+                  className="tag psl-card-inspector-choice"
+                  disabled={!onOpenDeck}
+                  key={deck.deckId}
+                  onClick={() => onOpenDeck?.(deck.deckId)}
+                  type="button"
+                >
+                  {deck.name} ×{deck.copyCount}
+                </button>
+              ))}
+            </div>
+          )}
+          {cardUsage.record ? (
+            <>
+              <h3 className="psl-card-inspector-usage-title">Card record</h3>
+              {cardUsage.record.matchesPlayed > 0 ? (
+                <MatchRecordLine stats={cardUsage.record} />
+              ) : (
+                <p>No counted matches with this card yet.</p>
+              )}
+            </>
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 }

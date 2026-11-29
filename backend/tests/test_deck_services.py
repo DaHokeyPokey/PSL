@@ -1050,3 +1050,121 @@ def test_profile_deck_service_facade_reexports_profile_module() -> None:
 
     for name in exported_names:
         assert getattr(deck_services, name) is getattr(profile_decks, name)
+
+
+def test_list_profile_deck_card_usage_counts_each_deck_by_card_name() -> None:
+    user_id = uuid.uuid4()
+    main = make_deck(user_id=user_id, name="Main")
+    spare = make_deck(user_id=user_id, name="Spare", sort_order=1)
+    db = FakeDeckSession(execute_results=[[(main.id, "Main", 3), (spare.id, "Spare", 1)]])
+
+    usage = asyncio.run(
+        deck_services.list_profile_deck_card_usage(
+            db,
+            user_id=user_id,
+            card_name="Lightning BOLT",
+        )
+    )
+
+    assert usage == [
+        deck_services.DeckCardUsage(deck_id=main.id, name="Main", copy_count=3),
+        deck_services.DeckCardUsage(deck_id=spare.id, name="Spare", copy_count=1),
+    ]
+    assert deck_services.list_profile_deck_card_usage is profile_decks.list_profile_deck_card_usage
+    # One grouped query, scoped to the owner, matching every printing by its search name.
+    assert len(db.executed_statements) == 1
+    params = list(db.executed_statements[0].compile().params.values())  # type: ignore[attr-defined]
+    assert user_id in params
+    assert "lightning bolt" in params
+
+
+def test_get_season_card_usage_lists_decks_and_counts_the_card_record() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
+    match_rows = [
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+        ),
+        # Playoff matches count.
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 7, 11, 20, 0, tzinfo=UTC),
+            won=False,
+            user_games=0,
+            opponent_games=2,
+            schedule_kind=SeasonScheduleKind.PLAYOFF,
+        ),
+        # Left out, as deck stats leave them out: a forfeit, a pending result and an attempt a
+        # reset replaced.
+        *[
+            row
+            for status in (SeasonMatchResultStatus.FORFEIT, SeasonMatchResultStatus.PENDING)
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(main.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                status=status,
+            )
+        ],
+        *make_deck_match_rows(
+            user_id=user_id,
+            submissions=[(main.id, 1)],
+            submitted_at=datetime(2026, 6, 27, 20, 0, tzinfo=UTC),
+            result_attempt=2,
+        ),
+    ]
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [make_participant(season_id=season.id, user_id=user_id)],
+            [(main.id, "Main", 2)],
+            list(match_rows),
+        ]
+    )
+
+    result = asyncio.run(
+        deck_services.get_season_card_usage(
+            db,
+            season_id=season.id,
+            actor_user_id=user_id,
+            card_name="Lightning Bolt",
+        )
+    )
+
+    assert result.decks == (deck_services.DeckCardUsage(deck_id=main.id, name="Main", copy_count=2),)
+    assert result.record == deck_services.SeasonDeckStats(
+        match_wins=1,
+        match_losses=1,
+        game_wins=2,
+        game_losses=3,
+        last_played_at=datetime(2026, 7, 11, 20, 0, tzinfo=UTC),
+    )
+    assert (result.record.match_win_rate, result.record.game_win_rate) == ("50%", "40%")
+    # The deck list and the record both match the card by name, within the player's own data.
+    deck_params = list(db.executed_statements[2].compile().params.values())  # type: ignore[attr-defined]
+    assert {season.id, user_id, "lightning bolt"} <= set(deck_params)
+    record_params = list(db.executed_statements[3].compile().params.values())  # type: ignore[attr-defined]
+    assert {season.id, user_id, "lightning bolt"} <= set(record_params)
+
+
+def test_get_season_card_usage_hides_seasons_the_player_is_not_in() -> None:
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=uuid.uuid4())
+    db = FakeDeckSession(execute_results=[[season], []])
+
+    with pytest.raises(deck_services.SeasonDeckNotFoundError):
+        asyncio.run(
+            deck_services.get_season_card_usage(
+                db,
+                season_id=season.id,
+                actor_user_id=user_id,
+                card_name="Lightning Bolt",
+            )
+        )
+
+    # Nothing about the season's decks or matches is read.
+    assert len(db.executed_statements) == 2

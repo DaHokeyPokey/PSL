@@ -268,6 +268,47 @@ def test_get_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatc
     assert response.json()["deck"]["card_count"] == 12
 
 
+def test_profile_deck_card_usage_route_reads_the_current_users_decks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="Burn")
+
+    async def fake_card_usage(*args: object, **kwargs: object) -> list[deck_services.DeckCardUsage]:
+        assert args == (fake_db,)
+        assert kwargs == {"user_id": user.id, "card_name": "Lightning Bolt"}
+        return [deck_services.DeckCardUsage(deck_id=deck.id, name="Burn", copy_count=3)]
+
+    monkeypatch.setattr(deck_services, "list_profile_deck_card_usage", fake_card_usage)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    # Declared before /{deck_id}, so the literal path is not read as a deck id.
+    response = TestClient(app).get(
+        "/api/v1/profile/me/decks/card-usage",
+        params={"name": "Lightning Bolt"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"decks": [{"id": str(deck.id), "name": "Burn", "copy_count": 3}]}
+
+
+def test_profile_deck_card_usage_route_needs_deck_read_permission_and_a_card_name() -> None:
+    user = make_user()
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user, permissions=())
+    client = TestClient(app)
+
+    assert client.get(
+        "/api/v1/profile/me/decks/card-usage", params={"name": "Lightning Bolt"}
+    ).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    assert client.get("/api/v1/profile/me/decks/card-usage").status_code == 422
+    assert client.get("/api/v1/profile/me/decks/card-usage", params={"name": ""}).status_code == 422
+
+
 def test_copy_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     user = make_user()

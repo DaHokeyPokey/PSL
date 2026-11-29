@@ -7,6 +7,20 @@ function roundLabel(match: SeasonDeckMatch): string {
   return match.isPlayoff ? `Playoff round ${match.weekNumber}` : `Week ${match.weekNumber}`;
 }
 
+// Match win rate is the main number, with the record and game win rate next to it (#253).
+export function MatchRecordLine({ stats }: { stats: SeasonDeckStats }) {
+  return (
+    <p className="psl-deck-matches-record">
+      <strong className="psl-deck-matches-main-rate">{stats.matchWinRate}</strong>
+      <span>match win rate</span>
+      <span>
+        {stats.matchWins}-{stats.matchLosses} record
+      </span>
+      <span>{stats.gameWinRate ?? "—"} game win rate</span>
+    </p>
+  );
+}
+
 export function DeckMatchesPanel({
   matches,
   seasonId,
@@ -26,14 +40,7 @@ export function DeckMatchesPanel({
         <p className="psl-deck-matches-empty">This deck hasn't been played yet.</p>
       ) : (
         <>
-          <p className="psl-deck-matches-record">
-            <strong className="psl-deck-matches-main-rate">{stats.matchWinRate}</strong>
-            <span>match win rate</span>
-            <span>
-              {stats.matchWins}-{stats.matchLosses} record
-            </span>
-            <span>{stats.gameWinRate ?? "—"} game win rate</span>
-          </p>
+          <MatchRecordLine stats={stats} />
           <ol className="psl-deck-matches-list" role="list">
             {matches.map((match) => {
               const result = match.won ? "Won" : "Lost";

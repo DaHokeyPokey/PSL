@@ -121,6 +121,15 @@ class ProfileDeckResult:
     mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
 
 
+@dataclass(frozen=True)
+class DeckCardUsage:
+    """One deck holding a card, all printings counted together (the card pop-up's deck tags)."""
+
+    deck_id: uuid.UUID
+    name: str
+    copy_count: int
+
+
 class ProfileDeckServiceError(Exception):
     def __init__(
         self,
@@ -707,6 +716,31 @@ async def list_profile_decks(
     )
 
 
+async def list_profile_deck_card_usage(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    card_name: str,
+) -> list[DeckCardUsage]:
+    # By search name, as deck grouping matches, so every printing of the card counts.
+    result = await db.execute(
+        select(ProfileDeck.id, ProfileDeck.name, func.count(ProfileDeckCard.id))
+        .join(ProfileDeckCard, ProfileDeckCard.profile_deck_id == ProfileDeck.id)
+        .join(CardPrinting, CardPrinting.id == ProfileDeckCard.card_printing_id)
+        .where(
+            ProfileDeck.user_id == user_id,
+            CardPrinting.search_name == card_name.casefold(),
+        )
+        .group_by(ProfileDeck.id, ProfileDeck.name, ProfileDeck.sort_order, ProfileDeck.created_at)
+        .order_by(ProfileDeck.sort_order.asc(), ProfileDeck.created_at.asc())
+    )
+    rows = cast(list[tuple[uuid.UUID, str, int]], result.all())
+    return [
+        DeckCardUsage(deck_id=deck_id, name=name, copy_count=int(count))
+        for deck_id, name, count in rows
+    ]
+
+
 async def get_profile_deck(
     db: DeckDbSession,
     *,
@@ -1165,6 +1199,7 @@ async def reorder_profile_decks(
 
 
 __all__ = [
+    "DeckCardUsage",
     "DeckDbSession",
     "ProfileDeckCardGroupResult",
     "ProfileDeckCardResult",
@@ -1181,6 +1216,7 @@ __all__ = [
     "delete_profile_deck",
     "get_profile_deck",
     "import_profile_deck",
+    "list_profile_deck_card_usage",
     "list_profile_decks",
     "reorder_profile_decks",
     "save_profile_deck_cards",

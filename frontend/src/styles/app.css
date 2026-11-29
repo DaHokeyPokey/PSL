@@ -8213,6 +8213,31 @@ html.psl-document-vault {
   font-weight: 700;
 }
 
+.psl-card-inspector .psl-card-inspector-owned,
+.psl-card-inspector .psl-card-inspector-usage-title {
+  color: #fff8e6;
+  font-weight: 700;
+}
+
+/* The player's decks and card record run under the three card columns. */
+.psl-card-inspector-usage {
+  grid-column: 1 / -1;
+}
+
+.psl-card-inspector .psl-card-inspector-choice {
+  border: 1px solid rgba(214, 168, 73, 0.58);
+  cursor: pointer;
+}
+
+.psl-card-inspector .psl-card-inspector-choice[aria-pressed="true"] {
+  background: var(--accent-gold);
+  color: #1b1408;
+}
+
+.psl-card-inspector .psl-card-inspector-choice:disabled {
+  cursor: default;
+}
+
 .psl-vault-card-modal .psl-card-modal-set-line,
 .psl-vault-card-modal .psl-card-modal-details {
   color: #f3dca7;

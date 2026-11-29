@@ -131,3 +131,93 @@ def test_export_season_deck_route_returns_profile_deck_summary(
     assert response.json()["deck"]["name"] == "Season Build"
     assert response.json()["deck"]["card_count"] == 12
 
+
+def test_season_card_usage_route_reads_the_current_users_decks_and_card_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="member")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    season_deck = _season_deck(season_id=season.id, user_id=actor.id, name="Season Build")
+    calls: list[dict[str, object]] = []
+
+    async def fake_card_usage(
+        *args: object,
+        **kwargs: object,
+    ) -> deck_services.SeasonCardUsageResult:
+        calls.append({"args": args, **kwargs})
+        return deck_services.SeasonCardUsageResult(
+            decks=(
+                deck_services.DeckCardUsage(
+                    deck_id=season_deck.id,
+                    name="Season Build",
+                    copy_count=2,
+                ),
+            ),
+            record=deck_services.SeasonDeckStats(
+                match_wins=2,
+                match_losses=1,
+                game_wins=4,
+                game_losses=3,
+                last_played_at=datetime(2026, 6, 27, 20, 0, tzinfo=UTC),
+            ),
+        )
+
+    monkeypatch.setattr(deck_services, "get_season_card_usage", fake_card_usage, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.read",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/seasons/{season.id}/card-usage",
+        params={"name": "Lightning Bolt"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "card_name": "Lightning Bolt",
+        }
+    ]
+    assert response.json() == {
+        "decks": [{"id": str(season_deck.id), "name": "Season Build", "copy_count": 2}],
+        "record": {
+            "matches_played": 3,
+            "match_wins": 2,
+            "match_losses": 1,
+            "game_wins": 4,
+            "game_losses": 3,
+            "match_win_rate": "67%",
+            "game_win_rate": "57%",
+            "last_played_at": "2026-06-27T20:00:00Z",
+        },
+    }
+
+
+def test_season_card_usage_route_needs_deck_read_permission_and_a_card_name() -> None:
+    actor = _user(username="member")
+    season_id = uuid.uuid4()
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    assert client.get(
+        f"/api/v1/seasons/{season_id}/card-usage", params={"name": "Lightning Bolt"}
+    ).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.read",),
+        user=actor,
+    )
+    assert client.get(f"/api/v1/seasons/{season_id}/card-usage").status_code == 422
+    assert client.get(
+        f"/api/v1/seasons/{season_id}/card-usage", params={"name": ""}
+    ).status_code == 422
+
