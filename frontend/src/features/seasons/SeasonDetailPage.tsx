@@ -1,5 +1,5 @@
 import { Archive, Eye, MailPlus, Rocket, Search, UserMinus } from "lucide-react";
-import { FormEvent, ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -24,7 +24,7 @@ import {
   sendSeasonInvite,
   updateSeasonSettings
 } from "../../api/seasons";
-import { CardPoolDetail, loadCardPool } from "../../api/vault";
+import { CardPoolEntry, loadCompleteCardPool } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -1124,9 +1124,10 @@ function SeasonCardPoolPanel({
   seasonId: string;
 }) {
   const [selectedOwnerId, setSelectedOwnerId] = useState(currentUserId ?? "");
-  const [pool, setPool] = useState<CardPoolDetail | null>(null);
+  const [pool, setPool] = useState<{ entries: CardPoolEntry[]; ownerUserId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoadingPool, setIsLoadingPool] = useState(false);
+  const poolRequestRef = useRef(0);
 
   const loadPoolForOwner = useCallback(
     async (ownerUserId: string) => {
@@ -1135,18 +1136,29 @@ function SeasonCardPoolPanel({
         return;
       }
 
+      // Only the latest load commits, so a slow multi-page load never replaces a newer owner's pool.
+      const request = ++poolRequestRef.current;
+      const isLatest = () => poolRequestRef.current === request;
       setError(null);
       setIsLoadingPool(true);
       try {
-        setPool(await loadCardPool({ ownerUserId, seasonId }));
+        const entries = await loadCompleteCardPool(seasonId, ownerUserId);
+        if (isLatest()) {
+          setPool({ entries, ownerUserId });
+        }
       } catch (caught) {
-        setError(safeSeasonError(caught, "We could not load this card pool."));
+        if (isLatest()) {
+          setError(safeSeasonError(caught, "We could not load this card pool."));
+        }
       } finally {
-        setIsLoadingPool(false);
+        if (isLatest()) {
+          setIsLoadingPool(false);
+        }
       }
     },
     [seasonId]
   );
+  const poolOwner = participants.find((participant) => participant.user.id === pool?.ownerUserId)?.user;
 
   useEffect(() => {
     if (!selectedOwnerId) {
@@ -1209,18 +1221,20 @@ function SeasonCardPoolPanel({
       </form>
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      <CardPoolResults pool={pool} />
+      <CardPoolResults
+        entries={pool?.entries ?? null}
+        ownerLabel={poolOwner ? (poolOwner.displayName ?? poolOwner.username) : "Participant"}
+      />
     </section>
   );
 }
 
-function CardPoolResults({ pool }: { pool: CardPoolDetail | null }) {
-  if (pool === null) {
+function CardPoolResults({ entries, ownerLabel }: { entries: CardPoolEntry[] | null; ownerLabel: string }) {
+  if (entries === null) {
     return <p className="has-text-grey">Select a season participant to view their pool.</p>;
   }
 
-  const ownerLabel = pool.owner.displayName ?? pool.owner.username;
-  if (pool.items.length === 0) {
+  if (entries.length === 0) {
     return (
       <div>
         <h3 className="title is-6">{ownerLabel} pool</h3>
@@ -1232,7 +1246,7 @@ function CardPoolResults({ pool }: { pool: CardPoolDetail | null }) {
   return (
     <div className="psl-card-pool-list">
       <h3 className="title is-6">{ownerLabel} pool</h3>
-      {pool.items.map((entry) => (
+      {entries.map((entry) => (
         <SeasonCardSummary
           card={entry.card}
           headingLevel="h4"

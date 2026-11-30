@@ -2356,7 +2356,8 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Quantity saved.")).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "Planeswalker pool" })).toBeTruthy();
+    // The pool's heading names the participant: the participants fixture calls user-1 Commissioner.
+    expect(await screen.findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
 
     await user.selectOptions(screen.getByLabelText("Pool owner"), "user-2");
     await user.click(screen.getByRole("button", { name: "View pool" }));
@@ -2364,7 +2365,7 @@ describe("season routes", () => {
     expect(await screen.findByRole("heading", { name: "Member pool" })).toBeTruthy();
     expect(screen.getByText("foil x4")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=25&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
   });
@@ -2395,6 +2396,159 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
+});
+
+describe("season details card pools panel", () => {
+  // The participants fixture names user-1 Commissioner and user-2 Member; both pools span two pages.
+  const poolOwners: Record<string, { name: string; size: number }> = {
+    "user-1": { name: "Commissioner", size: 101 },
+    "user-2": { name: "Member", size: 130 }
+  };
+
+  // One page of an owner's pool, cut from the request's limit and offset the way the backend pages it.
+  function poolPageResponse(url: string, ownerId: string): Response {
+    const { name, size } = poolOwners[ownerId];
+    const params = new URL(url, "http://localhost").searchParams;
+    const limit = Number(params.get("limit"));
+    const offset = Number(params.get("offset"));
+    const envelope = cardPoolEnvelope(ownerId, name) as {
+      pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
+    };
+    const [template] = envelope.pool.items;
+    const positions = Array.from(
+      { length: Math.max(0, Math.min(limit, size - offset)) },
+      (_, index) => offset + index + 1
+    );
+    return jsonResponse({
+      pool: {
+        ...envelope.pool,
+        items: positions.map((position) => ({
+          ...template,
+          card: { ...(template.card as Record<string, unknown>), id: `card-${position}`, name: `${name} Card ${position}` },
+          id: `entry-${ownerId}-${position}`
+        })),
+        pagination: { limit, offset, has_more: offset + limit < size }
+      }
+    });
+  }
+
+  function renderDetailsPage(
+    poolFor: (url: string, ownerId: string) => Promise<Response> = (url, ownerId) =>
+      Promise.resolve(poolPageResponse(url, ownerId))
+  ) {
+    const responseFor = (url: string): unknown => {
+      if (url.includes("/participants")) {
+        return participantsResponse(false);
+      }
+      if (url.includes("/selected-set/cards")) {
+        return selectedSetCardsResponse();
+      }
+      if (url.endsWith("/card-pool/entries")) {
+        return cardPoolEntryEnvelope(3);
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => {
+        const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
+        return poolOwner ? poolFor(url, poolOwner) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
+      });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    renderAt("/seasons/season-1/details");
+    return (ownerId: string) =>
+      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes(`/card-pools/${ownerId}?`));
+  }
+
+  async function viewPool(user: ReturnType<typeof userEvent.setup>, ownerId: string) {
+    const panel = await screen.findByRole("region", { name: "Card pools" });
+    await user.selectOptions(within(panel).getByLabelText("Pool owner"), ownerId);
+    await user.click(within(panel).getByRole("button", { name: "View pool" }));
+    return panel;
+  }
+
+  it("shows a participant's whole pool, past the first page", async () => {
+    const user = userEvent.setup();
+    const poolRequests = renderDetailsPage();
+
+    const panel = await viewPool(user, "user-2");
+
+    expect(await within(panel).findByRole("heading", { name: "Member pool" })).toBeTruthy();
+    expect(within(panel).getAllByRole("article")).toHaveLength(130);
+    expect(within(panel).getByRole("heading", { name: "Member Card 130" })).toBeTruthy();
+    expect(poolRequests("user-2")).toEqual([
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
+    ]);
+  });
+
+  it("loads the newly chosen participant's whole pool when switching owners", async () => {
+    const user = userEvent.setup();
+    renderDetailsPage();
+    const panel = await viewPool(user, "user-2");
+    expect(await within(panel).findByRole("heading", { name: "Member pool" })).toBeTruthy();
+
+    await viewPool(user, "user-1");
+
+    expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
+    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
+    expect(within(panel).getAllByRole("article")).toHaveLength(101);
+    expect(within(panel).getByRole("heading", { name: "Commissioner Card 101" })).toBeTruthy();
+  });
+
+  it("keeps the newer pool when an older, slower load finishes after it", async () => {
+    const user = userEvent.setup();
+    let releaseMemberPool: () => void = () => undefined;
+    renderDetailsPage((url, ownerId) =>
+      ownerId === "user-2" && url.endsWith("offset=0")
+        ? new Promise<Response>((resolve) => {
+            releaseMemberPool = () => resolve(poolPageResponse(url, ownerId));
+          })
+        : Promise.resolve(poolPageResponse(url, ownerId))
+    );
+
+    const panel = await viewPool(user, "user-2");
+    expect(within(panel).getByRole("button", { name: "Loading pool" })).toBeTruthy();
+
+    // Saving a quantity reloads the signed-in player's own pool while Member's is still loading.
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
+
+    await act(async () => {
+      releaseMemberPool();
+      // A macrotask boundary lets the older load run to its end.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(panel).getByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
+    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
+    expect(within(panel).getAllByRole("article")).toHaveLength(101);
+    expect(within(panel).getByRole("button", { name: "View pool" })).toBeTruthy();
+  });
+
+  it("still shows the panel's error message when a pool fails to load", async () => {
+    const user = userEvent.setup();
+    renderDetailsPage((url, ownerId) =>
+      Promise.resolve(
+        ownerId === "user-2" ? jsonResponse({ code: "server_error" }, { status: 500 }) : poolPageResponse(url, ownerId)
+      )
+    );
+
+    const panel = await viewPool(user, "user-2");
+
+    expect(await within(panel).findByText("We could not load this card pool.")).toBeTruthy();
+    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "View pool" })).toBeTruthy();
+  });
 });
 
 describe("season page player card pool pop-up", () => {
