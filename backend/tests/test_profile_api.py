@@ -281,6 +281,30 @@ def test_upload_avatar_passes_body_to_service(monkeypatch: pytest.MonkeyPatch) -
     assert seen["declared_content_type"] == "image/png"
 
 
+def test_upload_avatar_accepts_a_body_at_the_avatar_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Guard for the app-wide body cap (#310): it sits above the 5 MB avatar cap.
+    fake_db = FakeDb()
+    user = make_user()
+    seen: dict[str, object] = {}
+    data = b"\x89PNG\r\n\x1a\n".ljust(profile_services.PROFILE_AVATAR_MAX_BYTES, b"\x00")
+
+    async def fake_upload_avatar(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        seen.update(kwargs)
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "upload_avatar", fake_upload_avatar)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).put(
+        "/api/v1/profile/me/avatar", content=data, headers={"content-type": "image/png"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert seen["data"] == data
+
+
 def test_upload_avatar_rejects_invalid_image_cleanly() -> None:
     fake_db = FakeDb()
     user = make_user()

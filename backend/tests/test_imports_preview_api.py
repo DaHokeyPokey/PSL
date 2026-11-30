@@ -384,6 +384,15 @@ def test_file_over_the_limit_is_rejected_while_streaming(
     assert parse_calls == []
 
 
+def test_a_file_at_the_limit_is_previewed(catalog: Catalog) -> None:
+    # Guard for the app-wide body cap (#310): it sits above the 5 MB file limit.
+    data = b"1 Opt\n".ljust(limits.MAX_FILE_BYTES, b" ")
+
+    preview = _preview(_post_file(data, "deck.txt"))
+
+    assert [row["card_name"] for row in preview["rows"]] == ["Opt"]
+
+
 def _request(receive: Receive) -> Request:
     # TestClient buffers the whole body first, so these tests call the route directly.
     return Request({"type": "http", "method": "POST", "headers": [], "query_string": b""}, receive)

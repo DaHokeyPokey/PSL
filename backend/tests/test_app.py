@@ -1,11 +1,17 @@
 import asyncio
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi import Body, FastAPI, Request
 from fastapi.dependencies.models import Dependant
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from starlette.types import Message
 
 from app import main as app_main
 from app.core.config import Settings
@@ -410,3 +416,170 @@ def test_non_auth_api_routes_require_verified_or_admin_user() -> None:
             unprotected_routes.append(f"{methods} {route.path}")
 
     assert unprotected_routes == []
+
+
+_BODY_CAP = 6 * 1024 * 1024  # D-052: just above the 5 MiB import and avatar caps
+_OVER_CAP_CHUNK = b" " * (_BODY_CAP // 4 + 1)  # each under the cap; the fourth crosses it
+_TOO_LARGE = {
+    "error": {
+        "code": "request_body_too_large",
+        "message": "Request body is too large.",
+        "request_id": "req-310",
+    }
+}
+
+
+def _raw_request(
+    asgi_app: FastAPI, path: str, chunks: list[bytes], *, content_length: int | None = None
+) -> tuple[list[int], Any, list[tuple[bytes, bytes]], int]:
+    """Drive the app with these body chunks; TestClient would buffer the whole body first.
+
+    Returns every response status sent, the JSON body, the first response's headers and
+    how many chunks the app pulled.
+    """
+    pulled = 0
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        nonlocal pulled
+        if pulled == len(chunks):
+            return {"type": "http.disconnect"}
+        pulled += 1
+        return {
+            "type": "http.request",
+            "body": chunks[pulled - 1],
+            "more_body": pulled < len(chunks),
+        }
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    headers = [
+        (b"host", b"testserver"),
+        (b"content-type", b"application/json"),
+        (b"x-request-id", b"req-310"),
+    ]
+    if content_length is not None:
+        headers.append((b"content-length", str(content_length).encode()))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": headers,
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+    }
+    asyncio.run(asgi_app(scope, receive, send))
+    starts = [message for message in sent if message["type"] == "http.response.start"]
+    body = b"".join(
+        message.get("body", b"") for message in sent if message["type"] == "http.response.body"
+    )
+    return [start["status"] for start in starts], json.loads(body), starts[0]["headers"], pulled
+
+
+@pytest.fixture
+def probe() -> tuple[FastAPI, list[int]]:
+    """The real app with one JSON-body route that records each call."""
+    probe_app = app_main.create_app()
+    calls: list[int] = []
+
+    @probe_app.post("/probe")
+    async def probe_route(payload: dict[str, Any] = Body()) -> dict[str, int]:
+        calls.append(len(payload["pad"]))
+        return {"pad": len(payload["pad"])}
+
+    return probe_app, calls
+
+
+def test_a_declared_body_over_the_cap_is_refused_before_the_route_runs(
+    probe: tuple[FastAPI, list[int]],
+) -> None:
+    probe_app, calls = probe
+
+    statuses, body, headers, pulled = _raw_request(
+        probe_app, "/probe", [b'{"pad": ""}'], content_length=_BODY_CAP + 1
+    )
+
+    assert (statuses, body, pulled, calls) == ([413], _TOO_LARGE, 0, [])
+    assert (b"x-content-type-options", b"nosniff") in headers
+
+
+def test_a_chunked_body_over_the_cap_is_refused_once_it_passes_the_cap(
+    probe: tuple[FastAPI, list[int]],
+) -> None:
+    probe_app, calls = probe
+
+    statuses, body, headers, pulled = _raw_request(
+        probe_app, "/probe", [b'{"pad": "', *[_OVER_CAP_CHUNK] * 6, b'"}']
+    )
+
+    # The opening chunk, then four padding chunks; the route's own 400 is never sent.
+    assert (statuses, body, pulled, calls) == ([413], _TOO_LARGE, 5, [])
+    assert (b"x-content-type-options", b"nosniff") in headers
+
+
+def test_a_body_at_the_cap_reaches_the_route(probe: tuple[FastAPI, list[int]]) -> None:
+    probe_app, calls = probe
+    pad = b"x" * (_BODY_CAP - len(b'{"pad": ""}'))
+
+    statuses, body, _, _ = _raw_request(
+        probe_app, "/probe", [b'{"pad": "', pad, b'"}'], content_length=_BODY_CAP
+    )
+
+    assert (statuses, body, calls) == ([200], {"pad": len(pad)}, [len(pad)])
+
+
+def test_the_text_import_preview_refuses_an_oversize_body_without_reading_it_all() -> None:
+    statuses, body, _, pulled = _raw_request(
+        app, "/api/v1/imports/preview", [b'{"text": "', *[_OVER_CAP_CHUNK] * 10, b'"}']
+    )
+
+    assert (statuses, body, pulled) == ([413], _TOO_LARGE, 5)
+
+
+def test_a_body_passing_the_cap_after_the_response_started_gets_no_second_response() -> None:
+    stream_app = app_main.create_app()
+
+    @stream_app.post("/stream")
+    async def stream_route(request: Request) -> StreamingResponse:
+        async def echo_sizes() -> AsyncIterator[bytes]:
+            async for chunk in request.stream():
+                yield str(len(chunk)).encode()
+
+        return StreamingResponse(echo_sizes())
+
+    sent: list[Message] = []
+    chunks = [_OVER_CAP_CHUNK] * 5
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": chunks.pop(), "more_body": bool(chunks)}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/stream",
+        "raw_path": b"/stream",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver")],
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+    }
+    # Raised to the server, which drops the connection.
+    with pytest.raises(app_main._RequestBodyTooLarge):
+        asyncio.run(stream_app(scope, receive, send))
+
+    statuses = [message["status"] for message in sent if message["type"] == "http.response.start"]
+    assert statuses == [200]
