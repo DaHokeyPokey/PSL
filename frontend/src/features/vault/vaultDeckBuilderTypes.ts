@@ -1,4 +1,4 @@
-import type { SearchPagination } from "../../api/cards";
+import type { CardSearchOrder, SearchPagination } from "../../api/cards";
 import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
 import type { ProfileVaultSeasonHold } from "../../api/profile";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
@@ -10,15 +10,17 @@ export type DeckWorkspaceMode = "profile" | "season";
 export type VaultFilterName = VaultCardFilterName;
 export type VaultFilterFacet = Exclude<VaultFilterName, null>;
 export type VaultDeckSize = 40 | 60 | 100;
+// The table's sortable columns; each sorts by `${key}_asc` or `${key}_desc`.
+export type VaultCardSortKey = "name" | "mana" | "rarity" | "set" | "released" | "quantity";
+// The card search API's orders plus the ones only the browser-sorted Vault and Season Pool lists offer.
 export type VaultCardOrder =
-  | "name_asc"
-  | "name_desc"
-  | "collector_number_asc"
-  | "collector_number_desc"
-  | "mana_asc"
-  | "mana_desc"
-  | "rarity_asc"
-  | "rarity_desc";
+  | CardSearchOrder
+  | "set_asc"
+  | "set_desc"
+  | "released_asc"
+  | "released_desc"
+  | "quantity_asc"
+  | "quantity_desc";
 
 export interface VaultCardSummary {
   cardId: string;
@@ -38,6 +40,8 @@ export interface VaultCardSummary {
   // Scryfall's one-color set image, drawn before the set name when present.
   setIconSvgUri: string | null;
   setName: string;
+  // The set's release date (YYYY-MM-DD), when known.
+  setReleasedAt: string | null;
   toughness: string | null;
   typeLine: string;
 }
@@ -108,6 +112,8 @@ export interface VaultDeckBuilderPageProps {
   // Bumped by the season page after a Weekly Add save so a loaded Season Pool re-fetches in place.
   poolReloadKey?: number;
   seasonId?: string;
+  // The season's set and additional sets, whose unowned printings the Season Pool can show and filter by.
+  seasonSets?: VaultSetSearchItem[];
   workspaceMode?: DeckWorkspaceMode;
 }
 
@@ -130,7 +136,8 @@ export const VAULT_RARITY_OPTIONS = [
 export const VAULT_MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10+"] as const;
 export const VAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
 export const VAULT_DECK_SIZE_OPTIONS: VaultDeckSize[] = [40, 60, 100];
-export const VAULT_CARD_ORDER_OPTIONS: { label: string; value: VaultCardOrder }[] = [
+// Card Search sends its order to the API, and the deck pane offers the same list.
+export const VAULT_CARD_ORDER_OPTIONS: { label: string; value: CardSearchOrder }[] = [
   { label: "Name A-Z", value: "name_asc" },
   { label: "Name Z-A", value: "name_desc" },
   { label: "Card # low", value: "collector_number_asc" },
@@ -139,6 +146,15 @@ export const VAULT_CARD_ORDER_OPTIONS: { label: string; value: VaultCardOrder }[
   { label: "Mana high", value: "mana_desc" },
   { label: "Rarity low", value: "rarity_asc" },
   { label: "Rarity high", value: "rarity_desc" }
+];
+export const VAULT_OWNED_CARD_ORDER_OPTIONS: { label: string; value: VaultCardOrder }[] = [
+  ...VAULT_CARD_ORDER_OPTIONS,
+  { label: "Set A-Z", value: "set_asc" },
+  { label: "Set Z-A", value: "set_desc" },
+  { label: "Release oldest", value: "released_asc" },
+  { label: "Release newest", value: "released_desc" },
+  { label: "Owned fewest", value: "quantity_asc" },
+  { label: "Owned most", value: "quantity_desc" }
 ];
 export const VAULT_RARITY_ORDER = new Map([
   ["common", 1],

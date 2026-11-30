@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ArrowUpAZ, Columns3, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
@@ -6,6 +6,7 @@ import { ToastNotification } from "../../components/ToastNotification";
 import { COLOR_LABELS, COLOR_SYMBOLS, DeckBoxCard } from "./DeckBoxCard";
 import { DeckLibraryTable } from "./DeckLibraryTable";
 import {
+  LibraryColumnChooser,
   LibraryDensityToggle,
   LibraryToolbar,
   LibraryViewToggle,
@@ -229,25 +230,11 @@ export function DeckLibraryPanel({
               <WalletCards aria-hidden="true" size={15} />
               <span>{isSeasonWorkspace ? "Create season deck" : "Create deck"}</span>
             </button>
-            <details className="psl-deck-library-columns">
-              <summary className="button psl-vault-toolbar-button">
-                <Columns3 aria-hidden="true" size={15} />
-                <span>Columns</span>
-              </summary>
-              <fieldset className="psl-deck-library-columns-menu">
-                <legend>Show columns</legend>
-                {chooserColumns.map((column) => (
-                  <label className="checkbox" key={column.id}>
-                    <input
-                      checked={!hiddenColumns.includes(column.id)}
-                      onChange={() => toggleColumn(column.id)}
-                      type="checkbox"
-                    />{" "}
-                    {column.label}
-                  </label>
-                ))}
-              </fieldset>
-            </details>
+            <LibraryColumnChooser
+              columns={chooserColumns}
+              hiddenColumns={hiddenColumns}
+              onToggleColumn={toggleColumn}
+            />
           </div>
           {view.visibleDecks.length > 0 ? (
             <div className="psl-deck-library-table-scroll">

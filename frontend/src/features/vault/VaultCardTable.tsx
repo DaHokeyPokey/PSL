@@ -1,11 +1,61 @@
-import { Minus, Plus, Trash2 } from "lucide-react";
-import type { DragEvent, MouseEvent } from "react";
+import { ArrowDown, ArrowUp, Minus, Plus, Trash2 } from "lucide-react";
+import type { DragEvent, MouseEvent, ReactNode } from "react";
 
-import { CardTypeIcon, ManaCost, SetSymbol, vaultCardFaceImageUri } from "./VaultCardPresentation";
-import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
+import { formatDeckUpdatedAt } from "./DeckLibraryTable";
+import { LibraryColumnChooser } from "./LibraryPrimitives";
+import { useStoredHiddenColumns } from "./useDeckLibraryView";
+import {
+  CardTypeIcon,
+  ManaCost,
+  RarityTag,
+  SetSymbol,
+  isUnownedVaultCard,
+  vaultCardFaceImageUri
+} from "./VaultCardPresentation";
+import type { OwnedVaultCard, VaultCardOrder, VaultCardSortKey, VaultCardSummary } from "./vaultDeckBuilderTypes";
+
+type VaultCardColumnId =
+  | "art"
+  | "name"
+  | "manaCost"
+  | "manaValue"
+  | "type"
+  | "set"
+  | "released"
+  | "rarity"
+  | "quantity"
+  | "selected";
+
+interface VaultCardColumn {
+  // Always shown, so the column chooser leaves it out.
+  fixed?: boolean;
+  id: VaultCardColumnId;
+  label: string;
+  sortKey?: VaultCardSortKey;
+}
+
+// The columns between Select and Actions in display order, all shown by default; Select, Name, and Actions always show.
+const VAULT_CARD_COLUMNS: readonly VaultCardColumn[] = [
+  { id: "art", label: "Art" },
+  { fixed: true, id: "name", label: "Name", sortKey: "name" },
+  { id: "manaCost", label: "Mana cost" },
+  { id: "manaValue", label: "Mana value", sortKey: "mana" },
+  { id: "type", label: "Type" },
+  { id: "set", label: "Set", sortKey: "set" },
+  { id: "released", label: "Release date", sortKey: "released" },
+  { id: "rarity", label: "Rarity", sortKey: "rarity" },
+  { id: "quantity", label: "Quantity", sortKey: "quantity" },
+  { id: "selected", label: "Selected" }
+];
+const VAULT_CARD_OPTIONAL_COLUMNS = VAULT_CARD_COLUMNS.filter((column) => !column.fixed);
+const VAULT_CARD_OPTIONAL_COLUMN_IDS = VAULT_CARD_OPTIONAL_COLUMNS.map((column) => column.id);
+// One choice for the Vault and Season Pool tables, apart from the Deck Library's.
+const VAULT_CARD_COLUMNS_KEY = "psl.vaultCards.columns";
+const NUMBER_COLUMNS: ReadonlySet<VaultCardColumnId> = new Set(["manaValue", "quantity"]);
 
 export interface VaultCardTableProps {
   ariaLabel: string;
+  // Owned cards, plus unowned ones (dimmed, quantity 0) when the list shows them.
   cards: readonly OwnedVaultCard[];
   isSelected: (card: OwnedVaultCard) => boolean;
   // Same selected-copy count and step the grid overlay uses; drags move this many copies.
@@ -15,8 +65,11 @@ export interface VaultCardTableProps {
   onDragEnd: (card: OwnedVaultCard) => void;
   onDragStart: (event: DragEvent<HTMLElement>, card: OwnedVaultCard) => void;
   onMouseDown: (event: MouseEvent<HTMLElement>, card: OwnedVaultCard) => void;
+  // Header sorts share the list's Order by state.
+  onOrderChange: (order: VaultCardOrder) => void;
   onSelect: (card: VaultCardSummary) => void;
   onSelectionChange: (card: OwnedVaultCard, isSelected: boolean) => void;
+  order: VaultCardOrder;
   selectedQuantity: (card: OwnedVaultCard) => number;
 }
 
@@ -35,152 +88,223 @@ export function VaultCardTable({
   onDragEnd,
   onDragStart,
   onMouseDown,
+  onOrderChange,
   onSelect,
   onSelectionChange,
+  order,
   selectedQuantity
 }: VaultCardTableProps) {
-  return (
-    <div className="psl-deck-library-table-scroll">
-      <table aria-label={ariaLabel} className="psl-deck-library-table psl-vault-card-table">
-        <thead>
-          <tr>
-            <th scope="col">
-              <span className="is-sr-only">Select</span>
-            </th>
-            <th scope="col">Art</th>
-            <th scope="col">Name</th>
-            <th scope="col">Mana cost</th>
-            <th scope="col">Mana value</th>
-            <th scope="col">Type</th>
-            <th scope="col">Set</th>
-            <th scope="col">Rarity</th>
-            <th scope="col">Quantity</th>
-            <th scope="col">Selected</th>
-            {onDelete ? <th scope="col">Actions</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {cards.map((card) => {
-            // Front face only; inspect opens the full card, including transform backs.
-            const imageUrl = vaultCardFaceImageUri(card, 0);
-            const selected = isSelected(card);
-            const copies = selected ? selectedQuantity(card) : 0;
+  const [hiddenColumns, toggleColumn] = useStoredHiddenColumns(VAULT_CARD_COLUMNS_KEY, VAULT_CARD_OPTIONAL_COLUMN_IDS);
+  const columns = VAULT_CARD_COLUMNS.filter((column) => column.fixed || !hiddenColumns.includes(column.id));
+  const isAscending = order.endsWith("_asc");
 
-            return (
-              // Rows stay drag sources so table mode keeps the grid's source-to-deck action.
-              <tr
-                className="psl-deck-library-table-row psl-vault-card-table-row"
-                draggable
-                key={card.ownershipId}
-                onDragEnd={() => onDragEnd(card)}
-                onDragStart={(event) => onDragStart(event, card)}
-                onMouseDown={(event) => onMouseDown(event, card)}
-              >
-                <td>
-                  <input
-                    aria-label={`Select ${card.name}`}
-                    checked={selected}
-                    onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
-                    type="checkbox"
-                  />
-                </td>
-                <td>
-                  {imageUrl ? (
-                    <img
-                      alt=""
-                      className="psl-deck-library-table-art psl-vault-card-table-art"
-                      draggable={false}
-                      loading="lazy"
-                      src={imageUrl}
-                    />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="psl-deck-library-table-art psl-vault-card-table-art psl-deck-library-table-art-empty"
-                    />
-                  )}
-                </td>
-                <td>
-                  <button
-                    aria-label={`View details for ${card.name}`}
-                    className="psl-deck-library-table-open"
-                    onClick={(event) => {
-                      // Safari does not focus a clicked button; the inspector returns focus to the focused element.
-                      event.currentTarget.focus();
-                      onSelect(card);
-                    }}
-                    type="button"
-                  >
-                    {card.name}
-                  </button>
-                </td>
-                <td>
-                  <ManaCost manaCost={card.manaCost} />
-                </td>
-                <td className="psl-deck-library-table-number">{card.manaValue}</td>
-                <td>
-                  <CardTypeIcon typeLine={card.typeLine} />
-                  {card.typeLine}
-                </td>
-                <td title={card.setCode}>
-                  <SetSymbol card={card} />
-                  {card.setName}
-                </td>
-                <td>{card.rarity}</td>
-                <td className="psl-deck-library-table-number">{card.quantity}</td>
-                <td>
-                  {selected ? (
-                    <div className="psl-deck-library-table-actions">
-                      <button
-                        aria-label={`Remove one ${card.name}`}
-                        className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                        draggable={false}
-                        onClick={() => onAdjustQuantity(card, -1)}
-                        onMouseDown={stopRowPointerDrag}
-                        type="button"
-                      >
-                        <Minus aria-hidden="true" size={14} />
-                      </button>
-                      <span
-                        aria-label={`${copies} selected ${card.name} card${copies === 1 ? "" : "s"}`}
-                        className="psl-deck-card-stack-count"
-                      >
-                        x{copies}
-                      </span>
-                      <button
-                        aria-label={`Add one ${card.name}`}
-                        className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                        disabled={copies >= card.quantity}
-                        draggable={false}
-                        onClick={() => onAdjustQuantity(card, 1)}
-                        onMouseDown={stopRowPointerDrag}
-                        type="button"
-                      >
-                        <Plus aria-hidden="true" size={14} />
-                      </button>
-                    </div>
-                  ) : null}
-                </td>
-                {onDelete ? (
+  // Same pattern as the Deck Library headers (#256): a new column sorts ascending, a second click flips it.
+  const header = (label: string, sortKey?: VaultCardSortKey, key?: string) => {
+    if (!sortKey) {
+      return (
+        <th key={key} scope="col">
+          {label}
+        </th>
+      );
+    }
+    const isSorted = order === `${sortKey}_asc` || order === `${sortKey}_desc`;
+    const Arrow = isAscending ? ArrowUp : ArrowDown;
+    return (
+      <th aria-sort={isSorted ? (isAscending ? "ascending" : "descending") : undefined} key={key} scope="col">
+        <button
+          className="psl-deck-library-table-sort"
+          onClick={() => onOrderChange(`${sortKey}_${isSorted && isAscending ? "desc" : "asc"}`)}
+          type="button"
+        >
+          {label}
+          {isSorted ? <Arrow aria-hidden="true" size={12} /> : null}
+        </button>
+      </th>
+    );
+  };
+
+  const cell = (columnId: VaultCardColumnId, card: OwnedVaultCard, selected: boolean): ReactNode => {
+    switch (columnId) {
+      case "art": {
+        // Front face only; inspect opens the full card, including transform backs.
+        const imageUrl = vaultCardFaceImageUri(card, 0);
+        return imageUrl ? (
+          <img
+            alt=""
+            className="psl-deck-library-table-art psl-vault-card-table-art"
+            draggable={false}
+            loading="lazy"
+            src={imageUrl}
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="psl-deck-library-table-art psl-vault-card-table-art psl-deck-library-table-art-empty"
+          />
+        );
+      }
+      case "name":
+        return (
+          <button
+            aria-label={`View details for ${card.name}`}
+            className="psl-deck-library-table-open"
+            onClick={(event) => {
+              // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+              event.currentTarget.focus();
+              onSelect(card);
+            }}
+            type="button"
+          >
+            {card.name}
+          </button>
+        );
+      case "manaCost":
+        return <ManaCost manaCost={card.manaCost} />;
+      case "manaValue":
+        return card.manaValue;
+      case "type":
+        return (
+          <>
+            <CardTypeIcon typeLine={card.typeLine} />
+            {card.typeLine}
+          </>
+        );
+      case "set":
+        return (
+          <>
+            <SetSymbol card={card} />
+            {card.setName}
+          </>
+        );
+      case "released":
+        return card.setReleasedAt ? (
+          <time dateTime={card.setReleasedAt}>{formatDeckUpdatedAt(card.setReleasedAt)}</time>
+        ) : (
+          "—"
+        );
+      case "rarity":
+        return <RarityTag rarity={card.rarity} />;
+      case "quantity":
+        return card.quantity;
+      case "selected": {
+        if (!selected) {
+          return null;
+        }
+        const copies = selectedQuantity(card);
+        return (
+          <div className="psl-deck-library-table-actions">
+            <button
+              aria-label={`Remove one ${card.name}`}
+              className="button psl-vault-toolbar-button psl-deck-home-action-button"
+              draggable={false}
+              onClick={() => onAdjustQuantity(card, -1)}
+              onMouseDown={stopRowPointerDrag}
+              type="button"
+            >
+              <Minus aria-hidden="true" size={14} />
+            </button>
+            <span
+              aria-label={`${copies} selected ${card.name} card${copies === 1 ? "" : "s"}`}
+              className="psl-deck-card-stack-count"
+            >
+              x{copies}
+            </span>
+            <button
+              aria-label={`Add one ${card.name}`}
+              className="button psl-vault-toolbar-button psl-deck-home-action-button"
+              disabled={copies >= card.quantity}
+              draggable={false}
+              onClick={() => onAdjustQuantity(card, 1)}
+              onMouseDown={stopRowPointerDrag}
+              type="button"
+            >
+              <Plus aria-hidden="true" size={14} />
+            </button>
+          </div>
+        );
+      }
+    }
+  };
+
+  return (
+    <>
+      <div className="psl-deck-library-table-toolbar">
+        <LibraryColumnChooser
+          columns={VAULT_CARD_OPTIONAL_COLUMNS}
+          hiddenColumns={hiddenColumns}
+          onToggleColumn={toggleColumn}
+        />
+      </div>
+      <div className="psl-deck-library-table-scroll">
+        <table aria-label={ariaLabel} className="psl-deck-library-table psl-vault-card-table">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="is-sr-only">Select</span>
+              </th>
+              {columns.map((column) => header(column.label, column.sortKey, column.id))}
+              {onDelete ? <th scope="col">Actions</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {cards.map((card) => {
+              // Unowned printings only open their pop-up: no selection, drag, or delete.
+              const isUnowned = isUnownedVaultCard(card);
+              const selected = !isUnowned && isSelected(card);
+
+              return (
+                // Rows stay drag sources so table mode keeps the grid's source-to-deck action.
+                <tr
+                  className={`psl-deck-library-table-row psl-vault-card-table-row${
+                    isUnowned ? " psl-vault-card-table-row-unowned" : ""
+                  }`}
+                  draggable={!isUnowned}
+                  key={card.ownershipId}
+                  onDragEnd={isUnowned ? undefined : () => onDragEnd(card)}
+                  onDragStart={isUnowned ? undefined : (event) => onDragStart(event, card)}
+                  onMouseDown={isUnowned ? undefined : (event) => onMouseDown(event, card)}
+                >
                   <td>
-                    <button
-                      aria-label={`Delete ${card.name}`}
-                      className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                      draggable={false}
-                      onClick={() => onDelete(card)}
-                      onMouseDown={stopRowPointerDrag}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" size={14} />
-                      <span>Delete</span>
-                    </button>
+                    <input
+                      aria-label={`Select ${card.name}`}
+                      checked={selected}
+                      disabled={isUnowned}
+                      onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
+                      type="checkbox"
+                    />
                   </td>
-                ) : null}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                  {columns.map((column) => (
+                    <td
+                      className={NUMBER_COLUMNS.has(column.id) ? "psl-deck-library-table-number" : undefined}
+                      key={column.id}
+                      title={column.id === "set" ? card.setCode : undefined}
+                    >
+                      {cell(column.id, card, selected)}
+                    </td>
+                  ))}
+                  {onDelete ? (
+                    <td>
+                      {isUnowned ? null : (
+                        <button
+                          aria-label={`Delete ${card.name}`}
+                          className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                          draggable={false}
+                          onClick={() => onDelete(card)}
+                          onMouseDown={stopRowPointerDrag}
+                          type="button"
+                        >
+                          <Trash2 aria-hidden="true" size={14} />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </td>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

@@ -302,27 +302,36 @@ export function useDeckLibraryView(decks: VaultDeck[], isSeasonWorkspace: boolea
 const DECK_LIBRARY_COLUMNS_KEY = "psl.deckLibrary.columns";
 
 // Same fallback as density: blocked storage or a stale value shows every column.
-function readStoredHiddenColumns(): DeckLibraryColumnId[] {
+function readStoredHiddenColumns<TColumnId extends string>(
+  storageKey: string,
+  columnIds: readonly TColumnId[]
+): TColumnId[] {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(DECK_LIBRARY_COLUMNS_KEY) ?? "[]");
-    return Array.isArray(stored)
-      ? DECK_LIBRARY_OPTIONAL_COLUMNS.map((column) => column.id).filter((id) => stored.includes(id))
-      : [];
+    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+    return Array.isArray(stored) ? columnIds.filter((id) => stored.includes(id)) : [];
   } catch {
     return [];
   }
 }
 
-export function useDeckLibraryHiddenColumns() {
-  const [hiddenColumns, setHiddenColumns] = useState<DeckLibraryColumnId[]>(readStoredHiddenColumns);
-  const toggleColumn = (id: DeckLibraryColumnId) => {
+// A table's hidden optional columns, remembered under its own storage key.
+export function useStoredHiddenColumns<TColumnId extends string>(storageKey: string, columnIds: readonly TColumnId[]) {
+  const [hiddenColumns, setHiddenColumns] = useState<TColumnId[]>(() => readStoredHiddenColumns(storageKey, columnIds));
+  const toggleColumn = (id: TColumnId) => {
     const next = hiddenColumns.includes(id) ? hiddenColumns.filter((hidden) => hidden !== id) : [...hiddenColumns, id];
     setHiddenColumns(next);
     try {
-      window.localStorage.setItem(DECK_LIBRARY_COLUMNS_KEY, JSON.stringify(next));
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
       // Blocked storage keeps the in-memory choice while the library stays open.
     }
   };
   return [hiddenColumns, toggleColumn] as const;
+}
+
+export function useDeckLibraryHiddenColumns() {
+  return useStoredHiddenColumns<DeckLibraryColumnId>(
+    DECK_LIBRARY_COLUMNS_KEY,
+    DECK_LIBRARY_OPTIONAL_COLUMNS.map((column) => column.id)
+  );
 }

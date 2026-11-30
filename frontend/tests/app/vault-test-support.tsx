@@ -11,6 +11,15 @@ export const originalFetch = globalThis.fetch;
 export const appStyles = readFileSync("src/styles/app.css", "utf-8");
 export const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
 
+// Every app.css selector that names the class in a rule that dims (opacity or filter).
+export function dimmingSelectorsFor(className: string): string[] {
+  const styles = normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, , declarations]) => /(^|[\s;])(opacity|filter):/.test(declarations ?? ""))
+    .flatMap(([, selectors]) => (selectors ?? "").split(",").map((selector) => selector.trim()))
+    .filter((selector) => selector.includes(className));
+}
+
 export type SearchCardFixture = {
   id: string;
   name: string;

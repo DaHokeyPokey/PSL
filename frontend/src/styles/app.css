@@ -10531,6 +10531,32 @@ textarea.textarea:focus-visible,
   height: 2.25rem;
 }
 
+/* Unowned printings (#259) read as absent and are never a drag source. Only the art dims, so their text
+   and the inspect button keep the theme's contrast. */
+.psl-vault-card-unowned img.psl-vault-search-card-image,
+.psl-vault-card-table-row-unowned .psl-vault-card-table-art {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.psl-vault-card-table-row-unowned {
+  cursor: default;
+}
+
+.psl-vault-unowned-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.psl-vault-unowned-status {
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+}
+
 .psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {
   width: auto;
   flex: 0 0 auto;

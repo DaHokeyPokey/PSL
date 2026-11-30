@@ -1,4 +1,4 @@
-import { Grid2X2, List, Rows3, Rows4, Table2 } from "lucide-react";
+import { Columns3, Grid2X2, List, Rows3, Rows4, Table2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 export type LibraryView = "grid" | "table" | "list";
@@ -79,6 +79,41 @@ export function LibraryViewToggle({
         <span className="is-sr-only">{alternateLabel}</span>
       </button>
     </div>
+  );
+}
+
+interface LibraryColumnChooserProps<TColumnId extends string> {
+  // The optional columns, in display order; always-shown columns are not listed.
+  columns: readonly { id: TColumnId; label: string }[];
+  hiddenColumns: readonly TColumnId[];
+  onToggleColumn: (id: TColumnId) => void;
+}
+
+export function LibraryColumnChooser<TColumnId extends string>({
+  columns,
+  hiddenColumns,
+  onToggleColumn
+}: LibraryColumnChooserProps<TColumnId>) {
+  return (
+    <details className="psl-deck-library-columns">
+      <summary className="button psl-vault-toolbar-button">
+        <Columns3 aria-hidden="true" size={15} />
+        <span>Columns</span>
+      </summary>
+      <fieldset className="psl-deck-library-columns-menu">
+        <legend>Show columns</legend>
+        {columns.map((column) => (
+          <label className="checkbox" key={column.id}>
+            <input
+              checked={!hiddenColumns.includes(column.id)}
+              onChange={() => onToggleColumn(column.id)}
+              type="checkbox"
+            />{" "}
+            {column.label}
+          </label>
+        ))}
+      </fieldset>
+    </details>
   );
 }
 
