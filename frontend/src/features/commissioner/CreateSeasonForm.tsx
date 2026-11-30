@@ -962,6 +962,12 @@ function SetPicker({
               aria-label={`Filter ${label.toLowerCase()} sets`}
               className="input"
               onChange={(event) => onQueryChange(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter only filters here; left alone it submits the form and saves the draft.
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                }
+              }}
               placeholder="Filter sets"
               type="search"
               value={query}

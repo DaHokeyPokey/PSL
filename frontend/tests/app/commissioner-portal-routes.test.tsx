@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -421,6 +422,22 @@ function setSearchResponse(): Response {
     ],
     pagination: { limit: 50, offset: 0, has_more: false, total_count: 3 }
   });
+}
+
+// Answers the Create a Season page loads, then every set search; any other call is a draft save.
+function createSeasonWithSetSearchFetchMock() {
+  return vi
+    .fn()
+    .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+    .mockResolvedValueOnce(createSeasonDefaultsResponse())
+    .mockResolvedValueOnce(draftListResponse())
+    .mockImplementation((path: string) =>
+      Promise.resolve(
+        path.startsWith("/api/v1/cards/sets/search")
+          ? setSearchResponse()
+          : seasonEnvelope({ selected_set: null, selected_set_id: null })
+      )
+    );
 }
 
 function renderAt(path: string) {
@@ -2777,6 +2794,59 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByLabelText("Aetherdrift (DFT)"));
     expect(screen.getByLabelText("Additional sets").textContent).toContain("3 sets selected");
     expect((screen.getByLabelText("Additional set packs") as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it.each(["Primary deck set", "Additional sets"])(
+    "keeps the %s picker open and the draft unsaved when Enter is pressed in its Filter sets box",
+    async (pickerLabel) => {
+      const fetchMock = createSeasonWithSetSearchFetchMock();
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+
+      const seasonName = (await screen.findByLabelText("Season name")) as HTMLInputElement;
+      fireEvent.change(seasonName, { target: { value: "Friday Sealed" } });
+      await user.click(screen.getByLabelText(pickerLabel));
+      const filterLabel = `Filter ${pickerLabel.toLowerCase()} sets`;
+      await user.type(await screen.findByLabelText(filterLabel), "Foun{Enter}");
+
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        "/api/v1/seasons",
+        expect.objectContaining({ method: "POST" })
+      );
+      expect(screen.queryByText("Draft saved.")).toBeNull();
+      expect(seasonName.value).toBe("Friday Sealed");
+      expect(screen.getByLabelText(pickerLabel).getAttribute("aria-expanded")).toBe("true");
+      expect((screen.getByLabelText(filterLabel) as HTMLInputElement).value).toBe("Foun");
+
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/v1/seasons",
+          expect.objectContaining({ method: "POST" })
+        );
+      });
+      expect(await screen.findByText("Draft saved.")).toBeTruthy();
+    }
+  );
+
+  it("shows no season name error when Enter is pressed in a Filter sets box of an unnamed draft", async () => {
+    globalThis.fetch = createSeasonWithSetSearchFetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    // Season name is natively required, so a submit attempt flags it as invalid before the app check runs.
+    const onSeasonNameInvalid = vi.fn();
+    (await screen.findByLabelText("Season name")).addEventListener("invalid", onSeasonNameInvalid);
+    await user.click(screen.getByLabelText("Primary deck set"));
+    await user.type(await screen.findByLabelText("Filter primary deck set sets"), "Foun{Enter}");
+
+    expect(onSeasonNameInvalid).not.toHaveBeenCalled();
+    expect(screen.queryByText("Season name is required.")).toBeNull();
+    expect((screen.getByLabelText("Filter primary deck set sets") as HTMLInputElement).value).toBe("Foun");
   });
 
   it("defaults Create a Season dates from backend availability and regular season end", async () => {
