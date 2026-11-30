@@ -82,6 +82,7 @@ from .shared import (
     _load_season_for_update,
     _publish_blockers,
     _require_commissioner_or_admin,
+    _schedule_rounds_to_redate,
     _season_lifecycle_window,
     _validate_settings,
     _validate_settings_mutability,
@@ -778,15 +779,34 @@ async def update_season_settings(
             playoff_end_date=playoff_end_date,
             playoff_slots=playoff_slots,
         )
+        regular_rounds_to_redate, playoff_rounds_to_redate = await _schedule_rounds_to_redate(
+            db,
+            season=season,
+            season_start_date=season_start_date,
+            week_start_day=week_start_day,
+            playoff_start_date=playoff_start_date,
+        )
+        # playoffs imports this module, so it can't be imported at the top.
+        from app.modules.seasons import playoffs, schedules
+
         # A stale form or an edit must not end the playoffs before a generated bracket does.
-        if season.playoff_end_date is not None and (
+        bracket_end_date: date | None = None
+        if playoff_rounds_to_redate:
+            # The draft bracket moves with the new playoff start date.
+            last_round_start = playoffs._round_start_date(
+                Season(playoff_start_date=playoff_start_date),
+                max(round_record.round_number for round_record in playoff_rounds_to_redate),
+            )
+            if last_round_start is not None:
+                bracket_end_date = last_round_start + timedelta(days=1)
+        elif season.playoff_end_date is not None and (
             playoff_end_date is None or playoff_end_date < season.playoff_end_date
         ):
             bracket_end_date = await _load_playoff_bracket_end_date(db, season_id=season.id)
-            if bracket_end_date is not None and (
-                playoff_end_date is None or playoff_end_date < bracket_end_date
-            ):
-                raise PlayoffEndBeforeBracketError(bracket_end_date)
+        if bracket_end_date is not None and (
+            playoff_end_date is None or playoff_end_date < bracket_end_date
+        ):
+            raise PlayoffEndBeforeBracketError(bracket_end_date)
         if (
             include_commissioner_as_member != season.include_commissioner_as_member
             and await _has_published_regular_schedule(db, season_id=season.id)
@@ -909,6 +929,15 @@ async def update_season_settings(
             secondary_season_pack_count if secondary_selected_set is not None else 0
         )
         season.max_copies_per_card = max_copies_per_card
+        # Draft rounds get the dates their generator would give them now.
+        for round_record in regular_rounds_to_redate:
+            round_record.round_start_date = schedules._round_start_date(
+                season, round_record.round_number
+            )
+        for round_record in playoff_rounds_to_redate:
+            round_record.round_start_date = playoffs._round_start_date(
+                season, round_record.round_number
+            )
         await db.execute(
             delete(SeasonAdditionalSet).where(SeasonAdditionalSet.season_id == season.id)
         )
