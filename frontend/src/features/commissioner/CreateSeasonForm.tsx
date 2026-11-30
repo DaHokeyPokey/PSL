@@ -309,9 +309,9 @@ export function CreateSeasonForm() {
     setSelectedDraftId("");
     setHasEditedPlayoffStartDate(false);
     setForm(formFromSeason(draft));
-    setPrimarySetSearchQuery(setLabel(draft));
+    setPrimarySetSearchQuery("");
     setPrimarySetSearchResults(null);
-    setSecondarySetSearchQuery(secondarySetLabel(draft));
+    setSecondarySetSearchQuery("");
     setSecondarySetSearchResults(null);
     setOpenSetPicker(null);
     setExpandedPrimarySetGroups([]);
@@ -369,7 +369,6 @@ export function CreateSeasonForm() {
       selectedSetId: set.id,
       selectedSetLabel: label
     }));
-    setPrimarySetSearchQuery(label);
     setOpenSetPicker(null);
   }
 
@@ -999,7 +998,6 @@ function SetPicker({
                     />
                   ) : (
                     <CreateSeasonSetFilterOption
-                      disabled={mode === "single" && selectedIds.length > 0 && !selectedIds.includes(item.set.id)}
                       key={item.set.id}
                       onToggle={() => onSelect(item.set)}
                       selected={selectedIds.includes(item.set.id)}
@@ -1064,7 +1062,6 @@ function CreateSeasonSetFilterGroup({
         <div className="psl-set-filter-children">
           {sets.map((set) => (
             <CreateSeasonSetFilterOption
-              disabled={mode === "single" && selectedIds.length > 0 && !selectedIds.includes(set.id)}
               key={set.id}
               onToggle={() => onToggleSet(set)}
               selected={selectedIds.includes(set.id)}
@@ -1078,19 +1075,17 @@ function CreateSeasonSetFilterGroup({
 }
 
 function CreateSeasonSetFilterOption({
-  disabled = false,
   onToggle,
   selected,
   set
 }: {
-  disabled?: boolean;
   onToggle: () => void;
   selected: boolean;
   set: SetSearchItem;
 }) {
   return (
-    <label className={`psl-filter-option${disabled ? " is-disabled" : ""}`.trim()}>
-      <input checked={selected} disabled={disabled} onChange={onToggle} type="checkbox" />
+    <label className="psl-filter-option">
+      <input checked={selected} onChange={onToggle} type="checkbox" />
       <span>
         {set.name} ({set.code.toUpperCase()})
       </span>
@@ -1299,12 +1294,6 @@ function numberField(value: string, fallback: number, min = 1): number {
 function setLabel(season: SeasonDetail): string {
   return season.selectedSet
     ? `${season.selectedSet.name} (${season.selectedSet.code.toUpperCase()})`
-    : "";
-}
-
-function secondarySetLabel(season: SeasonDetail): string {
-  return season.secondarySelectedSet
-    ? `${season.secondarySelectedSet.name} (${season.secondarySelectedSet.code.toUpperCase()})`
     : "";
 }
 

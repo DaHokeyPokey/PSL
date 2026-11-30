@@ -389,52 +389,55 @@ function inviteSearchResponse(): Response {
   });
 }
 
-function setSearchResponse(): Response {
+// Like the backend set search, a query matches set name or code, ignoring case.
+function setSearchResponse(query = ""): Response {
+  const needle = query.toLowerCase();
+  const items = [
+    {
+      id: "set-fdn",
+      code: "fdn",
+      name: "Foundations",
+      set_type: "expansion",
+      released_at: "2024-11-15",
+      card_count: 730,
+      icon_svg_uri: null
+    },
+    {
+      id: "set-fdc",
+      code: "fdc",
+      name: "Foundations Commander",
+      set_type: "commander",
+      released_at: "2024-11-15",
+      card_count: 185,
+      icon_svg_uri: null
+    },
+    {
+      id: "set-dft",
+      code: "dft",
+      name: "Aetherdrift",
+      set_type: "expansion",
+      released_at: "2025-02-14",
+      card_count: 397,
+      icon_svg_uri: null
+    }
+  ].filter((set) => set.name.toLowerCase().includes(needle) || set.code.includes(needle));
   return jsonResponse({
-    items: [
-      {
-        id: "set-fdn",
-        code: "fdn",
-        name: "Foundations",
-        set_type: "expansion",
-        released_at: "2024-11-15",
-        card_count: 730,
-        icon_svg_uri: null
-      },
-      {
-        id: "set-fdc",
-        code: "fdc",
-        name: "Foundations Commander",
-        set_type: "commander",
-        released_at: "2024-11-15",
-        card_count: 185,
-        icon_svg_uri: null
-      },
-      {
-        id: "set-dft",
-        code: "dft",
-        name: "Aetherdrift",
-        set_type: "expansion",
-        released_at: "2025-02-14",
-        card_count: 397,
-        icon_svg_uri: null
-      }
-    ],
-    pagination: { limit: 50, offset: 0, has_more: false, total_count: 3 }
+    items,
+    pagination: { limit: 50, offset: 0, has_more: false, total_count: items.length }
   });
 }
 
 // Answers the Create a Season page loads, then every set search; any other call is a draft save.
-function createSeasonWithSetSearchFetchMock() {
+function createSeasonWithSetSearchFetchMock(drafts: Record<string, unknown>[] = []) {
   return vi
     .fn()
     .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
     .mockResolvedValueOnce(createSeasonDefaultsResponse())
-    .mockResolvedValueOnce(draftListResponse())
+    .mockResolvedValueOnce(draftListResponse(drafts))
     .mockImplementation((path: string) =>
       Promise.resolve(
         path.startsWith("/api/v1/cards/sets/search")
-          ? setSearchResponse()
+          ? setSearchResponse(new URL(path, "http://localhost").searchParams.get("q") ?? "")
           : seasonEnvelope({ selected_set: null, selected_set_id: null })
       )
     );
@@ -2778,8 +2781,8 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByLabelText("Primary deck set"));
     await screen.findByRole("button", { name: "Collapse Foundations sets" });
     expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText("Foundations Commander (FDC)") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByLabelText("Aetherdrift (DFT)") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Foundations Commander (FDC)") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Aetherdrift (DFT)") as HTMLInputElement).disabled).toBe(false);
 
     fireEvent.click(screen.getByLabelText("Additional sets"));
     await screen.findByRole("button", { name: "Expand Foundations sets" });
@@ -2794,6 +2797,80 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByLabelText("Aetherdrift (DFT)"));
     expect(screen.getByLabelText("Additional sets").textContent).toContain("3 sets selected");
     expect((screen.getByLabelText("Additional set packs") as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it("replaces the primary deck set when another set is picked after the first", async () => {
+    const fetchMock = createSeasonWithSetSearchFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    await user.click(screen.getByLabelText("Primary deck set"));
+    await user.click(await screen.findByRole("button", { name: "Expand Foundations sets" }));
+    await user.click(screen.getByLabelText("Foundations (FDN)"));
+    expect(screen.getByLabelText("Primary deck set").textContent).toContain("Foundations (FDN)");
+
+    await user.click(screen.getByLabelText("Primary deck set"));
+    expect((screen.getByLabelText("Filter primary deck set sets") as HTMLInputElement).value).toBe("");
+    const aetherdrift = (await screen.findByLabelText("Aetherdrift (DFT)")) as HTMLInputElement;
+    expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(true);
+    expect(aetherdrift.disabled).toBe(false);
+    await user.click(aetherdrift);
+    expect(screen.getByLabelText("Primary deck set").textContent).toContain("Aetherdrift (DFT)");
+
+    await user.click(screen.getByLabelText("Primary deck set"));
+    expect(((await screen.findByLabelText("Aetherdrift (DFT)")) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons",
+        expect.objectContaining({ body: expect.stringContaining("\"selected_set_id\":\"set-dft\""), method: "POST" })
+      );
+    });
+  });
+
+  it("lists sets after a draft is loaded and replaces the draft's primary set with a new pick", async () => {
+    const fetchMock = createSeasonWithSetSearchFetchMock([
+      seasonDetail({
+        secondary_selected_set: { id: "set-fdc", code: "fdc", name: "Foundations Commander" },
+        secondary_selected_set_id: "set-fdc"
+      })
+    ]);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(screen.getByLabelText("Primary deck set").textContent).toContain("Foundations (FDN)");
+
+    await user.click(screen.getByLabelText("Additional sets"));
+    expect((screen.getByLabelText("Filter additional sets sets") as HTMLInputElement).value).toBe("");
+    expect(await screen.findByLabelText("Aetherdrift (DFT)")).toBeTruthy();
+
+    await user.click(screen.getByLabelText("Primary deck set"));
+    expect((screen.getByLabelText("Filter primary deck set sets") as HTMLInputElement).value).toBe("");
+    const aetherdrift = (await screen.findByLabelText("Aetherdrift (DFT)")) as HTMLInputElement;
+    expect(aetherdrift.disabled).toBe(false);
+    await user.click(aetherdrift);
+    expect(screen.getByLabelText("Primary deck set").textContent).toContain("Aetherdrift (DFT)");
+
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ body: expect.stringContaining("\"selected_set_id\":\"set-dft\""), method: "PUT" })
+      );
+    });
   });
 
   it.each(["Primary deck set", "Additional sets"])(
