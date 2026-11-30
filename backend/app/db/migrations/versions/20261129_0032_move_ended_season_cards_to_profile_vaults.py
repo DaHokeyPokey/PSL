@@ -28,9 +28,11 @@ Why running it again moves nothing a second time: afterwards every stored floor 
 the running total, so the formula adds 0, and the entries it inserted now exist. Correct
 entries are left alone, and pool rows are never changed.
 
-downgrade() does nothing and cannot undo the move: the repair changes no schema, the moved
-copies are indistinguishable from the players' own, and the previous revision's code works
-with the repaired data.
+downgrade() refuses (#315): the moved copies are indistinguishable from the players' own, so
+it cannot undo the move, and doing nothing would let a downgrade past 20261128_0031 and an
+upgrade refill the stored floors and move the ended seasons' copies a second time. Restore a
+backup instead. The repair changes no schema, and the previous revision's code works with
+the repaired data, so rolling back only the image needs no downgrade.
 """
 
 from collections.abc import Sequence
@@ -106,4 +108,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    raise RuntimeError(
+        "Refusing to undo the Vault season-end repair: the copies it moved can't be told apart "
+        "from the players' own, and rerunning 20261128_0031 and this repair would move them a "
+        "second time. Restore a database backup taken before 20261129_0032 instead."
+    )

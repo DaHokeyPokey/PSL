@@ -224,6 +224,23 @@ def _run_alembic(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+# 20261129_0032 refuses to downgrade: its Vault repair can't be undone. It changes no schema,
+# so tests that need an older schema stamp over it to the revision before it.
+_BEFORE_IRREVERSIBLE_REVISION = "20261128_0031"
+
+
+def _downgrade_from_head(revision: str) -> subprocess.CompletedProcess[str]:
+    stamped = _run_alembic("stamp", _BEFORE_IRREVERSIBLE_REVISION)
+    assert stamped.returncode == 0, stamped.stderr
+    return _run_alembic("downgrade", revision)
+
+
+async def _current_revision(engine: AsyncEngine) -> str | None:
+    async with engine.connect() as connection:
+        version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        return cast(str | None, version)
+
+
 async def _midseason_import_objects(engine: AsyncEngine) -> set[str]:
     async with engine.connect() as connection:
         result = await connection.execute(
@@ -328,11 +345,6 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
                     migration.communicate()
         return migration.returncode, stderr
 
-    async def current_revision() -> str | None:
-        async with postgres_engine.connect() as connection:
-            version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            return cast(str | None, version)
-
     async def delete_rows() -> None:
         async with postgres_engine.begin() as connection:
             # Deleting the season cascades to its season_imports row.
@@ -345,7 +357,7 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
                 {"user_id": user_id},
             )
 
-    downgraded = _run_alembic("downgrade", _PRE_MIDSEASON_DROP_REVISION)
+    downgraded = _downgrade_from_head(_PRE_MIDSEASON_DROP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
         integration_loop.run_until_complete(insert_season())
@@ -360,7 +372,7 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
             integration_loop.run_until_complete(_midseason_import_objects(postgres_engine))
             == _MIDSEASON_IMPORT_OBJECTS
         )
-        assert integration_loop.run_until_complete(current_revision()) == (
+        assert integration_loop.run_until_complete(_current_revision(postgres_engine)) == (
             _PRE_MIDSEASON_DROP_REVISION
         )
     finally:
@@ -437,11 +449,6 @@ def test_playoff_field_downgrade_refuses_while_a_bracket_has_a_new_size(
                 )
             )
 
-    async def current_revision() -> str | None:
-        async with postgres_engine.connect() as connection:
-            version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            return cast(str | None, version)
-
     async def delete_rows() -> None:
         async with postgres_engine.begin() as connection:
             for table in ("season_playoff_brackets", "season_schedules"):
@@ -461,15 +468,17 @@ def test_playoff_field_downgrade_refuses_while_a_bracket_has_a_new_size(
     assert "size <= 17" in integration_loop.run_until_complete(_bracket_size_check(postgres_engine))
     integration_loop.run_until_complete(insert_nine_player_bracket())
     try:
-        refused = _run_alembic("downgrade", _PRE_PLAYOFF_FIELD_REVISION)
+        refused = _downgrade_from_head(_PRE_PLAYOFF_FIELD_REVISION)
 
         assert refused.returncode != 0
         assert "Refusing to restore the 2, 4, 6 or 8 playoff bracket sizes" in refused.stderr
-        assert integration_loop.run_until_complete(current_revision()) == _alembic_head()
+        assert integration_loop.run_until_complete(_current_revision(postgres_engine)) == (
+            _BEFORE_IRREVERSIBLE_REVISION
+        )
     finally:
         integration_loop.run_until_complete(delete_rows())
 
-    downgraded = _run_alembic("downgrade", _PRE_PLAYOFF_FIELD_REVISION)
+    downgraded = _downgrade_from_head(_PRE_PLAYOFF_FIELD_REVISION)
     try:
         assert downgraded.returncode == 0, downgraded.stderr
         assert "ARRAY[2, 4, 6, 8]" in integration_loop.run_until_complete(
@@ -3994,7 +4003,7 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
                 )
             )
 
-    downgraded = _run_alembic("downgrade", before_repair)
+    downgraded = _downgrade_from_head(before_repair)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
         stale_season_only, stale_with_personal, stale_partial, correct = (
@@ -4012,7 +4021,7 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
     assert integration_loop.run_until_complete(correct_entry_updated_at()) == {untouched_at}
 
     # Running the repair again changes nothing.
-    assert _run_alembic("downgrade", before_repair).returncode == 0
+    assert _downgrade_from_head(before_repair).returncode == 0
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
     assert integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
@@ -4571,7 +4580,7 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
                 )
             )
 
-    downgraded = _run_alembic("downgrade", before_repair)
+    downgraded = _downgrade_from_head(before_repair)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
         _, cancelled_with_personal, completed, archived_and_running, no_entry, correct = (
@@ -4596,8 +4605,20 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
     ) == {correct: (0, 4)}
     assert integration_loop.run_until_complete(correct_entry_updated_at(correct)) == {untouched_at}
 
+    # Undoing the repair is refused and changes nothing: upgrading again would move the
+    # ended seasons' copies a second time.
+    refused = _run_alembic("downgrade", before_repair)
+    assert refused.returncode != 0
+    assert "Refusing to undo the Vault season-end repair" in refused.stderr
+    assert integration_loop.run_until_complete(_current_revision(postgres_engine)) == (
+        _alembic_head()
+    )
+    assert (
+        integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
+    )
+
     # Running the repair again moves nothing a second time.
-    assert _run_alembic("downgrade", before_repair).returncode == 0
+    assert _downgrade_from_head(before_repair).returncode == 0
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
     assert (
