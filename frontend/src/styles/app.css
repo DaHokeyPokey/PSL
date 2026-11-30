@@ -7378,7 +7378,7 @@ html.psl-document-vault {
 }
 
 .psl-profile-history-table th {
-  color: #f3dca7;
+  color: var(--psl-text-strong);
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   font-size: 0.72rem;
   font-weight: 800;

@@ -425,7 +425,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "playoff_result": None,
             },
         ]
-        # Deck stats leave out the forfeit and the removed player's match: five matches.
+        # Colors and sweeps leave out the forfeit and the removed player's match: five matches.
         assert profile["league_insights"] == {
             "most_played_color": "U",
             "most_played_color_matches": 3,

@@ -3684,6 +3684,7 @@
             "type": "integer"
           },
           "sweep_matches": {
+            "description": "Non-forfeit matches.",
             "title": "Sweep Matches",
             "type": "integer"
           },
@@ -3696,10 +3697,11 @@
                 "type": "null"
               }
             ],
-            "description": "The share of deck-counted matches won 2-0.",
+            "description": "The share of non-forfeit matches won 2-0.",
             "title": "Sweep Rate"
           },
           "sweeps": {
+            "description": "Non-forfeit matches won 2-0.",
             "title": "Sweeps",
             "type": "integer"
           },

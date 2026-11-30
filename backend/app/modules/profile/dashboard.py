@@ -114,7 +114,7 @@ class ProfileInsights:
     most_played_color: ColorCode | None = None
     most_played_color_matches: int = 0
     toughest_opponent: ProfileOpponentRecord | None = None
-    # Share of the deck stats' counted matches (no forfeits) won 2-0.
+    # Share of the non-forfeit matches won 2-0, with or without a submitted deck.
     sweep_rate: str | None = None
     sweeps: int = 0
     sweep_matches: int = 0
@@ -485,20 +485,18 @@ def _league_insights(
     colors_by_submission: Mapping[uuid.UUID, set[str]],
 ) -> ProfileInsights:
     most_played_color = _most_played_color(deck_matches, colors_by_submission)
+    # Every played result counts, with or without a submitted deck; forfeits play no games.
+    played = [record for record in records if not record.is_forfeit]
     sweeps = sum(
-        1
-        for deck_match in deck_matches
-        if deck_match.won and deck_match.game_wins == 2 and deck_match.game_losses == 0
+        1 for record in played if record.won and record.game_wins == 2 and record.game_losses == 0
     )
     return ProfileInsights(
         most_played_color=most_played_color[0] if most_played_color else None,
         most_played_color_matches=most_played_color[1] if most_played_color else 0,
         toughest_opponent=_toughest_opponent(records),
-        sweep_rate=(
-            _format_win_rate(sweeps, len(deck_matches) - sweeps) if deck_matches else None
-        ),
+        sweep_rate=_format_win_rate(sweeps, len(played) - sweeps) if played else None,
         sweeps=sweeps,
-        sweep_matches=len(deck_matches),
+        sweep_matches=len(played),
     )
 
 

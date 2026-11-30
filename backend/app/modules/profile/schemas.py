@@ -240,9 +240,9 @@ class ProfileLeagueInsightsResponse(BaseModel):
     toughest_opponent: ProfileOpponentRecordResponse | None = Field(
         description="The opponent lost to most, over at least 2 matches."
     )
-    sweep_rate: str | None = Field(description="The share of deck-counted matches won 2-0.")
-    sweeps: int
-    sweep_matches: int
+    sweep_rate: str | None = Field(description="The share of non-forfeit matches won 2-0.")
+    sweeps: int = Field(description="Non-forfeit matches won 2-0.")
+    sweep_matches: int = Field(description="Non-forfeit matches.")
 
     @classmethod
     def from_insights(cls, insights: ProfileInsights) -> Self:

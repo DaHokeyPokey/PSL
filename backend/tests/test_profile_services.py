@@ -1601,9 +1601,10 @@ def test_league_insights_count_colors_sweeps_and_the_toughest_opponent() -> None
         toughest_opponent=profile_dashboard.ProfileOpponentRecord(
             user_id=rival, display_name="Rival", wins=0, losses=2
         ),
-        sweep_rate="40%",
-        sweeps=2,
-        sweep_matches=5,
+        # Sweeps come from the match records, not the deck matches: two 1-2 losses.
+        sweep_rate="0%",
+        sweeps=0,
+        sweep_matches=2,
     )
     most_played = profile_dashboard._most_played_deck(counted)
     assert most_played is not None and most_played[0] == main
@@ -1616,6 +1617,34 @@ def test_league_insights_count_colors_sweeps_and_the_toughest_opponent() -> None
     assert profile_dashboard._league_insights(
         records=[], deck_matches=[], colors_by_submission={}
     ) == profile_dashboard.ProfileInsights()
+
+
+def test_sweep_rate_counts_every_non_forfeit_result_with_or_without_a_deck() -> None:
+    # Only the 2-0 win was submitted with a deck; the 1-2 loss was confirmed without one.
+    deck_win = make_deck_match(won=True, game_wins=2, game_losses=0)
+    records = [
+        make_match_record(won=True, game_wins=2, game_losses=0),
+        make_match_record(won=False, game_wins=1, game_losses=2),
+        # A forfeit plays no games, so it is neither a sweep nor a sweep chance.
+        make_match_record(won=True, is_forfeit=True, game_wins=2, game_losses=0),
+    ]
+
+    insights = profile_dashboard._league_insights(
+        records=records,
+        deck_matches=[deck_win],
+        colors_by_submission={deck_win.submission_id: {"R"}},
+    )
+
+    assert (insights.sweep_rate, insights.sweeps, insights.sweep_matches) == ("50%", 1, 2)
+    # Colors still come from the deck match alone: not the deckless match, not the forfeit.
+    assert (insights.most_played_color, insights.most_played_color_matches) == ("R", 1)
+
+    deckless = profile_dashboard._league_insights(
+        records=records, deck_matches=[], colors_by_submission={}
+    )
+
+    assert (deckless.sweep_rate, deckless.sweeps, deckless.sweep_matches) == ("50%", 1, 2)
+    assert deckless.most_played_color is None
 
 
 def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:

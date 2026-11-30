@@ -353,6 +353,10 @@ describe("profile dashboard panels", () => {
     expect(styles).toContain(
       ':root[data-psl-theme="light"] .psl-profile-trend-chart {\n  --psl-profile-trend-line: #3d8a51;'
     );
+    // The history headings take the theme's strong text color, as the shared table headings do.
+    expect(styles).toContain(
+      ".psl-profile-history-table th {\n  color: var(--psl-text-strong);\n  font-family:"
+    );
   });
 
   it("shows no trend or history for a new player", () => {

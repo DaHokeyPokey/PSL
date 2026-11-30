@@ -3042,14 +3042,20 @@ export interface components {
             most_played_color: ("W" | "U" | "B" | "R" | "G" | "C") | null;
             /** Most Played Color Matches */
             most_played_color_matches: number;
-            /** Sweep Matches */
+            /**
+             * Sweep Matches
+             * @description Non-forfeit matches.
+             */
             sweep_matches: number;
             /**
              * Sweep Rate
-             * @description The share of deck-counted matches won 2-0.
+             * @description The share of non-forfeit matches won 2-0.
              */
             sweep_rate: string | null;
-            /** Sweeps */
+            /**
+             * Sweeps
+             * @description Non-forfeit matches won 2-0.
+             */
             sweeps: number;
             /** @description The opponent lost to most, over at least 2 matches. */
             toughest_opponent: components["schemas"]["ProfileOpponentRecordResponse"] | null;
