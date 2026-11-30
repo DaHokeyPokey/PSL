@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 
-import { searchCards, type CardSearchItem, type CardSearchResponse } from "../../api/cards";
+import { searchCards, type CardSearchItem, type CardSearchOrder, type CardSearchResponse } from "../../api/cards";
 import type { CardFinish } from "../../api/vault";
 import {
   filterSetsForQuery,
@@ -22,7 +22,6 @@ import {
   VAULT_MANA_VALUE_OPTIONS,
   VAULT_PAGE_SIZE_OPTIONS,
   VAULT_RARITY_OPTIONS,
-  type VaultCardOrder,
   type VaultSetSearchItem
 } from "../vault/vaultDeckBuilderTypes";
 
@@ -49,7 +48,8 @@ export function WeeklyAddVault({
   // Null until the season loads; empty when it has no sets or could not load.
   seasonSets: VaultSetSearchItem[] | null;
 }) {
-  const filters = useVaultCardFilters<VaultCardOrder>({
+  // Weekly Add sends its order to the card search API, so it keeps the API's orders.
+  const filters = useVaultCardFilters<CardSearchOrder>({
     initialOrder: "name_asc",
     initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
   });
@@ -204,7 +204,7 @@ export function WeeklyAddVault({
                 <SourceResultControls
                   currentPage={pagination.currentPage}
                   onOrderChange={(event) => {
-                    filters.setOrder(event.target.value as VaultCardOrder);
+                    filters.setOrder(event.target.value as CardSearchOrder);
                     filters.setPage(1);
                   }}
                   onPageChange={filters.setPage}

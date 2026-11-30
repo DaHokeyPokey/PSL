@@ -7258,6 +7258,167 @@ html.psl-document-vault {
   text-align: left;
 }
 
+.psl-profile-dashboard-tile-list {
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+}
+
+.psl-profile-dashboard-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.psl-profile-streak-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-profile-streak-chip {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  color: #fff8e6;
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-weight: 800;
+}
+
+.psl-profile-streak-chip.is-win {
+  background: #2f6e40;
+}
+
+.psl-profile-streak-chip.is-loss {
+  background: #a24f45;
+}
+
+.psl-profile-recent-matches {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-profile-recent-match {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) auto minmax(0, 1.5fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid rgba(184, 134, 47, 0.42);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--text-primary);
+}
+
+.psl-profile-recent-match:hover,
+.psl-profile-recent-match:focus-visible {
+  border-color: var(--accent-gold);
+}
+
+.psl-profile-recent-match-result {
+  font-weight: 800;
+}
+
+.psl-profile-recent-match-deck {
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.psl-profile-deck-spotlight {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1.35rem;
+}
+
+.psl-profile-deck-spotlight-art {
+  display: grid;
+  width: 100%;
+  min-height: 6rem;
+  place-items: center;
+  border-radius: 10px;
+}
+
+.psl-profile-deck-spotlight-art.is-empty {
+  border: 1px dashed rgba(184, 134, 47, 0.42);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.psl-profile-trend-chart {
+  --psl-profile-trend-line: #5fa96d;
+  display: block;
+  width: 100%;
+  max-width: 32rem;
+  height: auto;
+}
+
+:root[data-psl-theme="light"] .psl-profile-trend-chart {
+  --psl-profile-trend-line: #3d8a51;
+}
+
+.psl-profile-trend-grid {
+  stroke: var(--psl-border-soft);
+  stroke-width: 1;
+}
+
+.psl-profile-trend-tick {
+  fill: var(--text-secondary);
+  font-size: 0.7rem;
+  dominant-baseline: middle;
+  text-anchor: end;
+}
+
+.psl-profile-trend-line {
+  fill: none;
+  stroke: var(--psl-profile-trend-line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.psl-profile-trend-point {
+  fill: var(--psl-profile-trend-line);
+  stroke: var(--card-bg);
+  stroke-width: 2;
+}
+
+.psl-profile-trend-hit {
+  fill: transparent;
+}
+
+.psl-profile-history-table-wrap {
+  overflow-x: auto;
+}
+
+.psl-profile-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text-primary);
+}
+
+.psl-profile-history-table th,
+.psl-profile-history-table td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--psl-border-soft);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.psl-profile-history-table th {
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
 .psl-profile-detail-list {
   display: grid;
   gap: 0.25rem;
@@ -9717,6 +9878,15 @@ html.psl-document-vault {
     grid-template-columns: 1fr;
   }
 
+  .psl-profile-deck-spotlight,
+  .psl-profile-recent-match {
+    grid-template-columns: 1fr;
+  }
+
+  .psl-profile-recent-match-deck {
+    text-align: left;
+  }
+
   .psl-vault-action-button {
     justify-content: center;
     width: 100%;
@@ -10393,6 +10563,32 @@ textarea.textarea:focus-visible,
 .psl-vault-card-table-art {
   width: 1.6rem;
   height: 2.25rem;
+}
+
+/* Unowned printings (#259) read as absent and are never a drag source. Only the art dims, so their text
+   and the inspect button keep the theme's contrast. */
+.psl-vault-card-unowned img.psl-vault-search-card-image,
+.psl-vault-card-table-row-unowned .psl-vault-card-table-art {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.psl-vault-card-table-row-unowned {
+  cursor: default;
+}
+
+.psl-vault-unowned-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.psl-vault-unowned-status {
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
 }
 
 .psl-vault-page .psl-deck-library-controls .button.psl-vault-toolbar-button {

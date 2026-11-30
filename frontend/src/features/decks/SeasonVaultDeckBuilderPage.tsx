@@ -294,7 +294,12 @@ export function SeasonVaultDeckBuilderPage() {
           }}
         />
       ) : null}
-      <VaultDeckBuilderPage poolReloadKey={poolReloadKey} seasonId={seasonId} workspaceMode="season" />
+      <VaultDeckBuilderPage
+        poolReloadKey={poolReloadKey}
+        seasonId={seasonId}
+        seasonSets={seasonSets ?? undefined}
+        workspaceMode="season"
+      />
     </>
   );
 }

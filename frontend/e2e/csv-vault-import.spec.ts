@@ -193,6 +193,11 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   await leftPane.getByRole("button", { name: "Search", exact: true }).click();
   await vaultPanel.getByRole("group", { name: "Vault card view" }).getByRole("button", { name: "Table view" }).click();
   const vaultTable = vaultPanel.getByRole("table", { name: "Vault cards" });
+  // Columns can be hidden or reordered (#259), so the Quantity cell is found by its header, not a fixed position.
+  await expect(vaultTable.getByRole("columnheader", { name: "Quantity", exact: true })).toBeVisible();
+  const quantityColumn = (await vaultTable.getByRole("columnheader").allTextContents())
+    .map((header) => header.trim())
+    .indexOf("Quantity");
   for (const { name, printing: key, setCode, quantity } of added) {
     // `has` resolves inside each row, so it must start from the page, not from `vaultTable`.
     // The Set cell shows the set name; its code is only in the cell's title tooltip (#255).
@@ -200,7 +205,7 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
       .getByRole("row")
       .filter({ has: page.getByRole("button", { name: `View details for ${name}` }) })
       .filter({ has: page.locator(`td[title="${setCode}"]`) });
-    await expect(row.getByRole("cell").nth(8), `${name} (${setCode}) Quantity column`).toHaveText(
+    await expect(row.getByRole("cell").nth(quantityColumn), `${name} (${setCode}) Quantity column`).toHaveText(
       String(quantitiesOf(vaultBefore, key).total + quantity)
     );
   }

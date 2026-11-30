@@ -180,6 +180,174 @@ describe("profile API", () => {
     });
   });
 
+  it("normalizes the dashboard's streak, matches, history, insights and deck spotlight", async () => {
+    const envelope = profileEnvelope() as { profile: Record<string, unknown> };
+    Object.assign(envelope.profile, {
+      streak: {
+        recent_results: ["L", "W", "W"],
+        current_streak_result: "W",
+        current_streak: 2,
+        best_win_streak: 2,
+        worst_losing_streak: 1
+      },
+      recent_matches: [
+        {
+          match_id: "match-1",
+          season_id: "season-1",
+          season_name: "League Season Alpha",
+          round_label: "Week 3",
+          is_playoff: false,
+          opponent_display_name: "Ember Mage",
+          won: true,
+          is_forfeit: false,
+          game_wins: 2,
+          game_losses: 1,
+          deck_name: "Izzet Tempo"
+        }
+      ],
+      season_history: [
+        {
+          season_id: "season-1",
+          season_name: "League Season Alpha",
+          set_name: "Foundations",
+          finish: "2nd of 13",
+          match_wins: 7,
+          match_losses: 2,
+          game_wins: 15,
+          game_losses: 6,
+          match_win_rate: "78%",
+          game_win_rate: "71%",
+          playoff_result: "Champion"
+        }
+      ],
+      league_insights: {
+        most_played_color: "U",
+        most_played_color_matches: 6,
+        toughest_opponent: { user_id: "user-2", display_name: "Ember Mage", wins: 1, losses: 2 },
+        sweep_rate: "44%",
+        sweeps: 4,
+        sweep_matches: 9
+      },
+      deck_spotlight: {
+        deck_id: "deck-1",
+        season_id: "season-1",
+        season_name: "League Season Alpha",
+        name: "Izzet Tempo",
+        representative_card: {
+          id: "card-1",
+          name: "Counterspell",
+          image_uris: { normal: "https://cards.scryfall.io/normal/front/counterspell.jpg" }
+        },
+        color_identity: ["U", "R"],
+        stats: {
+          matches_played: 9,
+          match_wins: 7,
+          match_losses: 2,
+          game_wins: 15,
+          game_losses: 6,
+          match_win_rate: "78%",
+          game_win_rate: "71%",
+          last_played_at: "2026-06-20T20:00:00Z"
+        }
+      }
+    });
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    expect(profile.streak).toEqual({
+      recentResults: ["L", "W", "W"],
+      currentStreakResult: "W",
+      currentStreak: 2,
+      bestWinStreak: 2,
+      worstLosingStreak: 1
+    });
+    expect(profile.recentMatches).toEqual([
+      {
+        matchId: "match-1",
+        seasonId: "season-1",
+        seasonName: "League Season Alpha",
+        roundLabel: "Week 3",
+        isPlayoff: false,
+        opponentDisplayName: "Ember Mage",
+        won: true,
+        isForfeit: false,
+        gameWins: 2,
+        gameLosses: 1,
+        deckName: "Izzet Tempo"
+      }
+    ]);
+    expect(profile.seasonHistory).toEqual([
+      {
+        seasonId: "season-1",
+        seasonName: "League Season Alpha",
+        setName: "Foundations",
+        finish: "2nd of 13",
+        matchWins: 7,
+        matchLosses: 2,
+        gameWins: 15,
+        gameLosses: 6,
+        matchWinRate: "78%",
+        gameWinRate: "71%",
+        playoffResult: "Champion"
+      }
+    ]);
+    expect(profile.leagueInsights).toEqual({
+      mostPlayedColor: "U",
+      mostPlayedColorMatches: 6,
+      toughestOpponent: { userId: "user-2", displayName: "Ember Mage", wins: 1, losses: 2 },
+      sweepRate: "44%",
+      sweeps: 4,
+      sweepMatches: 9
+    });
+    expect(profile.deckSpotlight).toEqual({
+      deckId: "deck-1",
+      seasonId: "season-1",
+      seasonName: "League Season Alpha",
+      name: "Izzet Tempo",
+      representativeCard: {
+        name: "Counterspell",
+        imageUris: { normal: "https://cards.scryfall.io/normal/front/counterspell.jpg" }
+      },
+      colorIdentity: ["U", "R"],
+      stats: {
+        matchesPlayed: 9,
+        matchWins: 7,
+        matchLosses: 2,
+        gameWins: 15,
+        gameLosses: 6,
+        matchWinRate: "78%",
+        gameWinRate: "71%",
+        lastPlayedAt: "2026-06-20T20:00:00Z"
+      }
+    });
+  });
+
+  it("gives a profile without dashboard fields empty dashboard panels", async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    expect(profile.streak).toEqual({
+      recentResults: [],
+      currentStreakResult: null,
+      currentStreak: 0,
+      bestWinStreak: 0,
+      worstLosingStreak: 0
+    });
+    expect(profile.recentMatches).toEqual([]);
+    expect(profile.seasonHistory).toEqual([]);
+    expect(profile.leagueInsights).toEqual({
+      mostPlayedColor: null,
+      mostPlayedColorMatches: 0,
+      toughestOpponent: null,
+      sweepRate: null,
+      sweeps: 0,
+      sweepMatches: 0
+    });
+    expect(profile.deckSpotlight).toBeNull();
+  });
+
   it("patches profile summary fields using the backend profile contract", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(

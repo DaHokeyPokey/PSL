@@ -18,10 +18,23 @@ from app.core.config import Settings
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks.services import SeasonDeckMatch
 from app.modules.profile import avatars
+from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
-from app.modules.seasons.models import Season, SeasonScheduleRound, SeasonStatus, WeekDay
+from app.modules.seasons.models import (
+    Season,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonScheduleRound,
+    SeasonStatus,
+    WeekDay,
+)
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
@@ -160,6 +173,7 @@ def make_profile_view(user: User) -> profile_services.ProfileView:
         league_stats=profile_services.LeagueStatsSummary(),
         playoff_stats=profile_services.PlayoffStatsSummary(),
         vault_summary=profile_services.VaultSummary(),
+        dashboard=profile_dashboard.ProfileDashboard(),
     )
 
 
@@ -1300,3 +1314,370 @@ def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:
         "reason": "duplicate_profile_vault_card",
         "item_count": 2,
     }
+
+
+def test_vault_summary_counts_the_players_profile_decks() -> None:
+    # The vault totals, then the profile deck count (#260).
+    db = FakeSession(execute_results=[[(12, 5)], [3]])
+
+    summary = asyncio.run(
+        profile_services._build_vault_summary(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=uuid.uuid4(),
+        )
+    )
+
+    assert (summary.cards_available, summary.unique_printings, summary.decks_created) == (12, 5, 3)
+    assert summary.cards_available_display == "12 (5)"
+
+
+def make_match_record(
+    *,
+    won: bool,
+    season_id: uuid.UUID | None = None,
+    round_label: str = "Week 1",
+    is_playoff: bool = False,
+    opponent_user_id: uuid.UUID | None = None,
+    opponent_display_name: str = "Rival",
+    is_forfeit: bool = False,
+    game_wins: int | None = None,
+    game_losses: int | None = None,
+) -> profile_dashboard.ProfileMatchRecord:
+    return profile_dashboard.ProfileMatchRecord(
+        match_id=uuid.uuid4(),
+        season_id=season_id or uuid.uuid4(),
+        season_name="Friday Sealed",
+        round_label=round_label,
+        is_playoff=is_playoff,
+        opponent_user_id=opponent_user_id or uuid.uuid4(),
+        opponent_display_name=opponent_display_name,
+        won=won,
+        is_forfeit=is_forfeit,
+        game_wins=(2 if won else 1) if game_wins is None else game_wins,
+        game_losses=(1 if won else 2) if game_losses is None else game_losses,
+    )
+
+
+def make_deck_match(
+    *,
+    won: bool,
+    game_wins: int,
+    game_losses: int,
+    played_at: datetime = datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+    deck_name: str = "Main",
+) -> SeasonDeckMatch:
+    return SeasonDeckMatch(
+        match_id=uuid.uuid4(),
+        week_number=1,
+        is_playoff=False,
+        opponent_display_name="Rival",
+        won=won,
+        game_wins=game_wins,
+        game_losses=game_losses,
+        played_at=played_at,
+        season_id=uuid.uuid4(),
+        submission_id=uuid.uuid4(),
+        deck_name=deck_name,
+    )
+
+
+def test_profile_streak_reads_the_last_ten_and_the_current_best_and_worst_streaks() -> None:
+    records = [make_match_record(won=outcome == "W") for outcome in "WWLLLWWWWLWW"]
+
+    assert profile_dashboard._streak_summary(records) == profile_dashboard.ProfileStreakSummary(
+        recent_results=("L", "L", "L", "W", "W", "W", "W", "L", "W", "W"),
+        current_streak_result="W",
+        current_streak=2,
+        best_win_streak=4,
+        worst_losing_streak=3,
+    )
+    losing = profile_dashboard._streak_summary(
+        [make_match_record(won=outcome == "W") for outcome in "WLL"]
+    )
+    assert (losing.current_streak_result, losing.current_streak) == ("L", 2)
+    assert profile_dashboard._streak_summary([]) == profile_dashboard.ProfileStreakSummary()
+
+
+def test_toughest_opponent_needs_two_matches_and_breaks_ties_by_fewer_wins_then_name() -> None:
+    ash, bree, cole, dana, eve = (uuid.uuid4() for _ in range(5))
+
+    def against(
+        opponent_id: uuid.UUID, name: str, *results: bool
+    ) -> list[profile_dashboard.ProfileMatchRecord]:
+        return [
+            make_match_record(won=won, opponent_user_id=opponent_id, opponent_display_name=name)
+            for won in results
+        ]
+
+    records = [
+        # A single match is too few, however it went.
+        *against(ash, "Ash", False),
+        *against(bree, "Bree", False, True, False),
+        *against(dana, "Dana", False, False),
+        *against(cole, "Cole", False, False),
+        # Never lost to.
+        *against(eve, "Eve", True, True),
+    ]
+
+    assert profile_dashboard._toughest_opponent(records) == profile_dashboard.ProfileOpponentRecord(
+        user_id=cole,
+        display_name="Cole",
+        wins=0,
+        losses=2,
+    )
+    assert (
+        profile_dashboard._toughest_opponent(
+            [*against(ash, "Ash", False), *against(eve, "Eve", True, True)]
+        )
+        is None
+    )
+
+
+def test_recent_matches_are_the_last_five_newest_first_with_the_deck_used() -> None:
+    records = [
+        make_match_record(won=index % 2 == 0, round_label=f"Week {index + 1}") for index in range(6)
+    ]
+    # A forfeit names no deck; it is not among the deck stats' counted matches.
+    records.append(
+        make_match_record(
+            won=True,
+            round_label="Final",
+            is_playoff=True,
+            is_forfeit=True,
+            game_wins=2,
+            game_losses=0,
+        )
+    )
+    deck_names: dict[uuid.UUID, str | None] = {
+        records[5].match_id: "Main",
+        records[3].match_id: "Spare",
+    }
+
+    recent = profile_dashboard._recent_matches(records, deck_names=deck_names)
+
+    assert [(match.record.round_label, match.deck_name) for match in recent] == [
+        ("Final", None),
+        ("Week 6", "Main"),
+        ("Week 5", None),
+        ("Week 4", "Spare"),
+        ("Week 3", None),
+    ]
+
+
+def test_season_history_rows_show_finish_record_and_playoff_result_oldest_first() -> None:
+    me = make_user()
+    rival, other = (
+        User(
+            id=uuid.uuid4(),
+            email=f"{name}@example.com",
+            username=name,
+            password_hash="$argon2id$hash",
+            status=UserStatus.ACTIVE,
+        )
+        for name in ("rival", "other")
+    )
+    set_record = make_set_record()
+    spring = make_season(selected_set_id=set_record.id)
+    spring.name = "Spring League"
+    summer = make_season()
+    summer.name = "Summer League"
+    schedule_id = uuid.uuid4()
+    seats = {
+        user.id: SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=spring.id,
+            user_id=user.id,
+            role=SeasonParticipantRole.MEMBER,
+            status=SeasonParticipantStatus.ACTIVE,
+        )
+        for user in (me, rival, other)
+    }
+
+    def regular_match(
+        winner: User, loser: User, games: tuple[int, int]
+    ) -> tuple[SeasonMatch, SeasonMatchResult]:
+        match = SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=spring.id,
+            schedule_id=schedule_id,
+            round_id=uuid.uuid4(),
+            is_bye=False,
+            player_one_participant_id=seats[winner.id].id,
+            player_two_participant_id=seats[loser.id].id,
+            player_one_user_id=winner.id,
+            player_two_user_id=loser.id,
+        )
+        return match, SeasonMatchResult(
+            id=uuid.uuid4(),
+            season_id=spring.id,
+            schedule_id=schedule_id,
+            match_id=match.id,
+            status=SeasonMatchResultStatus.CONFIRMED,
+            winner_user_id=winner.id,
+            player_one_game_wins=games[0],
+            player_two_game_wins=games[1],
+        )
+
+    # Rival 2-0, me 1-1, other 0-2: the regular season finished 2nd of 3.
+    regular = [
+        regular_match(rival, me, (2, 1)),
+        regular_match(me, other, (2, 0)),
+        regular_match(rival, other, (2, 0)),
+    ]
+    records = [
+        make_match_record(won=False, season_id=spring.id, game_wins=1, game_losses=2),
+        make_match_record(won=True, season_id=spring.id, game_wins=2, game_losses=0),
+        make_match_record(
+            won=True,
+            season_id=spring.id,
+            is_playoff=True,
+            round_label="Final",
+            game_wins=2,
+            game_losses=0,
+        ),
+        # A forfeit counts in the record but plays no games.
+        make_match_record(
+            won=True, season_id=spring.id, is_forfeit=True, game_wins=2, game_losses=0
+        ),
+    ]
+
+    rows = profile_dashboard._season_history_rows(
+        user_id=me.id,
+        seasons=[(spring, set_record.name), (summer, None)],
+        participants=[(seats[user.id], user) for user in (me, rival, other)],
+        matches=[match for match, _ in regular],
+        results=[result for _, result in regular],
+        playoff_results={spring.id: "Champion"},
+        records=records,
+    )
+
+    assert [(row.season_name, row.set_name, row.finish, row.playoff_result) for row in rows] == [
+        ("Spring League", "Dominaria United", "2nd of 3", "Champion"),
+        ("Summer League", None, None, None),
+    ]
+    spring_record, summer_record = (row.record for row in rows)
+    assert (
+        spring_record.match_wins,
+        spring_record.match_losses,
+        spring_record.game_wins,
+        spring_record.game_losses,
+    ) == (3, 1, 5, 2)
+    assert (spring_record.match_win_rate, spring_record.game_win_rate) == ("75%", "71%")
+    assert (summer_record.matches_played, summer_record.match_win_rate) == (0, None)
+
+
+def test_league_insights_count_colors_sweeps_and_the_toughest_opponent() -> None:
+    main, spare = uuid.uuid4(), uuid.uuid4()
+    counted = [
+        (main, make_deck_match(won=True, game_wins=2, game_losses=0)),
+        (main, make_deck_match(won=True, game_wins=2, game_losses=1)),
+        (main, make_deck_match(won=False, game_wins=0, game_losses=2)),
+        (spare, make_deck_match(won=True, game_wins=2, game_losses=0, deck_name="Spare")),
+        (spare, make_deck_match(won=False, game_wins=1, game_losses=2, deck_name="Spare")),
+    ]
+    deck_matches = [deck_match for _, deck_match in counted]
+    # Each match counts once per color of its submitted deck; the last one kept no deck snapshot.
+    colors_by_submission = {
+        deck_matches[0].submission_id: {"U", "R"},
+        deck_matches[1].submission_id: {"R"},
+        deck_matches[2].submission_id: {"R", "G"},
+        deck_matches[3].submission_id: set(),
+    }
+    rival = uuid.uuid4()
+    records = [
+        make_match_record(won=False, opponent_user_id=rival, opponent_display_name="Rival"),
+        make_match_record(won=False, opponent_user_id=rival, opponent_display_name="Rival"),
+    ]
+
+    insights = profile_dashboard._league_insights(
+        records=records,
+        deck_matches=deck_matches,
+        colors_by_submission=colors_by_submission,
+    )
+
+    assert insights == profile_dashboard.ProfileInsights(
+        most_played_color="R",
+        most_played_color_matches=3,
+        toughest_opponent=profile_dashboard.ProfileOpponentRecord(
+            user_id=rival, display_name="Rival", wins=0, losses=2
+        ),
+        # Sweeps come from the match records, not the deck matches: two 1-2 losses.
+        sweep_rate="0%",
+        sweeps=0,
+        sweep_matches=2,
+    )
+    most_played = profile_dashboard._most_played_deck(counted)
+    assert most_played is not None and most_played[0] == main
+    # Ties go in WUBRG order, and a deck with no colors counts as colorless.
+    white, blue = (make_deck_match(won=True, game_wins=2, game_losses=1) for _ in range(2))
+    assert profile_dashboard._most_played_color(
+        [blue, white], {blue.submission_id: {"U"}, white.submission_id: {"W"}}
+    ) == ("W", 1)
+    assert profile_dashboard._most_played_color([white], {white.submission_id: set()}) == ("C", 1)
+    assert profile_dashboard._league_insights(
+        records=[], deck_matches=[], colors_by_submission={}
+    ) == profile_dashboard.ProfileInsights()
+
+
+def test_sweep_rate_counts_every_non_forfeit_result_with_or_without_a_deck() -> None:
+    # Only the 2-0 win was submitted with a deck; the 1-2 loss was confirmed without one.
+    deck_win = make_deck_match(won=True, game_wins=2, game_losses=0)
+    records = [
+        make_match_record(won=True, game_wins=2, game_losses=0),
+        make_match_record(won=False, game_wins=1, game_losses=2),
+        # A forfeit plays no games, so it is neither a sweep nor a sweep chance.
+        make_match_record(won=True, is_forfeit=True, game_wins=2, game_losses=0),
+    ]
+
+    insights = profile_dashboard._league_insights(
+        records=records,
+        deck_matches=[deck_win],
+        colors_by_submission={deck_win.submission_id: {"R"}},
+    )
+
+    assert (insights.sweep_rate, insights.sweeps, insights.sweep_matches) == ("50%", 1, 2)
+    # Colors still come from the deck match alone: not the deckless match, not the forfeit.
+    assert (insights.most_played_color, insights.most_played_color_matches) == ("R", 1)
+
+    deckless = profile_dashboard._league_insights(
+        records=records, deck_matches=[], colors_by_submission={}
+    )
+
+    assert (deckless.sweep_rate, deckless.sweeps, deckless.sweep_matches) == ("50%", 1, 2)
+    assert deckless.most_played_color is None
+
+
+def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:
+    older, newer = uuid.uuid4(), uuid.uuid4()
+    counted = [
+        (
+            older,
+            make_deck_match(
+                won=True, game_wins=2, game_losses=0, played_at=datetime(2026, 6, 13, tzinfo=UTC)
+            ),
+        ),
+        (
+            newer,
+            make_deck_match(
+                won=False, game_wins=0, game_losses=2, played_at=datetime(2026, 6, 20, tzinfo=UTC)
+            ),
+        ),
+    ]
+
+    most_played = profile_dashboard._most_played_deck(counted)
+
+    assert most_played is not None and most_played[0] == newer
+    assert profile_dashboard._most_played_deck([]) is None
+
+
+def test_profile_dashboard_is_empty_for_a_new_player() -> None:
+    db = FakeSession()
+
+    dashboard = asyncio.run(
+        profile_dashboard.build_profile_dashboard(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=uuid.uuid4(),
+        )
+    )
+
+    assert dashboard == profile_dashboard.ProfileDashboard()

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -6,16 +6,29 @@ import {
   vaultRouteFetch,
   vaultTransformRouteFetch,
   renderVaultRoute,
+  renderSeasonVaultRoute,
   BASE_LIGHTNING_BOLT_CARD,
+  BASE_SEARCH_CARDS,
+  PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
+  SEARCH_CARDS,
   SERRA_ANGEL_CARD,
   COUNTERSPELL_CARD,
+  cardSearchResponse,
+  jsonResponse,
   openSourceFromHome,
   paneContent,
+  profileVaultCardFixture,
+  profileVaultEnvelope,
+  searchPaneCards,
   submitPaneSearch,
   addSearchCardToVault,
   createDeckFromHome,
+  dimmingSelectorsFor,
+  dragSelectedTileToTarget,
   requestUrl,
-
+  verifiedUserResponse,
+  type SearchCardFixture
 } from "./vault-test-support";
 
 function cardSearchRequests(fetchMock: ReturnType<typeof vaultRouteFetch>): URL[] {
@@ -207,7 +220,7 @@ describe("Vault search and filters", () => {
     expect(within(vaultPanel).getByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(vaultPanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
     expect(within(vaultPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
-    expect(within(vaultPanel).getByText("2 total cards")).toBeTruthy();
+    expect(within(vaultPanel).getByText("2 printings · 2 copies")).toBeTruthy();
     expect(screen.getByRole("button", { name: "First source page" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Next source page" })).toHaveProperty("disabled", true);
 
@@ -499,3 +512,344 @@ describe("Vault search and filters", () => {
     expect(within(searchPanel).queryByRole("img", { name: "Avatar Aang" })).toBeNull();
   });
 });
+
+const RELEASE_DATES: Record<string, string> = { dmu: "2022-09-09", eoe: "2025-08-01", m10: "2009-07-17" };
+
+// 26 one-copy EOE cards plus Lightning Bolt (4 copies) and Serra Angel (2), so a page of 25 splits them.
+function sortableVaultEnvelope() {
+  const eoeCards = SEARCH_CARDS.filter((card) => card.set.code === "eoe").slice(0, 26);
+  const envelope = profileVaultEnvelope({
+    items: [
+      ...eoeCards.map((card) => ({ card: profileVaultCardFixture(card), personalQuantity: 1, seasonFloorQuantity: 0 })),
+      { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 3, seasonFloorQuantity: 1 },
+      { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 2, seasonFloorQuantity: 0 }
+    ]
+  }) as { vault: { items: Array<{ card: { set: { code: string; released_at: string | null } } }> } };
+  for (const item of envelope.vault.items) {
+    item.card.set.released_at = RELEASE_DATES[item.card.set.code] ?? null;
+  }
+  return envelope;
+}
+
+function eoeNames(numbers: number[]): string[] {
+  return numbers.map((number) => `EOE Fixture Card ${String(number).padStart(3, "0")}`);
+}
+
+function articleNames(panel: HTMLElement): string[] {
+  return within(panel)
+    .getAllByRole("article")
+    .map((article) => article.getAttribute("aria-label") ?? "");
+}
+
+function sourceTotal(panel: HTMLElement): string | null | undefined {
+  return paneContent(panel).querySelector(".psl-vault-source-total")?.textContent;
+}
+
+describe("Vault ordering, totals, and unowned cards", () => {
+  it("orders the Vault by set, release date, and owned quantity across pages and totals the filtered list", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method
+        ? jsonResponse(sortableVaultEnvelope())
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await within(vaultPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    const orderSelect = within(vaultPanel).getByLabelText("Order source cards") as HTMLSelectElement;
+    expect(within(orderSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Name A-Z",
+      "Name Z-A",
+      "Card # low",
+      "Card # high",
+      "Mana low",
+      "Mana high",
+      "Rarity low",
+      "Rarity high",
+      "Set A-Z",
+      "Set Z-A",
+      "Release oldest",
+      "Release newest",
+      "Owned fewest",
+      "Owned most"
+    ]);
+    expect(within(vaultPanel).getByText("1-25 out of 28 cards")).toBeTruthy();
+    expect(sourceTotal(vaultPanel)).toBe("28 printings · 32 copies");
+
+    const expectedPages: Array<[string, string[], string[]]> = [
+      // Set name, then card number.
+      ["set_asc", ["Serra Angel", ...eoeNames([1, 2])], [...eoeNames([25, 26]), "Lightning Bolt"]],
+      ["set_desc", ["Lightning Bolt", ...eoeNames([26, 25])], [...eoeNames([2, 1]), "Serra Angel"]],
+      ["released_asc", ["Lightning Bolt", "Serra Angel", ...eoeNames([1])], eoeNames([24, 25, 26])],
+      ["released_desc", eoeNames([26, 25, 24]), [...eoeNames([1]), "Serra Angel", "Lightning Bolt"]],
+      // Equal quantities fall back to the name.
+      ["quantity_asc", eoeNames([1, 2, 3]), [...eoeNames([26]), "Serra Angel", "Lightning Bolt"]],
+      ["quantity_desc", ["Lightning Bolt", "Serra Angel", ...eoeNames([26])], eoeNames([3, 2, 1])]
+    ];
+    for (const [order, firstPageStart, secondPage] of expectedPages) {
+      await user.selectOptions(orderSelect, order);
+      expect(articleNames(vaultPanel).slice(0, firstPageStart.length)).toEqual(firstPageStart);
+      await user.click(within(vaultPanel).getByRole("button", { name: "Next source page" }));
+      expect(articleNames(vaultPanel)).toEqual(secondPage);
+    }
+
+    // Card Search keeps the orders the card search API takes.
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    expect(
+      within(within(searchPanel).getByLabelText("Order source cards")).queryByRole("option", { name: "Set A-Z" })
+    ).toBeNull();
+
+    await searchPaneCards(user, vaultPanel, "Lightning");
+    expect(sourceTotal(vaultPanel)).toBe("1 printing · 4 copies");
+  }, 20000);
+
+  it("drags a card selected on another page before the unowned toggle into the deck with the rest", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method
+        ? jsonResponse(sortableVaultEnvelope())
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const deckPanel = await createDeckFromHome(user, "Selection Deck");
+    await within(vaultPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    await user.click(within(vaultPanel).getByRole("button", { name: "Next source page" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    // The toggle returns to page 1 and keeps Serra Angel selected on page 2.
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
+    dragSelectedTileToTarget(within(vaultPanel).getByRole("article", { name: "EOE Fixture Card 001" }), deckPanel);
+
+    await within(deckPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  }, 20000);
+
+  it("drags a selected card that the late unowned catalogue pushed off the page into the deck with the rest", async () => {
+    const eoeCards = SEARCH_CARDS.filter((card) => card.set.code === "eoe");
+    // EOE 001 and EOE 030: together on page 1, until the catalogue's unowned 002-029 land between them.
+    const vaultEnvelope = profileVaultEnvelope({
+      items: [eoeCards[0], eoeCards[29]].map((card) => ({
+        card: profileVaultCardFixture(card as SearchCardFixture),
+        personalQuantity: 1,
+        seasonFloorQuantity: 0
+      }))
+    });
+    let releaseCatalogue = () => {};
+    const catalogueGate = new Promise<void>((resolve) => {
+      releaseCatalogue = resolve;
+    });
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && !init?.method) {
+        return jsonResponse(vaultEnvelope);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        await catalogueGate;
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const deckPanel = await createDeckFromHome(user, "Catalogue Deck");
+    await within(vaultPanel).findByRole("article", { name: "EOE Fixture Card 030" });
+    await user.click(within(paneContent(vaultPanel)).getByRole("button", { name: "Set" }));
+    await user.click(screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" }));
+    await submitPaneSearch(user, vaultPanel);
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    expect(within(vaultPanel).getByText("Loading unowned cards.")).toBeTruthy();
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 030" }));
+
+    releaseCatalogue();
+    await waitFor(() => {
+      expect(sourceTotal(vaultPanel)).toBe("2 / 75 owned · 2 printings · 2 copies");
+    });
+    expect(within(vaultPanel).queryByRole("article", { name: "EOE Fixture Card 030" })).toBeNull();
+    dragSelectedTileToTarget(within(vaultPanel).getByRole("article", { name: "EOE Fixture Card 001" }), deckPanel);
+
+    await within(deckPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    expect(within(deckPanel).getByRole("article", { name: "EOE Fixture Card 030" })).toBeTruthy();
+  }, 20000);
+
+  it("shows the season's unowned printings in a read-only Season Pool and counts each pool printing once", async () => {
+    const fetchMock = unownedSeasonFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const setCardRequests = () =>
+      fetchMock.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.pathname.endsWith("/cards/search"));
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    expect(await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
+    expect(sourceTotal(poolPanel)).toBe("1 printing · 3 copies");
+
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    // The season's set plus its additional sets: 2 + 75 + 75 + 75 printings, paged 200 at a time.
+    await waitFor(() => {
+      expect(sourceTotal(poolPanel)).toBe("1 / 227 owned · 1 printing · 3 copies");
+    });
+    expect(
+      setCardRequests().map((url) => [url.searchParams.get("sets"), url.searchParams.get("offset")])
+    ).toEqual([
+      ["eoe,m10,tla,tle", "0"],
+      ["eoe,m10,tla,tle", "200"]
+    ]);
+    expect(within(poolPanel).getByText("1-25 out of 228 cards")).toBeTruthy();
+
+    await searchPaneCards(user, poolPanel, "Ornithopter");
+    expect(sourceTotal(poolPanel)).toBe("0 / 1 owned · 0 printings · 0 copies");
+    const unownedTile = within(poolPanel).getByRole("article", { name: "Ornithopter" });
+    expect(unownedTile.className).toContain("psl-vault-card-unowned");
+    // Only the art dims, so the tile's text and buttons keep the theme's contrast.
+    expect(dimmingSelectorsFor(".psl-vault-card-unowned")).toEqual([
+      ".psl-vault-card-unowned img.psl-vault-search-card-image"
+    ]);
+    expect(unownedTile.querySelector("img.psl-vault-search-card-image")).toBeTruthy();
+    expect(unownedTile.getAttribute("draggable")).toBeNull();
+    expect(within(unownedTile).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
+    expect(within(unownedTile).getByLabelText("Ornithopter not owned").textContent).toBe("x0");
+    await user.hover(unownedTile);
+    expect(within(unownedTile).queryByRole("button", { name: "Delete Ornithopter" })).toBeNull();
+    expect(within(poolPanel).queryByRole("button", { name: "Save Vault" })).toBeNull();
+
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    expect(within(poolPanel).queryByRole("article", { name: "Ornithopter" })).toBeNull();
+    expect(within(poolPanel).getByText("No Season Pool cards match this search.")).toBeTruthy();
+  }, 20000);
+
+  it("offers the season's sets in the Season Pool set filter while unowned cards show", async () => {
+    globalThis.fetch = unownedSeasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
+    const setFilterButton = within(paneContent(poolPanel)).getByRole("button", { name: "Set" });
+    // The menu closes 120 ms after the pointer leaves it, and a trigger click cancels that pending close,
+    // so the test always opens and closes it with the trigger instead of checking whether it is still open.
+
+    // Off: only the owned set.
+    await user.click(setFilterButton);
+    expect(screen.getByRole("checkbox", { name: "Magic 2010 (M10)" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Edge of Eternities (EOE)" })).toBeNull();
+    await user.click(setFilterButton);
+    expect(setFilterButton.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    await waitFor(() => {
+      expect(sourceTotal(poolPanel)).toBe("1 / 227 owned · 1 printing · 3 copies");
+    });
+
+    // On: every season set, including EOE, where nothing is owned.
+    await user.click(setFilterButton);
+    expect(screen.getByRole("checkbox", { name: "Magic 2010 (M10)" })).toBeTruthy();
+    const eoeOption = screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" });
+    await user.click(eoeOption);
+    expect(eoeOption).toHaveProperty("checked", true);
+    // The filter applies in the same update as Search; the season's unowned cards are already loaded.
+    await submitPaneSearch(user, poolPanel);
+
+    expect(sourceTotal(poolPanel)).toBe("0 / 75 owned · 0 printings · 0 copies");
+    expect(within(poolPanel).getByText("1-25 out of 75 cards")).toBeTruthy();
+    const firstTile = within(poolPanel).getByRole("article", { name: "EOE Fixture Card 001" });
+    expect(firstTile.className).toContain("psl-vault-card-unowned");
+    expect(within(poolPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+  }, 20000);
+});
+
+// A season on M10 plus TLA, TLE, and EOE, whose pool holds one M10 Lightning Bolt printing in two finishes.
+function unownedSeasonFetch() {
+  const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return jsonResponse(unownedSeasonEnvelope());
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+      // Pool entries are per finish: one printing, two entries.
+      return jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+          items: [
+            { finish: "nonfoil", id: "season-entry-bolt-nonfoil", quantity: 2 },
+            { finish: "foil", id: "season-entry-bolt-foil", quantity: 1 }
+          ].map((entry) => ({
+            ...entry,
+            card: boltCard,
+            owner_user_id: "user-1",
+            season_id: "season-1",
+            updated_at: "2026-06-05T12:00:00Z"
+          })),
+          pagination: { limit: 100, offset: 0, has_more: false }
+        }
+      });
+    }
+    if (url.pathname.endsWith("/cards/search")) {
+      return cardSearchResponse(url);
+    }
+    return verifiedUserResponse();
+  });
+}
+
+function unownedSeasonEnvelope() {
+  return {
+    season: {
+      id: "season-1",
+      name: "Unowned Season",
+      status: "active",
+      selected_set: { id: "set-m10", code: "m10", name: "Magic 2010" },
+      selected_set_id: "set-m10",
+      secondary_selected_set: null,
+      secondary_selected_set_id: null,
+      additional_selected_sets: [
+        { id: "set-tla", code: "tla", name: "Avatar: The Last Airbender" },
+        { id: "set-tle", code: "tle", name: "Avatar: The Last Airbender Eternal" },
+        { id: "set-eoe", code: "eoe", name: "Edge of Eternities" }
+      ],
+      additional_selected_set_ids: ["set-tla", "set-tle", "set-eoe"],
+      season_start_date: "2026-06-06",
+      week_start_day: "saturday",
+      business_timezone: "America/New_York",
+      season_end_date: "2026-08-29",
+      playoff_start_date: "2026-09-05",
+      playoff_end_date: "2026-09-12",
+      playoff_slots: 4,
+      participant_limit: 8,
+      deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
+      secondary_season_pack_count: 0,
+      include_commissioner_as_member: true,
+      max_copies_per_card: 2,
+      active_participant_count: 2,
+      pending_invite_count: 0,
+      current_user_role: "member",
+      user_is_participant: true,
+      user_has_pending_invite: false,
+      lifecycle_phase: "regular_season",
+      can_publish: false,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
+    }
+  };
+}

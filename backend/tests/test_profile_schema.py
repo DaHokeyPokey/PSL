@@ -1,8 +1,16 @@
+import uuid
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 
 from app.db.base import Base
-from app.modules.profile.schemas import ProfileUpdateRequest
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks.services import SeasonDeckStats
+from app.modules.profile import dashboard as profile_dashboard
+from app.modules.profile import services as profile_services
+from app.modules.profile.schemas import ProfileResponse, ProfileUpdateRequest
+from app.modules.users.models import User, UserStatus
 
 
 def test_profile_tables_and_user_profile_columns_are_registered() -> None:
@@ -32,3 +40,187 @@ def test_profile_update_request_rejects_special_username_characters() -> None:
 def test_profile_update_request_rejects_reserved_username_terms() -> None:
     with pytest.raises(ValidationError):
         ProfileUpdateRequest(username="AdminMage")
+
+
+def make_profile_view(
+    dashboard: profile_dashboard.ProfileDashboard,
+) -> profile_services.ProfileView:
+    return profile_services.ProfileView(
+        user=User(
+            id=uuid.uuid4(),
+            email="player@example.com",
+            username="PlayerOne",
+            display_name="Player",
+            password_hash="$argon2id$hash",
+            status=UserStatus.ACTIVE,
+        ),
+        available_titles=(),
+        selected_title=None,
+        avatar_url=None,
+        current_season=profile_services.CurrentSeasonSummary(state="none"),
+        league_stats=profile_services.LeagueStatsSummary(),
+        playoff_stats=profile_services.PlayoffStatsSummary(),
+        vault_summary=profile_services.VaultSummary(),
+        dashboard=dashboard,
+    )
+
+
+def test_profile_response_dashboard_is_empty_for_a_new_player() -> None:
+    body = ProfileResponse.from_view(
+        make_profile_view(profile_dashboard.ProfileDashboard())
+    ).model_dump(mode="json")
+
+    assert body["streak"] == {
+        "recent_results": [],
+        "current_streak_result": None,
+        "current_streak": 0,
+        "best_win_streak": 0,
+        "worst_losing_streak": 0,
+    }
+    assert body["recent_matches"] == []
+    assert body["season_history"] == []
+    assert body["league_insights"] == {
+        "most_played_color": None,
+        "most_played_color_matches": 0,
+        "toughest_opponent": None,
+        "sweep_rate": None,
+        "sweeps": 0,
+        "sweep_matches": 0,
+    }
+    assert body["deck_spotlight"] is None
+
+
+def test_profile_response_serializes_the_dashboard() -> None:
+    season_id, match_id, deck_id, rival_id = (uuid.uuid4() for _ in range(4))
+    set_record = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="dmu",
+        name="Dominaria United",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+    card = CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=set_record.id,
+        name="Lightning Bolt",
+        search_name="lightning bolt",
+        collector_number="1",
+        image_uris={"normal": "https://example.com/bolt.png"},
+        finishes=["nonfoil"],
+        is_allowed_for_beta=True,
+    )
+    record = profile_dashboard.ProfileMatchRecord(
+        match_id=match_id,
+        season_id=season_id,
+        season_name="Spring League",
+        round_label="Week 3",
+        is_playoff=False,
+        opponent_user_id=rival_id,
+        opponent_display_name="Rival",
+        won=True,
+        is_forfeit=False,
+        game_wins=2,
+        game_losses=1,
+    )
+    dashboard = profile_dashboard.ProfileDashboard(
+        streak=profile_dashboard.ProfileStreakSummary(
+            recent_results=("L", "W"),
+            current_streak_result="W",
+            current_streak=1,
+            best_win_streak=1,
+            worst_losing_streak=1,
+        ),
+        recent_matches=(profile_dashboard.ProfileRecentMatch(record=record, deck_name="Main"),),
+        season_history=(
+            profile_dashboard.ProfileSeasonHistoryRow(
+                season_id=season_id,
+                season_name="Spring League",
+                set_name="Dominaria United",
+                finish="2nd of 8",
+                record=SeasonDeckStats(match_wins=3, match_losses=1, game_wins=6, game_losses=3),
+                playoff_result="Champion",
+            ),
+        ),
+        insights=profile_dashboard.ProfileInsights(
+            most_played_color="R",
+            most_played_color_matches=3,
+            toughest_opponent=profile_dashboard.ProfileOpponentRecord(
+                user_id=rival_id, display_name="Rival", wins=0, losses=2
+            ),
+            sweep_rate="40%",
+            sweeps=2,
+            sweep_matches=5,
+        ),
+        deck_spotlight=profile_dashboard.ProfileDeckSpotlight(
+            deck_id=deck_id,
+            season_id=season_id,
+            season_name="Spring League",
+            name="Main",
+            representative_card=card,
+            representative_set=set_record,
+            color_identity=("R",),
+            stats=SeasonDeckStats(
+                match_wins=2,
+                match_losses=1,
+                game_wins=4,
+                game_losses=2,
+                last_played_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+            ),
+        ),
+    )
+
+    body = ProfileResponse.from_view(make_profile_view(dashboard)).model_dump(mode="json")
+
+    assert body["streak"]["recent_results"] == ["L", "W"]
+    assert body["recent_matches"] == [
+        {
+            "match_id": str(match_id),
+            "season_id": str(season_id),
+            "season_name": "Spring League",
+            "round_label": "Week 3",
+            "is_playoff": False,
+            "opponent_display_name": "Rival",
+            "won": True,
+            "is_forfeit": False,
+            "game_wins": 2,
+            "game_losses": 1,
+            "deck_name": "Main",
+        }
+    ]
+    assert body["season_history"] == [
+        {
+            "season_id": str(season_id),
+            "season_name": "Spring League",
+            "set_name": "Dominaria United",
+            "finish": "2nd of 8",
+            "match_wins": 3,
+            "match_losses": 1,
+            "game_wins": 6,
+            "game_losses": 3,
+            "match_win_rate": "75%",
+            "game_win_rate": "67%",
+            "playoff_result": "Champion",
+        }
+    ]
+    assert body["league_insights"]["toughest_opponent"] == {
+        "user_id": str(rival_id),
+        "display_name": "Rival",
+        "wins": 0,
+        "losses": 2,
+    }
+    spotlight = body["deck_spotlight"]
+    assert (spotlight["deck_id"], spotlight["name"], spotlight["season_name"]) == (
+        str(deck_id),
+        "Main",
+        "Spring League",
+    )
+    assert spotlight["representative_card"]["image_uris"] == {
+        "normal": "https://example.com/bolt.png"
+    }
+    assert spotlight["color_identity"] == ["R"]
+    assert (spotlight["stats"]["match_win_rate"], spotlight["stats"]["game_win_rate"]) == (
+        "67%",
+        "67%",
+    )

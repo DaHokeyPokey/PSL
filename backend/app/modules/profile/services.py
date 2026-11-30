@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from sqlalchemy import func, select
 
@@ -16,6 +16,7 @@ from app.modules.audit.service import write_audit_event
 from app.modules.auth import services as auth_services
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
+from app.modules.decks.models import ProfileDeck
 from app.modules.profile import avatars
 from app.modules.profile.models import Title, UserTitle
 from app.modules.seasons.models import (
@@ -39,6 +40,9 @@ from app.modules.seasons.standings import StandingRow, build_regular_season_stan
 from app.modules.users.models import User
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
+
+if TYPE_CHECKING:
+    from app.modules.profile.dashboard import ProfileDashboard
 
 PROFILE_AVATAR_MAX_BYTES = avatars.PROFILE_AVATAR_MAX_BYTES
 PROFILE_AVATAR_MAX_DIMENSION = avatars.PROFILE_AVATAR_MAX_DIMENSION
@@ -143,6 +147,7 @@ class ProfileView:
     league_stats: LeagueStatsSummary
     playoff_stats: PlayoffStatsSummary
     vault_summary: VaultSummary
+    dashboard: ProfileDashboard
 
 
 class ProfileServiceError(Exception):
@@ -789,10 +794,14 @@ async def _build_vault_summary(
     cards_available, unique_printings = rows[0] if rows else (0, 0)
     total_cards = int(cards_available or 0)
     total_printings = int(unique_printings)
+    deck_count = await db.execute(
+        select(func.count(ProfileDeck.id)).where(ProfileDeck.user_id == user_id)
+    )
     return VaultSummary(
         cards_available=total_cards,
         unique_printings=total_printings,
         cards_available_display=f"{total_cards} ({total_printings})",
+        decks_created=int(deck_count.scalars().first() or 0),
     )
 
 
@@ -803,6 +812,9 @@ async def _build_profile_view(
     settings: Settings,
     actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
+    # Imported here: the dashboard reads deck stats, and decks/services imports this module.
+    from app.modules.profile.dashboard import build_profile_dashboard
+
     assigned_titles = await _load_assigned_titles(db, user_id=user.id)
     title_options = tuple(_profile_title_option(title) for title in assigned_titles)
     selected_title = next(
@@ -828,6 +840,7 @@ async def _build_profile_view(
         league_stats=await _build_league_stats(db, user_id=user.id),
         playoff_stats=await _build_playoff_stats(db, user_id=user.id),
         vault_summary=await _build_vault_summary(db, user_id=user.id),
+        dashboard=await build_profile_dashboard(db, user_id=user.id),
     )
 
 
