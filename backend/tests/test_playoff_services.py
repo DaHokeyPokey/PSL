@@ -1451,6 +1451,175 @@ def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
     assert getattr(error, "blockers", ()) == ("playoff_result_activity_started",)
 
 
+_FINALIZED_AT = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
+
+
+def _open_match_rows(
+    *,
+    schedule_kind: SeasonScheduleKind,
+    **season_overrides: object,
+) -> dict[str, Any]:
+    commissioner = _user(0, username="commissioner")
+    season = _season(commissioner.id, **season_overrides)
+    commissioner_row = _participant(
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = (
+        _regular_schedule(season.id)
+        if schedule_kind is SeasonScheduleKind.REGULAR_SEASON
+        else _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    )
+    # The commissioner plays too, so one actor can submit as well as correct.
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=commissioner_row.id,
+        player_two_participant_id=uuid.uuid4(),
+        player_one_user_id=commissioner.id,
+        player_two_user_id=_user(1).id,
+    )
+    return {
+        "commissioner": commissioner,
+        "commissioner_row": commissioner_row,
+        "season": season,
+        "schedule": schedule,
+        "match": match,
+    }
+
+
+def _open_match_session(rows: dict[str, Any]) -> FakePlayoffSession:
+    # Season, match, schedule and the actor's membership; every later read (result,
+    # submissions, bracket slot) finds nothing.
+    return FakePlayoffSession(
+        [
+            [rows["season"]],
+            [rows["match"]],
+            [rows["schedule"]],
+            [rows["commissioner_row"]],
+            *([] for _ in range(4)),
+        ]
+    )
+
+
+def _open_match_kwargs(rows: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "season_id": rows["season"].id,
+        "match_id": rows["match"].id,
+        "actor_user_id": rows["commissioner"].id,
+        "actor_global_roles": (),
+        "now": datetime(2099, 9, 3, 12, 0, tzinfo=UTC),
+    }
+
+
+def _player_one_win(rows: dict[str, Any]) -> result_services.MatchResultScore:
+    return result_services.MatchResultScore(
+        winner_user_id=rows["commissioner"].id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+
+
+_RESULT_ACTIONS: dict[str, Any] = {
+    "submit": lambda db, rows: result_services.submit_match_result(
+        db, **_open_match_kwargs(rows), score=_player_one_win(rows)
+    ),
+    "resolve": lambda db, rows: result_services.resolve_match_result(
+        db, **_open_match_kwargs(rows), score=_player_one_win(rows)
+    ),
+    "reset": lambda db, rows: result_services.reset_match_result(db, **_open_match_kwargs(rows)),
+    "forfeit": lambda db, rows: result_services.forfeit_match(
+        db, **_open_match_kwargs(rows), winner_user_id=rows["commissioner"].id
+    ),
+    "cancel": lambda db, rows: result_services.cancel_match(db, **_open_match_kwargs(rows)),
+}
+
+
+@pytest.mark.parametrize("action", list(_RESULT_ACTIONS))
+@pytest.mark.parametrize(
+    "season_lock",
+    [{"regular_season_finalized_at": _FINALIZED_AT}, {"status": SeasonStatus.ARCHIVED}],
+    ids=["bracket_published", "season_archived"],
+)
+def test_regular_season_results_are_locked_once_finalized_or_archived(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    season_lock: dict[str, object],
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _open_match_rows(schedule_kind=SeasonScheduleKind.REGULAR_SEASON, **season_lock)
+    db = _open_match_session(rows)
+
+    with pytest.raises(result_services.ResultValidationError) as raised:
+        asyncio.run(_RESULT_ACTIONS[action](db, rows))
+
+    assert raised.value.blockers == ("regular_season_finalized",)
+    assert raised.value.code == "regular_season_result_locked"
+    assert rows["match"].status is SeasonMatchStatus.SCHEDULED
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("action", list(_RESULT_ACTIONS))
+def test_reopening_the_bracket_unlocks_regular_season_results(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _open_match_rows(
+        schedule_kind=SeasonScheduleKind.REGULAR_SEASON,
+        regular_season_finalized_at=_FINALIZED_AT,
+    )
+    playoff_schedule = _playoff_schedule(rows["season"].id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(
+        rows["season"], playoff_schedule, status=SeasonPlayoffBracketStatus.PUBLISHED
+    )
+    reopen_db = FakePlayoffSession(
+        [
+            [rows["season"]],
+            [rows["commissioner_row"]],
+            [bracket],
+            [playoff_schedule],
+            *([] for _ in range(5)),
+        ]
+    )
+    asyncio.run(
+        reopen_playoff_bracket(
+            reopen_db,
+            season_id=rows["season"].id,
+            actor_user_id=rows["commissioner"].id,
+            actor_global_roles=(),
+        )
+    )
+    db = _open_match_session(rows)
+
+    asyncio.run(_RESULT_ACTIONS[action](db, rows))
+
+    assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("action", list(_RESULT_ACTIONS))
+def test_playoff_results_still_change_after_the_bracket_is_published(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _silence_result_side_effects(monkeypatch)
+    rows = _open_match_rows(
+        schedule_kind=SeasonScheduleKind.PLAYOFF,
+        regular_season_finalized_at=_FINALIZED_AT,
+    )
+    db = _open_match_session(rows)
+
+    asyncio.run(_RESULT_ACTIONS[action](db, rows))
+
+    assert db.commit_count == 1
+
+
 # Today's 2/4/6/8 plans, copied verbatim from before every-player playoffs: they must not change.
 _TODAYS_PLANS: dict[int, tuple[_PlannedMatch, ...]] = {
     2: (
