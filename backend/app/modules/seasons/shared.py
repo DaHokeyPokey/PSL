@@ -30,6 +30,7 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonSchedule,
     SeasonScheduleKind,
+    SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
@@ -1166,6 +1167,89 @@ def _validate_settings_mutability(
                 code="playoff_settings_locked",
                 message="Playoff settings cannot be changed after playoffs start.",
             )
+
+
+async def _schedule_rounds_to_redate(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    season_start_date: date | None,
+    week_start_day: WeekDay,
+    playoff_start_date: date | None,
+) -> tuple[list[SeasonScheduleRound], list[SeasonScheduleRound]]:
+    """Refuse moving a date a published schedule follows; return the rounds that must move.
+
+    Rounds copy their start dates from the season's dates when a schedule is generated. A
+    published schedule locks a set date, but an unset one can still be set to date its rounds.
+    """
+    regular_rounds: list[SeasonScheduleRound] = []
+    if season_start_date != season.season_start_date or week_start_day != season.week_start_day:
+        regular_rounds = await _live_schedule_rounds(
+            db,
+            season_id=season.id,
+            kind=SeasonScheduleKind.REGULAR_SEASON,
+            locked_error=(
+                None
+                # Only setting an unset start date may date the published rounds.
+                if season.season_start_date is None and season_start_date is not None
+                else SeasonValidationError(
+                    code="season_dates_locked_by_schedule",
+                    message=(
+                        "Season start date and week start day cannot be changed once a "
+                        "schedule is published."
+                    ),
+                )
+            ),
+        )
+    playoff_rounds: list[SeasonScheduleRound] = []
+    if playoff_start_date != season.playoff_start_date:
+        playoff_rounds = await _live_schedule_rounds(
+            db,
+            season_id=season.id,
+            kind=SeasonScheduleKind.PLAYOFF,
+            locked_error=(
+                SeasonValidationError(
+                    code="playoff_dates_locked_by_bracket",
+                    message=(
+                        "Playoff start date cannot be changed once the playoff bracket is "
+                        "published."
+                    ),
+                )
+                if season.playoff_start_date is not None
+                else None
+            ),
+        )
+    return regular_rounds, playoff_rounds
+
+
+async def _live_schedule_rounds(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    kind: SeasonScheduleKind,
+    locked_error: SeasonValidationError | None,
+) -> list[SeasonScheduleRound]:
+    # A published schedule raises locked_error; when that is None, its rounds move like a draft's.
+    result = await db.execute(
+        select(SeasonSchedule).where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == kind,
+            SeasonSchedule.status.in_((SeasonScheduleStatus.DRAFT, SeasonScheduleStatus.PUBLISHED)),
+        )
+    )
+    schedules = cast(list[SeasonSchedule], result.scalars().all())
+    if locked_error is not None and any(
+        schedule.status is SeasonScheduleStatus.PUBLISHED for schedule in schedules
+    ):
+        raise locked_error
+    if not schedules:
+        return []
+    rounds = await db.execute(
+        select(SeasonScheduleRound).where(
+            SeasonScheduleRound.schedule_id.in_([schedule.id for schedule in schedules])
+        )
+    )
+    return cast(list[SeasonScheduleRound], rounds.scalars().all())
 
 __all__ = [
     "CreatedSeasonResult",
