@@ -23,7 +23,7 @@ _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dis
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
-# Above the 5 MiB import/avatar caps; they answer first unless Content-Length is over this (D-052).
+# Above the 5 MiB import/avatar caps; those apply when reached first (D-052).
 _MAX_REQUEST_BODY_BYTES = 6 * 1024 * 1024
 
 
