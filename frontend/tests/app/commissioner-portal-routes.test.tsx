@@ -1161,6 +1161,21 @@ describe("Commissioner portal routes", () => {
     );
   });
 
+  it.each([
+    [["schedule_exceeds_regular_season"], /last round starts after the regular season ends/i],
+    // The player-list problem comes first: regenerating fixes it and rechecks the season length.
+    [["schedule_exceeds_regular_season", "schedule_membership_changed"], /player list changed/i]
+  ])("explains why a draft with blockers %j isn't published", async (blockers, message) => {
+    globalThis.fetch = unpublishedScheduleFetchMock(blockers) as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText(message)).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Regenerate schedule" })).toBeTruthy();
+    expect(within(schedule).queryByRole("alert")).toBeNull();
+  });
+
   it("does not offer to regenerate the schedule when the draft matches the player list", async () => {
     globalThis.fetch = unpublishedScheduleFetchMock([]) as unknown as typeof fetch;
 
