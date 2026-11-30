@@ -5,7 +5,7 @@ import { ApiClientError } from "../../api/client";
 import { loadSeason } from "../../api/seasons";
 import { loadWeeklySubmission, upsertWeeklySubmission, type WeeklySubmission } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
-import { appNow } from "../../app/sandboxClock";
+import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -341,7 +341,9 @@ function currentWeekFromStartDate(seasonStartDate: string | null): number {
   if (Number.isNaN(start)) {
     return 1;
   }
-  const elapsedDays = Math.floor((appNow() - start) / 86_400_000);
+  // Whole days to today's league date, the day the server closes weeks on, not the UTC date.
+  const today = new Date(`${todayDateString()}T00:00:00Z`).getTime();
+  const elapsedDays = Math.floor((today - start) / 86_400_000);
   return Math.max(1, Math.floor(elapsedDays / 7) + 1);
 }
 

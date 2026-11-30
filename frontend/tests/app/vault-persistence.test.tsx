@@ -635,6 +635,38 @@ describe("Vault and season persistence", () => {
     });
   });
 
+  // The server closes a week at New York midnight, not UTC midnight; the season starts 2026-06-02.
+  it.each([
+    ["2026-06-09T02:00:00Z", 1], // 22:00 on 2026-06-08 in New York
+    ["2026-06-09T05:00:00Z", 2] // 01:00 on 2026-06-09 in New York
+  ])("picks the weekly add week from the New York date at %s", async (now, weekNumber) => {
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse();
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderSeasonVaultRoute();
+
+    // The page asks for week 1 before the season loads, so check the request made once it has.
+    await screen.findByText("Week Two Season");
+    await waitFor(() => {
+      const weeklyRequests = fetchMock.mock.calls
+        .map(([input]) => String(input))
+        .filter((url) => url.includes("/card-pool/weekly-submission?"));
+      expect(weeklyRequests.at(-1)).toBe(
+        `/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=${weekNumber}`
+      );
+    });
+  });
+
   it("opens Weekly Add as a mini Vault of every season set and pages through the whole set", async () => {
     const { dialog, fetchMock, user } = await openWeeklyAddVault({
       additionalSets: [{ id: "set-eoe", code: "eoe", name: "Edge of Eternities" }],

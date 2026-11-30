@@ -11,6 +11,20 @@ export function appDate(): Date {
   return new Date(appNow());
 }
 
+// Today's league date as YYYY-MM-DD, the day the server uses for weeks and match days.
+export function todayDateString(): string {
+  const [month, day, year] = new Intl.DateTimeFormat("en-US", {
+    day: "2-digit",
+    month: "2-digit",
+    // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
+    timeZone: "America/New_York",
+    year: "numeric"
+  })
+    .format(appDate())
+    .split("/");
+  return `${year}-${month}-${day}`;
+}
+
 // Called once per sign-in. Errors other than the sandbox-off 404 leave the stored offset alone, and an
 // answer that arrives once isCurrent() is false (the user signed out or in again) changes nothing.
 // Resolves to the status while the sandbox is on, else null, so the toolbar needs no second request.
