@@ -557,6 +557,151 @@ def test_validate_draft_schedule_blocks_when_members_changed_after_the_draft(
     assert validation.is_valid is (not expected_blockers)
 
 
+def _round_robin_season_rows(player_count: int, **season_overrides: object) -> list[object]:
+    """A season with a five-week regular season and a generated draft for an even player count."""
+    commissioner = _user(username="commissioner")
+    season = _season(
+        commissioner.id,
+        **{
+            "include_commissioner_as_member": False,
+            "season_start_date": date(2027, 1, 2),
+            "season_end_date": date(2027, 1, 30),
+            "playoff_start_date": date(2027, 1, 31),
+            "participant_limit": player_count,
+            **season_overrides,
+        },
+    )
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    player_rows = [
+        _participant(season.id, uuid.uuid4(), index) for index in range(1, player_count + 1)
+    ]
+    row_by_user = {row.user_id: row for row in player_rows}
+    draft = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        status=SeasonScheduleStatus.DRAFT,
+        version=1,
+    )
+    generated = generate_round_robin_draft(
+        participant_user_ids=tuple(row.user_id for row in player_rows)
+    )
+    rounds = {
+        round_number: SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=draft.id,
+            round_number=round_number,
+            label=f"Round {round_number}",
+            round_start_date=date(2027, 1, 2),
+        )
+        for round_number in range(1, player_count)
+    }
+    matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=draft.id,
+            round_id=rounds[entry.round_number].id,
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_participant_id=row_by_user[entry.player_one_user_id].id,
+            player_two_participant_id=row_by_user[entry.player_two_user_id].id,
+            player_one_user_id=entry.player_one_user_id,
+            player_two_user_id=entry.player_two_user_id,
+        )
+        for entry in generated.matches
+    ]
+    saved_players = [
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=draft.id,
+            season_participant_id=row.id,
+            user_id=row.user_id,
+            display_order=order,
+        )
+        for order, row in enumerate(player_rows, start=1)
+    ]
+    return [
+        season,
+        commissioner_row,
+        *player_rows,
+        draft,
+        *rounds.values(),
+        *matches,
+        *saved_players,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("player_count", "season_overrides", "expected_blockers"),
+    [
+        # Nine rounds: the last one starts on 2027-02-27, four weeks into the playoffs.
+        (10, {}, ("schedule_exceeds_regular_season",)),
+        # Five rounds: the last one starts on the regular season's last day.
+        (6, {}, ()),
+        (10, {"season_end_date": None}, ()),
+        (10, {"season_start_date": None}, ()),
+    ],
+)
+def test_validate_draft_schedule_blocks_rounds_that_start_after_the_regular_season(
+    player_count: int,
+    season_overrides: dict[str, object],
+    expected_blockers: tuple[str, ...],
+) -> None:
+    rows = _round_robin_season_rows(player_count, **season_overrides)
+    season = rows[0]
+    assert isinstance(season, Season)
+
+    validation = asyncio.run(
+        validate_draft_schedule(
+            RoutedScheduleSession(rows),
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert validation.blockers == expected_blockers
+    assert validation.is_valid is (not expected_blockers)
+
+
+def test_publish_schedule_refuses_rounds_that_start_after_the_regular_season() -> None:
+    rows = _round_robin_season_rows(10)
+    season, draft = rows[0], next(row for row in rows if isinstance(row, SeasonSchedule))
+    assert isinstance(season, Season)
+
+    with pytest.raises(schedule_services.ScheduleValidationError) as error:
+        asyncio.run(
+            publish_schedule(
+                RoutedScheduleSession(rows),
+                season_id=season.id,
+                actor_user_id=season.created_by_user_id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert error.value.blockers == ("schedule_exceeds_regular_season",)
+    assert error.value.code == "schedule_publish_blocked"
+    assert error.value.message == "The schedule's last round starts after the regular season ends."
+    assert draft.status is SeasonScheduleStatus.DRAFT
+
+
+def test_publish_schedule_publishes_a_schedule_that_fits_the_regular_season() -> None:
+    rows = _round_robin_season_rows(6)
+    season, draft = rows[0], next(row for row in rows if isinstance(row, SeasonSchedule))
+    assert isinstance(season, Season)
+
+    asyncio.run(
+        publish_schedule(
+            RoutedScheduleSession(rows),
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert draft.status is SeasonScheduleStatus.PUBLISHED
+
+
 def test_get_draft_schedule_allows_active_member_for_scheduled_season() -> None:
     commissioner = _user(username="commish", display_name="Commissioner")
     member = _user(username="member", display_name="Member")
