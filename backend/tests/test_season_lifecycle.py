@@ -1073,6 +1073,32 @@ def test_an_unset_start_date_can_be_set_again_once_its_schedule_is_published() -
     assert db.commit_count == 2
 
 
+def test_a_week_day_change_alone_cannot_clear_published_round_dates() -> None:
+    # Older data: a published schedule kept its round dates after the start date was cleared.
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED, season_start_date=None)
+    db = _dates_session(
+        season,
+        _schedule(
+            season,
+            kind=SeasonScheduleKind.REGULAR_SEASON,
+            status=SeasonScheduleStatus.PUBLISHED,
+            first_round_start=date(2099, 6, 1),
+        ),
+    )
+
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(_save_settings(db, season, week_start_day=WeekDay.SUNDAY))
+
+    assert raised.value.code == "season_dates_locked_by_schedule"
+    assert [round_record.round_start_date for round_record in db.rounds] == [
+        date(2099, 6, 1),
+        date(2099, 6, 8),
+        date(2099, 6, 15),
+    ]
+    assert season.week_start_day is WeekDay.SATURDAY
+    assert db.commit_count == 0
+
+
 def _season_with_draft_bracket() -> tuple[Season, ScheduleRoundsSession]:
     season = _season(
         uuid.uuid4(),

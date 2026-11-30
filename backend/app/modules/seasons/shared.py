@@ -1189,15 +1189,16 @@ async def _schedule_rounds_to_redate(
             season_id=season.id,
             kind=SeasonScheduleKind.REGULAR_SEASON,
             locked_error=(
-                SeasonValidationError(
+                None
+                # Only setting an unset start date may date the published rounds.
+                if season.season_start_date is None and season_start_date is not None
+                else SeasonValidationError(
                     code="season_dates_locked_by_schedule",
                     message=(
                         "Season start date and week start day cannot be changed once a "
                         "schedule is published."
                     ),
                 )
-                if season.season_start_date is not None
-                else None
             ),
         )
     playoff_rounds: list[SeasonScheduleRound] = []
