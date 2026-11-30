@@ -1049,6 +1049,8 @@ async def upload_avatar(
             },
         )
         await db.commit()
+        # Committed: the database now points at the new file, so a later failure must not delete it.
+        new_avatar_path = None
         avatars.delete_avatar_file(settings=settings, avatar_path=previous_avatar_path)
         return await _build_profile_view(db, user=user, settings=settings)
     except ProfileServiceError:
