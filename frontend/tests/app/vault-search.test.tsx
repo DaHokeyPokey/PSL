@@ -24,6 +24,8 @@ import {
   submitPaneSearch,
   addSearchCardToVault,
   createDeckFromHome,
+  dimmingSelectorsFor,
+  dragSelectedTileToTarget,
   requestUrl,
   verifiedUserResponse,
   type SearchCardFixture
@@ -604,6 +606,83 @@ describe("Vault ordering, totals, and unowned cards", () => {
     expect(sourceTotal(vaultPanel)).toBe("1 printing · 4 copies");
   }, 20000);
 
+  it("drags a card selected on another page before the unowned toggle into the deck with the rest", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method
+        ? jsonResponse(sortableVaultEnvelope())
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const deckPanel = await createDeckFromHome(user, "Selection Deck");
+    await within(vaultPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    await user.click(within(vaultPanel).getByRole("button", { name: "Next source page" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    // The toggle returns to page 1 and keeps Serra Angel selected on page 2.
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
+    dragSelectedTileToTarget(within(vaultPanel).getByRole("article", { name: "EOE Fixture Card 001" }), deckPanel);
+
+    await within(deckPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  }, 20000);
+
+  it("drags a selected card that the late unowned catalogue pushed off the page into the deck with the rest", async () => {
+    const eoeCards = SEARCH_CARDS.filter((card) => card.set.code === "eoe");
+    // EOE 001 and EOE 030: together on page 1, until the catalogue's unowned 002-029 land between them.
+    const vaultEnvelope = profileVaultEnvelope({
+      items: [eoeCards[0], eoeCards[29]].map((card) => ({
+        card: profileVaultCardFixture(card as SearchCardFixture),
+        personalQuantity: 1,
+        seasonFloorQuantity: 0
+      }))
+    });
+    let releaseCatalogue = () => {};
+    const catalogueGate = new Promise<void>((resolve) => {
+      releaseCatalogue = resolve;
+    });
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && !init?.method) {
+        return jsonResponse(vaultEnvelope);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        await catalogueGate;
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const deckPanel = await createDeckFromHome(user, "Catalogue Deck");
+    await within(vaultPanel).findByRole("article", { name: "EOE Fixture Card 030" });
+    await user.click(within(paneContent(vaultPanel)).getByRole("button", { name: "Set" }));
+    await user.click(screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" }));
+    await submitPaneSearch(user, vaultPanel);
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" }));
+    expect(within(vaultPanel).getByText("Loading unowned cards.")).toBeTruthy();
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
+    await user.click(within(vaultPanel).getByRole("checkbox", { name: "Select EOE Fixture Card 030" }));
+
+    releaseCatalogue();
+    await waitFor(() => {
+      expect(sourceTotal(vaultPanel)).toBe("2 / 75 owned · 2 printings · 2 copies");
+    });
+    expect(within(vaultPanel).queryByRole("article", { name: "EOE Fixture Card 030" })).toBeNull();
+    dragSelectedTileToTarget(within(vaultPanel).getByRole("article", { name: "EOE Fixture Card 001" }), deckPanel);
+
+    await within(deckPanel).findByRole("article", { name: "EOE Fixture Card 001" });
+    expect(within(deckPanel).getByRole("article", { name: "EOE Fixture Card 030" })).toBeTruthy();
+  }, 20000);
+
   it("shows the season's unowned printings in a read-only Season Pool and counts each pool printing once", async () => {
     const fetchMock = unownedSeasonFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -637,6 +716,11 @@ describe("Vault ordering, totals, and unowned cards", () => {
     expect(sourceTotal(poolPanel)).toBe("0 / 1 owned · 0 printings · 0 copies");
     const unownedTile = within(poolPanel).getByRole("article", { name: "Ornithopter" });
     expect(unownedTile.className).toContain("psl-vault-card-unowned");
+    // Only the art dims, so the tile's text and buttons keep the theme's contrast.
+    expect(dimmingSelectorsFor(".psl-vault-card-unowned")).toEqual([
+      ".psl-vault-card-unowned img.psl-vault-search-card-image"
+    ]);
+    expect(unownedTile.querySelector("img.psl-vault-search-card-image")).toBeTruthy();
     expect(unownedTile.getAttribute("draggable")).toBeNull();
     expect(within(unownedTile).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
     expect(within(unownedTile).getByLabelText("Ornithopter not owned").textContent).toBe("x0");

@@ -10361,10 +10361,12 @@ textarea.textarea:focus-visible,
   height: 2.25rem;
 }
 
-/* Unowned printings (#259) read as absent: dimmed, and never a drag source. */
-.psl-vault-card-unowned,
-.psl-vault-card-table-row-unowned {
+/* Unowned printings (#259) read as absent and are never a drag source. Only the art dims, so their text
+   and the inspect button keep the theme's contrast. */
+.psl-vault-card-unowned img.psl-vault-search-card-image,
+.psl-vault-card-table-row-unowned .psl-vault-card-table-art {
   opacity: 0.45;
+  filter: grayscale(1);
 }
 
 .psl-vault-card-table-row-unowned {

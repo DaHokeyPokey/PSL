@@ -1096,7 +1096,6 @@ export function VaultDeckBuilderPage({
     activeDeckDropTargetId,
     activeVaultDropTargetPane,
     ownedCards,
-    paginatedOwnedCards,
     paginatedSearchCards,
     searchSelectedCardIds,
     searchSelectedCardQuantities,

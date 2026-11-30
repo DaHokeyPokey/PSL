@@ -7,6 +7,7 @@ import {
   PROFILE_VAULT_SERRA_ANGEL_CARD,
   TRANSFORM_SEARCH_CARD,
   createDeckFromHome,
+  dimmingSelectorsFor,
   dragSelectedTileToTarget,
   jsonResponse,
   normalizedAppStyles,
@@ -480,6 +481,11 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     const unownedRow = tableRow(table, "Ornithopter");
     expect(unownedRow.className).toContain("psl-vault-card-table-row-unowned");
     expect(tableRow(table, "Lightning Bolt").className).not.toContain("psl-vault-card-table-row-unowned");
+    // Only the thumbnail dims, so the name's inspect button and the other cells keep the theme's contrast.
+    expect(dimmingSelectorsFor(".psl-vault-card-table-row-unowned")).toEqual([
+      ".psl-vault-card-table-row-unowned .psl-vault-card-table-art"
+    ]);
+    expect(unownedRow.querySelector(".psl-vault-card-table-art")).toBeTruthy();
     expect(unownedRow.getAttribute("draggable")).not.toBe("true");
     expect(within(unownedRow).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
     expect(within(unownedRow).getAllByRole("cell")[9]?.textContent).toBe("0");
