@@ -985,6 +985,53 @@ def test_upload_avatar_removes_new_file_when_audit_fails(
     assert not any(tmp_path.iterdir())
 
 
+def test_upload_avatar_keeps_new_file_when_failure_follows_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    previous_avatar = tmp_path / "previous.png"
+    previous_avatar.write_bytes(make_png(64, 64))
+    user = make_user()
+    user.avatar_path = previous_avatar.name
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    async def failing_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        raise RuntimeError("profile view failed")
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+    monkeypatch.setattr(profile_services, "_build_profile_view", failing_build_profile_view)
+
+    with pytest.raises(RuntimeError, match="profile view failed"):
+        asyncio.run(
+            profile_services.upload_avatar(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                settings=settings,
+                data=make_png(96, 96),
+                declared_content_type="image/png",
+            )
+        )
+
+    assert db.commit_count == 1
+    assert user.avatar_path is not None
+    assert user.avatar_path != previous_avatar.name
+    assert (tmp_path / user.avatar_path).is_file()
+    assert not previous_avatar.exists()
+
+
 def test_remove_avatar_deletes_previous_file_after_commit(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
