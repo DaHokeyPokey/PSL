@@ -640,7 +640,12 @@ async def request_password_reset(
     normalized_email = normalize_email(email)
     try:
         user = await _load_user_by_identifier(db, identifier=normalized_email)
-        if user is None or user.status is UserStatus.DISABLED:
+        # An invite placeholder is not an account yet; an audit row naming it would block deleting the invite.
+        if (
+            user is None
+            or user.status is UserStatus.DISABLED
+            or is_invite_placeholder_username(user.username)
+        ):
             await _write_auth_audit(
                 db,
                 action="auth.password_reset_request",
@@ -715,6 +720,19 @@ async def reset_password_with_token(
                 outcome=AuditOutcome.FAILED,
                 context=request_context,
                 metadata={"reason": "missing_user"},
+            )
+            await db.commit()
+            raise InvalidAccountActionTokenError()
+
+        if is_invite_placeholder_username(user.username):
+            # No actor_user_id: an audit row naming the placeholder would block deleting the invite.
+            await _write_auth_audit(
+                db,
+                action="auth.password_reset",
+                outcome=AuditOutcome.FAILED,
+                context=request_context,
+                resource_id=user.id,
+                metadata={"reason": "signup_invite_requires_registration"},
             )
             await db.commit()
             raise InvalidAccountActionTokenError()

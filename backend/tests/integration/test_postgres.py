@@ -702,6 +702,87 @@ def test_deleting_a_pending_signup_invite_in_postgres(
     integration_loop.run_until_complete(check_database())
 
 
+def test_a_password_reset_for_an_invited_email_leaves_the_invite_deletable_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    sessionmaker = db_session.get_sessionmaker()
+    admin_id = uuid4()
+    invited_email = f"reset-invite-{admin_id}@example.test"
+
+    async def check_database() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=admin_id,
+                    email=f"reset-invite-admin-{admin_id}@example.test",
+                    username=f"admin_{admin_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=datetime.now(UTC),
+                )
+            )
+        async with sessionmaker() as session:
+            await admin_services.create_account_invite(
+                session,
+                actor_user_id=admin_id,
+                email=invited_email,
+                invitation_base_url="http://localhost:5173",
+            )
+            placeholder_id = await session.scalar(
+                select(User.id).where(User.email == invited_email)
+            )
+            assert placeholder_id is not None
+
+        async with sessionmaker() as session:
+            preview = await auth_services.request_password_reset(
+                session,
+                email=invited_email,
+                reset_base_url="http://localhost:5173",
+            )
+            assert preview is None
+            assert await session.scalar(
+                select(AccountActionToken.id).where(
+                    AccountActionToken.user_id == placeholder_id,
+                    AccountActionToken.token_type == AccountActionTokenType.PASSWORD_RESET,
+                )
+            ) is None
+
+        # A reset token for the placeholder (not issued by the app any more) is refused too.
+        async with sessionmaker.begin() as session:
+            created_token = await create_account_action_token(
+                session,
+                user_id=placeholder_id,
+                token_type=AccountActionTokenType.PASSWORD_RESET,
+                sent_to_email=invited_email,
+            )
+        async with sessionmaker() as session:
+            with pytest.raises(auth_services.InvalidAccountActionTokenError):
+                await auth_services.reset_password_with_token(
+                    session,
+                    raw_token=created_token.raw_token,
+                    password="correct horse battery staple",
+                )
+
+        async with sessionmaker() as session:
+            assert await session.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(AuditLog.actor_user_id == placeholder_id)
+            ) == 0
+            await admin_services.delete_account_invite(
+                session,
+                actor_user_id=admin_id,
+                user_id=placeholder_id,
+            )
+
+        async with sessionmaker() as session:
+            assert await session.get(User, placeholder_id) is None
+
+    integration_loop.run_until_complete(check_database())
+
+
 @pytest.mark.usefixtures("postgres_engine")
 def test_admin_member_search_finds_a_pending_invite_by_its_email_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,

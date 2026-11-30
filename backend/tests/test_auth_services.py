@@ -542,6 +542,45 @@ def test_request_password_reset_unknown_email_returns_no_preview(
     assert seen == {"audit_action": "auth.password_reset_request", "account_matched": False}
 
 
+def test_request_password_reset_invite_placeholder_is_treated_as_unknown_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.username = "invite_abc123def456"
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fail_create_token(*args: object, **kwargs: object) -> object:
+        raise AssertionError("an invite placeholder should not get a reset token")
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["account_matched"] = cast(dict[str, Any], kwargs["metadata"])["account_matched"]
+        # An audit row pointing at the placeholder would block deleting the invite.
+        seen["actor_user_id"] = kwargs.get("actor_user_id")
+
+    monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
+    monkeypatch.setattr(auth_services, "create_account_action_token", fail_create_token)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    preview = asyncio.run(
+        auth_services.request_password_reset(
+            cast(AsyncSession, FakeSession()),
+            email=user.email,
+            reset_base_url="http://localhost:5173",
+        )
+    )
+
+    assert preview is None
+    assert seen == {
+        "audit_action": "auth.password_reset_request",
+        "account_matched": False,
+        "actor_user_id": None,
+    }
+
+
 def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -628,6 +667,59 @@ def test_reset_password_with_token_rejects_invalid_or_used_token(
         )
 
     assert seen == {"audit_action": "auth.password_reset", "reason": "invalid_or_expired"}
+
+
+def test_reset_password_with_token_rejects_invite_placeholder_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.username = "invite_abc123def456"
+    original_hash = user.password_hash
+    token = AccountActionToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_type=AccountActionTokenType.PASSWORD_RESET,
+        token_hash="sha256:token",
+        sent_to_email=user.email,
+        expires_at=datetime(2026, 5, 30, 13, 0, tzinfo=UTC),
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_find_token(*args: object, **kwargs: object) -> AccountActionToken:
+        return token
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fail_mark_used(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a placeholder's reset token should not be used")
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["audit_outcome"] = kwargs["outcome"]
+        # An audit row pointing at the placeholder would block deleting the invite.
+        seen["actor_user_id"] = kwargs.get("actor_user_id")
+
+    monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
+    monkeypatch.setattr(auth_services, "mark_account_action_token_used", fail_mark_used)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    with pytest.raises(auth_services.InvalidAccountActionTokenError):
+        asyncio.run(
+            auth_services.reset_password_with_token(
+                cast(AsyncSession, FakeSession()),
+                raw_token="raw-token",
+                password="correct horse battery staple",
+            )
+        )
+
+    assert user.password_hash == original_hash
+    assert seen == {
+        "audit_action": "auth.password_reset",
+        "audit_outcome": AuditOutcome.FAILED,
+        "actor_user_id": None,
+    }
 
 
 def test_change_password_requires_current_password(
