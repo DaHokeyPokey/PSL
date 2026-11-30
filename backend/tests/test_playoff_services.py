@@ -415,6 +415,21 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
         player_one_game_wins=2,
         player_two_game_wins=1,
     )
+    # The commissioner swapped the generated seeds before publishing: the regular-season loser is seed 1.
+    loser_seed = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=1,
+        season_participant_id=regular_match.player_two_participant_id,
+        user_id=regular_match.player_two_user_id,
+    )
+    winner_seed = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=2,
+        season_participant_id=regular_match.player_one_participant_id,
+        user_id=regular_match.player_one_user_id,
+    )
     snapshot_calls: list[dict[str, object]] = []
 
     async def fake_capture_final_snapshot(*args: object, **kwargs: object) -> object:
@@ -436,7 +451,7 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             [regular_schedule],
             [regular_match],
             [final_result],
-            [],
+            [loser_seed, winner_seed],
             [],
         ]
     )
@@ -459,6 +474,7 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
     assert season.regular_season_finalized_at == timestamp
     assert season.regular_season_finalized_by_user_id == actor.id
     assert season.status is SeasonStatus.ACTIVE
+    assert result.seeds == (loser_seed, winner_seed)
     assert snapshot_calls == [
         {
             "args": (db,),
@@ -466,6 +482,10 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             "captured_by_user_id": actor.id,
             "commit": False,
             "season_id": season.id,
+            "seed_number_by_user_id": {
+                regular_match.player_two_user_id: 1,
+                regular_match.player_one_user_id: 2,
+            },
         }
     ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
