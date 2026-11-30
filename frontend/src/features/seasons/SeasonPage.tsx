@@ -177,7 +177,11 @@ export function SeasonPage() {
       <button
         aria-label={`View ${name}'s card pool`}
         className="psl-season-player-name-button"
-        onClick={() => setPoolPlayer({ id: userId, name })}
+        onClick={(event) => {
+          // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
+          event.currentTarget.focus();
+          setPoolPlayer({ id: userId, name });
+        }}
         type="button"
       >
         {name}

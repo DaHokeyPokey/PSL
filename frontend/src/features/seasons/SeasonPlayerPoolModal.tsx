@@ -117,7 +117,9 @@ export function SeasonPlayerPoolModal({
     );
     const first = focusable[0];
     const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
+    // The dialog itself takes focus on a click inside it, and its backdrop button comes before it.
+    const atStart = document.activeElement === first || document.activeElement === dialogRef.current;
+    if (event.shiftKey && atStart) {
       event.preventDefault();
       last?.focus();
     } else if (!event.shiftKey && document.activeElement === last) {

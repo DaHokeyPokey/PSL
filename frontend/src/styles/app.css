@@ -4483,6 +4483,9 @@ h3,
 
 /* The pool pop-up holds the Vault filter bar and a card grid, like the Weekly Add dialog. */
 .psl-season-player-pool-modal {
+  /* Like .psl-card-modal: the corner Close button sits partly outside; the body still scrolls. */
+  position: relative;
+  overflow: visible;
   width: min(72rem, calc(100vw - 2rem));
 }
 

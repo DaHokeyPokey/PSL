@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { useEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -2716,5 +2716,53 @@ describe("season page player card pool pop-up", () => {
     await user.click(screen.getByRole("button", { name: "Close Member's card pool" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(nameButton);
+  });
+
+  it("returns focus to the name even when the click did not focus it", async () => {
+    renderSeasonPage();
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const standings = screen.getByRole("table", { name: "Current standings" });
+    const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
+
+    // Safari on macOS does not focus a button on click; fireEvent.click, unlike userEvent, leaves focus where it was.
+    within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }).focus();
+    fireEvent.click(nameButton);
+    const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(nameButton);
+  });
+
+  it("keeps Tab and Shift+Tab inside the pop-up, also from the dialog itself", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    const closeButton = within(dialog).getByRole("button", { name: "Close" });
+    const lastControl = within(dialog).getByRole("button", { name: "Table view" });
+    expect(document.activeElement).toBe(closeButton);
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(lastControl);
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+
+    // A click on the dialog's own background focuses the dialog; Shift+Tab from there must not reach the page.
+    dialog.focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(lastControl);
+    dialog.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+  });
+
+  it("keeps the corner Close button unclipped", () => {
+    const css = readFileSync("src/styles/app.css", "utf8");
+    const modalRule = css.match(/\.psl-season-player-pool-modal \{[^}]+\}/)?.[0] ?? "";
+
+    expect(modalRule).toContain("position: relative");
+    expect(modalRule).toContain("overflow: visible");
   });
 });
