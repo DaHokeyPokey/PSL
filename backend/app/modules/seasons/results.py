@@ -30,6 +30,7 @@ from app.modules.seasons.models import (
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleStatus,
+    SeasonStatus,
 )
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
@@ -546,6 +547,21 @@ def _playoff_locked_error(blockers: tuple[str, ...]) -> ResultValidationError:
     )
 
 
+def _refuse_locked_regular_season(*, season: Season, schedule: SeasonSchedule) -> None:
+    # Publishing the bracket finalizes the regular season (snapshot, seeds); reopening unlocks it.
+    if schedule.kind is SeasonScheduleKind.PLAYOFF:
+        return
+    if season.regular_season_finalized_at is not None or season.status is SeasonStatus.ARCHIVED:
+        raise ResultValidationError(
+            ("regular_season_finalized",),
+            code="regular_season_result_locked",
+            message=(
+                "Regular-season results can't change once the playoff bracket is published "
+                "or the season is archived."
+            ),
+        )
+
+
 async def _rewind_playoff_if_needed(
     db: ResultDbSession,
     *,
@@ -624,6 +640,7 @@ async def submit_match_result(
             actor_global_roles=actor_global_roles,
         )
         _require_match_participant(match, actor_user_id=actor_user_id)
+        _refuse_locked_regular_season(season=season, schedule=schedule)
         _validate_score(match=match, score=score)
         if match.status is not SeasonMatchStatus.SCHEDULED:
             raise ResultValidationError(("match_not_open_for_submission",))
@@ -894,6 +911,7 @@ async def resolve_match_result(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_locked_regular_season(season=season, schedule=schedule)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -998,6 +1016,7 @@ async def reset_match_result(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_locked_regular_season(season=season, schedule=schedule)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -1069,6 +1088,7 @@ async def forfeit_match(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
+    _refuse_locked_regular_season(season=season, schedule=schedule)
     if winner_user_id == match.player_one_user_id:
         score = MatchResultScore(
             winner_user_id=winner_user_id,
@@ -1130,6 +1150,7 @@ async def cancel_match(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_locked_regular_season(season=season, schedule=schedule)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
