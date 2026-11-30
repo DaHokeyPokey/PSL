@@ -125,7 +125,7 @@ Migration `20261125_0029` drops the midseason import schema: tables `season_impo
    - `20261125_0029`, with both tables and the column gone: `0029` committed, so start the new image. Restoring the backup instead needs the maintainer's explicit approval and loses every write made after the backup, for example once the new image has served traffic.
    - Outcome unknown, or the migration is still running or hung: keep traffic stopped and inspect. Do not start any image until the revision and schema are known.
 
-After `0029`, rolling back only the image is unsafe: older code expects `seasons.is_hidden_import`. The general rules in [Migration failure recovery](#migration-failure-recovery) still apply, including explicit approval before any downgrade or restore. `alembic downgrade` to `20260808_0028` recreates both tables empty and the `is_hidden_import` column with its `false` default; it does not restore dropped rows or flag values.
+After `0029`, rolling back only the image is unsafe: older code expects `seasons.is_hidden_import`. The general rules in [Migration failure recovery](#migration-failure-recovery) still apply, including explicit approval before any downgrade or restore. `alembic downgrade` to `20260808_0028` recreates both tables empty and the `is_hidden_import` column with its `false` default; it does not restore dropped rows or flag values. That applies only to a database already below `20261129_0032`. `20261129_0032` refuses to downgrade because it can't tell the Vault copies it moved from the players' own, so from head any downgrade below it is refused; restore a database backup taken before `20261129_0032` instead.
 
 
 ### Avatar volume backup and restore
