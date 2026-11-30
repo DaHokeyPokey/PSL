@@ -792,7 +792,7 @@ async def update_season_settings(
         # A stale form or an edit must not end the playoffs before a generated bracket does.
         bracket_end_date: date | None = None
         if playoff_rounds_to_redate:
-            # The draft bracket moves with the new playoff start date.
+            # The bracket moves with the new playoff start date.
             last_round_start = playoffs._round_start_date(
                 Season(playoff_start_date=playoff_start_date),
                 max(round_record.round_number for round_record in playoff_rounds_to_redate),
@@ -929,7 +929,7 @@ async def update_season_settings(
             secondary_season_pack_count if secondary_selected_set is not None else 0
         )
         season.max_copies_per_card = max_copies_per_card
-        # Draft rounds get the dates their generator would give them now.
+        # These rounds get the dates their generator would give them now.
         for round_record in regular_rounds_to_redate:
             round_record.round_start_date = schedules._round_start_date(
                 season, round_record.round_number

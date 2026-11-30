@@ -901,7 +901,7 @@ def _schedule(
     *,
     kind: SeasonScheduleKind,
     status: SeasonScheduleStatus,
-    first_round_start: date,
+    first_round_start: date | None,
 ) -> tuple[SeasonSchedule, list[SeasonScheduleRound]]:
     schedule = SeasonSchedule(
         id=uuid.uuid4(), season_id=season.id, kind=kind, status=status, version=1
@@ -912,21 +912,29 @@ def _schedule(
             schedule_id=schedule.id,
             round_number=round_number,
             label=f"Round {round_number}",
-            round_start_date=first_round_start + timedelta(weeks=round_number - 1),
+            round_start_date=(
+                first_round_start + timedelta(weeks=round_number - 1)
+                if first_round_start is not None
+                else None
+            ),
         )
         for round_number in range(1, 4)
     ]
     return schedule, rounds
 
 
+def _save_queue(season: Season) -> list[list[object]]:
+    commissioner = _participant(season.id, season.created_by_user_id)
+    # Season, commissioner, additional sets, members, invites, window conflicts, set delete.
+    return [[season], [commissioner], [], [commissioner], [], [], []]
+
+
 def _dates_session(
     season: Season,
     *schedules: tuple[SeasonSchedule, list[SeasonScheduleRound]],
 ) -> ScheduleRoundsSession:
-    commissioner = _participant(season.id, season.created_by_user_id)
     return ScheduleRoundsSession(
-        # Season, commissioner, additional sets, members, invites, window conflicts, set delete.
-        execute_results=[[season], [commissioner], [], [commissioner], [], [], []],
+        execute_results=_save_queue(season),
         schedules=[schedule for schedule, _ in schedules],
         rounds=[round_record for _, rounds in schedules for round_record in rounds],
     )
@@ -964,8 +972,10 @@ async def _save_settings(db: FakeSeasonSession, season: Season, **changes: Any) 
     ("changes", "code"),
     [
         ({"season_start_date": date(2099, 6, 8)}, "season_dates_locked_by_schedule"),
+        ({"season_start_date": None}, "season_dates_locked_by_schedule"),
         ({"week_start_day": WeekDay.SUNDAY}, "season_dates_locked_by_schedule"),
         ({"playoff_start_date": date(2099, 9, 14)}, "playoff_dates_locked_by_bracket"),
+        ({"playoff_start_date": None}, "playoff_dates_locked_by_bracket"),
     ],
 )
 def test_published_schedules_lock_the_dates_their_rounds_follow(
@@ -1035,6 +1045,32 @@ def test_a_draft_schedule_moves_with_the_season_start_date() -> None:
         date(2099, 6, 22),
     ]
     assert db.commit_count == 1
+
+
+def test_an_unset_start_date_can_be_set_again_once_its_schedule_is_published() -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    schedule, rounds = _schedule(
+        season,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.DRAFT,
+        first_round_start=date(2099, 6, 1),
+    )
+    db = _dates_session(season, (schedule, rounds))
+    # Clearing the start leaves the draft's rounds undated, and publishing doesn't check dates.
+    asyncio.run(_save_settings(db, season, season_start_date=None))
+    assert [round_record.round_start_date for round_record in rounds] == [None, None, None]
+    schedule.status = SeasonScheduleStatus.PUBLISHED
+
+    db.execute_results = _save_queue(season)
+    asyncio.run(_save_settings(db, season, season_start_date=date(2099, 6, 1)))
+
+    assert season.season_start_date == date(2099, 6, 1)
+    assert [round_record.round_start_date for round_record in rounds] == [
+        date(2099, 6, 1),
+        date(2099, 6, 8),
+        date(2099, 6, 15),
+    ]
+    assert db.commit_count == 2
 
 
 def _season_with_draft_bracket() -> tuple[Season, ScheduleRoundsSession]:
@@ -1107,3 +1143,47 @@ def test_a_moved_draft_bracket_must_still_end_by_the_playoff_end_date() -> None:
     ]
     assert season.playoff_start_date == date(2099, 9, 14)
     assert db.commit_count == 0
+
+
+def test_an_unset_playoff_start_date_can_be_set_under_a_published_bracket() -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.ACTIVE, playoff_start_date=None)
+    db = _dates_session(
+        season,
+        _schedule(
+            season,
+            kind=SeasonScheduleKind.PLAYOFF,
+            status=SeasonScheduleStatus.PUBLISHED,
+            first_round_start=None,
+        ),
+    )
+
+    # The newly dated bracket must still end by the playoff end date.
+    with pytest.raises(season_services.SeasonServiceError) as raised:
+        asyncio.run(
+            _save_settings(
+                db,
+                season,
+                playoff_start_date=date(2099, 9, 14),
+                playoff_end_date=date(2099, 9, 22),
+            )
+        )
+    assert raised.value.code == "playoff_end_date_before_bracket"
+    assert [round_record.round_start_date for round_record in db.rounds] == [None, None, None]
+
+    db.execute_results = _save_queue(season)
+    asyncio.run(
+        _save_settings(
+            db,
+            season,
+            playoff_start_date=date(2099, 9, 14),
+            playoff_end_date=date(2099, 9, 29),
+        )
+    )
+
+    assert season.playoff_start_date == date(2099, 9, 14)
+    assert [round_record.round_start_date for round_record in db.rounds] == [
+        date(2099, 9, 14),
+        date(2099, 9, 21),
+        date(2099, 9, 28),
+    ]
+    assert db.commit_count == 1
