@@ -9,10 +9,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from starlette.convertors import PathConvertor, register_url_convertor
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import api_router
 from app.core.config import get_settings
-from app.core.errors import API_ERROR_RESPONSES, register_exception_handlers
+from app.core.errors import API_ERROR_RESPONSES, _error_response, register_exception_handlers
 from app.db.session import get_sessionmaker
 from app.modules.sandbox.middleware import SandboxClockMiddleware
 from app.modules.sandbox.routes import router as sandbox_router
@@ -22,6 +23,74 @@ _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dis
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
+# Just above the 5 MiB import and avatar caps, so those routes still answer first (D-052).
+_MAX_REQUEST_BODY_BYTES = 6 * 1024 * 1024
+
+
+class _RequestBodyTooLarge(Exception):
+    pass
+
+
+class _RequestBodyCapMiddleware:
+    """Refuses a body over the cap with 413 while it streams in, before anything parses it."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        try:
+            declared = int(request.headers.get("content-length", ""))
+        except ValueError:
+            declared = 0  # No usable length; the streaming count still applies.
+        if declared > _MAX_REQUEST_BODY_BYTES:
+            await _request_body_too_large(request)(scope, receive, send)
+            return
+
+        received = 0
+        too_large = False
+        response_started = False
+
+        async def capped_receive() -> Message:
+            nonlocal received, too_large
+            if too_large:
+                raise _RequestBodyTooLarge
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > _MAX_REQUEST_BODY_BYTES:
+                    too_large = True
+                    raise _RequestBodyTooLarge
+            return message
+
+        async def capped_send(message: Message) -> None:
+            nonlocal response_started
+            if too_large and not response_started:
+                return  # The app's answer to the cut-off body (e.g. FastAPI's 400); the 413 replaces it.
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, capped_receive, capped_send)
+        except _RequestBodyTooLarge:
+            if response_started:
+                raise  # Too late for a 413; the server drops the connection.
+        if too_large and not response_started:
+            await _request_body_too_large(request)(scope, receive, send)
+
+
+def _request_body_too_large(request: Request) -> Response:
+    return _error_response(
+        request=request,
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        code="request_body_too_large",
+        message="Request body is too large.",
+    )
 
 
 def _normalized_origin(value: str) -> str | None:
@@ -67,6 +136,8 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     )
 
     register_exception_handlers(app)
+    # Added before the middleware below, so it runs inside it and its 413 gets the same headers.
+    app.add_middleware(_RequestBodyCapMiddleware)
 
     @app.middleware("http")
     async def enforce_browser_security(
