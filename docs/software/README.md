@@ -204,7 +204,7 @@ RBAC is backend-authoritative. The frontend uses effective permissions to show/h
 
 Profile avatar uploads accept png, jpg/jpeg, and webp only. The route streams the request body and stops after the 5 MB avatar cap before passing bytes to avatar validation/storage. Avatar files live on disk, not in PostgreSQL, in named volume `psl_avatars`. The volume is writable by runtime UID/GID `10001:10001`.
 
-Every request body is capped at 6 MiB in the app (`backend/app/main.py`): a larger body, declared by `Content-Length` or streamed without one, gets `413 request_body_too_large` before any route reads or parses it. The 5 MB avatar and import caps sit below it and still answer first with their own codes.
+Every request body is capped at 6 MiB in the app (`backend/app/main.py`). A declared `Content-Length` over the cap gets `413 request_body_too_large` before routing. Any other body is counted as the app reads it: once the count passes the cap, the app's answer is replaced with that 413, or, if the response has already started, the connection is dropped instead. Tighter route limits apply when they are reached first: the 5 MB avatar and import caps answer with their own codes.
 
 Backup, restore, and migrating an existing avatar bind mount into the volume: [Avatar volume backup and restore](../database/README.md#avatar-volume-backup-and-restore).
 

@@ -23,7 +23,7 @@ _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dis
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
-# Just above the 5 MiB import and avatar caps, so those routes still answer first (D-052).
+# Above the 5 MiB import/avatar caps; they answer first unless Content-Length is over this (D-052).
 _MAX_REQUEST_BODY_BYTES = 6 * 1024 * 1024
 
 
@@ -32,7 +32,7 @@ class _RequestBodyTooLarge(Exception):
 
 
 class _RequestBodyCapMiddleware:
-    """Refuses a body over the cap with 413 while it streams in, before anything parses it."""
+    """413 for a declared length over the cap, or once reads pass it before the response starts."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
