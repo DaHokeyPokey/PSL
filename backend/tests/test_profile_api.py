@@ -455,3 +455,29 @@ def test_save_profile_vault_passes_full_payload(
     assert items[0].personal_quantity == 2
     # The saved Vault's version comes back for the next save.
     assert response.json()["vault"]["vault_version"] == getattr(result, "version")
+
+
+# 100,000 is the Vault bound (D-055); 2**31 no longer fits the PostgreSQL INTEGER column (#304).
+@pytest.mark.parametrize("personal_quantity", [100_001, 2**31])
+def test_save_profile_vault_refuses_a_quantity_past_the_vault_bound(
+    monkeypatch: pytest.MonkeyPatch, personal_quantity: int
+) -> None:
+    async def fake_save_profile_vault(*args: object, **kwargs: object) -> object:
+        raise AssertionError("an out-of-bound quantity must not reach the save")
+
+    monkeypatch.setattr(profile_services, "save_profile_vault", fake_save_profile_vault)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+
+    response = TestClient(app).put(
+        "/api/v1/profile/me/vault",
+        json={
+            "items": [
+                {"card_printing_id": str(uuid.uuid4()), "personal_quantity": personal_quantity}
+            ]
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"

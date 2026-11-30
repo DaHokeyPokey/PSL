@@ -504,6 +504,25 @@ def test_an_entry_total_past_the_vault_bound_rejects_the_whole_import(
         )
 
 
+def test_a_new_entry_past_the_vault_bound_rejects_the_whole_import(vault: Vault) -> None:
+    # Bolt is not in the Vault yet; its summed rows alone pass the bound (#304).
+    line_numbers = list(
+        range(1, profile_vault.MAX_PROFILE_VAULT_QUANTITY // limits.MAX_ROW_QUANTITY + 2)
+    )
+    before = _quantities(vault.session)
+
+    response = _commit(
+        *(
+            _row(vault.printings["bolt"], limits.MAX_ROW_QUANTITY, line_number=line_number)
+            for line_number in line_numbers
+        )
+    )
+
+    _assert_rejected(
+        vault, response, before, code="import_vault_quantity_exceeded", line_numbers=line_numbers
+    )
+
+
 def test_a_database_failure_rolls_back_every_row(
     vault: Vault, monkeypatch: pytest.MonkeyPatch
 ) -> None:

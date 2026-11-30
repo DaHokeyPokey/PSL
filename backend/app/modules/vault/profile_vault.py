@@ -21,9 +21,9 @@ from app.modules.seasons.shared import ENDED_SEASON_STATUSES
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
-# The quantity columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so an
-# entry's total must fit one.
-MAX_PROFILE_VAULT_QUANTITY = 2**31 - 1
+# An entry's total (personal plus season copies), for saves and imports (D-055). The quantity
+# columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so it must fit one (#304).
+MAX_PROFILE_VAULT_QUANTITY = 100_000
 _IMPORT_AUDIT_ACTION = "user.profile_vault_import"
 
 
@@ -351,6 +351,14 @@ async def save_profile_vault(
 
         for item in items:
             existing = existing_by_card_id.get(item.card_printing_id)
+            floor = 0 if existing is None else existing.entry.season_floor_quantity
+            if item.personal_quantity + floor > MAX_PROFILE_VAULT_QUANTITY:
+                # Import's code for the same bound; the rollback undoes earlier items (#304).
+                raise ProfileVaultValidationError(
+                    code="import_vault_quantity_exceeded",
+                    message="The save would put more copies of a card in the Vault than it can "
+                    "hold. No changes were made.",
+                )
             if existing is not None:
                 entry = existing.entry
                 if entry.personal_quantity != item.personal_quantity:
@@ -555,11 +563,13 @@ async def import_profile_vault(
             .with_for_update()
         )
         entries = {entry.card_printing_id: entry for entry in existing.scalars().all()}
-        # A new entry holds at most MAX_ROWS * MAX_ROW_QUANTITY copies, far under the bound.
+        # MAX_ROWS * MAX_ROW_QUANTITY is over the bound, so a new entry is checked too.
         too_many = {
             card_id
-            for card_id, entry in entries.items()
-            if profile_vault_total_quantity(entry) + added[card_id] > MAX_PROFILE_VAULT_QUANTITY
+            for card_id in card_ids
+            if added[card_id]
+            + (profile_vault_total_quantity(entries[card_id]) if card_id in entries else 0)
+            > MAX_PROFILE_VAULT_QUANTITY
         }
         if too_many:
             raise _import_rejected(

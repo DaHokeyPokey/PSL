@@ -1316,6 +1316,78 @@ def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:
     }
 
 
+def test_save_profile_vault_refuses_a_total_past_the_vault_bound_and_changes_nothing() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    # A running season holds 1 copy, so 100,000 personal copies total one past the bound (#304).
+    entry = make_profile_vault_entry(
+        user_id=user.id, card_printing_id=card.id, personal_quantity=0, season_floor_quantity=1
+    )
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [entry.id],  # the id-ordered row lock
+            [(entry, card, set_record)],
+            [],  # no season holds
+        ]
+    )
+
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        asyncio.run(
+            profile_services.save_profile_vault(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                items=[
+                    vault_profile_vault.ProfileVaultSaveItem(
+                        card_printing_id=card.id, personal_quantity=100_000
+                    )
+                ],
+                request_id="req-304",
+            )
+        )
+
+    # The same 422 code import uses for an entry total past the bound.
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "import_vault_quantity_exceeded"
+    assert (entry.personal_quantity, entry.season_floor_quantity) == (0, 1)
+    assert db.rollback_count == 1
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [log.metadata_json for log in audit_logs] == [
+        {"reason": "import_vault_quantity_exceeded", "item_count": 1}
+    ]
+
+
+def test_save_profile_vault_accepts_the_vault_bound_with_no_season_copies() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [],  # the id-ordered row lock: the Vault is empty
+            [],  # no entries
+            [(card, set_record)],
+        ]
+    )
+
+    result = asyncio.run(
+        profile_services.save_profile_vault(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            items=[
+                vault_profile_vault.ProfileVaultSaveItem(
+                    card_printing_id=card.id, personal_quantity=100_000
+                )
+            ],
+            request_id="req-304",
+        )
+    )
+
+    assert db.commit_count == 1
+    assert [item.total_quantity for item in result.items] == [100_000]
+
+
 def test_vault_summary_counts_the_players_profile_decks() -> None:
     # The vault totals, then the profile deck count (#260).
     db = FakeSession(execute_results=[[(12, 5)], [3]])

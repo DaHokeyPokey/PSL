@@ -4494,6 +4494,7 @@
             "type": "string"
           },
           "personal_quantity": {
+            "maximum": 100000.0,
             "minimum": 0.0,
             "title": "Personal Quantity",
             "type": "integer"

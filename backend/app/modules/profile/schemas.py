@@ -30,6 +30,7 @@ from app.modules.profile.services import (
     VaultSummary,
 )
 from app.modules.vault.profile_vault import (
+    MAX_PROFILE_VAULT_QUANTITY,
     ProfileVaultEntryResult,
     ProfileVaultResult,
     ProfileVaultSaveItem,
@@ -461,7 +462,7 @@ class ProfileVaultEnvelope(BaseModel):
 
 class ProfileVaultSaveItemRequest(BaseModel):
     card_printing_id: uuid.UUID
-    personal_quantity: int = Field(ge=0)
+    personal_quantity: int = Field(ge=0, le=MAX_PROFILE_VAULT_QUANTITY)
 
     def to_service_item(self) -> ProfileVaultSaveItem:
         return ProfileVaultSaveItem(
