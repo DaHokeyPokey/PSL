@@ -955,6 +955,52 @@ def test_final_snapshot_captures_regular_season_matches_standings_and_seed_previ
 
 
 
+def test_final_snapshot_seed_preview_takes_seeds_from_the_published_bracket() -> None:
+    actor = _user(username="commissioner")
+    players = [_user(username=username) for username in ("first", "second", "third")]
+    first, second, _third = players
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    regular_schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    db = FakeSnapshotSession(
+        execute_results=[
+            [season],
+            [],
+            [(_participant(season_id=season.id, user_id=player.id), player) for player in players],
+            [],
+            [regular_schedule],
+            [],
+            [],
+            [],
+            [],
+        ]
+    )
+
+    snapshot = asyncio.run(
+        capture_final_snapshot(
+            db,
+            season_id=season.id,
+            # The commissioner swapped seeds 1 and 2 before publishing; "third" has no bracket seed.
+            seed_number_by_user_id={first.id: 2, second.id: 1},
+        )
+    )
+
+    standings = cast(list[dict[str, Any]], snapshot.snapshot_json["standings"])
+    leaderboard = cast(list[dict[str, Any]], snapshot.snapshot_json["leaderboard"])
+    assert [row["username"] for row in standings] == ["first", "second", "third"]
+    assert [(entry["seed_number"], entry["username"]) for entry in leaderboard] == [
+        (1, "second"),
+        (2, "first"),
+        (3, "third"),
+    ]
+
+
 def test_final_snapshot_is_idempotent_for_season() -> None:
     actor = _user(username="commissioner")
     set_record = _set_record()

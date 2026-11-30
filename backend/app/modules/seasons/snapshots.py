@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol, cast
@@ -475,11 +476,20 @@ def _build_standings_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, o
     ]
 
 
-def _build_leaderboard_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str, object]]:
-    # Every player makes the playoffs, so every standings row is a seed.
+def _build_leaderboard_snapshot(
+    rows: tuple[StandingRow, ...],
+    seed_number_by_user_id: Mapping[uuid.UUID, int] | None = None,
+) -> list[dict[str, object]]:
+    # Every player makes the playoffs, so every standings row is a seed. A published bracket's
+    # seeds win over standings positions: the commissioner may have swapped them before publish.
+    bracket_seeds = seed_number_by_user_id or {}
+    seeded_rows = sorted(
+        ((bracket_seeds.get(row.user.id, index), row) for index, row in enumerate(rows, start=1)),
+        key=lambda seeded_row: seeded_row[0],
+    )
     return [
         {
-            "seed_number": index,
+            "seed_number": seed_number,
             "user_id": str(row.user.id),
             "username": row.user.username,
             "display_name": row.user.display_name,
@@ -487,7 +497,7 @@ def _build_leaderboard_snapshot(rows: tuple[StandingRow, ...]) -> list[dict[str,
             "total_points": row.total_points,
             "power_ranking": row.power_ranking,
         }
-        for index, row in enumerate(rows, start=1)
+        for seed_number, row in seeded_rows
     ]
 
 
@@ -604,6 +614,7 @@ async def _build_snapshot_json(
     *,
     season: Season,
     through_week_number: int | None = None,
+    seed_number_by_user_id: Mapping[uuid.UUID, int] | None = None,
 ) -> dict[str, object]:
     participant_rows = await _load_participant_rows(db, season_id=season.id)
     if through_week_number is not None:
@@ -653,7 +664,7 @@ async def _build_snapshot_json(
             round_rows=round_rows,
         ),
         "standings": _build_standings_snapshot(standings),
-        "leaderboard": _build_leaderboard_snapshot(standings),
+        "leaderboard": _build_leaderboard_snapshot(standings, seed_number_by_user_id),
         "history": _build_history_snapshot(history_rows),
     }
 
@@ -778,6 +789,7 @@ async def capture_final_snapshot(
     captured_by_user_id: uuid.UUID | None = None,
     captured_at: datetime | None = None,
     commit: bool = True,
+    seed_number_by_user_id: Mapping[uuid.UUID, int] | None = None,
 ) -> SeasonFinalSnapshot:
     timestamp = _as_utc(captured_at or utc_now())
     try:
@@ -797,7 +809,11 @@ async def capture_final_snapshot(
             captured_at=timestamp,
             captured_by_user_id=captured_by_user_id,
             boundary_timezone=season.business_timezone,
-            snapshot_json=await _build_snapshot_json(db, season=season),
+            snapshot_json=await _build_snapshot_json(
+                db,
+                season=season,
+                seed_number_by_user_id=seed_number_by_user_id,
+            ),
         )
         db.add(snapshot)
         await db.flush()

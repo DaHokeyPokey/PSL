@@ -1215,12 +1215,15 @@ async def publish_playoff_bracket(
         season.regular_season_finalized_by_user_id = actor_user_id
         season.status = SeasonStatus.ACTIVE
         await db.flush()
+        seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
         await capture_final_snapshot(
             db,
             season_id=season.id,
             captured_by_user_id=actor_user_id,
             captured_at=timestamp,
             commit=False,
+            # The seed preview shows the bracket's seeds, which the commissioner may have adjusted.
+            seed_number_by_user_id={seed.user_id: seed.seed_number for seed in seeds},
         )
         await _notify_actor(
             db,
@@ -1247,7 +1250,7 @@ async def publish_playoff_bracket(
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=schedule,
-            seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
+            seeds=seeds,
             matches=await _load_bracket_matches(db, bracket_id=bracket.id),
         )
     except Exception:
