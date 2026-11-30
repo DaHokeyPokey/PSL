@@ -33,7 +33,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
-import { appDate } from "../../app/sandboxClock";
+import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -1413,19 +1413,6 @@ function formatScheduleMatchLabel(match: ScheduleMatch): string {
 
 function formatScheduleWeekLabel(value: string): string {
   return value.replace(/^Round\b/i, "Week");
-}
-
-function todayDateString(): string {
-  const [month, day, year] = new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    month: "2-digit",
-    // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
-    timeZone: "America/New_York",
-    year: "numeric"
-  })
-    .format(appDate())
-    .split("/");
-  return `${year}-${month}-${day}`;
 }
 
 async function findDraftScheduleProblem(
