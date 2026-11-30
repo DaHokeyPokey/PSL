@@ -15,6 +15,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
@@ -59,7 +60,10 @@ def make_context(
     )
 
 
-def make_profile_view(user: User) -> profile_services.ProfileView:
+def make_profile_view(
+    user: User,
+    dashboard: profile_dashboard.ProfileDashboard | None = None,
+) -> profile_services.ProfileView:
     return profile_services.ProfileView(
         user=user,
         available_titles=(profile_services.ProfileTitleOption(id=uuid.uuid4(), name="Champion"),),
@@ -72,6 +76,7 @@ def make_profile_view(user: User) -> profile_services.ProfileView:
         league_stats=profile_services.LeagueStatsSummary(),
         playoff_stats=profile_services.PlayoffStatsSummary(),
         vault_summary=profile_services.VaultSummary(),
+        dashboard=dashboard or profile_dashboard.ProfileDashboard(),
     )
 
 
@@ -181,6 +186,48 @@ def test_get_profile_passes_admin_roles_to_profile_service(monkeypatch: pytest.M
     assert response.status_code == 200
     assert seen["user_id"] == user.id
     assert seen["actor_global_roles"] == (GlobalRole.ADMIN,)
+
+
+def test_get_profile_returns_the_dashboard_next_to_the_league_stats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    dashboard = profile_dashboard.ProfileDashboard(
+        streak=profile_dashboard.ProfileStreakSummary(
+            recent_results=("W", "L", "W"),
+            current_streak_result="W",
+            current_streak=1,
+            best_win_streak=1,
+            worst_losing_streak=1,
+        ),
+        insights=profile_dashboard.ProfileInsights(
+            most_played_color="G", most_played_color_matches=4
+        ),
+    )
+
+    async def fake_get_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user, dashboard)
+
+    monkeypatch.setattr(profile_services, "get_profile", fake_get_profile)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me")
+
+    assert response.status_code == 200
+    profile = response.json()["profile"]
+    assert profile["league_stats"]["career_wins"] == 0
+    assert profile["streak"]["recent_results"] == ["W", "L", "W"]
+    assert profile["league_insights"]["most_played_color"] == "G"
+    assert (profile["recent_matches"], profile["season_history"], profile["deck_spotlight"]) == (
+        [],
+        [],
+        None,
+    )
 
 
 def test_update_profile_tracks_field_presence(monkeypatch: pytest.MonkeyPatch) -> None:

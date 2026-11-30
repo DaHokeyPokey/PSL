@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import { normalizeSeasonDeckStats, type SeasonDeckStats } from "./decks";
 
 const INVALID_PROFILE_RESPONSE = "Invalid profile response.";
 
@@ -64,6 +65,68 @@ export interface ProfileVaultSummary {
   totalVaultValueDisplay: string;
 }
 
+export type ProfileMatchOutcome = "W" | "L";
+
+// Across all seasons, playoffs included.
+export interface ProfileStreak {
+  // Oldest first.
+  recentResults: ProfileMatchOutcome[];
+  currentStreakResult: ProfileMatchOutcome | null;
+  currentStreak: number;
+  bestWinStreak: number;
+  worstLosingStreak: number;
+}
+
+export interface ProfileRecentMatch {
+  matchId: string;
+  seasonId: string;
+  seasonName: string;
+  roundLabel: string;
+  isPlayoff: boolean;
+  opponentDisplayName: string;
+  won: boolean;
+  isForfeit: boolean;
+  gameWins: number;
+  gameLosses: number;
+  // None for a forfeit.
+  deckName: string | null;
+}
+
+export interface ProfileSeasonHistoryRow {
+  seasonId: string;
+  seasonName: string;
+  setName: string | null;
+  finish: string | null;
+  matchWins: number;
+  matchLosses: number;
+  gameWins: number;
+  gameLosses: number;
+  matchWinRate: string | null;
+  gameWinRate: string | null;
+  playoffResult: string | null;
+}
+
+export interface ProfileLeagueInsights {
+  // W, U, B, R, G, or C for colorless.
+  mostPlayedColor: string | null;
+  mostPlayedColorMatches: number;
+  toughestOpponent: { userId: string; displayName: string; wins: number; losses: number } | null;
+  sweepRate: string | null;
+  sweeps: number;
+  sweepMatches: number;
+}
+
+// The most-played season deck, which is also the most-played deck insight.
+export interface ProfileDeckSpotlight {
+  deckId: string;
+  seasonId: string;
+  seasonName: string | null;
+  name: string | null;
+  representativeCard: { name: string; imageUris: Record<string, unknown> } | null;
+  colorIdentity: string[];
+  stats: SeasonDeckStats;
+}
+
 export interface ProfileVaultOwner {
   id: string;
   username: string;
@@ -124,6 +187,13 @@ export interface ProfileDetail {
   leagueStats: ProfileLeagueStats;
   playoffStats: ProfilePlayoffStats;
   vaultSummary: ProfileVaultSummary;
+  streak: ProfileStreak;
+  // Newest first.
+  recentMatches: ProfileRecentMatch[];
+  // Oldest first; also the win-rate trend, one point per season.
+  seasonHistory: ProfileSeasonHistoryRow[];
+  leagueInsights: ProfileLeagueInsights;
+  deckSpotlight: ProfileDeckSpotlight | null;
 }
 
 export interface UpdateProfilePayload {
@@ -213,7 +283,107 @@ function normalizeProfile(value: unknown): ProfileDetail {
     currentSeason: normalizeCurrentSeason(profile.current_season),
     leagueStats: normalizeLeagueStats(profile.league_stats),
     playoffStats: normalizePlayoffStats(profile.playoff_stats),
-    vaultSummary: normalizeVaultSummary(profile.vault_summary)
+    vaultSummary: normalizeVaultSummary(profile.vault_summary),
+    streak: normalizeStreak(readRecord(profile, "streak")),
+    recentMatches: readArray(profile, "recent_matches").map(normalizeRecentMatch),
+    seasonHistory: readArray(profile, "season_history").map(normalizeSeasonHistoryRow),
+    leagueInsights: normalizeLeagueInsights(readRecord(profile, "league_insights")),
+    deckSpotlight: isRecord(profile.deck_spotlight)
+      ? normalizeDeckSpotlight(profile.deck_spotlight)
+      : null
+  };
+}
+
+function normalizeStreak(streak: Record<string, unknown>): ProfileStreak {
+  return {
+    recentResults: readArray(streak, "recent_results").map(readMatchOutcome),
+    currentStreakResult:
+      streak.current_streak_result === null || streak.current_streak_result === undefined
+        ? null
+        : readMatchOutcome(streak.current_streak_result),
+    currentStreak: readNullableNumber(streak, "current_streak") ?? 0,
+    bestWinStreak: readNullableNumber(streak, "best_win_streak") ?? 0,
+    worstLosingStreak: readNullableNumber(streak, "worst_losing_streak") ?? 0
+  };
+}
+
+function readMatchOutcome(value: unknown): ProfileMatchOutcome {
+  if (value === "W" || value === "L") {
+    return value;
+  }
+  throw new Error(INVALID_PROFILE_RESPONSE);
+}
+
+function normalizeRecentMatch(value: unknown): ProfileRecentMatch {
+  const match = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    matchId: readString(match, "match_id", INVALID_PROFILE_RESPONSE),
+    seasonId: readString(match, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readString(match, "season_name", INVALID_PROFILE_RESPONSE),
+    roundLabel: readString(match, "round_label", INVALID_PROFILE_RESPONSE),
+    isPlayoff: match.is_playoff === true,
+    opponentDisplayName: readString(match, "opponent_display_name", INVALID_PROFILE_RESPONSE),
+    won: match.won === true,
+    isForfeit: match.is_forfeit === true,
+    gameWins: readNumber(match, "game_wins", INVALID_PROFILE_RESPONSE),
+    gameLosses: readNumber(match, "game_losses", INVALID_PROFILE_RESPONSE),
+    deckName: readNullableString(match, "deck_name")
+  };
+}
+
+function normalizeSeasonHistoryRow(value: unknown): ProfileSeasonHistoryRow {
+  const row = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    seasonId: readString(row, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readString(row, "season_name", INVALID_PROFILE_RESPONSE),
+    setName: readNullableString(row, "set_name"),
+    finish: readNullableString(row, "finish"),
+    matchWins: readNumber(row, "match_wins", INVALID_PROFILE_RESPONSE),
+    matchLosses: readNumber(row, "match_losses", INVALID_PROFILE_RESPONSE),
+    gameWins: readNumber(row, "game_wins", INVALID_PROFILE_RESPONSE),
+    gameLosses: readNumber(row, "game_losses", INVALID_PROFILE_RESPONSE),
+    matchWinRate: readNullableString(row, "match_win_rate"),
+    gameWinRate: readNullableString(row, "game_win_rate"),
+    playoffResult: readNullableString(row, "playoff_result")
+  };
+}
+
+function normalizeLeagueInsights(insights: Record<string, unknown>): ProfileLeagueInsights {
+  const opponent = insights.toughest_opponent;
+  return {
+    mostPlayedColor: readNullableString(insights, "most_played_color"),
+    mostPlayedColorMatches: readNullableNumber(insights, "most_played_color_matches") ?? 0,
+    toughestOpponent: isRecord(opponent)
+      ? {
+          userId: readString(opponent, "user_id", INVALID_PROFILE_RESPONSE),
+          displayName: readString(opponent, "display_name", INVALID_PROFILE_RESPONSE),
+          wins: readNumber(opponent, "wins", INVALID_PROFILE_RESPONSE),
+          losses: readNumber(opponent, "losses", INVALID_PROFILE_RESPONSE)
+        }
+      : null,
+    sweepRate: readNullableString(insights, "sweep_rate"),
+    sweeps: readNullableNumber(insights, "sweeps") ?? 0,
+    sweepMatches: readNullableNumber(insights, "sweep_matches") ?? 0
+  };
+}
+
+function normalizeDeckSpotlight(spotlight: Record<string, unknown>): ProfileDeckSpotlight {
+  const card = spotlight.representative_card;
+  return {
+    deckId: readString(spotlight, "deck_id", INVALID_PROFILE_RESPONSE),
+    seasonId: readString(spotlight, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readNullableString(spotlight, "season_name"),
+    name: readNullableString(spotlight, "name"),
+    representativeCard: isRecord(card)
+      ? {
+          name: readString(card, "name", INVALID_PROFILE_RESPONSE),
+          imageUris: readRecord(card, "image_uris")
+        }
+      : null,
+    colorIdentity: readArray(spotlight, "color_identity").filter(
+      (color): color is string => typeof color === "string"
+    ),
+    stats: normalizeSeasonDeckStats(readRecord(spotlight, "stats"))
   };
 }
 

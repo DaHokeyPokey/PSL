@@ -27,6 +27,17 @@ import {
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { MagicSymbol } from "../../components/MagicSymbol";
+import {
+  DashboardDeckSpotlightPanel,
+  DashboardLeagueInsights,
+  DashboardMetricSectionHeader,
+  DashboardRecentMatchesPanel,
+  DashboardSeasonHistoryPanel,
+  DashboardStreakPanel,
+  DashboardVaultSummaryPanel,
+  DashboardWinRateTrend,
+  LeagueStat
+} from "./ProfileDashboardPanels";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
 type ProfileView = "dashboard" | "notifications" | "settings";
@@ -516,9 +527,34 @@ export function ProfilePage() {
               </section>
               <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
                 <DashboardLeagueStatsPanel
+                  insights={profile.leagueInsights}
                   leagueStats={profile.leagueStats}
                   playoffStats={profile.playoffStats}
+                  spotlight={profile.deckSpotlight}
                 />
+              </section>
+              <section className="psl-profile-section-page" aria-labelledby="dashboard-streak-heading">
+                <DashboardStreakPanel streak={profile.streak} />
+                <DashboardRecentMatchesPanel matches={profile.recentMatches} />
+              </section>
+              <section
+                className="psl-profile-section-page"
+                aria-labelledby="dashboard-deck-spotlight-heading"
+              >
+                <DashboardDeckSpotlightPanel spotlight={profile.deckSpotlight} />
+              </section>
+              <section
+                className="psl-profile-section-page"
+                aria-labelledby="dashboard-win-rate-trend-heading"
+              >
+                <DashboardWinRateTrend history={profile.seasonHistory} />
+                <DashboardSeasonHistoryPanel history={profile.seasonHistory} />
+              </section>
+              <section
+                className="psl-profile-section-page"
+                aria-labelledby="dashboard-vault-summary-heading"
+              >
+                <DashboardVaultSummaryPanel summary={profile.vaultSummary} />
               </section>
             </>
           )}
@@ -880,11 +916,15 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
 }
 
 function DashboardLeagueStatsPanel({
+  insights,
   leagueStats,
-  playoffStats
+  playoffStats,
+  spotlight
 }: {
+  insights: ProfileDetail["leagueInsights"];
   leagueStats: ProfileDetail["leagueStats"];
   playoffStats: ProfileDetail["playoffStats"];
+  spotlight: ProfileDetail["deckSpotlight"];
 }) {
   return (
     <>
@@ -961,30 +1001,9 @@ function DashboardLeagueStatsPanel({
           id="dashboard-league-insights-heading"
           title="League Insights"
         />
-        <div className="psl-profile-league-insights-panel">
-          <p className="psl-profile-league-insights-empty">Insights coming soon.</p>
-        </div>
+        <DashboardLeagueInsights insights={insights} spotlight={spotlight} />
       </div>
     </>
-  );
-}
-
-function DashboardMetricSectionHeader({ id, title }: { id: string; title: string }) {
-  return (
-    <div className="psl-profile-section-header">
-      <div className="psl-profile-section-title-group">
-        <h2 id={id}>{title}</h2>
-      </div>
-    </div>
-  );
-}
-
-function LeagueStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="psl-profile-league-stat">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
   );
 }
 

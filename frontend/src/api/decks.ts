@@ -398,7 +398,7 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
   };
 }
 
-function normalizeSeasonDeckStats(stats: Record<string, unknown>): SeasonDeckStats {
+export function normalizeSeasonDeckStats(stats: Record<string, unknown>): SeasonDeckStats {
   return {
     matchesPlayed: readNullableNumber(stats, "matches_played") ?? 0,
     matchWins: readNullableNumber(stats, "match_wins") ?? 0,

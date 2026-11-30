@@ -110,6 +110,11 @@ class SeasonDeckMatch:
     game_wins: int
     game_losses: int
     played_at: datetime
+    # For the profile dashboard (#260), which reads every season's matches at once.
+    season_id: uuid.UUID
+    submission_id: uuid.UUID
+    # The deck name the submission kept.
+    deck_name: str | None
 
 
 @dataclass(frozen=True)
@@ -429,6 +434,9 @@ async def _load_counted_matches(
                     game_wins=game_wins,
                     game_losses=game_losses,
                     played_at=submission.submitted_at,
+                    season_id=submission.season_id,
+                    submission_id=submission.id,
+                    deck_name=submission.season_deck_name,
                 ),
             )
         )

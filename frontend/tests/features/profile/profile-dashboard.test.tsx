@@ -1,0 +1,374 @@
+/// <reference types="node" />
+
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+
+import type {
+  ProfileDeckSpotlight,
+  ProfileLeagueInsights,
+  ProfileRecentMatch,
+  ProfileSeasonHistoryRow,
+  ProfileStreak
+} from "../../../src/api/profile";
+import {
+  DashboardDeckSpotlightPanel,
+  DashboardLeagueInsights,
+  DashboardRecentMatchesPanel,
+  DashboardSeasonHistoryPanel,
+  DashboardStreakPanel,
+  DashboardVaultSummaryPanel,
+  DashboardWinRateTrend
+} from "../../../src/features/profile/ProfileDashboardPanels";
+
+const EMPTY_INSIGHTS: ProfileLeagueInsights = {
+  mostPlayedColor: null,
+  mostPlayedColorMatches: 0,
+  toughestOpponent: null,
+  sweepRate: null,
+  sweeps: 0,
+  sweepMatches: 0
+};
+
+const SPOTLIGHT: ProfileDeckSpotlight = {
+  deckId: "deck-1",
+  seasonId: "season-1",
+  seasonName: "Spring League",
+  name: "Izzet Tempo",
+  representativeCard: {
+    name: "Counterspell",
+    imageUris: { normal: "https://cards.scryfall.io/normal/front/counterspell.jpg" }
+  },
+  colorIdentity: ["U", "R"],
+  stats: {
+    matchesPlayed: 9,
+    matchWins: 7,
+    matchLosses: 2,
+    gameWins: 15,
+    gameLosses: 6,
+    matchWinRate: "78%",
+    gameWinRate: "71%",
+    lastPlayedAt: "2026-06-20T20:00:00Z"
+  }
+};
+
+function historyRow(overrides: Partial<ProfileSeasonHistoryRow>): ProfileSeasonHistoryRow {
+  return {
+    seasonId: "season-1",
+    seasonName: "Spring League",
+    setName: "Foundations",
+    finish: "2nd of 8",
+    matchWins: 3,
+    matchLosses: 1,
+    gameWins: 6,
+    gameLosses: 3,
+    matchWinRate: "75%",
+    gameWinRate: "67%",
+    playoffResult: "Champion",
+    ...overrides
+  };
+}
+
+function recentMatch(overrides: Partial<ProfileRecentMatch>): ProfileRecentMatch {
+  return {
+    matchId: "match-1",
+    seasonId: "season-1",
+    seasonName: "Spring League",
+    roundLabel: "Week 3",
+    isPlayoff: false,
+    opponentDisplayName: "Ember Mage",
+    won: true,
+    isForfeit: false,
+    gameWins: 2,
+    gameLosses: 1,
+    deckName: "Izzet Tempo",
+    ...overrides
+  };
+}
+
+function renderWithRouter(element: ReactNode) {
+  return render(<MemoryRouter>{element}</MemoryRouter>);
+}
+
+describe("profile dashboard panels", () => {
+  it("shows the vault summary from the profile's vault_summary and hides an unknown value", () => {
+    const { unmount } = render(
+      <DashboardVaultSummaryPanel
+        summary={{
+          cardsAvailable: 127,
+          uniquePrintings: 53,
+          cardsAvailableDisplay: "127 (53)",
+          decksCreated: 3,
+          totalVaultValueDisplay: "Not available"
+        }}
+      />
+    );
+
+    expect(screen.getByRole("heading", { name: "Vault Summary" })).toBeTruthy();
+    expect(screen.getByText("Cards Available").nextElementSibling?.textContent).toBe("127");
+    expect(screen.getByText("Unique Printings").nextElementSibling?.textContent).toBe("53");
+    expect(screen.getByText("Decks Created").nextElementSibling?.textContent).toBe("3");
+    expect(screen.queryByText("Total Vault Value")).toBeNull();
+    unmount();
+
+    render(
+      <DashboardVaultSummaryPanel
+        summary={{
+          cardsAvailable: 0,
+          uniquePrintings: 0,
+          cardsAvailableDisplay: "0 (0)",
+          decksCreated: 0,
+          totalVaultValueDisplay: "Not available"
+        }}
+      />
+    );
+    expect(screen.getByText("Your Vault has no cards or decks yet.")).toBeTruthy();
+    expect(screen.queryByText("Cards Available")).toBeNull();
+  });
+
+  it("shows the last results as chips with the current, best and worst streak", () => {
+    const streak: ProfileStreak = {
+      recentResults: ["L", "L", "L", "W", "W", "W", "W", "L", "W", "W"],
+      currentStreakResult: "W",
+      currentStreak: 2,
+      bestWinStreak: 4,
+      worstLosingStreak: 3
+    };
+
+    render(<DashboardStreakPanel streak={streak} />);
+
+    const chips = within(
+      screen.getByRole("list", { name: "Last 10 results, oldest to newest" })
+    ).getAllByRole("listitem");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "L",
+      "L",
+      "L",
+      "W",
+      "W",
+      "W",
+      "W",
+      "L",
+      "W",
+      "W"
+    ]);
+    expect(chips[0].className).toContain("is-loss");
+    expect(chips[9].className).toContain("is-win");
+    expect(screen.getByText("Current Streak").nextElementSibling?.textContent).toBe("W2");
+    expect(screen.getByText("Best Win Streak").nextElementSibling?.textContent).toBe("4");
+    expect(screen.getByText("Worst Losing Streak").nextElementSibling?.textContent).toBe("3");
+    expect(screen.getByText("All seasons, playoffs included.")).toBeTruthy();
+  });
+
+  it("shows an empty streak for a new player", () => {
+    render(
+      <DashboardStreakPanel
+        streak={{
+          recentResults: [],
+          currentStreakResult: null,
+          currentStreak: 0,
+          bestWinStreak: 0,
+          worstLosingStreak: 0
+        }}
+      />
+    );
+
+    expect(screen.getByText("No counted matches yet.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Last 10 results, oldest to newest" })).toBeNull();
+  });
+
+  it("links each recent match to its match page with the result, score and deck", () => {
+    renderWithRouter(
+      <DashboardRecentMatchesPanel
+        matches={[
+          recentMatch({
+            matchId: "match-final",
+            roundLabel: "Final",
+            isPlayoff: true,
+            won: true,
+            isForfeit: true,
+            gameWins: 2,
+            gameLosses: 0,
+            deckName: null
+          }),
+          recentMatch({ won: false, gameWins: 1, gameLosses: 2 })
+        ]}
+      />
+    );
+
+    const [forfeit, loss] = screen.getAllByRole("link");
+    expect(forfeit.getAttribute("href")).toBe("/seasons/season-1/matches/match-final");
+    expect(forfeit.textContent).toContain("Final");
+    expect(forfeit.textContent).toContain("Forfeit");
+    expect(forfeit.textContent).toContain("No deck");
+    expect(loss.getAttribute("href")).toBe("/seasons/season-1/matches/match-1");
+    expect(loss.textContent).toContain("Spring League");
+    expect(loss.textContent).toContain("Week 3");
+    expect(loss.textContent).toContain("vs Ember Mage");
+    expect(loss.textContent).toContain("L 1-2");
+    expect(loss.textContent).toContain("Izzet Tempo");
+  });
+
+  it("shows no recent matches for a new player", () => {
+    renderWithRouter(<DashboardRecentMatchesPanel matches={[]} />);
+
+    expect(screen.getByText("No counted matches yet.")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("shows the league insights, with the spotlight deck as the most-played deck", () => {
+    render(
+      <DashboardLeagueInsights
+        insights={{
+          mostPlayedColor: "U",
+          mostPlayedColorMatches: 6,
+          toughestOpponent: { userId: "user-2", displayName: "Ember Mage", wins: 1, losses: 2 },
+          sweepRate: "44%",
+          sweeps: 4,
+          sweepMatches: 9
+        }}
+        spotlight={SPOTLIGHT}
+      />
+    );
+
+    expect(screen.getByText("Most-Played Deck").nextElementSibling?.textContent).toBe(
+      "Izzet Tempo · 9 matches"
+    );
+    expect(screen.getByText("Most-Played Color").nextElementSibling?.textContent).toBe(
+      "Blue · 6 matches"
+    );
+    expect(screen.getByText("Toughest Opponent").nextElementSibling?.textContent).toBe(
+      "Ember Mage · 1-2"
+    );
+    expect(screen.getByText("2-0 Sweep Rate").nextElementSibling?.textContent).toBe(
+      "44% · 4 of 9"
+    );
+  });
+
+  it("shows empty league insights for a new player", () => {
+    render(<DashboardLeagueInsights insights={EMPTY_INSIGHTS} spotlight={null} />);
+
+    expect(screen.getByText("Insights appear after your first counted matches.")).toBeTruthy();
+    expect(screen.queryByText("Most-Played Deck")).toBeNull();
+  });
+
+  it("spotlights the most-played deck with its art, record and both win rates", () => {
+    render(<DashboardDeckSpotlightPanel spotlight={SPOTLIGHT} />);
+
+    expect(screen.getByRole("heading", { name: "Izzet Tempo" })).toBeTruthy();
+    expect(screen.getByText("Spring League")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Counterspell" }).getAttribute("src")).toBe(
+      "https://cards.scryfall.io/normal/front/counterspell.jpg"
+    );
+    expect(screen.getByText("Record").nextElementSibling?.textContent).toBe("7W - 2L");
+    expect(screen.getByText("Match Win Rate").nextElementSibling?.textContent).toBe("78%");
+    expect(screen.getByText("Game Win Rate").nextElementSibling?.textContent).toBe("71%");
+  });
+
+  it("shows no deck spotlight for a new player", () => {
+    render(<DashboardDeckSpotlightPanel spotlight={null} />);
+
+    expect(screen.getByText("No season deck has a counted match yet.")).toBeTruthy();
+  });
+
+  it("lists each season with its set, finish, record, win rates and playoff result", () => {
+    render(
+      <DashboardSeasonHistoryPanel
+        history={[
+          historyRow({}),
+          historyRow({
+            seasonId: "season-2",
+            seasonName: "Summer League",
+            setName: null,
+            finish: null,
+            matchWins: 0,
+            matchLosses: 0,
+            gameWins: 0,
+            gameLosses: 0,
+            matchWinRate: null,
+            gameWinRate: null,
+            playoffResult: null
+          })
+        ]}
+      />
+    );
+
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole(row === rows[0] ? "columnheader" : "cell")
+          .map((cell) => cell.textContent)
+      )
+    ).toEqual([
+      ["Season", "Set", "Finish", "Record", "Match Win Rate", "Game Win Rate", "Playoffs"],
+      ["Spring League", "Foundations", "2nd of 8", "3-1", "75%", "67%", "Champion"],
+      ["Summer League", "—", "—", "0-0", "—", "—", "—"]
+    ]);
+  });
+
+  it("charts one match win rate point per season on a 0 to 100% axis", () => {
+    const { container } = render(
+      <DashboardWinRateTrend
+        history={[
+          historyRow({}),
+          // A season without a counted match has no rate to chart.
+          historyRow({ seasonId: "season-2", seasonName: "Fall League", matchWins: 0, matchLosses: 0 }),
+          historyRow({
+            seasonId: "season-3",
+            seasonName: "Summer League",
+            matchWins: 1,
+            matchLosses: 3,
+            matchWinRate: "25%"
+          })
+        ]}
+      />
+    );
+
+    expect(
+      screen.getByRole("img", {
+        name: "Match win rate by season, oldest first: Spring League 75%, Summer League 25%"
+      })
+    ).toBeTruthy();
+    const points = container.querySelectorAll(".psl-profile-trend-point");
+    expect(points).toHaveLength(2);
+    // The axis runs from 100% at the top to 0% at the bottom, so the better season sits higher.
+    expect(Number(points[0].getAttribute("cy"))).toBeLessThan(Number(points[1].getAttribute("cy")));
+    expect(screen.getByText("100%")).toBeTruthy();
+    expect(screen.getByText("0%")).toBeTruthy();
+  });
+
+  it("styles the chips and the trend line with colors that hold up in both themes", () => {
+    const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+
+    // White chip text keeps at least 4.5:1 contrast on both chip colors.
+    expect(styles).toContain(".psl-profile-streak-chip.is-win {\n  background: #2f6e40;");
+    expect(styles).toContain(".psl-profile-streak-chip.is-loss {\n  background: #a24f45;");
+    expect(styles).toContain(
+      ".psl-profile-trend-line {\n  fill: none;\n  stroke: var(--psl-profile-trend-line);\n  stroke-width: 2;"
+    );
+    // The dark theme's green is too light on the light card, so the light theme darkens it.
+    expect(styles).toContain(
+      ':root[data-psl-theme="light"] .psl-profile-trend-chart {\n  --psl-profile-trend-line: #3d8a51;'
+    );
+    // The history headings take the theme's strong text color, as the shared table headings do.
+    expect(styles).toContain(
+      ".psl-profile-history-table th {\n  color: var(--psl-text-strong);\n  font-family:"
+    );
+  });
+
+  it("shows no trend or history for a new player", () => {
+    render(
+      <>
+        <DashboardWinRateTrend history={[]} />
+        <DashboardSeasonHistoryPanel history={[]} />
+      </>
+    );
+
+    expect(screen.getAllByText("No finished seasons yet.")).toHaveLength(2);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+});
