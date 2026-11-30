@@ -1,0 +1,286 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import { loadCompleteCardPool } from "../../api/vault";
+import { LibraryViewToggle, type LibraryView } from "../vault/LibraryPrimitives";
+import {
+  cardMatchesVaultFilters,
+  filterSetsForQuery,
+  groupSetFilterItems,
+  orderVaultCards,
+  ownedVaultCardFromSeasonCardPoolEntry,
+  paginateVaultCards,
+  setsForCards,
+  SourceResultControls,
+  VaultCardFilterBar,
+  VaultCardImage,
+  vaultPagination
+} from "../vault/VaultCardPresentation";
+import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
+import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
+import {
+  VAULT_MANA_FILTERS,
+  VAULT_MANA_VALUE_OPTIONS,
+  VAULT_PAGE_SIZE_OPTIONS,
+  VAULT_RARITY_OPTIONS,
+  type OwnedVaultCard,
+  type VaultCardOrder
+} from "../vault/vaultDeckBuilderTypes";
+
+const NO_FILTERS: VaultCardFilterSnapshot = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
+
+// A read-only mini Vault of another player's season pool (#298). The page unmounts it on close,
+// so each opening loads the pool again and starts with no filters on page 1.
+export function SeasonPlayerPoolModal({
+  onClose,
+  ownerUserId,
+  playerName,
+  seasonId
+}: {
+  onClose: () => void;
+  ownerUserId: string;
+  playerName: string;
+  seasonId: string;
+}) {
+  const title = `${playerName}'s card pool`;
+  const filters = useVaultCardFilters<VaultCardOrder>({
+    initialOrder: "collector_number_asc",
+    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
+  });
+  const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
+  const [cards, setCards] = useState<OwnedVaultCard[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [view, setView] = useState<LibraryView>("grid");
+  const dialogRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Same focus contract as VaultCardInspector: focus moves in on open and back to the opener on close.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    return () => opener?.focus();
+  }, []);
+
+  // On the document, so Escape still closes after focus falls out of the dialog (a control turning disabled).
+  useEffect(() => {
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    loadCompleteCardPool(seasonId, ownerUserId).then(
+      (entries) => {
+        if (isCurrent) {
+          setCards(entries.map(ownedVaultCardFromSeasonCardPoolEntry));
+        }
+      },
+      () => {
+        if (isCurrent) {
+          setLoadFailed(true);
+        }
+      }
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [ownerUserId, seasonId]);
+
+  const poolCards = cards ?? [];
+  const copyCount = poolCards.reduce((total, card) => total + card.quantity, 0);
+  const sortedCards = orderVaultCards(
+    poolCards.filter((card) => cardMatchesVaultFilters(card, submittedFilters)),
+    filters.order
+  );
+  const pagination = vaultPagination(sortedCards.length, filters.pageSize, filters.page);
+  const pageCards = paginateVaultCards(sortedCards, pagination);
+  const submittedIsFiltered = Object.values(submittedFilters).some((value) => value.length > 0);
+  const fallbackMessage = loadFailed
+    ? "We could not load this card pool."
+    : cards === null
+      ? "Loading card pool."
+      : cards.length === 0
+        ? "No cards in this pool yet."
+        : "No cards match this search.";
+
+  function trapTab(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Tab") {
+      return;
+    }
+
+    const focusable = Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, select") ?? []
+    );
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+
+  return (
+    <div className="modal is-active">
+      <button
+        aria-label={`Close ${title}`}
+        className="modal-background psl-modal-background-button"
+        onClick={onClose}
+        type="button"
+      />
+      <section
+        aria-label={title}
+        aria-modal="true"
+        className="modal-card psl-season-player-pool-modal"
+        onKeyDown={trapTab}
+        ref={dialogRef}
+        role="dialog"
+        tabIndex={-1}
+      >
+        <header className="modal-card-head psl-card-modal-head">
+          <div className="psl-card-modal-title-row">
+            <h2 className="modal-card-title">{title}</h2>
+            {cards ? (
+              <p className="psl-card-modal-set-line">{`${copyCount} card${copyCount === 1 ? "" : "s"}`}</p>
+            ) : null}
+          </div>
+          <button
+            aria-label="Close"
+            className="delete psl-card-modal-close"
+            onClick={onClose}
+            ref={closeButtonRef}
+            type="button"
+          />
+        </header>
+        <section className="modal-card-body psl-season-player-pool-body">
+          <div className="psl-vault-search-panel psl-source-search-panel">
+            <VaultCardFilterBar
+              expandedSetGroups={filters.expandedSetGroups}
+              filterState={filters.openFilter}
+              manaOptions={VAULT_MANA_FILTERS}
+              manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
+              onClearManaColors={filters.clearManaColors}
+              onClearManaValues={filters.clearManaValues}
+              onClearRarities={filters.clearRarities}
+              onClearSetCodes={filters.clearSetCodes}
+              onCloseFilter={filters.closeFilter}
+              onSearchQueryChange={filters.setQuery}
+              onSetFilterQueryChange={filters.setSetFilterQuery}
+              onToggleExpandedSetGroup={filters.toggleExpandedSetGroup}
+              onToggleFilter={filters.toggleFilter}
+              onToggleManaColor={filters.toggleManaColor}
+              onToggleManaValue={filters.toggleManaValue}
+              onToggleRarity={filters.toggleRarity}
+              onToggleSetCode={filters.toggleSetCode}
+              onToggleSetGroup={filters.toggleSetGroup}
+              rarityOptions={VAULT_RARITY_OPTIONS}
+              resetAction={{
+                disabled: !filters.filtersAreActive() && !submittedIsFiltered,
+                label: "Reset",
+                onClick: () => {
+                  filters.resetFilters();
+                  setSubmittedFilters(NO_FILTERS);
+                }
+              }}
+              resultControls={
+                <SourceResultControls
+                  currentPage={pagination.currentPage}
+                  onOrderChange={(event) => {
+                    filters.setOrder(event.target.value as VaultCardOrder);
+                    filters.setPage(1);
+                  }}
+                  onPageChange={filters.setPage}
+                  onPageSizeChange={(event) => {
+                    filters.setPageSize(Number(event.target.value));
+                    filters.setPage(1);
+                  }}
+                  order={filters.order}
+                  pageNavLabel="Card pool pages"
+                  pageSelectAriaLabel="Card pool page"
+                  pageSize={filters.pageSize}
+                  rangeText={pagination.rangeText}
+                  totalPages={pagination.totalPages}
+                />
+              }
+              searchAction={{
+                disabled: false,
+                label: "Search",
+                onClick: () => {
+                  setSubmittedFilters(filters.snapshot);
+                  filters.setPage(1);
+                  filters.setOpenFilter(null);
+                }
+              }}
+              searchAriaLabel="Card search"
+              searchInputId="season-player-pool-card-search"
+              searchPlaceholder="Search card pool"
+              searchQuery={filters.query}
+              selectedManaColors={filters.manaColors}
+              selectedManaValues={filters.manaValues}
+              selectedRarities={filters.rarities}
+              selectedSetCodes={filters.selectedSetCodes}
+              setFilterItems={groupSetFilterItems(filterSetsForQuery(setsForCards(poolCards), filters.setFilterQuery))}
+              setFilterQuery={filters.setFilterQuery}
+            />
+          </div>
+
+          <LibraryViewToggle ariaLabel="Card pool view" onChange={setView} value={view} />
+
+          <VaultCardResultSurface
+            className="psl-vault-card-scroll-area psl-vault-card-density-small"
+            fallback={<p className="psl-vault-empty-state">{fallbackMessage}</p>}
+            hasResults={pageCards.length > 0}
+            items={pageCards}
+            renderItem={(card) => (
+              <article aria-label={card.name} className="psl-vault-search-card-tile" key={card.ownershipId}>
+                <div className="psl-vault-search-card-frame">
+                  <VaultCardImage card={card} className="psl-vault-search-card-image" />
+                  <span className="psl-deck-card-stack-count">x{card.quantity}</span>
+                </div>
+                <span className="psl-season-player-pool-finish">{card.finishes[0]}</span>
+              </article>
+            )}
+            renderResults={
+              view === "table"
+                ? (tableCards) => (
+                    <div className="psl-deck-library-table-scroll">
+                      <table aria-label={`${playerName}'s cards`} className="psl-deck-library-table psl-vault-card-table">
+                        <thead>
+                          <tr>
+                            {["Name", "Mana value", "Type", "Set", "Rarity", "Finish", "Quantity"].map((header) => (
+                              <th key={header} scope="col">
+                                {header}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {tableCards.map((card) => (
+                            <tr className="psl-deck-library-table-row" key={card.ownershipId}>
+                              <td>{card.name}</td>
+                              <td className="psl-deck-library-table-number">{card.manaValue}</td>
+                              <td>{card.typeLine}</td>
+                              <td title={card.setCode}>{card.setName}</td>
+                              <td>{card.rarity}</td>
+                              <td>{card.finishes[0]}</td>
+                              <td className="psl-deck-library-table-number">{card.quantity}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                : undefined
+            }
+          />
+        </section>
+      </section>
+    </div>
+  );
+}
