@@ -4464,6 +4464,43 @@ h3,
   text-transform: none;
 }
 
+/* Another player's name opens their card pool (#298): it looks like the name until hover or focus. */
+.psl-season-player-name-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: inherit;
+}
+
+.psl-season-player-name-button:hover,
+.psl-season-player-name-button:focus-visible {
+  color: var(--psl-blue);
+  text-decoration: underline;
+}
+
+/* The pool pop-up holds the Vault filter bar and a card grid, like the Weekly Add dialog. */
+.psl-season-player-pool-modal {
+  /* Like .psl-card-modal: the corner Close button sits partly outside; the body still scrolls. */
+  position: relative;
+  overflow: visible;
+  width: min(72rem, calc(100vw - 2rem));
+}
+
+.psl-season-player-pool-body {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-season-player-pool-finish {
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
 .psl-season-week-versus {
   padding: 0 0.25rem;
   color: var(--psl-gold);

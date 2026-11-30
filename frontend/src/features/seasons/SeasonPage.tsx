@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -24,6 +24,7 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "./seasonErrors";
+import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 
 const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
 
@@ -64,6 +65,7 @@ export function SeasonPage() {
   const [error, setError] = useState<string | null>(null);
   const [, setIsLoading] = useState(true);
   const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const [poolPlayer, setPoolPlayer] = useState<{ id: string; name: string } | null>(null);
   const [leagueTableWeekId, setLeagueTableWeekId] = useState("");
   const [matchWeekId, setMatchWeekId] = useState("");
   const [poolWeekId, setPoolWeekId] = useState("");
@@ -90,6 +92,7 @@ export function SeasonPage() {
     setError(null);
     setData(null);
     setFirstPoolSeasonId(null);
+    setPoolPlayer(null);
     // Week ids are `round-N`, so they would carry over to the next season.
     setLeagueTableWeekId("");
     setMatchWeekId("");
@@ -166,6 +169,24 @@ export function SeasonPage() {
   const matchWeek = weekById(matchWeekId);
   const poolWeek = weekById(poolWeekId);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
+  // Another player's name opens their card pool (#298); the signed-in player's own name stays plain text.
+  const renderPlayerName = (userId: string, name: string): ReactNode =>
+    userId === currentUserId ? (
+      name
+    ) : (
+      <button
+        aria-label={`View ${name}'s card pool`}
+        className="psl-season-player-name-button"
+        onClick={(event) => {
+          // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
+          event.currentTarget.focus();
+          setPoolPlayer({ id: userId, name });
+        }}
+        type="button"
+      >
+        {name}
+      </button>
+    );
   const selectedMatchPlayers = useMemo(
     () => (isUpcomingPage ? [] : playersForWeek(poolWeek)),
     [isUpcomingPage, poolWeek]
@@ -482,7 +503,11 @@ export function SeasonPage() {
           </div>
           {leagueTableError ? <div className="notification is-warning is-light">{leagueTableError}</div> : null}
           <div className="psl-playoff-standings-table-wrap">
-            <StandingsTable ariaLabel="Current standings" entries={leagueTableStandings} />
+            <StandingsTable
+              ariaLabel="Current standings"
+              entries={leagueTableStandings}
+              renderPlayerName={renderPlayerName}
+            />
           </div>
         </section>
 
@@ -506,6 +531,7 @@ export function SeasonPage() {
           </div>
           <WeeklyMatchBoard
             currentUserId={currentUserId}
+            renderPlayerName={renderPlayerName}
             seasonId={data.season.id}
             selectedMatchWeek={matchWeek}
             standings={data.standings}
@@ -535,12 +561,22 @@ export function SeasonPage() {
           {!isPoolLoading && !poolError && selectedMatchPlayers.length === 0 ? (
             <div className="notification is-light">Select a match week to compare season pools.</div>
           ) : null}
-          {!poolError || poolRows.length > 0 ? <PoolBreakdownTable rows={poolRows} /> : null}
+          {!poolError || poolRows.length > 0 ? (
+            <PoolBreakdownTable renderPlayerName={renderPlayerName} rows={poolRows} />
+          ) : null}
         </section>
       </div>
 
       {isRulesOpen ? (
         <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
+      ) : null}
+      {poolPlayer ? (
+        <SeasonPlayerPoolModal
+          onClose={() => setPoolPlayer(null)}
+          ownerUserId={poolPlayer.id}
+          playerName={poolPlayer.name}
+          seasonId={data.season.id}
+        />
       ) : null}
     </section>
   );
@@ -608,13 +644,17 @@ function SeasonWeekPicker({
   );
 }
 
+type RenderPlayerName = (userId: string, name: string) => ReactNode;
+
 function WeeklyMatchBoard({
   currentUserId,
+  renderPlayerName,
   seasonId,
   selectedMatchWeek,
   standings
 }: {
   currentUserId: string | null;
+  renderPlayerName: RenderPlayerName;
   seasonId: string;
   selectedMatchWeek: MatchWeekView | null;
   standings: StandingRow[];
@@ -638,6 +678,7 @@ function WeeklyMatchBoard({
               key={match.id}
               match={match}
               matchNumber={index + 1}
+              renderPlayerName={renderPlayerName}
               seasonId={seasonId}
               standings={standings}
             />
@@ -654,12 +695,14 @@ function WeeklyMatchRow({
   currentUserId,
   match,
   matchNumber,
+  renderPlayerName,
   seasonId,
   standings
 }: {
   currentUserId: string | null;
   match: ScheduleMatch;
   matchNumber: number;
+  renderPlayerName: RenderPlayerName;
   seasonId: string;
   standings: StandingRow[];
 }) {
@@ -689,15 +732,15 @@ function WeeklyMatchRow({
       <div className="psl-season-week-versus-cell">
         {match.isBye && match.byePlayer ? (
           <>
-            <WeeklyMatchPlayer player={match.byePlayer} standings={standings} />
+            <WeeklyMatchPlayer player={match.byePlayer} renderPlayerName={renderPlayerName} standings={standings} />
             <div className="psl-season-week-versus">Bye</div>
             <div className="psl-season-week-empty-seat">No opponent seated</div>
           </>
         ) : (
           <>
-            <WeeklyMatchPlayer player={match.playerOne} standings={standings} />
+            <WeeklyMatchPlayer player={match.playerOne} renderPlayerName={renderPlayerName} standings={standings} />
             <div className="psl-season-week-versus">vs</div>
-            <WeeklyMatchPlayer player={match.playerTwo} standings={standings} />
+            <WeeklyMatchPlayer player={match.playerTwo} renderPlayerName={renderPlayerName} standings={standings} />
           </>
         )}
       </div>
@@ -722,9 +765,11 @@ function WeeklyMatchRow({
 
 function WeeklyMatchPlayer({
   player,
+  renderPlayerName,
   standings
 }: {
   player: SchedulePlayer | null;
+  renderPlayerName: RenderPlayerName;
   standings: StandingRow[];
 }) {
   if (!player) {
@@ -757,7 +802,7 @@ function WeeklyMatchPlayer({
       </div>
       <div>
         <strong>
-          {username} <span className="psl-season-week-record">{recordLabel}</span>
+          {renderPlayerName(player.id, username)} <span className="psl-season-week-record">{recordLabel}</span>
         </strong>
       </div>
     </div>
@@ -766,10 +811,12 @@ function WeeklyMatchPlayer({
 
 function StandingsTable({
   ariaLabel,
-  entries
+  entries,
+  renderPlayerName
 }: {
   ariaLabel: string;
   entries: StandingRow[];
+  renderPlayerName: RenderPlayerName;
 }) {
   return (
     <div className="table-container">
@@ -792,7 +839,7 @@ function StandingsTable({
             entries.map((entry) => (
               <tr key={entry.member.id}>
                 <td>{entry.rank}</td>
-                <td>{displayUserSummary(entry.member)}</td>
+                <td>{renderPlayerName(entry.member.id, displayUserSummary(entry.member))}</td>
                 <td>{entry.matchRecord}</td>
                 <td>{entry.gameWins}</td>
                 <td>{entry.totalPoints}</td>
@@ -810,7 +857,13 @@ function StandingsTable({
   );
 }
 
-function PoolBreakdownTable({ rows }: { rows: PoolBreakdownRow[] }) {
+function PoolBreakdownTable({
+  renderPlayerName,
+  rows
+}: {
+  renderPlayerName: RenderPlayerName;
+  rows: PoolBreakdownRow[];
+}) {
   return (
     <div className="table-container">
       <table
@@ -832,7 +885,7 @@ function PoolBreakdownTable({ rows }: { rows: PoolBreakdownRow[] }) {
           {rows.length > 0 ? (
             rows.map((row) => (
               <tr key={row.userId}>
-                <th scope="row">{row.name}</th>
+                <th scope="row">{renderPlayerName(row.userId, row.name)}</th>
                 {/* Backend follow-up: replace TBD with weekly pack count when card-pool pack data is available. */}
                 <td>TBD</td>
                 <td>{row.common}</td>

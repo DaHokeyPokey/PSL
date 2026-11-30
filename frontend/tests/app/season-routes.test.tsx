@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { useEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -2395,4 +2395,374 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
+});
+
+describe("season page player card pool pop-up", () => {
+  type PoolCard = { finish: string; name: string; quantity: number; rarity: string };
+
+  const memberPool: PoolCard[] = Array.from({ length: 30 }, (_, index) => ({
+    finish: index === 0 ? "foil" : "nonfoil",
+    name: `Pool Card ${String(index + 1).padStart(2, "0")}`,
+    quantity: index === 0 ? 3 : 2,
+    rarity: index < 3 ? "rare" : "common"
+  }));
+  // 3 + 29 * 2 copies.
+  const memberPoolTotal = "61 cards";
+
+  function playerPoolEnvelope(ownerId: string, ownerName: string, cards: PoolCard[]): unknown {
+    const envelope = cardPoolEnvelope(ownerId, ownerName) as {
+      pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
+    };
+    const [template] = envelope.pool.items;
+    return {
+      pool: {
+        ...envelope.pool,
+        items: cards.map((card, index) => ({
+          ...template,
+          card: {
+            ...(template.card as Record<string, unknown>),
+            collector_number: String(index + 1),
+            id: `card-${index + 1}`,
+            name: card.name,
+            rarity: card.rarity
+          },
+          finish: card.finish,
+          id: `entry-${ownerId}-${index + 1}`,
+          quantity: card.quantity
+        }))
+      }
+    };
+  }
+
+  // Week 1: the signed-in Planeswalker plays Member, and Draft Fan has a bye.
+  function byeWeekScheduleEnvelope(): unknown {
+    const envelope = scheduleEnvelope() as { schedule: Record<string, unknown> & { matches: unknown[] } };
+    return {
+      schedule: {
+        ...envelope.schedule,
+        matches: [
+          ...envelope.schedule.matches,
+          {
+            id: "match-bye",
+            round_number: 1,
+            round_label: "Week 1",
+            round_start_date: "2026-06-06",
+            status: "scheduled",
+            is_bye: true,
+            is_main_table: false,
+            player_one: null,
+            player_two: null,
+            bye_player: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+            agreed_match_time_at: null,
+            agreed_match_time_set_by_user_id: null,
+            result_summary: null
+          }
+        ]
+      }
+    };
+  }
+
+  function defaultPool(ownerId: string): Promise<Response> {
+    return Promise.resolve(
+      jsonResponse(
+        ownerId === "user-2" ? playerPoolEnvelope("user-2", "Member", memberPool) : cardPoolEnvelope(ownerId)
+      )
+    );
+  }
+
+  function renderSeasonPage(
+    poolFor: (ownerId: string) => Promise<Response> = defaultPool,
+    onPathChange?: (path: string) => void
+  ) {
+    const responseFor = (url: string): unknown => {
+      if (url.includes("/standings")) {
+        return standingsEnvelope();
+      }
+      if (url.includes("/schedule")) {
+        return byeWeekScheduleEnvelope();
+      }
+      if (url.includes("/participants")) {
+        return participantsResponse(false);
+      }
+      if (url.includes("/playoffs")) {
+        return playoffBracketEnvelope("published");
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member", "scheduled");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => {
+        const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
+        return poolOwner ? poolFor(poolOwner) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
+      });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    renderAt("/seasons/season-1", onPathChange);
+    return fetchMock;
+  }
+
+  async function openMemberPool(user: ReturnType<typeof userEvent.setup>) {
+    const standings = await screen.findByRole("table", { name: "Current standings" });
+    const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
+    await user.click(nameButton);
+    const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    return { dialog, nameButton };
+  }
+
+  it("opens another player's card pool from the standings, the weekly matches and the pool breakdown", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderSeasonPage();
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const surfaces = [
+      screen.getByRole("table", { name: "Current standings" }),
+      screen.getByRole("article", { name: "Match 1: Planeswalker vs Member" }),
+      within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" })
+    ];
+
+    // The signed-in player's own name stays plain text.
+    expect(screen.queryByRole("button", { name: "View Planeswalker's card pool" })).toBeNull();
+    expect(within(surfaces[0]).getByText("Planeswalker")).toBeTruthy();
+    expect(within(surfaces[2]).getByText("Planeswalker")).toBeTruthy();
+
+    for (const surface of surfaces) {
+      const nameButton = within(surface).getByRole("button", { name: "View Member's card pool" });
+      expect(nameButton.textContent).toBe("Member");
+      await user.click(nameButton);
+
+      const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+      expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(nameButton);
+    }
+
+    // Draft Fan's bye week puts them in the pool breakdown.
+    await user.click(within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }));
+    expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool" })).toBeTruthy();
+
+    // Each opening loads the pool afresh, beside the pool breakdown's own load.
+    const poolRequests = (ownerId: string) =>
+      fetchMock.mock.calls.filter(([url]) => (url as string).includes(`/card-pools/${ownerId}?`));
+    await waitFor(() => expect(poolRequests("user-3")).toHaveLength(2));
+    expect(poolRequests("user-2")).toHaveLength(4);
+  });
+
+  it("styles a player's name button like the name, with the link style on hover and focus", () => {
+    const css = readFileSync("src/styles/app.css", "utf8");
+    const nameRule = css.match(/\.psl-season-player-name-button \{[^}]+\}/)?.[0] ?? "";
+    const linkRule =
+      css.match(/\.psl-season-player-name-button:hover,\s*\.psl-season-player-name-button:focus-visible \{[^}]+\}/)?.[0] ??
+      "";
+    const modalRule = css.match(/\.psl-season-player-pool-modal \{[^}]+\}/)?.[0] ?? "";
+
+    expect(nameRule).toContain("border: 0");
+    expect(nameRule).toContain("background: transparent");
+    expect(nameRule).toContain("color: inherit");
+    expect(nameRule).toContain("font: inherit");
+    expect(linkRule).toContain("color: var(--psl-blue)");
+    expect(linkRule).toContain("text-decoration: underline");
+    expect(modalRule).toContain("width: min(72rem, calc(100vw - 2rem))");
+  });
+
+  it("keeps the Match details link opening the match page", async () => {
+    const user = userEvent.setup();
+    const paths: string[] = [];
+    renderSeasonPage(defaultPool, (path) => paths.push(path));
+
+    const match = await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" });
+    await user.click(within(match).getByRole("link", { name: "Match details for Planeswalker vs Member" }));
+
+    await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/matches/match-1"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows the player's whole pool read-only with each card's quantity and finish", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+
+    expect(within(dialog).getByRole("heading", { name: "Member's card pool" })).toBeTruthy();
+    expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
+    expect(within(dialog).getByText("1-25 out of 30 cards")).toBeTruthy();
+    const firstCard = within(dialog).getByRole("article", { name: "Pool Card 01" });
+    expect(within(firstCard).getByText("x3")).toBeTruthy();
+    expect(within(firstCard).getByText("Foil")).toBeTruthy();
+    const secondCard = within(dialog).getByRole("article", { name: "Pool Card 02" });
+    expect(within(secondCard).getByText("x2")).toBeTruthy();
+    expect(within(secondCard).getByText("Nonfoil")).toBeTruthy();
+
+    // Read-only: no selection, drag, quantity, import or delete controls.
+    const readOnlyChecks = () => {
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+      expect(
+        within(dialog).queryByRole("button", { name: /^(Delete|Bulk Delete|Add one|Remove one|Import|Save|Select)/ })
+      ).toBeNull();
+      expect(within(dialog).queryByRole("spinbutton")).toBeNull();
+      expect(dialog.querySelector("[draggable='true']")).toBeNull();
+    };
+    readOnlyChecks();
+
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    const table = within(dialog).getByRole("table", { name: "Member's cards" });
+    const firstRow = within(table).getByRole("row", { name: /Pool Card 01/ });
+    expect(within(firstRow).getByText("Foil")).toBeTruthy();
+    expect(within(firstRow).getByText("3")).toBeTruthy();
+    expect(within(dialog).queryByRole("article")).toBeNull();
+    readOnlyChecks();
+
+    await user.click(within(dialog).getByRole("button", { name: "Grid view" }));
+    expect(within(dialog).getByRole("article", { name: "Pool Card 01" })).toBeTruthy();
+
+    // Nothing writes to the pool.
+    expect(fetchMock.mock.calls.every(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === "GET")).toBe(
+      true
+    );
+  });
+
+  it("searches, filters, sorts, resizes and pages the pool in the browser", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    const requestsAfterLoad = fetchMock.mock.calls.length;
+
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+    expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Pool Card 30" })).toBeTruthy();
+    expect(within(dialog).queryByRole("article", { name: "Pool Card 01" })).toBeNull();
+
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "50");
+    expect(within(dialog).getByText("1-30 out of 30 cards")).toBeTruthy();
+
+    await user.selectOptions(within(dialog).getByLabelText("Order source cards"), "name_desc");
+    expect(within(dialog).getAllByRole("article")[0]?.getAttribute("aria-label")).toBe("Pool Card 30");
+
+    await user.click(within(dialog).getByRole("button", { name: "Rarity" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Rare" }));
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    expect(within(dialog).getByText("1-3 out of 3 cards")).toBeTruthy();
+
+    await user.type(within(dialog).getByLabelText("Card search"), "Pool Card 02");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    expect(within(dialog).getByText("1 out of 1 card")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Pool Card 02" })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Reset" }));
+    expect(within(dialog).getByText("1-30 out of 30 cards")).toBeTruthy();
+
+    // Filtering happens in the browser: no new requests.
+    expect(fetchMock.mock.calls.length).toBe(requestsAfterLoad);
+  });
+
+  it("shows the loading, empty and error states", async () => {
+    const user = userEvent.setup();
+    let memberPoolResponse: () => Promise<Response> = () => defaultPool("user-2");
+    renderSeasonPage((ownerId) => (ownerId === "user-2" ? memberPoolResponse() : defaultPool(ownerId)));
+    await screen.findByRole("region", { name: "Card Pool" });
+
+    let releasePool: (response: Response) => void = () => undefined;
+    memberPoolResponse = () =>
+      new Promise<Response>((resolve) => {
+        releasePool = resolve;
+      });
+    const opened = await openMemberPool(user);
+    let dialog = opened.dialog;
+    expect(within(dialog).getByText("Loading card pool.")).toBeTruthy();
+
+    await act(async () => {
+      releasePool(jsonResponse(playerPoolEnvelope("user-2", "Member", [])));
+    });
+    expect(await within(dialog).findByText("No cards in this pool yet.")).toBeTruthy();
+    expect(within(dialog).getByText("0 cards")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    // The pool route refuses, for example for a player who is no longer active.
+    memberPoolResponse = () => Promise.resolve(jsonResponse({ code: "forbidden" }, { status: 403 }));
+    await user.click(opened.nameButton);
+    dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    expect(await within(dialog).findByText("We could not load this card pool.")).toBeTruthy();
+    expect(within(dialog).queryByText("0 cards")).toBeNull();
+  });
+
+  it("closes with Escape and the background, returns focus to the name, and reopens with no filters on page 1", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+
+    const { nameButton } = await openMemberPool(user);
+    let dialog = screen.getByRole("dialog", { name: "Member's card pool" });
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
+
+    await user.type(within(dialog).getByLabelText("Card search"), "Pool Card");
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+    expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(nameButton);
+
+    await user.click(nameButton);
+    dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("");
+    expect((within(dialog).getByLabelText("Card pool page") as HTMLSelectElement).value).toBe("1");
+
+    await user.click(screen.getByRole("button", { name: "Close Member's card pool" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(nameButton);
+  });
+
+  it("returns focus to the name even when the click did not focus it", async () => {
+    renderSeasonPage();
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const standings = screen.getByRole("table", { name: "Current standings" });
+    const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
+
+    // Safari on macOS does not focus a button on click; fireEvent.click, unlike userEvent, leaves focus where it was.
+    within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }).focus();
+    fireEvent.click(nameButton);
+    const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(nameButton);
+  });
+
+  it("keeps Tab and Shift+Tab inside the pop-up, also from the dialog itself", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    const closeButton = within(dialog).getByRole("button", { name: "Close" });
+    const lastControl = within(dialog).getByRole("button", { name: "Table view" });
+    expect(document.activeElement).toBe(closeButton);
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(lastControl);
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+
+    // A click on the dialog's own background focuses the dialog; Shift+Tab from there must not reach the page.
+    dialog.focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(lastControl);
+    dialog.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(closeButton);
+  });
+
+  it("keeps the corner Close button unclipped", () => {
+    const css = readFileSync("src/styles/app.css", "utf8");
+    const modalRule = css.match(/\.psl-season-player-pool-modal \{[^}]+\}/)?.[0] ?? "";
+
+    expect(modalRule).toContain("position: relative");
+    expect(modalRule).toContain("overflow: visible");
+  });
 });
