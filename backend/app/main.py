@@ -130,6 +130,10 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         debug=settings.debug,
+        # The docs and schema are for local development only; elsewhere these paths fall through.
+        docs_url="/docs" if is_local_environment else None,
+        redoc_url="/redoc" if is_local_environment else None,
+        openapi_url="/openapi.json" if is_local_environment else None,
     )
 
     register_exception_handlers(app)
