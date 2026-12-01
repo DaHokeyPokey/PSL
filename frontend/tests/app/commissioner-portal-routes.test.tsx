@@ -1279,6 +1279,17 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByText("Missing this week: duskblade")).toBeTruthy();
   });
 
+  it("words a bye as the player having a bye, with Bye in the main table and closeout columns", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    const byeRow = within(schedule).getByRole("rowheader", { name: "embermage has a bye" }).closest("tr");
+    expect(byeRow).not.toBeNull();
+    expect(within(byeRow as HTMLElement).getAllByText("Bye")).toHaveLength(2);
+    expect(within(byeRow as HTMLElement).getByRole("button", { name: "Open match embermage has a bye" })).toBeTruthy();
+  });
+
   it("notes a roster player hidden from the member list as missing", async () => {
     const schedule = await renderEditedScheduleWeeks();
 

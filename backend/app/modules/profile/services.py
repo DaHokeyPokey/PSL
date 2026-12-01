@@ -99,6 +99,7 @@ class CurrentSeasonSummary:
     current_win_rate: str | None = None
     packs_remaining: str | None = None
     opponent: ProfileOpponentSummary | None = None
+    has_bye: bool = False
     message: str | None = None
 
 
@@ -626,6 +627,7 @@ async def _build_current_season(
     standings: tuple[StandingRow, ...] = ()
     current_round: SeasonScheduleRound | None = None
     opponent: ProfileOpponentSummary | None = None
+    has_bye = False
     if schedule is not None:
         rounds, participants, matches, results = await _load_regular_schedule_context(
             db,
@@ -644,6 +646,10 @@ async def _build_current_season(
             current_round=current_round,
             matches=matches,
             users_by_id=users_by_id,
+        )
+        has_bye = current_round is not None and any(
+            match.round_id == current_round.id and match.is_bye and match.bye_user_id == user_id
+            for match in matches
         )
 
     current_row = next((row for row in standings if row.user.id == user_id), None)
@@ -667,6 +673,7 @@ async def _build_current_season(
         current_win_rate=_format_win_rate(wins, losses),
         packs_remaining=None,
         opponent=opponent,
+        has_bye=has_bye,
     )
 
 

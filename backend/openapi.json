@@ -3138,6 +3138,10 @@
             ],
             "title": "Deck Size"
           },
+          "has_bye": {
+            "title": "Has Bye",
+            "type": "boolean"
+          },
           "message": {
             "anyOf": [
               {
@@ -3235,6 +3239,7 @@
           "current_win_rate",
           "packs_remaining",
           "opponent",
+          "has_bye",
           "message"
         ],
         "title": "ProfileCurrentSeasonResponse",

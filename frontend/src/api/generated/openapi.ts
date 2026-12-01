@@ -2889,6 +2889,8 @@ export interface components {
             current_win_rate: string | null;
             /** Deck Size */
             deck_size: number | null;
+            /** Has Bye */
+            has_bye: boolean;
             /** Message */
             message: string | null;
             opponent: components["schemas"]["ProfileOpponentResponse"] | null;

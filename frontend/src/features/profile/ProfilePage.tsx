@@ -904,7 +904,9 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
           <LeagueStat label="Standing" value={summary.currentStanding ?? "Not available"} />
           <LeagueStat
             label="Next Opponent"
-            value={summary.opponent ? playerName(summary.opponent) : "Not available"}
+            value={
+              summary.opponent ? playerName(summary.opponent) : summary.hasBye ? "Bye this week" : "Not available"
+            }
           />
           <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
           <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />

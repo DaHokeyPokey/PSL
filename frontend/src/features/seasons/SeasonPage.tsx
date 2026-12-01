@@ -663,16 +663,17 @@ function WeeklyMatchBoard({
     return <div className="notification is-light">No published schedule yet.</div>;
   }
 
-  const playableMatches = selectedMatchWeek.matches
-    .filter((match) => !match.isBye)
-    .sort((first, second) => Number(second.isMainTable) - Number(first.isMainTable));
-  const matchCount = playableMatches.length;
+  // The main table first, byes last.
+  const weekMatches = [...selectedMatchWeek.matches].sort(
+    (first, second) =>
+      Number(first.isBye) - Number(second.isBye) || Number(second.isMainTable) - Number(first.isMainTable)
+  );
 
   return (
     <div className="psl-season-week-board">
-      {matchCount > 0 ? (
+      {weekMatches.length > 0 ? (
         <div className="psl-season-week-pairings" aria-label={`${selectedMatchWeek.label} pairings`}>
-          {playableMatches.map((match, index) => (
+          {weekMatches.map((match, index) => (
             <WeeklyMatchRow
               currentUserId={currentUserId}
               key={match.id}
@@ -1187,7 +1188,7 @@ function playersForWeek(week: MatchWeekView | null): SchedulePlayer[] {
 
 function matchupLabel(match: ScheduleMatch, matchNumber: number): string {
   if (match.isBye && match.byePlayer) {
-    return `Match ${matchNumber}: ${displayUserSummary(match.byePlayer)} has a bye`;
+    return `Bye: ${displayUserSummary(match.byePlayer)}`;
   }
 
   return `Match ${matchNumber}: ${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(
@@ -1244,10 +1245,16 @@ function weekLabel(week: MatchWeekView): string {
 }
 
 function tableLabel(match: ScheduleMatch, matchNumber: number): string {
+  if (match.isBye) {
+    return "Bye";
+  }
   return match.isMainTable ? "Main Table" : `Table ${matchNumber}`;
 }
 
 function renderMatchResult(match: ScheduleMatch) {
+  if (match.isBye) {
+    return "Bye";
+  }
   if (match.resultSummary?.status === "confirmed") {
     const winnerName =
       match.resultSummary.winnerUserId === match.playerOne?.id
@@ -1272,6 +1279,9 @@ function renderMatchResult(match: ScheduleMatch) {
 }
 
 function displayMatchTime(match: ScheduleMatch): string {
+  if (match.isBye) {
+    return "—";
+  }
   if (match.agreedMatchTimeAt) {
     return formatDisplayDateTime(match.agreedMatchTimeAt);
   }

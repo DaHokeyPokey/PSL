@@ -31,6 +31,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonSchedule,
     SeasonScheduleRound,
     SeasonStatus,
     WeekDay,
@@ -579,6 +580,79 @@ def test_profile_current_season_keeps_non_admin_nonparticipant_blocked() -> None
     assert result.state == "not_participating"
     assert result.season_id is None
     assert result.message == "Not participating."
+
+
+def test_profile_current_season_marks_this_rounds_bye_and_keeps_the_opponent() -> None:
+    me, rival, resting = make_user(), make_user(), make_user()
+    rival.username, rival.display_name = "rival", "Rival"
+    resting.username, resting.display_name = "resting", "Resting"
+    season = make_season()
+    schedule = SeasonSchedule(id=uuid.uuid4(), season_id=season.id)
+    week_one = SeasonScheduleRound(
+        id=uuid.uuid4(), schedule_id=schedule.id, round_number=1, round_start_date=date(2026, 6, 6)
+    )
+    seats = {
+        user.id: SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=user.id,
+            role=SeasonParticipantRole.MEMBER,
+            status=SeasonParticipantStatus.ACTIVE,
+        )
+        for user in (me, rival, resting)
+    }
+    matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=week_one.id,
+            is_bye=False,
+            player_one_participant_id=seats[me.id].id,
+            player_two_participant_id=seats[rival.id].id,
+            player_one_user_id=me.id,
+            player_two_user_id=rival.id,
+        ),
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=week_one.id,
+            is_bye=True,
+            bye_participant_id=seats[resting.id].id,
+            bye_user_id=resting.id,
+        ),
+    ]
+
+    def current_season_for(user: User) -> profile_services.CurrentSeasonSummary:
+        db = FakeSession(
+            execute_results=[
+                [season],
+                [seats[user.id]],
+                [schedule],
+                [week_one],
+                [(seats[player.id], player) for player in (me, rival, resting)],
+                list(matches),
+                [],
+            ]
+        )
+        return asyncio.run(
+            profile_services._build_current_season(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    on_bye = current_season_for(resting)
+    assert on_bye.has_bye is True
+    assert on_bye.opponent is None
+
+    playing = current_season_for(me)
+    assert playing.has_bye is False
+    assert playing.opponent is not None
+    assert playing.opponent.user_id == rival.id
+    assert playing.opponent.display_name == "Rival"
 
 
 def test_admin_profile_current_season_links_upcoming_without_participation() -> None:

@@ -825,6 +825,35 @@ describe("AppShell", () => {
     expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });
 
+  it("shows a bye week as the next opponent", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({
+          currentSeason: {
+            state: "current",
+            season_id: "season-1",
+            season_name: "League Season Alpha",
+            opponent: null,
+            has_bye: true
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    expect((await screen.findByText("Next Opponent")).nextElementSibling?.textContent).toBe("Bye this week");
+  });
+
   it("keeps role-specific portal links out of the demo top navbar", async () => {
     globalThis.fetch = createProfileRouteFetch({
       authDisplayName: "Admin",
