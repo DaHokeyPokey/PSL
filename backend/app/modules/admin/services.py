@@ -799,18 +799,17 @@ async def list_admin_members(
     normalized_query = (query or "").strip().casefold()
     statement = select(User).order_by(User.username.asc(), User.id.asc())
     if normalized_query:
-        like_query = f"%{normalized_query}%"
         statement = statement.where(
             or_(
-                func.lower(User.username).like(like_query),
-                func.lower(User.display_name).like(like_query),
+                func.lower(User.username).contains(normalized_query, autoescape=True),
+                func.lower(User.display_name).contains(normalized_query, autoescape=True),
                 # Same rule as is_pending_account_invite: only pending invite emails are searchable.
                 and_(
                     User.username.startswith(
                         INVITE_PLACEHOLDER_USERNAME_PREFIX, autoescape=True
                     ),
                     User.email_verified_at.is_(None),
-                    func.lower(User.email).like(like_query),
+                    func.lower(User.email).contains(normalized_query, autoescape=True),
                 ),
             )
         )
@@ -960,12 +959,11 @@ async def list_admin_audit_logs(
         statement = statement.where(AuditLog.outcome == normalized_outcome)
     normalized_query = (query or "").strip().casefold()
     if normalized_query:
-        like_query = f"%{normalized_query}%"
         statement = statement.where(
             or_(
-                func.lower(AuditLog.action).like(like_query),
-                func.lower(AuditLog.resource_type).like(like_query),
-                func.lower(AuditLog.request_id).like(like_query),
+                func.lower(AuditLog.action).contains(normalized_query, autoescape=True),
+                func.lower(AuditLog.resource_type).contains(normalized_query, autoescape=True),
+                func.lower(AuditLog.request_id).contains(normalized_query, autoescape=True),
             )
         )
     result = await db.execute(statement.offset(offset).limit(limit + 1))

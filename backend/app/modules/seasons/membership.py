@@ -166,11 +166,10 @@ async def search_season_invite_candidates(
     normalized_query = (query or "").strip().casefold()
     statement = select(User).where(User.status == UserStatus.ACTIVE)
     if normalized_query:
-        search_pattern = f"%{normalized_query}%"
         statement = statement.where(
             or_(
-                func.lower(User.username).like(search_pattern),
-                func.lower(User.display_name).like(search_pattern),
+                func.lower(User.username).contains(normalized_query, autoescape=True),
+                func.lower(User.display_name).contains(normalized_query, autoescape=True),
             )
         )
     statement = statement.order_by(User.username.asc()).limit(fetch_limit).offset(offset)

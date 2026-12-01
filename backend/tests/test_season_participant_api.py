@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.db.session import get_db_session
 from app.main import app
@@ -23,6 +24,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonSchedule,
     SeasonStatus,
 )
 from app.modules.seasons.services import (
@@ -36,6 +38,9 @@ from tests.support.season_api_fixtures import (
     FakeDb,
     FakeExecuteResult,
     FakeSeasonSession,
+    SQLiteSeasonSession,
+    _cancel_cleanup_engine,
+    _create_cancel_cleanup_sqlite_tables,
     _season,
     _set_record,
     _user,
@@ -296,6 +301,67 @@ def test_invite_candidate_search_does_not_match_email_substrings() -> None:
     assert "users.email" not in user_search_predicate
     assert "users.username" in user_search_predicate
     assert "users.display_name" in user_search_predicate
+
+@pytest.mark.parametrize(
+    ("query", "expected_usernames"),
+    [("_", ["bob_smith"]), ("%", ["carol"]), ("ali", ["alice"])],
+)
+def test_invite_candidate_search_matches_percent_and_underscore_as_typed(
+    query: str,
+    expected_usernames: list[str],
+) -> None:
+    commissioner = _user(username="commish", display_name="Commish")
+    season = _season(
+        uuid.uuid4(),
+        commissioner.id,
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2099, 6, 1),
+        season_end_date=date(2099, 8, 31),
+        playoff_start_date=date(2099, 9, 7),
+        playoff_end_date=date(2099, 9, 14),
+    )
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(
+        session,
+        models=(User, Season, SeasonParticipant, SeasonInvite, SeasonSchedule),
+    )
+    layers: list[list[object]] = [
+        [
+            commissioner,
+            _user(username="alice", display_name="Alice"),
+            _user(username="bob_smith", display_name="Bob Smith"),
+            _user(username="carol", display_name="Carol 100%"),
+        ],
+        [season],
+        [
+            SeasonParticipant(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                user_id=commissioner.id,
+                role=SeasonParticipantRole.COMMISSIONER,
+                status=SeasonParticipantStatus.ACTIVE,
+                joined_via="commissioner_action",
+            )
+        ],
+    ]
+    for layer in layers:
+        session.add_all(layer)
+        session.flush()
+    session.commit()
+
+    page = asyncio.run(
+        season_services.search_season_invite_candidates(
+            SQLiteSeasonSession(session),
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_is_admin=False,
+            query=query,
+            limit=25,
+            offset=0,
+        )
+    )
+
+    assert [result.user.username for result in page.results] == expected_usernames
 
 def test_commissioner_cancel_invite_marks_pending_invite_canceled() -> None:
     actor = _user(username="commish")
