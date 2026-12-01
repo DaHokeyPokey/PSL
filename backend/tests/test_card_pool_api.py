@@ -21,8 +21,9 @@ from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import SeasonDeck, SeasonDeckCard
+from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
 from app.modules.seasons import shared as season_shared
+from app.modules.seasons import snapshots as season_snapshots
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -42,6 +43,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.schemas import SeasonDetailResponse
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import schemas as vault_schemas
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.models import (
     ProfileVaultEntry,
@@ -539,6 +541,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
     card = _card_record(set_record.id)
+    deck_id = uuid.uuid4()
     calls: list[dict[str, object]] = []
 
     async def fake_upsert_weekly_submission(*args: object, **kwargs: object) -> SimpleNamespace:
@@ -562,6 +565,17 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                 season_submitted_cards=2,
                 season_remaining_cards=208,
                 eligible=True,
+            ),
+            deck_changes=(
+                card_pool_services.SeasonDeckChange(
+                    deck_id=deck_id,
+                    deck_name="Deck X",
+                    kind="removed",
+                    card_name="Test Card",
+                    from_card_printing_id=card.id,
+                    to_card_printing_id=None,
+                    count=1,
+                ),
             ),
         )
 
@@ -612,6 +626,18 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
     assert response.json()["submission"]["items"][0]["card"]["name"] == "Test Card"
     assert response.json()["submission"]["items"][0]["quantity"] == 2
     assert response.json()["submission"]["allowance"]["submitted_cards"] == 2
+    # The save names the season deck copies it changed (#335).
+    assert response.json()["deck_changes"] == [
+        {
+            "deck_id": str(deck_id),
+            "deck_name": "Deck X",
+            "kind": "removed",
+            "card_name": "Test Card",
+            "from_card_printing_id": str(card.id),
+            "to_card_printing_id": None,
+            "count": 1,
+        }
+    ]
     assert "email" not in response.text
     assert "scryfall_id" not in response.text
 
@@ -676,6 +702,8 @@ def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submissi
         }
     ]
     assert response.json()["submission"]["items"][0]["quantity"] == 2
+    # Only a save changes decks, so only its response lists deck changes (#335).
+    assert "deck_changes" not in response.json()
     assert "email" not in response.text
     assert "scryfall_id" not in response.text
 
@@ -706,6 +734,7 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [pool_entry],
             [profile_entry],
             [1],
+            [],
             [(card.id, CardFinish.NONFOIL, 1)],
             [(card, set_record)],
             [1],
@@ -1044,6 +1073,7 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
             [],
             [],
             [5],
+            [],
         ]
     )
 
@@ -1168,6 +1198,7 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [],
             [],
             [3],
+            [],
         ]
     )
 
@@ -1348,6 +1379,8 @@ _POOL_WORLD_MODELS: tuple[Any, ...] = (
     CardPrinting,
     SeasonAdditionalSet,
     ProfileVaultEntry,
+    ProfileDeck,
+    ProfileDeckCard,
 )
 
 
@@ -1726,8 +1759,8 @@ def test_pool_edit_of_an_included_basic_land_changes_only_the_stored_row() -> No
         )
     )
 
+    # The stored row leaves the pool at 0 (#335); the included copy stays.
     assert [(row[0], row[3], row[4]) for row in _pool_rows(_read_pool(world, owner_id=owner_id))] == [
-        ("Plains", 0, False),
         ("Plains", 1, True),
     ]
 
@@ -2154,6 +2187,7 @@ def test_record_commissioner_weekly_adjustment_after_week_end_updates_owner_tota
             [pool_entry],
             [profile_entry],
             [5],
+            [],
         ]
     )
 
@@ -2230,8 +2264,10 @@ def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
+            [],
             [profile_entry],
             [0],
+            [],
             [],
         ]
     )
@@ -2288,6 +2324,7 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
             [],
             [],
             [4],
+            [],
         ]
     )
 
@@ -2350,6 +2387,7 @@ def test_update_card_pool_entry_allows_admin_without_membership_to_edit_member()
             [],
             [profile_entry],
             [1],
+            [],
         ]
     )
 
@@ -2405,6 +2443,7 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             [pool_entry],
             [profile_entry],
             [1],
+            [],
         ]
     )
 
@@ -2469,8 +2508,10 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
+            [],
             [profile_entry],
             [0],
+            [],
             [],
         ]
     )
@@ -2821,13 +2862,13 @@ def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_profile_fl
     assert world.db.commit_count == 1
 
 
-def test_change_card_pool_finish_adds_the_new_finish_row_and_keeps_an_emptied_row_at_zero() -> None:
+def test_change_card_pool_finish_adds_the_new_finish_row_and_deletes_an_emptied_row() -> None:
     world = _finish_world(nonfoil=2)
 
     from_result, to_result = _change_finish(world, quantity=2)
 
-    # Zero-quantity rows stay, as every pool write leaves them.
-    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 0}
+    # A row at 0 copies leaves the Season Pool, as every pool write does (#335).
+    assert _stored_quantities(world) == {}
     assert from_result.entry.quantity == 0
     new_rows = [item for item in world.db.added if isinstance(item, SeasonCardPoolEntry)]
     assert new_rows == [to_result.entry]
@@ -3100,3 +3141,440 @@ def test_every_intake_write_locks_its_season_for_share_before_anything_else(
     )
     assert "FROM seasons" in first_statement
     assert first_statement.rstrip().endswith("FOR SHARE")
+
+
+# A card at 0 copies leaves the Season Pool, and season decks follow each pool save (#335).
+
+# Week 1's Weekly Add is still open on this day.
+_IN_WEEK_ONE = datetime(2026, 6, 3, 12, 0, tzinfo=UTC)
+
+
+def _swap_world(printings: int = 2) -> SimpleNamespace:
+    """A SQLite season with `printings` printings of Card A; services store the rows they add."""
+    set_record = _set_record()
+    cards = tuple(
+        _card_record(
+            set_record.id,
+            name="Card A",
+            search_name="card a",
+            collector_number=str(number),
+            cmc=None,
+        )
+        for number in range(1, printings + 1)
+    )
+    world = _pool_world(set_record, cards=cards)
+    world.db = _StoringSQLiteSession(world.db.session)
+    world.cards = cards
+    world.set_record = set_record
+    return world
+
+
+def _store_week_one_pick(
+    world: SimpleNamespace, card: CardPrinting, quantity: int = 1
+) -> SeasonCardPoolEntry:
+    """The owner's saved week 1 Weekly Add pick and the pool row it made."""
+    owner = world.owner.id
+    entry = _pool_entry(
+        season_id=world.season.id, user_id=owner, card_printing_id=card.id, quantity=quantity
+    )
+    _store(
+        world,
+        entry,
+        SeasonCardPoolWeeklyIntakeEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=owner,
+            week_number=1,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=quantity,
+            entry_type="player_add",
+            created_by_user_id=owner,
+            created_at=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+        ),
+    )
+    return entry
+
+
+def _store_season_deck(
+    world: SimpleNamespace, name: str, *cards: CardPrinting, user_id: uuid.UUID | None = None
+) -> SeasonDeck:
+    deck = SeasonDeck(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        user_id=user_id or world.owner.id,
+        name=name,
+        sort_order=0,
+        created_at=datetime(2026, 5, 30, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 5, 30, 12, 0, tzinfo=UTC),
+    )
+    _store(world, deck)
+    _store(
+        world,
+        *[
+            SeasonDeckCard(
+                id=uuid.uuid4(),
+                season_deck_id=deck.id,
+                card_printing_id=card.id,
+                created_at=datetime(2026, 5, 30, 12, minute, tzinfo=UTC),
+            )
+            for minute, card in enumerate(cards)
+        ],
+    )
+    return deck
+
+
+def _deck_rows(world: SimpleNamespace, deck: SeasonDeck) -> list[tuple[uuid.UUID, str]]:
+    """The deck's copies, oldest first: (row id, collector number)."""
+    world.db.session.expire_all()
+    rows = world.db.session.execute(
+        select(SeasonDeckCard.id, CardPrinting.collector_number)
+        .join(CardPrinting, CardPrinting.id == SeasonDeckCard.card_printing_id)
+        .where(SeasonDeckCard.season_deck_id == deck.id)
+        .order_by(SeasonDeckCard.created_at)
+    ).all()
+    return [(row_id, collector_number) for row_id, collector_number in rows]
+
+
+def _deck_cards(world: SimpleNamespace, deck: SeasonDeck) -> list[str]:
+    return [collector_number for _, collector_number in _deck_rows(world, deck)]
+
+
+def _deck_updated_at(world: SimpleNamespace, deck: SeasonDeck) -> datetime:
+    world.db.session.expire_all()
+    # SQLite gives back the stored time without its zone.
+    return cast(SeasonDeck, world.db.session.get(SeasonDeck, deck.id)).updated_at.replace(
+        tzinfo=None
+    )
+
+
+def _deck_audits(world: SimpleNamespace) -> list[tuple[str, uuid.UUID | None, dict[str, Any]]]:
+    return [
+        (log.action, log.resource_id, log.metadata_json)
+        for log in world.db.added
+        if isinstance(log, AuditLog) and log.action.startswith("season_deck.")
+    ]
+
+
+def _save_week_one(
+    world: SimpleNamespace, *picks: tuple[CardPrinting, CardFinish, int]
+) -> card_pool_services.WeeklySubmission:
+    return asyncio.run(
+        card_pool_services.upsert_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.owner.id,
+            week_number=1,
+            items=[
+                {"card_printing_id": card.id, "finish": finish, "quantity": quantity}
+                for card, finish, quantity in picks
+            ],
+            request_id="weekly-add-335",
+            now=_IN_WEEK_ONE,
+        )
+    )
+
+
+def test_a_weekly_add_removal_deletes_the_pool_row_and_keeps_the_intake_ledger() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    first_row = _store_week_one_pick(world, card, 2)
+
+    _save_week_one(world)
+
+    assert _stored_quantities(world) == {}
+    assert _pool_rows(_read_pool(world, owner_id=world.owner.id)) == []
+    # A regular-season snapshot taken now leaves the card out.
+    assert (
+        asyncio.run(season_snapshots._load_card_pool_rows(world.db, season_id=world.season.id))
+        == []
+    )
+    # The ledger keeps the pick and its removal.
+    assert sorted(
+        entry.quantity_delta
+        for entry in world.db.session.scalars(select(SeasonCardPoolWeeklyIntakeEntry)).all()
+    ) == [-2, 2]
+
+    # Picking the card again makes a new row.
+    _save_week_one(world, (card, CardFinish.NONFOIL, 1))
+
+    rows = world.db.session.scalars(select(SeasonCardPoolEntry)).all()
+    assert [(row.quantity, row.id == first_row.id) for row in rows] == [(1, False)]
+
+
+def test_a_pool_edit_to_zero_deletes_the_row_and_the_owners_deck_copies() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    _store_week_one_pick(world, card, 1)
+    deck = _store_season_deck(world, "Deck X", card)
+
+    result = asyncio.run(
+        update_card_pool_entry(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.viewer.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=world.owner.id,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity=0,
+            request_id="pool-edit-335",
+            now=_IN_WEEK_ONE,
+        )
+    )
+
+    assert result.entry.quantity == 0
+    assert _stored_quantities(world) == {}
+    assert _deck_cards(world, deck) == []
+    assert _deck_updated_at(world, deck) == _IN_WEEK_ONE.replace(tzinfo=None)
+    assert _deck_audits(world) == [
+        (
+            "season_deck.unowned_cards_removed",
+            deck.id,
+            {"owner_user_id": str(world.owner.id), "card_printing_id": str(card.id), "count": 1},
+        )
+    ]
+    assert world.db.commit_count == 1
+
+
+def test_a_pool_edit_in_an_archived_season_leaves_its_decks_alone() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    _store_week_one_pick(world, card, 1)
+    deck = _store_season_deck(world, "Deck X", card)
+    world.season.status = SeasonStatus.ARCHIVED
+    world.db.session.commit()
+
+    asyncio.run(
+        update_card_pool_entry(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.viewer.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=world.owner.id,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity=0,
+            now=_IN_WEEK_ONE,
+        )
+    )
+
+    assert _deck_cards(world, deck) == ["1"]
+    assert _deck_audits(world) == []
+
+
+def test_a_commissioner_weekly_adjustment_also_updates_the_owners_decks() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    _store_week_one_pick(world, card, 2)
+    deck = _store_season_deck(world, "Deck X", card, card)
+
+    asyncio.run(
+        record_commissioner_weekly_adjustment(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.viewer.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=world.owner.id,
+            week_number=1,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=-1,
+            now=_AFTER_WEEK_ONE,
+        )
+    )
+
+    assert _deck_cards(world, deck) == ["1"]
+
+
+def test_a_finish_swap_in_the_weekly_add_leaves_season_decks_alone() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    _store_week_one_pick(world, card, 1)
+    deck = _store_season_deck(world, "Deck X", card)
+
+    result = _save_week_one(world, (card, CardFinish.FOIL, 1))
+
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.FOIL): 1}
+    # The deck copy now stands for the foil.
+    assert _deck_cards(world, deck) == ["1"]
+    assert _deck_updated_at(world, deck) == datetime(2026, 5, 30, 12, 0)
+    assert _deck_audits(world) == []
+    assert result.deck_changes == ()
+
+
+def test_a_printing_swap_moves_the_deck_copy_and_the_vault_copy_to_the_new_printing() -> None:
+    world = _swap_world(printings=2)
+    first, second = world.cards
+    owner = world.owner.id
+    _store_week_one_pick(world, first, 1)
+    _store(world, _profile_entry(user_id=owner, card_printing_id=first.id, season_floor_quantity=1))
+    deck = _store_season_deck(world, "Deck X", first)
+
+    result = _save_week_one(world, (second, CardFinish.NONFOIL, 1))
+
+    # Same number of Card A copies, so the copy limit sees the same group.
+    assert _deck_cards(world, deck) == ["2"]
+    assert _deck_updated_at(world, deck) == _IN_WEEK_ONE.replace(tzinfo=None)
+    assert _deck_audits(world) == [
+        (
+            "season_deck.cards_replaced",
+            deck.id,
+            {
+                "owner_user_id": str(owner),
+                "from_card_printing_id": str(first.id),
+                "to_card_printing_id": str(second.id),
+                "count": 1,
+            },
+        )
+    ]
+    response = vault_schemas.WeeklySubmissionSaveEnvelope.from_result(result).model_dump(
+        mode="json"
+    )
+    assert response["deck_changes"] == [
+        {
+            "deck_id": str(deck.id),
+            "deck_name": "Deck X",
+            "kind": "replaced",
+            "card_name": "Card A",
+            "from_card_printing_id": str(first.id),
+            "to_card_printing_id": str(second.id),
+            "count": 1,
+        }
+    ]
+    # The Vault's season copy follows the swap too.
+    assert [
+        (entry.card_printing_id, entry.season_floor_quantity)
+        for entry in world.db.session.scalars(select(ProfileVaultEntry)).all()
+    ] == [(second.id, 1)]
+
+
+def test_a_printing_swap_of_one_of_two_copies_leaves_one_of_each() -> None:
+    world = _swap_world(printings=2)
+    first, second = world.cards
+    _store_week_one_pick(world, first, 2)
+    deck = _store_season_deck(world, "Deck X", first, first)
+
+    _save_week_one(world, (first, CardFinish.NONFOIL, 1), (second, CardFinish.NONFOIL, 1))
+
+    # The newer copy moves.
+    assert _deck_cards(world, deck) == ["1", "2"]
+
+
+def test_a_printing_added_in_the_same_save_replaces_before_an_older_owned_printing() -> None:
+    world = _swap_world(printings=3)
+    first, second, third = world.cards
+    _store_week_one_pick(world, first, 1)
+    # Owned from before, with room in the deck and the lowest pool row id.
+    older = _pool_entry(
+        season_id=world.season.id, user_id=world.owner.id, card_printing_id=third.id, quantity=1
+    )
+    older.id = uuid.UUID(int=1)
+    _store(world, older)
+    deck = _store_season_deck(world, "Deck X", first)
+
+    _save_week_one(world, (second, CardFinish.NONFOIL, 1))
+
+    assert _deck_cards(world, deck) == ["2"]
+
+
+def test_without_a_same_save_printing_the_owned_printing_with_the_lowest_row_id_replaces() -> None:
+    world = _swap_world(printings=3)
+    first, second, third = world.cards
+    _store_week_one_pick(world, first, 1)
+    for card, row_id in ((second, 2), (third, 1)):
+        entry = _pool_entry(
+            season_id=world.season.id, user_id=world.owner.id, card_printing_id=card.id, quantity=1
+        )
+        entry.id = uuid.UUID(int=row_id)
+        _store(world, entry)
+    deck = _store_season_deck(world, "Deck X", first)
+
+    _save_week_one(world)
+
+    assert _deck_cards(world, deck) == ["3"]
+
+
+def test_a_printing_swap_moves_the_copies_in_every_deck_that_used_it() -> None:
+    world = _swap_world(printings=2)
+    first, second = world.cards
+    _store_week_one_pick(world, first, 1)
+    deck_x = _store_season_deck(world, "Deck X", first)
+    deck_y = _store_season_deck(world, "Deck Y", first)
+
+    result = _save_week_one(world, (second, CardFinish.NONFOIL, 1))
+
+    assert (_deck_cards(world, deck_x), _deck_cards(world, deck_y)) == (["2"], ["2"])
+    assert [(change.deck_name, change.kind) for change in result.deck_changes] == [
+        ("Deck X", "replaced"),
+        ("Deck Y", "replaced"),
+    ]
+
+
+def test_a_card_removed_altogether_leaves_the_owners_season_decks_and_vault() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    owner = world.owner.id
+    _store_week_one_pick(world, card, 1)
+    other = _card_record(world.set_record.id, name="Card B", search_name="card b", cmc=None)
+    plains = _basic_land(world.set_record, "Plains", "250")
+    _store(world, other, plains)
+    _store_week_one_pick(world, other, 1)
+    _store(
+        world,
+        _profile_entry(user_id=owner, card_printing_id=card.id, season_floor_quantity=1),
+        _profile_entry(
+            user_id=owner, card_printing_id=other.id, personal_quantity=1, season_floor_quantity=1
+        ),
+    )
+    deck_x = _store_season_deck(world, "Deck X", card, plains, plains)
+    deck_y = _store_season_deck(world, "Deck Y", other, card)
+    viewer_deck = _store_season_deck(world, "Deck X", card, user_id=world.viewer.id)
+    vault_deck = ProfileDeck(
+        id=uuid.uuid4(), user_id=owner, name="Vault Deck", minimum_legal_card_count=40
+    )
+    _store(world, vault_deck)
+    _store(
+        world,
+        ProfileDeckCard(id=uuid.uuid4(), profile_deck_id=vault_deck.id, card_printing_id=card.id),
+    )
+
+    result = _save_week_one(world)
+
+    # Basic lands stay, as included basic lands have no pool rows (#333).
+    assert _deck_cards(world, deck_x) == ["250", "250"]
+    assert _deck_cards(world, deck_y) == []
+    assert [
+        (change.deck_name, change.kind, change.card_name, change.to_card_printing_id, change.count)
+        for change in result.deck_changes
+    ] == [
+        ("Deck X", "removed", "Card A", None, 1),
+        ("Deck Y", "removed", "Card A", None, 1),
+        ("Deck Y", "removed", "Card B", None, 1),
+    ]
+    assert [(action, resource_id) for action, resource_id, _ in _deck_audits(world)] == [
+        ("season_deck.unowned_cards_removed", deck_x.id),
+        ("season_deck.unowned_cards_removed", deck_y.id),
+        ("season_deck.unowned_cards_removed", deck_y.id),
+    ]
+    # Another player's season deck and the owner's Vault deck keep the card.
+    assert _deck_cards(world, viewer_deck) == ["1"]
+    assert world.db.session.scalars(select(ProfileDeckCard.card_printing_id)).all() == [card.id]
+    # The Vault drops the season copies; a personal copy stays.
+    assert [
+        (entry.card_printing_id, entry.personal_quantity, entry.season_floor_quantity)
+        for entry in world.db.session.scalars(select(ProfileVaultEntry)).all()
+    ] == [(other.id, 1, 0)]
+
+
+def test_a_pool_drop_with_no_replacement_removes_only_the_newest_extra_copies() -> None:
+    world = _swap_world(printings=1)
+    (card,) = world.cards
+    _store_week_one_pick(world, card, 3)
+    deck = _store_season_deck(world, "Deck X", card, card, card)
+    before = _deck_rows(world, deck)
+
+    _save_week_one(world, (card, CardFinish.NONFOIL, 2))
+
+    assert _deck_rows(world, deck) == before[:2]
+    assert [metadata["count"] for _, _, metadata in _deck_audits(world)] == [1]

@@ -71,7 +71,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.standings import is_standings_participant
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
-from app.modules.vault.services import _load_allowed_season_set_ids
+from app.modules.vault.services import _load_allowed_season_set_ids, _lock_owner_intake
 
 SEASON_DECK_EXPORT_SUFFIX = " (Season Copy)"
 
@@ -952,6 +952,9 @@ async def save_season_deck_cards(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
+        # The first lock, before the deck and ownership reads: a pool save holds it while it
+        # fits this owner's decks, so this save waits and then sees the pool it left (#335).
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         deck = await _load_season_deck(
             db,
             season_id=season.id,
@@ -1124,6 +1127,9 @@ async def copy_season_deck(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
+        # The first lock, as in save_season_deck_cards: the copies come from rows a pool save
+        # may be fitting to the owner's pool (#335).
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         source = await _load_season_deck(
             db,
             season_id=season.id,
