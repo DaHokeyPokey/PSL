@@ -1514,6 +1514,51 @@ def test_list_card_pool_pages_through_the_stored_rows_then_the_included_basic_la
     ]
 
 
+def test_list_card_pool_pages_mix_stored_rows_and_included_basic_lands() -> None:
+    set_record = _set_record()
+    stored_cards = [
+        _card_record(set_record.id, cmc=None, name=name, search_name=name.casefold())
+        for name in ("Alpha Card", "Beta Card", "Gamma Card")
+    ]
+    world = _pool_world(
+        set_record,
+        cards=(
+            *stored_cards,
+            _basic_land(set_record, "Plains", "272"),
+            _basic_land(set_record, "Island", "273"),
+            _basic_land(set_record, "Forest", "276"),
+        ),
+    )
+    _store(
+        world,
+        *(
+            _pool_entry(season_id=world.season.id, user_id=world.owner.id, card_printing_id=card.id)
+            for card in stored_cards
+        ),
+    )
+    whole_pool = _read_pool(world, owner_id=world.owner.id)
+
+    pages = {
+        offset: _read_pool(world, owner_id=world.owner.id, limit=2, offset=offset)
+        for offset in (0, 2, 4, 6, 99)
+    }
+
+    assert {
+        offset: ([(row[0], row[4]) for row in _pool_rows(page)], page["pagination"]["has_more"])
+        for offset, page in pages.items()
+    } == {
+        0: ([("Alpha Card", False), ("Beta Card", False)], True),
+        2: ([("Gamma Card", False), ("Forest", True)], True),
+        4: ([("Island", True), ("Plains", True)], False),
+        6: ([], False),
+        99: ([], False),
+    }
+    # Together the pages hold the whole pool once each, in order.
+    paged_ids = [item["id"] for page in pages.values() for item in page["items"]]
+    assert paged_ids == [item["id"] for item in whole_pool["items"]]
+    assert len(set(paged_ids)) == 6
+
+
 def _fallback_world() -> SimpleNamespace:
     primary_set = _set_record(code="stt", name="Star Trek", released_at=date(2026, 11, 14))
     foundations = _set_record(

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import Delete
 
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -1018,6 +1019,72 @@ def test_save_season_deck_cards_rejects_a_fallback_set_card_that_is_not_a_basic_
 
     assert exc_info.value.code == "card_not_in_selected_set"
     assert db.commit_count == 1
+    assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("plains_set_role", "type_line", "season_sets_have_basic_lands"),
+    [
+        pytest.param("unrelated", "Basic Land — Plains", False, id="unrelated-set-plains"),
+        pytest.param("fallback", "Basic Land — Plains", True, id="season-sets-have-basic-lands"),
+        pytest.param("fallback", "Basic Snow Land — Plains", False, id="fallback-set-snow-basic"),
+    ],
+)
+def test_save_season_deck_cards_rejects_a_basic_land_no_pool_includes(
+    plains_set_role: str, type_line: str, season_sets_have_basic_lands: bool
+) -> None:
+    user_id = uuid.uuid4()
+    selected_set, fallback_set, unrelated_set = make_set(), make_set(), make_set()
+    season = make_season(selected_set_id=selected_set.id, created_by_user_id=user_id)
+    membership = make_participant(season_id=season.id, user_id=user_id)
+    deck = make_season_deck(season_id=season.id, user_id=user_id)
+    shock = make_card(selected_set.id, name="Shock", collector_number="7")
+    saved_shock = SeasonDeckCard(
+        id=uuid.uuid4(),
+        season_deck_id=deck.id,
+        card_printing_id=shock.id,
+        created_at=datetime(2026, 6, 5, 12, 0, tzinfo=UTC),
+    )
+    plains_set = fallback_set if plains_set_role == "fallback" else unrelated_set
+    plains = make_card(plains_set.id, name="Plains", collector_number="272", type_line=type_line)
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [membership],
+            [deck],
+            [(saved_shock, shock, selected_set)],
+            [(plains, plains_set)],
+            [],
+            # A basic land in the season's own sets, or none.
+            [uuid.uuid4()] if season_sets_have_basic_lands else [],
+            [fallback_set],
+        ]
+    )
+
+    with pytest.raises(deck_services.SeasonDeckValidationError) as exc_info:
+        asyncio.run(
+            deck_services.save_season_deck_cards(
+                db,
+                season_id=season.id,
+                actor_user_id=user_id,
+                deck_id=deck.id,
+                cards=[
+                    deck_services.ProfileDeckSaveCard(
+                        selected_card_id=saved_shock.id, card_printing_id=shock.id
+                    ),
+                    deck_services.ProfileDeckSaveCard(
+                        selected_card_id=None, card_printing_id=plains.id
+                    ),
+                ],
+                request_id="req-season-save-basic-outside-pool",
+                now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
+            )
+        )
+
+    assert exc_info.value.code == "card_not_in_selected_set"
+    # The deck keeps its saved Shock and gains nothing.
+    assert not [value for value in db.added if isinstance(value, SeasonDeckCard)]
+    assert not [statement for statement in db.executed_statements if isinstance(statement, Delete)]
     assert db.rollback_count == 1
 
 

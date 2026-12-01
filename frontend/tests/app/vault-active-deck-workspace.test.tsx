@@ -1142,4 +1142,22 @@ describe("Season Pool ownership", () => {
     const summary = buildSeasonDeckDraftSummary(deckCards, 40, ownedQuantityByCardId, null);
     expect(summary.hasOwnershipWarnings).toBe(warned);
   });
+
+  it("keeps the ownership and copy-limit warnings on snow basics, which no pool includes", () => {
+    const entry = boltPoolEntry("nonfoil");
+    const snowPlains = ownedVaultCardFromSeasonCardPoolEntry({
+      ...entry,
+      card: { ...entry.card, id: "snow-covered-plains-khm-276", name: "Snow-Covered Plains", typeLine: "Basic Snow Land — Plains" }
+    });
+    const deckCards = Array.from({ length: 3 }, () => ({
+      card: deckCardSummaryFromVaultCard(snowPlains),
+      selectedCardId: null
+    }));
+
+    // One copy owned, copy limit two.
+    const summary = buildSeasonDeckDraftSummary(deckCards, 40, buildOwnedQuantityByCardIdMap([snowPlains]), 2);
+
+    expect(summary.hasOwnershipWarnings).toBe(true);
+    expect(summary.hasCopyLimitWarnings).toBe(true);
+  });
 });
