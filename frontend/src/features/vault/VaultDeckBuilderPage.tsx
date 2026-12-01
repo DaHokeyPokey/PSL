@@ -572,6 +572,10 @@ export function VaultDeckBuilderPage({
     }
     if (changedDeckIds.length > 0) {
       // The save moved or removed copies in these decks (#335): each loads again, the open one now.
+      // Any load of them sent before the save is stale, open deck or not.
+      for (const deckId of changedDeckIds) {
+        deckDetailRequestRef.current[deckId] = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
+      }
       setDecks((currentDecks) =>
         currentDecks.map((deck) =>
           changedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
@@ -579,6 +583,9 @@ export function VaultDeckBuilderPage({
       );
       if (activeDeckId && changedDeckIds.includes(activeDeckId)) {
         void ensureDeckDetailLoaded(activeDeckId, { reload: true });
+      } else if (!activeDeckId || activeDeck?.isLoaded) {
+        // A loaded or absent open deck has no load of its own out: the flag can only wait on loads made stale here.
+        setIsLoadingActiveDeck(false);
       }
     }
   // Runs only when the season page asks for a reload, not on every pool or session change.
