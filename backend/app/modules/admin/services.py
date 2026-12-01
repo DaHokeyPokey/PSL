@@ -23,7 +23,7 @@ from app.modules.auth.models import (
     RolePermission,
     UserRole,
 )
-from app.modules.auth.passwords import hash_password
+from app.modules.auth.passwords import hash_password, run_password_work
 from app.modules.auth.services import (
     INVITE_PLACEHOLDER_USERNAME_PREFIX,
     AuthRequestContext,
@@ -423,7 +423,9 @@ async def create_account_invite(
                 email=normalized_email,
                 username=placeholder_username,
                 display_name=None,
-                password_hash=hash_password(_placeholder_invite_password()),
+                password_hash=await run_password_work(
+                    hash_password, _placeholder_invite_password()
+                ),
                 status=UserStatus.PENDING_VERIFICATION,
             )
             db.add(user)

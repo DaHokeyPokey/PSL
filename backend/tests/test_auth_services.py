@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -22,6 +24,7 @@ from app.modules.audit.service import (
     redact_metadata,
     write_audit_event,
 )
+from app.modules.auth import passwords as auth_passwords
 from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
@@ -419,6 +422,238 @@ def test_login_missing_user_runs_password_verification_for_timing(
         )
 
     assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
+
+
+_HELD_WORK_FAILSAFE_SECONDS = 5.0
+
+
+class _SentinelPasswordWorkError(Exception):
+    pass
+
+
+class _HeldPasswordWork:
+    """Fake Argon2 call that holds its worker thread until the test releases it."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.error = error
+
+    def __call__(self, value: str) -> str:
+        self.started.set()
+        if not self.release.wait(timeout=_HELD_WORK_FAILSAFE_SECONDS):
+            raise TimeoutError("held password work was never released")
+        if self.error is not None:
+            raise self.error
+        return value
+
+
+async def _wait_until_set(event: threading.Event) -> None:
+    deadline = time.monotonic() + _HELD_WORK_FAILSAFE_SECONDS
+    while not event.is_set():
+        if time.monotonic() > deadline:
+            pytest.fail("timed out waiting for password work to start")
+        await asyncio.sleep(0.001)
+
+
+def _use_fresh_password_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fresh semaphore: an asyncio.Semaphore binds to the first event loop that waits on it.
+    monkeypatch.setattr(
+        auth_passwords,
+        "_password_hash_slots",
+        asyncio.Semaphore(auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY),
+    )
+
+
+def test_login_password_check_does_not_block_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verify_started = threading.Event()
+    release_verify = threading.Event()
+    calls: list[tuple[str, str]] = []
+    released_by_test: list[bool] = []
+
+    def held_verify_password(password_hash: str, password: str) -> bool:
+        calls.append((password_hash, password))
+        verify_started.set()
+        released_by_test.append(release_verify.wait(timeout=_HELD_WORK_FAILSAFE_SECONDS))
+        return False
+
+    monkeypatch.setattr(auth_services, "verify_password", held_verify_password)
+
+    async def other_request() -> str:
+        await asyncio.sleep(0)
+        return "served"
+
+    async def run_login() -> None:
+        try:
+            login_task = asyncio.create_task(
+                auth_services.login_user(
+                    cast(AsyncSession, FakeSession()),
+                    identifier="missing@example.com",
+                    password="Wrong1!",
+                )
+            )
+            await _wait_until_set(verify_started)
+
+            served = await asyncio.wait_for(
+                other_request(),
+                timeout=_HELD_WORK_FAILSAFE_SECONDS,
+            )
+
+            assert served == "served"
+            assert released_by_test == []
+            assert not login_task.done()
+            release_verify.set()
+            with pytest.raises(auth_services.InvalidCredentialsError):
+                await login_task
+        finally:
+            release_verify.set()
+
+    asyncio.run(run_login())
+
+    assert released_by_test == [True]
+    assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
+
+
+def test_password_work_runs_at_most_four_at_once_and_queues_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_fresh_password_slots(monkeypatch)
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+
+    def slow_hash(value: str) -> str:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return f"hashed-{value}"
+
+    async def run_all() -> list[str]:
+        return await asyncio.gather(
+            *(auth_passwords.run_password_work(slow_hash, str(index)) for index in range(10))
+        )
+
+    results = asyncio.run(run_all())
+
+    assert auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY == 4
+    assert peak == 4
+    assert results == [f"hashed-{index}" for index in range(10)]
+
+
+def test_password_work_cancelled_caller_retains_capacity_until_worker_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_fresh_password_slots(monkeypatch)
+    limit = auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY
+    running = [_HeldPasswordWork() for _ in range(limit)]
+    cancelled_waiter = _HeldPasswordWork()
+    queued = _HeldPasswordWork()
+    refill = [_HeldPasswordWork() for _ in range(limit)]
+
+    async def scenario() -> None:
+        try:
+            running_tasks = [
+                asyncio.create_task(auth_passwords.run_password_work(work, f"running-{index}"))
+                for index, work in enumerate(running)
+            ]
+            for work in running:
+                await _wait_until_set(work.started)
+
+            # Cancelled while still waiting for a slot: it gives up its place and takes no slot.
+            waiter_task = asyncio.create_task(
+                auth_passwords.run_password_work(cancelled_waiter, "waiter")
+            )
+            await asyncio.sleep(0)
+            waiter_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter_task
+
+            queued_task = asyncio.create_task(
+                auth_passwords.run_password_work(queued, "queued")
+            )
+            running_tasks[0].cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await running_tasks[0]
+            await asyncio.sleep(0.05)
+            assert not queued.started.is_set()
+
+            running[0].release.set()
+            await _wait_until_set(queued.started)
+            assert not cancelled_waiter.started.is_set()
+
+            for work in [*running[1:], queued]:
+                work.release.set()
+            assert await asyncio.gather(*running_tasks[1:], queued_task) == [
+                *(f"running-{index}" for index in range(1, limit)),
+                "queued",
+            ]
+
+            # Every slot came back: a full set of new calls runs at once.
+            refill_tasks = [
+                asyncio.create_task(auth_passwords.run_password_work(work, f"refill-{index}"))
+                for index, work in enumerate(refill)
+            ]
+            for work in refill:
+                await _wait_until_set(work.started)
+            for work in refill:
+                work.release.set()
+            await asyncio.gather(*refill_tasks)
+        finally:
+            for work in [*running, cancelled_waiter, queued, *refill]:
+                work.release.set()
+
+    asyncio.run(scenario())
+
+
+def test_password_work_failure_propagates_and_unblocks_queued_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_fresh_password_slots(monkeypatch)
+    limit = auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY
+    held = [_HeldPasswordWork() for _ in range(limit - 1)]
+    failing = _HeldPasswordWork(error=_SentinelPasswordWorkError("argon2 failed"))
+    queued = _HeldPasswordWork()
+
+    async def scenario() -> None:
+        try:
+            held_tasks = [
+                asyncio.create_task(auth_passwords.run_password_work(work, f"held-{index}"))
+                for index, work in enumerate(held)
+            ]
+            failing_task = asyncio.create_task(
+                auth_passwords.run_password_work(failing, "failing")
+            )
+            for work in [*held, failing]:
+                await _wait_until_set(work.started)
+            queued_task = asyncio.create_task(
+                auth_passwords.run_password_work(queued, "queued")
+            )
+            await asyncio.sleep(0)
+            assert not queued.started.is_set()
+
+            failing.release.set()
+            with pytest.raises(_SentinelPasswordWorkError):
+                await failing_task
+            await _wait_until_set(queued.started)
+            assert not any(task.done() for task in held_tasks)
+
+            for work in [*held, queued]:
+                work.release.set()
+            assert await asyncio.gather(*held_tasks, queued_task) == [
+                *(f"held-{index}" for index in range(limit - 1)),
+                "queued",
+            ]
+        finally:
+            for work in [*held, failing, queued]:
+                work.release.set()
+
+    asyncio.run(scenario())
 
 
 def test_register_user_validates_password_policy_before_duplicate_check(
