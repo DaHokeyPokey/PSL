@@ -29,7 +29,7 @@ _AUTH_RATE_LIMIT_SCOPES = {
 }
 # Sign-in attempts per account name from any address (#338); fixed in code, not settings.
 _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
-_LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
+LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
 _LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
 _AUTH_RATE_LIMIT_CLEANUP_STATEMENT = text(
     """
@@ -235,7 +235,7 @@ async def _enforce_login_identifier_rate_limit(identifier: str, *, settings: Set
             purpose=f"{_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE}-rate-limit-identifier",
             settings=settings,
         ),
-        max_attempts=_LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS,
+        max_attempts=LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS,
         window_seconds=_LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not allowed:

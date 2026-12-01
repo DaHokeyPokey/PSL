@@ -53,6 +53,9 @@ def _config(**overrides: object) -> harness.HarnessConfig:
         ({"database_schema": "psl"}, "PSL_DATABASE_SCHEMA"),
         ({"auth_rate_limit_key": ""}, "PSL_AUTH_RATE_LIMIT_KEY"),
         ({"workers": 1}, "at least 2 workers"),
+        # The login phases reuse one probe identifier, capped at 10 attempts per account (#338).
+        ({"max_attempts": 10}, "below the fixed per-account sign-in cap of 10"),
+        ({"max_attempts": 11}, "below the fixed per-account sign-in cap of 10"),
     ],
 )
 def test_harness_refuses_unsafe_configuration_before_any_process_starts(
@@ -72,6 +75,7 @@ def test_harness_refuses_unsafe_configuration_before_any_process_starts(
         {"database_url": "postgresql+asyncpg://psl_ci:pw@localhost:5432/psl_integration"},
         {"database_url": "postgresql+asyncpg://psl_ci:pw@[::1]:5432/psl_ci"},
         {"database_schema": "psl_ci"},
+        {"max_attempts": 9},
     ],
 )
 def test_harness_accepts_loopback_throwaway_configuration(overrides: dict[str, object]) -> None:

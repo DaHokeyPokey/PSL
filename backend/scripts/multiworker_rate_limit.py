@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 
 from app.core.config import IGNORE_LOCAL_ENV_FILE_VARIABLE, quote_postgres_identifier
 from app.core.security import hash_shared_correlation_value
+from app.modules.auth.dependencies import LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -238,6 +239,14 @@ def ensure_safe_configuration(config: HarnessConfig) -> None:
     if config.max_attempts < 1 or config.window_seconds <= 0:
         raise UnsafeHarnessConfigurationError(
             "Multi-worker rate-limit harness requires a positive threshold and window."
+        )
+    # Every login phase reuses one probe identifier; at or above the per-account cap (#338)
+    # the login counts would measure that cap instead of the per-address limit.
+    if config.max_attempts >= LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS:
+        raise UnsafeHarnessConfigurationError(
+            "Multi-worker rate-limit harness requires a login threshold below the fixed "
+            f"per-account sign-in cap of {LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS} "
+            "(auth.login_identifier)."
         )
 
     try:

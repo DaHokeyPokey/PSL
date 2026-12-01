@@ -18,6 +18,10 @@ const WORKERS = Number(__ENV.K6_RATE_LIMIT_WORKERS || 4);
 const BURST = Number(__ENV.K6_RATE_LIMIT_BURST || MAX_ATTEMPTS * WORKERS * 2);
 const SCOPE = (__ENV.K6_RATE_LIMIT_SCOPE || "login").toLowerCase();
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
+// The backend's fixed per-account sign-in cap (LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS in
+// backend/app/modules/auth/dependencies.py, #338). The login probe reuses one identifier, so
+// at or above it the burst would measure that cap instead of the per-address limit.
+const LOGIN_IDENTIFIER_CAP = 10;
 
 const SCOPES = {
   login: {
@@ -48,6 +52,11 @@ if (!SCOPES[SCOPE]) {
 }
 if (!Number.isInteger(MAX_ATTEMPTS) || MAX_ATTEMPTS < 1) {
   throw new Error("K6_RATE_LIMIT_MAX_ATTEMPTS must be a positive integer");
+}
+if (SCOPE === "login" && MAX_ATTEMPTS >= LOGIN_IDENTIFIER_CAP) {
+  throw new Error(
+    `K6_RATE_LIMIT_MAX_ATTEMPTS must be below the fixed per-account sign-in cap of ${LOGIN_IDENTIFIER_CAP} for the login probe`,
+  );
 }
 if (!Number.isInteger(BURST) || BURST <= MAX_ATTEMPTS) {
   throw new Error("K6_RATE_LIMIT_BURST must exceed K6_RATE_LIMIT_MAX_ATTEMPTS");
