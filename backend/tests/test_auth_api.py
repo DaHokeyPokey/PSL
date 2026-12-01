@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Coroutine, Generator
 from datetime import UTC, datetime
@@ -10,12 +11,15 @@ from typing import Any, Never, TypeVar, cast
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from starlette.types import Message, Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.main import app
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth import dependencies as auth_dependencies
+from app.modules.auth import routes as auth_routes
 from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
     get_current_auth_context,
@@ -59,6 +63,26 @@ class CapturingEmailSender:
 
     async def send_account_action_email(self, preview: EmailPreview) -> None:
         self.sent.append(preview)
+
+
+class AuditCapturingDb(FakeDb):
+    """Stands in for a session opened by a background task; keeps the rows it is given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.added: list[object] = []
+
+    def add(self, row: object) -> None:
+        self.added.append(row)
+
+    async def flush(self) -> None:
+        return None
+
+    async def __aenter__(self) -> AuditCapturingDb:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
 
 
 class FakeAuthRateLimiter:
@@ -357,7 +381,8 @@ def test_password_reset_request_sends_preview_with_generic_response(
         assert args == (fake_db,)
         assert kwargs["email"] == "player@example.com"
         assert kwargs["reset_base_url"] == "http://localhost:5173"
-        assert kwargs["commit"] is False
+        # The service commits the token itself, so no transaction stays open across the send.
+        assert kwargs.get("commit", True) is True
         return preview
 
     monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
@@ -373,17 +398,67 @@ def test_password_reset_request_sends_preview_with_generic_response(
     assert response.status_code == 202
     assert response.json() == {"message": "If an account exists, reset instructions were sent."}
     assert sender.sent == [preview]
+    assert fake_db.rollback_count == 0
     assert "raw-reset-token-value" not in response.text
 
 
-def test_password_reset_request_keeps_generic_response_when_email_send_fails(
+def test_password_reset_request_replies_before_the_email_is_sent(
     monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    preview = EmailPreview(
+        recipient_email="player@example.com",
+        purpose=AccountActionTokenType.PASSWORD_RESET,
+        subject="Reset your PSL password",
+        action_url="http://localhost:5173/reset-password#token=raw-reset-token-value",
+        expires_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
+    )
+    reply_sent = asyncio.Event()
+    sent: list[EmailPreview] = []
+
+    class ReplyGatedEmailSender:
+        """Blocks until the reply has gone out, so a route that awaits the send first stalls."""
+
+        async def send_account_action_email(self, preview: EmailPreview) -> None:
+            await asyncio.wait_for(reply_sent.wait(), timeout=2)
+            sent.append(preview)
+
+    async def reply_recording_app(scope: Scope, receive: Receive, send: Send) -> None:
+        async def recording_send(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                reply_sent.set()
+
+        await app(scope, receive, recording_send)
+
+    async def fake_request_password_reset(*args: object, **kwargs: object) -> EmailPreview:
+        return preview
+
+    monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_email_sender] = lambda: ReplyGatedEmailSender()
+    client = TestClient(reply_recording_app)
+
+    response = client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "player@example.com"},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"message": "If an account exists, reset instructions were sent."}
+    assert sent == [preview]
+
+
+def test_password_reset_request_logs_and_audits_a_failed_send_without_changing_the_reply(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     class FailingEmailSender:
         async def send_account_action_email(self, preview: EmailPreview) -> None:
             raise EmailDeliveryError()
 
     fake_db = FakeDb()
+    audit_db = AuditCapturingDb()
     preview = EmailPreview(
         recipient_email="player@example.com",
         purpose=AccountActionTokenType.PASSWORD_RESET,
@@ -393,24 +468,38 @@ def test_password_reset_request_keeps_generic_response_when_email_send_fails(
     )
 
     async def fake_request_password_reset(*args: object, **kwargs: object) -> EmailPreview:
-        assert kwargs["commit"] is False
         return preview
 
     monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    # The send runs after the reply, so it audits through a session of its own.
+    monkeypatch.setattr(auth_routes, "get_sessionmaker", lambda: lambda: audit_db)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[get_email_sender] = lambda: FailingEmailSender()
     client = TestClient(app)
 
-    response = client.post(
-        "/api/v1/auth/password-reset/request",
-        json={"email": "player@example.com"},
-    )
+    with caplog.at_level(logging.WARNING, logger=auth_routes.__name__):
+        response = client.post(
+            "/api/v1/auth/password-reset/request",
+            json={"email": "player@example.com"},
+            headers={"x-request-id": "reset-request-1"},
+        )
 
     assert response.status_code == 202
     assert response.json() == {"message": "If an account exists, reset instructions were sent."}
-    assert fake_db.rollback_count == 1
-    assert fake_db.commit_count == 0
     assert "raw-reset-token-value" not in response.text
+    # The committed token is kept; unused, it expires.
+    assert fake_db.rollback_count == 0
+    assert len(audit_db.added) == 1
+    audit_row = audit_db.added[0]
+    assert isinstance(audit_row, AuditLog)
+    assert audit_row.action == "auth.password_reset.email_failed"
+    assert audit_row.outcome is AuditOutcome.FAILED
+    assert audit_row.request_id == "reset-request-1"
+    assert audit_row.metadata_json == {}
+    assert audit_db.commit_count == 1
+    assert "Password reset email delivery failed." in caplog.text
+    assert "player@example.com" not in caplog.text
+    assert "raw-reset-token-value" not in caplog.text
 
 
 def test_password_reset_request_unknown_email_keeps_generic_response(
@@ -421,7 +510,6 @@ def test_password_reset_request_unknown_email_keeps_generic_response(
 
     async def fake_request_password_reset(*args: object, **kwargs: object) -> None:
         assert kwargs["email"] == "missing@example.com"
-        assert kwargs["commit"] is False
         return None
 
     monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)

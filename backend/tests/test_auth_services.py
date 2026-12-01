@@ -816,6 +816,39 @@ def test_request_password_reset_invite_placeholder_is_treated_as_unknown_email(
     }
 
 
+def test_request_password_reset_disabled_account_is_treated_as_unknown_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.status = UserStatus.DISABLED
+    seen: dict[str, object] = {}
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    async def fail_create_token(*args: object, **kwargs: object) -> object:
+        raise AssertionError("a disabled account should not get a reset token")
+
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_action"] = kwargs["action"]
+        seen["account_matched"] = cast(dict[str, Any], kwargs["metadata"])["account_matched"]
+
+    monkeypatch.setattr(auth_services, "_load_user_by_identifier", fake_load_user)
+    monkeypatch.setattr(auth_services, "create_account_action_token", fail_create_token)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
+
+    preview = asyncio.run(
+        auth_services.request_password_reset(
+            cast(AsyncSession, FakeSession()),
+            email=user.email,
+            reset_base_url="http://localhost:5173",
+        )
+    )
+
+    assert preview is None
+    assert seen == {"audit_action": "auth.password_reset_request", "account_matched": False}
+
+
 def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

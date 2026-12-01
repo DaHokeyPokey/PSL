@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import logging
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
-from app.db.session import get_db_session
+from app.db.session import get_db_session, get_sessionmaker
 from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
     AuthRateLimiter,
@@ -36,6 +37,8 @@ from app.modules.auth.schemas import (
     VerifyEmailRequest,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -61,15 +64,20 @@ def _raise_api_error(exc: auth_services.AuthServiceError) -> NoReturn:
     ) from exc
 
 
-async def _send_account_email(email_sender: EmailSender, preview: EmailPreview) -> None:
+async def _send_password_reset_email(
+    email_sender: EmailSender,
+    preview: EmailPreview,
+    request_context: auth_services.AuthRequestContext,
+) -> None:
     try:
         await email_sender.send_account_action_email(preview)
-    except EmailDeliveryError as exc:
-        raise ApiError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            code="email_send_failed",
-            message="Email delivery failed.",
-        ) from exc
+    except EmailDeliveryError:
+        # The reply has gone out, so the request's session is gone; audit through a new one.
+        logger.warning("Password reset email delivery failed.")
+        async with get_sessionmaker()() as db:
+            await auth_services.record_password_reset_email_failure(
+                db, request_context=request_context
+            )
 
 
 @router.post(
@@ -138,29 +146,25 @@ async def verify_email(
 async def request_password_reset(
     payload: PasswordResetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
     email_sender: EmailSender = Depends(get_email_sender),
 ) -> MessageResponse:
+    request_context = request_context_from_request(request, settings=settings)
     try:
         preview = await auth_services.request_password_reset(
             db,
             email=payload.email,
             reset_base_url=settings.frontend_base_url,
-            request_context=request_context_from_request(request, settings=settings),
-            commit=False,
+            request_context=request_context,
         )
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
 
-    try:
-        if preview is not None:
-            await _send_account_email(email_sender, preview)
-    except ApiError:
-        await db.rollback()
-        return MessageResponse(message="If an account exists, reset instructions were sent.")
-    await db.commit()
-
+    # Sending after the reply keeps a real account's reply as fast as an unknown email's.
+    if preview is not None:
+        background_tasks.add_task(_send_password_reset_email, email_sender, preview, request_context)
     return MessageResponse(message="If an account exists, reset instructions were sent.")
 
 

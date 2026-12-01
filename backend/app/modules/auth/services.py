@@ -690,6 +690,21 @@ async def request_password_reset(
         raise
 
 
+async def record_password_reset_email_failure(
+    db: AsyncSession,
+    *,
+    request_context: AuthRequestContext | None = None,
+) -> None:
+    # No PII: the request id ties this row to the request's own audit row.
+    await _write_auth_audit(
+        db,
+        action="auth.password_reset.email_failed",
+        outcome=AuditOutcome.FAILED,
+        context=request_context,
+    )
+    await db.commit()
+
+
 async def reset_password_with_token(
     db: AsyncSession,
     *,
@@ -1075,6 +1090,7 @@ __all__ = [
     "get_authenticated_user_for_session",
     "grant_admin_role_by_identifier",
     "hash_password",
+    "record_password_reset_email_failure",
     "request_password_reset",
     "reset_password_with_token",
     "change_password",
