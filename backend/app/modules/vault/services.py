@@ -140,6 +140,15 @@ class CardPoolForbiddenError(CardPoolServiceError):
         )
 
 
+class CardPoolPlayerEditNotAllowedError(CardPoolServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=403,
+            code="card_pool_player_edit_not_allowed",
+            message="Your season pool changes only through the Weekly Add.",
+        )
+
+
 class CardPoolValidationError(CardPoolServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(status_code=422, code=code, message=message)
@@ -753,6 +762,9 @@ async def update_card_pool_entry(
                     raise CardPoolForbiddenError()
         if owner_membership is None:
             raise CardPoolNotFoundError()
+        if effective_owner_user_id == actor_user_id:
+            # Every role, admins too, changes their own pool only through the Weekly Add (#329).
+            raise CardPoolPlayerEditNotAllowedError()
 
         card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
         if card_pair is None:
@@ -825,6 +837,27 @@ async def update_card_pool_entry(
         )
         await db.commit()
         return CardPoolEntryResult(entry=entry, card=card, set_record=set_record)
+    except CardPoolPlayerEditNotAllowedError as exc:
+        await db.rollback()
+        await write_audit_event(
+            db,
+            action="card_pool.update_quantity",
+            outcome=AuditOutcome.FAILED,
+            actor_user_id=actor_user_id,
+            resource_type="user",
+            resource_id=effective_owner_user_id,
+            season_id=season_id,
+            request_id=request_id,
+            metadata={
+                "reason": exc.code,
+                "owner_user_id": str(effective_owner_user_id),
+                "card_printing_id": str(card_printing_id),
+                "finish": finish.value,
+                "quantity": quantity,
+            },
+        )
+        await db.commit()
+        raise
     except Exception:
         await db.rollback()
         raise
@@ -1368,6 +1401,7 @@ __all__ = [
     "CardPoolForbiddenError",
     "CardPoolNotFoundError",
     "CardPoolPage",
+    "CardPoolPlayerEditNotAllowedError",
     "CardPoolServiceError",
     "CardPoolValidationError",
     "WeeklyIntakeAllowance",
