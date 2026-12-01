@@ -136,8 +136,65 @@ def test_production_environment_rejects_frontend_base_url_that_is_not_an_http_or
 
 
 @pytest.mark.parametrize("environment", ["local", "development", "test"])
-def test_local_environments_accept_any_frontend_base_url(environment: str) -> None:
-    assert Settings(environment=environment, frontend_base_url="").frontend_base_url == ""
+@pytest.mark.parametrize(
+    "frontend_base_url",
+    [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://[::1]:5173",
+        "http://p1.localhost:5173",
+        "http://LOCALHOST:5173/psl",
+        "http://127.42.0.1",
+    ],
+)
+def test_local_environments_accept_loopback_frontend_base_url(
+    environment: str,
+    frontend_base_url: str,
+) -> None:
+    settings = Settings(environment=environment, frontend_base_url=frontend_base_url)
+
+    assert settings.frontend_base_url == frontend_base_url
+
+
+# A real deployment left without PSL_ENVIRONMENT would otherwise run in local mode.
+@pytest.mark.parametrize("environment", ["local", "development", "test"])
+@pytest.mark.parametrize(
+    "frontend_base_url",
+    [
+        "",
+        "   ",
+        "https://psl.example",
+        "http://localhost.psl.example:5173",
+        "http://192.168.1.10:5173",
+        "http://[::1",
+        # Browsers read "\" as "/", so both of these go to the public host psl.example.
+        r"https://psl.example\p1.localhost",
+        r"https://psl.example\@localhost",
+        "http://user@localhost:5173",
+    ],
+)
+def test_local_environments_reject_frontend_base_url_that_is_not_loopback(
+    environment: str,
+    frontend_base_url: str,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(environment=environment, frontend_base_url=frontend_base_url)
+
+    message = str(exc_info.value)
+    assert "PSL_FRONTEND_BASE_URL" in message
+    assert "PSL_ENVIRONMENT=production" in message
+    if frontend_base_url.strip():
+        _assert_not_exposed(frontend_base_url, message)
+
+
+def test_production_environment_accepts_public_frontend_base_url() -> None:
+    settings = Settings(
+        environment="production",
+        audit_correlation_key=_audit_test_secret(),
+        frontend_base_url="https://psl.example",
+    )
+
+    assert settings.frontend_base_url == "https://psl.example"
 
 
 def test_production_environment_does_not_load_local_env_file(
