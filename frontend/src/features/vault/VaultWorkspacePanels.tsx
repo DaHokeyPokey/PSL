@@ -37,6 +37,7 @@ import {
   totalCardCountLabel,
   sourceCardSelectionKey,
   vaultCardSelectionKey,
+  vaultCardSelectionLimit,
   vaultPagination,
   vaultSearchPagination,
   VaultCardFilterBar,
@@ -626,7 +627,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         cards={cards}
                         isSelected={(card) => selectedCardIds.includes(vaultCardSelectionKey(card))}
                         onAdjustQuantity={(card, delta) =>
-                          adjustSourceCardQuantity("Vault", vaultCardSelectionKey(card), delta, card.quantity)
+                          adjustSourceCardQuantity("Vault", vaultCardSelectionKey(card), delta, vaultCardSelectionLimit(card))
                         }
                         onDelete={isSeasonWorkspace ? undefined : (card) => deleteVaultCard(card.ownershipId)}
                         onDragEnd={(card) => finishSourceCardDrag("Vault", [vaultCardSelectionKey(card)])}
@@ -643,7 +644,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         }
                         order={vaultOrder}
                         selectedQuantity={(card) =>
-                          selectedSourceCardQuantity("Vault", vaultCardSelectionKey(card), card.quantity)
+                          selectedSourceCardQuantity("Vault", vaultCardSelectionKey(card), vaultCardSelectionLimit(card))
                         }
                       />
                     )
@@ -673,20 +674,20 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     isIncluded={ownedCard.isIncluded}
                     key={ownedCard.ownershipId}
                     onDecreaseQuantity={() =>
-                      adjustSourceCardQuantity("Vault", selectionId, -1, ownedCard.quantity)
+                      adjustSourceCardQuantity("Vault", selectionId, -1, vaultCardSelectionLimit(ownedCard))
                     }
                     onDelete={isSeasonWorkspace ? undefined : () => deleteVaultCard(ownedCard.ownershipId)}
                     onDragEnd={() => finishSourceCardDrag("Vault", [selectionId])}
                     onDragStart={(event) => startSourceCardDrag(event, selectionId, ownedCard, "Vault")}
                     onIncreaseQuantity={() =>
-                      adjustSourceCardQuantity("Vault", selectionId, 1, ownedCard.quantity)
+                      adjustSourceCardQuantity("Vault", selectionId, 1, vaultCardSelectionLimit(ownedCard))
                     }
                     onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
                     onSelect={setSelectedCard}
                     onSelectionChange={(isSelected) => toggleVaultCardSelection(selectionId, isSelected)}
                     selectedQuantity={
                       selectedCardIds.includes(selectionId)
-                        ? selectedSourceCardQuantity("Vault", selectionId, ownedCard.quantity)
+                        ? selectedSourceCardQuantity("Vault", selectionId, vaultCardSelectionLimit(ownedCard))
                         : undefined
                     }
                     selectionMode={selectionMode}

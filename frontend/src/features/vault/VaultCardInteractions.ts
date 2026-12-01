@@ -20,7 +20,8 @@ import {
   safeVaultPersistenceError,
   setSourceCardDragImage,
   sourceCardSelectionKey,
-  vaultCardSelectionKey
+  vaultCardSelectionKey,
+  vaultCardSelectionLimit
 } from "./VaultCardPresentation";
 import {
   normalizeSelectedCardQuantity,
@@ -230,7 +231,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
         const removalQuantity = removalByOwnershipId.get(ownedCard.ownershipId) ?? 0;
-        if (removalQuantity <= 0) {
+        // An included basic land copy is part of every Season Pool, so a drag never takes it away.
+        if (removalQuantity <= 0 || ownedCard.isIncluded) {
           return [ownedCard];
         }
 
@@ -405,7 +407,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
         return [];
       }
 
-      return repeatSelectedCard(card, selectedSourceCardQuantity("Vault", selectionId, card.quantity));
+      return repeatSelectedCard(card, selectedSourceCardQuantity("Vault", selectionId, vaultCardSelectionLimit(card)));
     });
   }
 
