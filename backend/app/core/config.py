@@ -19,7 +19,8 @@ _POSTGRES_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="PSL_", extra="ignore")
+    # hide_input_in_errors: a failed check must not print setting values (secrets) to logs.
+    model_config = SettingsConfigDict(env_prefix="PSL_", extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "Progressive Sealed League API"
     environment: str = "local"
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
     profile_avatar_storage_dir: Path = _LOCAL_ENV_FILE.parent / "profile-uploads" / "avatars"
     database_url: str | None = Field(
         default=None,
+        repr=False,
         description="PostgreSQL URL. Set PSL_DATABASE_URL when database access is needed.",
     )
     database_schema: str = Field(
@@ -73,6 +75,7 @@ class Settings(BaseSettings):
     )
     resend_api_key: str | None = Field(
         default=None,
+        repr=False,
         description="Resend API key. Must be provided by environment/secret manager, never committed.",
     )
     bootstrap_admin_email: str | None = Field(
@@ -85,6 +88,7 @@ class Settings(BaseSettings):
     )
     bootstrap_admin_password: str | None = Field(
         default=None,
+        repr=False,
         description="Initial admin password for Docker/production bootstrap. Use secrets, never commit real values.",
     )
     bootstrap_admin_display_name: str | None = Field(
