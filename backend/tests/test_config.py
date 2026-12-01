@@ -107,6 +107,37 @@ def test_production_environment_rejects_missing_or_blank_audit_correlation_key(
         )
 
 
+@pytest.mark.parametrize(
+    "frontend_base_url",
+    [
+        "",
+        "   ",
+        "not-a-url",
+        "ftp://psl.example.test",
+        "https://psl.example.test/season",
+        "https://psl.example.test/?next=1",
+    ],
+)
+def test_production_environment_rejects_frontend_base_url_that_is_not_an_http_origin(
+    frontend_base_url: str,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(
+            environment="production",
+            audit_correlation_key=_audit_test_secret(),
+            frontend_base_url=frontend_base_url,
+        )
+
+    assert "PSL_FRONTEND_BASE_URL" in str(exc_info.value)
+    if frontend_base_url.strip():
+        _assert_not_exposed(frontend_base_url, str(exc_info.value))
+
+
+@pytest.mark.parametrize("environment", ["local", "development", "test"])
+def test_local_environments_accept_any_frontend_base_url(environment: str) -> None:
+    assert Settings(environment=environment, frontend_base_url="").frontend_base_url == ""
+
+
 def test_production_environment_does_not_load_local_env_file(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

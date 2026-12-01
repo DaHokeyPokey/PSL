@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from starlette.types import Message
 
 from app import main as app_main
+from app.core import config
 from app.core.config import Settings
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
@@ -181,6 +182,41 @@ def test_production_security_headers_include_hsts(
 
 
 @pytest.mark.parametrize(
+    ("client_base_url", "origin", "expected_status"),
+    [
+        ("https://evil.example", "https://evil.example", 403),
+        ("http://testserver", "http://testserver", 403),
+        ("https://evil.example", "https://psl.example.test", 405),
+    ],
+)
+def test_production_csrf_trusts_only_the_configured_frontend_origin(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    client_base_url: str,
+    origin: str,
+    expected_status: int,
+) -> None:
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(
+            environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+            frontend_base_url="https://psl.example.test",
+        ),
+    )
+    production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
+    client = TestClient(production_app, base_url=client_base_url, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.post("/healthz", headers={"Origin": origin})
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        assert response.json()["error"]["code"] == "csrf_origin_forbidden"
+
+
+@pytest.mark.parametrize(
     ("headers", "expected_status"),
     [
         ({"Origin": "http://testserver"}, 405),
@@ -290,7 +326,7 @@ def test_normalized_origin_rejects_non_origin_values(
     value: str,
     expected: str | None,
 ) -> None:
-    assert app_main._normalized_origin(value) == expected
+    assert config.normalized_origin(value) == expected
 
 
 def test_not_found_error_shape() -> None:
