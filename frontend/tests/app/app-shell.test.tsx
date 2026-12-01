@@ -218,6 +218,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-psl-theme");
+  document.documentElement.removeAttribute("data-theme");
   vi.restoreAllMocks();
 });
 
@@ -255,6 +256,22 @@ describe("AppShell", () => {
     renderProfileShell();
 
     expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
+  });
+
+  // Bulma follows the device's light/dark setting unless <html> carries its data-theme attribute.
+  it("pins Bulma's color scheme to the PSL theme after the app renders", () => {
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  });
+
+  it("pins Bulma's dark color scheme in index.html before the app loads", () => {
+    const indexHtml = readFileSync("index.html", "utf-8");
+
+    expect(indexHtml).toMatch(/<html\b[^>]*\sdata-theme="dark"[^>]*>/);
   });
 
   it("makes the current season the clear Home focal action", async () => {
