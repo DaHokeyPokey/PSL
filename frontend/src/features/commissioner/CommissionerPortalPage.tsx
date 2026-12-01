@@ -875,10 +875,11 @@ function DashboardScheduleSection({
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
   const visibleWeek = weeks[safePageIndex];
   const weekWarnings = scheduleWeekWarnings(visibleWeek?.matches ?? [], schedule?.participants ?? []);
-  // A fixture can include someone the member list hides, such as an opted-out commissioner.
+  // The roster or a fixture can include someone the member list hides, such as an opted-out commissioner.
   const playerOptions = [
     ...new Map([
       ...members.map((member): [string, string] => [member.user.id, member.user.username]),
+      ...(schedule?.participants ?? []).map((player): [string, string] => [player.id, player.username]),
       ...(schedule?.matches ?? [])
         .flatMap((match) => [match.playerOne, match.playerTwo])
         .flatMap((player): [string, string][] => (player ? [[player.id, player.username]] : []))
