@@ -31,7 +31,12 @@ export type WeeklyAddDraftItem = {
   quantity: number;
 };
 
+// Keyed by weeklyAddPickKey, so one card can be picked in more than one finish (#334).
 export type WeeklyAddDraft = Record<string, WeeklyAddDraftItem>;
+
+export function weeklyAddPickKey(cardId: string, finish: CardFinish): string {
+  return `${cardId}:${finish}`;
+}
 
 const NO_FILTERS: VaultCardFilterSnapshot = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
 // The import review's page size, so both tables page alike.
@@ -109,49 +114,91 @@ export function WeeklyAddVault({
     seasonSets?.length === 0
       ? "Season sets are unavailable."
       : (searchError ?? (results ? "No cards match this search." : "Loading cards."));
-  const picks = Object.values(draftItems);
+  const picks = Object.entries(draftItems);
   // Removing picks can shrink the list below the current page.
   const currentPicksPage = Math.min(picksPage, Math.max(Math.ceil(picks.length / PICKS_PAGE_SIZE) - 1, 0));
   const firstPick = currentPicksPage * PICKS_PAGE_SIZE;
   const pagePicks = picks.slice(firstPick, firstPick + PICKS_PAGE_SIZE);
 
-  function isSelected(cardId: string) {
-    return (draftItems[cardId]?.quantity ?? 0) > 0;
+  // The card's copies in every finish, as its tile shows them.
+  function cardQuantity(cardId: string) {
+    return picks.reduce((total, [, item]) => total + (item.card.id === cardId ? item.quantity : 0), 0);
   }
 
-  function updateQuantity(card: CardSearchItem, nextQuantity: (quantity: number) => number) {
+  function isSelected(cardId: string) {
+    return cardQuantity(cardId) > 0;
+  }
+
+  function updatePick(card: CardSearchItem, finish: CardFinish, nextQuantity: (quantity: number) => number) {
+    const key = weeklyAddPickKey(card.id, finish);
     onDraftItemsChange((current) => {
-      const item = current[card.id];
-      return {
-        ...current,
-        [card.id]: {
-          card: item?.card ?? card,
-          finish: item?.finish ?? preferredFinish(card.finishes),
-          quantity: Math.max(0, Math.trunc(nextQuantity(item?.quantity ?? 0)) || 0)
-        }
-      };
+      const item = current[key];
+      const quantity = Math.max(0, Math.trunc(nextQuantity(item?.quantity ?? 0)) || 0);
+      return item || quantity > 0 ? { ...current, [key]: { card: item?.card ?? card, finish, quantity } } : current;
     });
+  }
+
+  // The tile adds copies in the card's preferred finish, so a card can be picked in two finishes,
+  // and takes them from the card's first pick that has any.
+  function increaseCard(card: CardSearchItem) {
+    updatePick(card, preferredFinish(card.finishes), (quantity) => quantity + 1);
+  }
+
+  function decreaseCard(card: CardSearchItem) {
+    const pick = picks.find(([, item]) => item.card.id === card.id && item.quantity > 0)?.[1];
+    if (pick) {
+      updatePick(pick.card, pick.finish, (quantity) => quantity - 1);
+    }
   }
 
   function selectCard(card: CardSearchItem) {
-    updateQuantity(card, (quantity) => Math.max(quantity, 1));
+    if (!isSelected(card.id)) {
+      updatePick(card, preferredFinish(card.finishes), (quantity) => Math.max(quantity, 1));
+    }
   }
 
   function removeCard(cardId: string) {
-    onDraftItemsChange((current) => {
-      const next = { ...current };
-      delete next[cardId];
-      return next;
-    });
+    onDraftItemsChange((current) =>
+      Object.fromEntries(Object.entries(current).filter(([, item]) => item.card.id !== cardId))
+    );
   }
 
   // Remove deletes the row holding the focused button, so focus the next row's Remove, else the previous row's.
   // A page left empty falls back to page 1 or the empty text, so focus the card toggle instead.
-  function removePick(cardId: string, row: number) {
+  function removePick(key: string, row: number) {
     const pageEmpties = pagePicks.length === 1;
-    flushSync(() => removeCard(cardId));
+    flushSync(() =>
+      onDraftItemsChange((current) => Object.fromEntries(Object.entries(current).filter(([pickKey]) => pickKey !== key)))
+    );
     const buttons = pageEmpties ? [] : Array.from(picksBodyRef.current?.querySelectorAll("button") ?? []);
     (buttons[row] ?? buttons[row - 1] ?? cardsToggleRef.current)?.focus();
+  }
+
+  // A pick keeps its place and copies in its new finish, joining a pick already in that finish; the count stays.
+  // The row's key changes with its finish, so focus goes back to its Finish select.
+  function changePickFinish(key: string, cardId: string, finish: CardFinish) {
+    const nextKey = weeklyAddPickKey(cardId, finish);
+    flushSync(() =>
+      onDraftItemsChange((current) =>
+        Object.fromEntries(
+          Object.entries(current).flatMap(([pickKey, item]): [string, WeeklyAddDraftItem][] =>
+            pickKey === key
+              ? [[nextKey, { ...item, finish, quantity: item.quantity + (current[nextKey]?.quantity ?? 0) }]]
+              : pickKey === nextKey
+                ? []
+                : [[pickKey, item]]
+          )
+        )
+      )
+    );
+    picksBodyRef.current?.querySelector<HTMLSelectElement>(`select[data-pick-key="${nextKey}"]`)?.focus();
+  }
+
+  // Names the pick's finish when the card has another pick, so each row's controls have their own name.
+  function pickLabel(item: WeeklyAddDraftItem) {
+    return picks.filter(([, pick]) => pick.card.id === item.card.id).length > 1
+      ? `${item.card.name} (${item.finish})`
+      : item.card.name;
   }
 
   return (
@@ -260,12 +307,12 @@ export function WeeklyAddVault({
                 imageButtonLabel={`${isSelected(card.id) ? "Remove" : "Add"} ${card.name}`}
                 isSelected={isSelected(card.id)}
                 key={card.id}
-                onDecreaseQuantity={() => updateQuantity(card, (quantity) => quantity - 1)}
+                onDecreaseQuantity={() => decreaseCard(card)}
                 onDelete={() => removeCard(card.id)}
-                onIncreaseQuantity={() => updateQuantity(card, (quantity) => quantity + 1)}
+                onIncreaseQuantity={() => increaseCard(card)}
                 onSelect={() => (isSelected(card.id) ? removeCard(card.id) : selectCard(card))}
                 onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card.id))}
-                selectedQuantity={draftItems[card.id]?.quantity}
+                selectedQuantity={cardQuantity(card.id)}
                 selectionMode={true}
               />
             )}
@@ -289,26 +336,41 @@ export function WeeklyAddVault({
                 </tr>
               </thead>
               <tbody ref={picksBodyRef}>
-                {pagePicks.map((item, row) => (
-                  <tr key={item.card.id}>
+                {pagePicks.map(([key, item], row) => (
+                  <tr key={key}>
                     <td>
                       <input
-                        aria-label={`${item.card.name} quantity`}
+                        aria-label={`${pickLabel(item)} quantity`}
                         className="input is-small psl-weekly-add-quantity"
                         min="0"
-                        onChange={(event) => updateQuantity(item.card, () => Number(event.target.value))}
+                        onChange={(event) => updatePick(item.card, item.finish, () => Number(event.target.value))}
                         type="number"
                         value={item.quantity}
                       />
                     </td>
                     <td>{item.card.name}</td>
                     <td>{item.card.set.code.toUpperCase()}</td>
-                    <td>{item.finish}</td>
+                    <td>
+                      <div className="select is-small">
+                        <select
+                          aria-label={`${pickLabel(item)} finish`}
+                          data-pick-key={key}
+                          onChange={(event) => changePickFinish(key, item.card.id, event.target.value as CardFinish)}
+                          value={item.finish}
+                        >
+                          {printingFinishes(item).map((finish) => (
+                            <option key={finish} value={finish}>
+                              {finish}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </td>
                     <td>
                       <button
-                        aria-label={`Remove ${item.card.name} from Weekly Add`}
+                        aria-label={`Remove ${pickLabel(item)} from Weekly Add`}
                         className="button is-small psl-vault-toolbar-button"
-                        onClick={() => removePick(item.card.id, row)}
+                        onClick={() => removePick(key, row)}
                         type="button"
                       >
                         Remove
@@ -326,13 +388,18 @@ export function WeeklyAddVault({
   );
 }
 
-// Imported rows (#248) add to the picks already there; a new pick takes the row's finish hint when its printing has it.
+// Imported rows (#248) add to the picks already there. A row with a finish hint its printing has adds to
+// the pick in that finish (#334); one without joins the card's first pick, else its preferred finish.
 export function addImportedRows(draft: WeeklyAddDraft, rows: ImportedPrintingRow[]): WeeklyAddDraft {
   const next = { ...draft };
   for (const { finishHint, printing, quantity } of rows) {
-    const item = next[printing.id];
-    const hinted = printing.finishes.find((finish): finish is CardFinish => finish === finishHint);
-    next[printing.id] = {
+    const finish =
+      printing.finishes.find((printed): printed is CardFinish => printed === finishHint) ??
+      Object.values(next).find((pick) => pick.card.id === printing.id)?.finish ??
+      preferredFinish(printing.finishes);
+    const key = weeklyAddPickKey(printing.id, finish);
+    const item = next[key];
+    next[key] = {
       // The preview has only the printing summary, as a saved submission has (see draftItemsFromSubmission).
       card: item?.card ?? {
         ...printing,
@@ -348,11 +415,19 @@ export function addImportedRows(draft: WeeklyAddDraft, rows: ImportedPrintingRow
         toughness: null,
         typeLine: null
       },
-      finish: item?.finish ?? hinted ?? preferredFinish(printing.finishes),
+      finish,
       quantity: (item?.quantity ?? 0) + quantity
     };
   }
   return next;
+}
+
+// The pick's printing's finishes for its Finish select, never leaving out the pick's own.
+function printingFinishes(item: WeeklyAddDraftItem): CardFinish[] {
+  const finishes = item.card.finishes.filter(
+    (finish): finish is CardFinish => finish === "nonfoil" || finish === "foil" || finish === "etched"
+  );
+  return finishes.includes(item.finish) ? finishes : [item.finish, ...finishes];
 }
 
 function preferredFinish(finishes: string[]): CardFinish {

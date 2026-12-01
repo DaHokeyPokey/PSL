@@ -18,7 +18,7 @@ import {
   type ProfileDeckSummary
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
-import { loadCompleteCardPool } from "../../api/vault";
+import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import {
@@ -777,6 +777,25 @@ export function VaultDeckBuilderPage({
         setIsLoadingProfileVault(false);
       }
     }
+  }
+
+  // Change finish in a Season Pool card's pop-up (#334): the two rows it answers with replace or join the
+  // loaded pool, so the pool updates without a reload.
+  async function changePoolFinish(entry: CardPoolEntry, toFinish: CardFinish, quantity: number) {
+    const { fromEntry, toEntry } = await changeCardPoolFinish({
+      cardPrintingId: entry.card.id,
+      fromFinish: entry.finish,
+      quantity,
+      seasonId: entry.seasonId,
+      toFinish
+    });
+    const changed = [fromEntry, toEntry].map(ownedVaultCardFromSeasonCardPoolEntry);
+    const withChanges = (cards: OwnedVaultCard[]) => [
+      ...cards.map((card) => changed.find((next) => next.ownershipId === card.ownershipId) ?? card),
+      ...changed.filter((next) => !cards.some((card) => card.ownershipId === next.ownershipId))
+    ];
+    setSavedOwnedCards(withChanges);
+    setOwnedCards(withChanges);
   }
 
   async function ensureDecksLoaded() {
@@ -1568,6 +1587,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
   // The deck can open in either pane: step 1 is the source pane, step 2 the deck pane.
   const mobileDeckPane: VaultPane = leftPaneModule === "Deck" ? "left" : "right";
+  // The stored Season Pool row the pop-up opened on, as the pool holds it now (#334).
+  const selectedPoolEntry =
+    isSeasonWorkspace && selectedCard && "ownershipId" in selectedCard
+      ? ownedCards.find((owned) => owned.ownershipId === selectedCard.ownershipId)?.poolEntry
+      : undefined;
   const mobileStepPanes: VaultPane[] = mobileDeckPane === "left" ? ["right", "left"] : ["left", "right"];
   function mobilePaneLabel(pane: VaultPane): string {
     const module = paneModule(pane);
@@ -1783,7 +1807,13 @@ return (
                   // The Vault or Season Pool load error; a retry clears it while it runs.
                   ownedCardsError: profileVaultError,
                   seasonId: isSeasonWorkspace ? seasonId : undefined,
-                  onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined
+                  onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined,
+                  finishChange: selectedPoolEntry
+                    ? {
+                        entry: selectedPoolEntry,
+                        onChange: (toFinish, quantity) => changePoolFinish(selectedPoolEntry, toFinish, quantity)
+                      }
+                    : undefined
                 }
           }
         />

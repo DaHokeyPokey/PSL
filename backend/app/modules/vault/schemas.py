@@ -54,6 +54,15 @@ class WeeklySubmissionRequest(BaseModel):
     week_number: int = Field(ge=1)
 
 
+class CardPoolFinishChangeRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=False)
+
+    card_printing_id: uuid.UUID
+    from_finish: CardFinish
+    to_finish: CardFinish
+    quantity: int = Field(ge=1)
+
+
 class CardPoolCardSummary(BaseModel):
     id: uuid.UUID
     name: str
@@ -65,6 +74,8 @@ class CardPoolCardSummary(BaseModel):
     type_line: str | None
     oracle_text: str | None
     image_uris: dict[str, object]
+    # The printing's finishes, so a pick or pool card can change to another one (#334).
+    finishes: list[str]
 
     @classmethod
     def from_result(cls, result: CardPoolEntryResult) -> Self:
@@ -83,6 +94,7 @@ class CardPoolCardSummary(BaseModel):
             type_line=card.type_line,
             oracle_text=card.oracle_text,
             image_uris=card.image_uris,
+            finishes=card.finishes,
         )
 
 
@@ -150,6 +162,18 @@ class CardPoolEntryEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: CardPoolEntryResult) -> Self:
         return cls(entry=CardPoolEntryResponse.from_result(result))
+
+
+class CardPoolFinishChangeEnvelope(BaseModel):
+    from_entry: CardPoolEntryResponse
+    to_entry: CardPoolEntryResponse
+
+    @classmethod
+    def from_results(cls, from_result: CardPoolEntryResult, to_result: CardPoolEntryResult) -> Self:
+        return cls(
+            from_entry=CardPoolEntryResponse.from_result(from_result),
+            to_entry=CardPoolEntryResponse.from_result(to_result),
+        )
 
 
 class WeeklyIntakeResponse(BaseModel):
@@ -272,6 +296,8 @@ __all__ = [
     "CardPoolEntryEnvelope",
     "CardPoolEntryResponse",
     "CardPoolEntryUpdateRequest",
+    "CardPoolFinishChangeEnvelope",
+    "CardPoolFinishChangeRequest",
     "CardPoolOwnerResponse",
     "CardPoolResponse",
     "CommissionerWeeklyAdjustmentRequest",

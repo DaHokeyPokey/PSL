@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonScheduleKind,
     SeasonScheduleRound,
     SeasonScheduleStatus,
+    SeasonStatus,
 )
 from app.modules.seasons.shared import ENDED_SEASON_STATUSES, _business_today
 from app.modules.users.models import User
@@ -589,6 +590,63 @@ def _validate_card_for_season(
         )
 
 
+async def _load_card_for_season(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+) -> tuple[CardPrinting, ScryfallSet]:
+    card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
+    if card_pair is None:
+        raise CardPoolValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+    card, set_record = card_pair
+    allowed_set_ids: set[uuid.UUID] = {
+        set_id for set_id in (season.selected_set_id,) if set_id is not None
+    }
+    if card.set_id not in allowed_set_ids:
+        allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
+    _validate_card_for_season(
+        allowed_set_ids=allowed_set_ids,
+        card=card,
+        set_record=set_record,
+        finish=finish,
+    )
+    return card, set_record
+
+
+async def _load_open_weekly_add_picks(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    timestamp: datetime,
+) -> int:
+    """The owner's picks of this card and finish in Weekly Adds that are still open."""
+    if season.season_start_date is None:
+        # No Weekly Add opens without a start date (see _week_end_date).
+        return 0
+    # Week N stays open until its end date, as _ensure_player_weekly_intake_window_open checks.
+    first_open_week = (_business_today(timestamp) - season.season_start_date).days // 7 + 1
+    result = await db.execute(
+        select(func.coalesce(func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta), 0)).where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id == card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish == finish,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+            SeasonCardPoolWeeklyIntakeEntry.week_number >= first_open_week,
+        )
+    )
+    quantity = result.scalars().first()
+    return int(quantity or 0)
+
+
 async def _sync_profile_vault_floor(
     db: CardPoolDbSession,
     *,
@@ -768,23 +826,8 @@ async def update_card_pool_entry(
             # Every role, admins too, changes their own pool only through the Weekly Add (#329).
             raise CardPoolPlayerEditNotAllowedError()
 
-        card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
-        if card_pair is None:
-            raise CardPoolValidationError(
-                code="card_printing_not_available",
-                message="Card printing is not available.",
-            )
-        card, set_record = card_pair
-        allowed_set_ids: set[uuid.UUID] = {
-            set_id for set_id in (season.selected_set_id,) if set_id is not None
-        }
-        if card.set_id not in allowed_set_ids:
-            allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
-        _validate_card_for_season(
-            allowed_set_ids=allowed_set_ids,
-            card=card,
-            set_record=set_record,
-            finish=finish,
+        card, set_record = await _load_card_for_season(
+            db, season=season, card_printing_id=card_printing_id, finish=finish
         )
 
         # Waits for a multi-card weekly submission, which locks Vault rows before pool rows.
@@ -865,6 +908,131 @@ async def update_card_pool_entry(
         raise
 
 
+async def change_card_pool_finish(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    from_finish: CardFinish,
+    to_finish: CardFinish,
+    quantity: int,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> tuple[CardPoolEntryResult, CardPoolEntryResult]:
+    """Move copies of one printing in the caller's own pool to another finish (#334).
+
+    The printing and the pool total stay the same, so the allowance, the profile Vault floor
+    (per printing) and deck ownership (per printing) do not change. Returns the from-finish
+    and to-finish rows; a row left at 0 copies stays, as every pool write leaves it.
+    """
+    timestamp = now or utc_now()
+    try:
+        # The Season first, as every intake write locks it, so archive waits for this change.
+        season = await _load_season(db, season_id=season_id, for_share=True)
+        if season is None:
+            raise CardPoolNotFoundError()
+        # The caller's own pool only (D-067): an admin outside the season has none here.
+        if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
+            raise CardPoolNotFoundError()
+        if season.status is SeasonStatus.ARCHIVED:
+            raise CardPoolValidationError(
+                code="season_archived",
+                message="Archived season pools cannot be changed.",
+            )
+        if quantity < 1 or from_finish is to_finish:
+            raise CardPoolValidationError(
+                code="invalid_finish_change",
+                message="Move at least one copy to a different finish.",
+            )
+        card, set_record = await _load_card_for_season(
+            db, season=season, card_printing_id=card_printing_id, finish=to_finish
+        )
+
+        # Serializes with Weekly Add saves, so the open picks read below stay true.
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
+        from_entry = await _load_pool_entry(
+            db,
+            season_id=season.id,
+            owner_user_id=actor_user_id,
+            card_printing_id=card.id,
+            finish=from_finish,
+        )
+        # Included basic lands are never stored, so they have no row to move from (#333).
+        if from_entry is None or quantity > from_entry.quantity:
+            raise CardPoolValidationError(
+                code="invalid_quantity_delta",
+                message="You do not have that many copies in this finish.",
+            )
+        open_picks = await _load_open_weekly_add_picks(
+            db,
+            season=season,
+            owner_user_id=actor_user_id,
+            card_printing_id=card.id,
+            finish=from_finish,
+            timestamp=timestamp,
+        )
+        if quantity > from_entry.quantity - open_picks:
+            raise CardPoolValidationError(
+                code="card_pool_finish_in_open_weekly_add",
+                message="Change this card's finish in this week's Weekly Add.",
+            )
+
+        to_entry = await _load_pool_entry(
+            db,
+            season_id=season.id,
+            owner_user_id=actor_user_id,
+            card_printing_id=card.id,
+            finish=to_finish,
+        )
+        if to_entry is None:
+            to_entry = SeasonCardPoolEntry(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                user_id=actor_user_id,
+                card_printing_id=card.id,
+                finish=to_finish,
+                quantity=quantity,
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+            db.add(to_entry)
+        else:
+            to_entry.quantity += quantity
+            to_entry.updated_at = timestamp
+        from_entry.quantity -= quantity
+        from_entry.updated_at = timestamp
+        await db.flush()
+
+        await write_audit_event(
+            db,
+            action="card_pool.change_finish",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_card_pool_entry",
+            resource_id=from_entry.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={
+                "owner_user_id": str(actor_user_id),
+                "card_printing_id": str(card.id),
+                "from_finish": from_finish.value,
+                "to_finish": to_finish.value,
+                "quantity": quantity,
+                "from_quantity": from_entry.quantity,
+                "to_quantity": to_entry.quantity,
+            },
+        )
+        await db.commit()
+        return (
+            CardPoolEntryResult(entry=from_entry, card=card, set_record=set_record),
+            CardPoolEntryResult(entry=to_entry, card=card, set_record=set_record),
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def _lock_owner_intake(
     db: CardPoolDbSession,
     *,
@@ -899,23 +1067,8 @@ async def _record_weekly_intake_for_owner(
 ) -> WeeklyIntakeResult:
     # Before the allowance and pool reads below, so they see every committed intake.
     await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
-    card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
-    if card_pair is None:
-        raise CardPoolValidationError(
-            code="card_printing_not_available",
-            message="Card printing is not available.",
-        )
-    card, set_record = card_pair
-    allowed_set_ids: set[uuid.UUID] = {
-        set_id for set_id in (season.selected_set_id,) if set_id is not None
-    }
-    if card.set_id not in allowed_set_ids:
-        allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
-    _validate_card_for_season(
-        allowed_set_ids=allowed_set_ids,
-        card=card,
-        set_record=set_record,
-        finish=finish,
+    card, set_record = await _load_card_for_season(
+        db, season=season, card_printing_id=card_printing_id, finish=finish
     )
     if entry_type == "player_add" and quantity_delta > 0:
         allowance = await _weekly_intake_allowance_for_owner(
@@ -1462,6 +1615,7 @@ __all__ = [
     "CardPoolValidationError",
     "WeeklyIntakeAllowance",
     "WeeklyIntakeResult",
+    "change_card_pool_finish",
     "get_weekly_add_import_set_ids",
     "get_weekly_intake_allowance",
     "list_card_pool",

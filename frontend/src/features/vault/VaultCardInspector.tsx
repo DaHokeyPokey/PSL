@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { ApiClientError } from "../../api/client";
 import {
   loadProfileDeckCardUsage,
   loadSeasonCardUsage,
   type DeckCardUsage,
   type SeasonDeckStats
 } from "../../api/decks";
+import type { CardFinish, CardPoolEntry } from "../../api/vault";
 import { MatchRecordLine } from "./DeckMatchesPanel";
 import {
   CardTypeIcon,
@@ -18,6 +20,7 @@ import {
   cardTypeTags,
   formatOracleParagraph,
   oracleParagraphs,
+  safeVaultPersistenceError,
   vaultCardFaceDetails,
   vaultCardFaceImageUri
 } from "./VaultCardPresentation";
@@ -235,6 +238,10 @@ export function VaultCardInspector({
                 ))}
               </div>
             ) : null}
+            {/* Only on the printing the pop-up opened on: the form moves that row's copies. */}
+            {usage?.finishChange && shownCard.cardId === card.cardId ? (
+              <ChangeFinishForm {...usage.finishChange} />
+            ) : null}
           </div>
           {usage ? <CardUseDetails cardUsage={cardUsage} onOpenDeck={usage.onOpenDeck} /> : null}
         </div>
@@ -252,6 +259,94 @@ export interface VaultCardInspectorUsage {
   seasonId?: string;
   // Unset until the page has its deck list, so a tag only opens a deck the page can load.
   onOpenDeck?: (deckId: string) => void;
+  // Set for a stored Season Pool row: Change finish moves its copies to another finish (#334).
+  finishChange?: ChangeFinishFormProps;
+}
+
+interface ChangeFinishFormProps {
+  entry: CardPoolEntry;
+  onChange: (toFinish: CardFinish, quantity: number) => Promise<void>;
+}
+
+function ChangeFinishForm({ entry, onChange }: ChangeFinishFormProps) {
+  const otherFinishes = entry.card.finishes.filter(
+    (finish): finish is CardFinish =>
+      (finish === "nonfoil" || finish === "foil" || finish === "etched") && finish !== entry.finish
+  );
+  const [quantity, setQuantity] = useState(1);
+  const [toFinish, setToFinish] = useState(otherFinishes[0]);
+  const [isPending, setIsPending] = useState(false);
+  const [outcome, setOutcome] = useState<{ role: "alert" | "status"; text: string } | null>(null);
+
+  // Included basic lands are never stored (#333), so they have no copies to move.
+  if (entry.includedBasicLand || !toFinish) {
+    return null;
+  }
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsPending(true);
+    setOutcome(null);
+    try {
+      await onChange(toFinish, quantity);
+      setOutcome({ role: "status", text: `Moved ${quantity} ${quantity === 1 ? "copy" : "copies"} to ${toFinish}.` });
+      setQuantity(1);
+    } catch (caught) {
+      setOutcome({ role: "alert", text: finishChangeError(caught) });
+    } finally {
+      setIsPending(false);
+    }
+  };
+
+  return (
+    <form aria-label="Change finish" className="psl-card-inspector-finish-change" onSubmit={(event) => void submit(event)}>
+      <h3 className="psl-card-inspector-usage-title">Change finish</h3>
+      <div className="field is-grouped is-grouped-multiline">
+        <label className="control">
+          <span className="label is-small">Copies</span>
+          <input
+            className="input is-small"
+            disabled={isPending}
+            max={entry.quantity}
+            min={1}
+            onChange={(event) => setQuantity(Math.trunc(Number(event.target.value)) || 0)}
+            type="number"
+            value={quantity}
+          />
+        </label>
+        <label className="control">
+          <span className="label is-small">New finish</span>
+          <span className="select is-small">
+            <select
+              disabled={isPending}
+              onChange={(event) => setToFinish(event.target.value as CardFinish)}
+              value={toFinish}
+            >
+              {otherFinishes.map((finish) => (
+                <option key={finish} value={finish}>
+                  {finish}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+        <div className="control">
+          <button
+            className="button is-small is-primary"
+            disabled={isPending || quantity < 1 || quantity > entry.quantity}
+            type="submit"
+          >
+            Change finish
+          </button>
+        </div>
+      </div>
+      {outcome ? (
+        <p className={`help ${outcome.role === "alert" ? "is-danger" : "is-success"}`} role={outcome.role}>
+          {outcome.text}
+        </p>
+      ) : null}
+    </form>
+  );
 }
 
 type CardUsageState =
@@ -348,7 +443,26 @@ function CardUseDetails({
   );
 }
 
-// The inspector's tab order is its buttons plus the focusable scroll body.
+// These pool rule messages are written for players; other 422s, like request validation, stay generic.
+const FINISH_CHANGE_RULE_CODES = [
+  "card_pool_finish_in_open_weekly_add",
+  "invalid_quantity_delta",
+  "invalid_finish_change",
+  "finish_not_available",
+  "season_archived"
+];
+
+function finishChangeError(error: unknown): string {
+  const message =
+    error instanceof ApiClientError && FINISH_CHANGE_RULE_CODES.includes(error.code ?? "") ? error.error?.message.trim() : "";
+  return message || safeVaultPersistenceError(error, "The finish could not be changed.");
+}
+
+// The inspector's tab order is its buttons and Change finish fields plus the focusable scroll body.
 function dialogFocusables(dialog: HTMLElement | null): HTMLElement[] {
-  return Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]') ?? []);
+  return Array.from(
+    dialog?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]'
+    ) ?? []
+  );
 }

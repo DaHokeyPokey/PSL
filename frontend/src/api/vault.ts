@@ -26,6 +26,8 @@ export interface CardPoolCard {
   typeLine: string | null;
   oracleText: string | null;
   imageUris: Record<string, unknown>;
+  // The printing's finishes, so a pick or pool card can change to another one (#334).
+  finishes: string[];
 }
 
 export interface CardPoolEntry {
@@ -60,6 +62,19 @@ export interface UpdateCardPoolEntryRequest {
   ownerUserId?: string;
   finish: CardFinish;
   quantity: number;
+}
+
+export interface ChangeCardPoolFinishRequest {
+  seasonId: string;
+  cardPrintingId: string;
+  fromFinish: CardFinish;
+  toFinish: CardFinish;
+  quantity: number;
+}
+
+export interface CardPoolFinishChange {
+  fromEntry: CardPoolEntry;
+  toEntry: CardPoolEntry;
 }
 
 export interface RecordWeeklyIntakeRequest {
@@ -177,6 +192,30 @@ export async function updateCardPoolEntry({
     }
   );
   return normalizeCardPoolEntryEnvelope(response);
+}
+
+// Moves copies in the current user's own pool to another finish of the same printing.
+export async function changeCardPoolFinish({
+  cardPrintingId,
+  fromFinish,
+  quantity,
+  seasonId,
+  toFinish
+}: ChangeCardPoolFinishRequest): Promise<CardPoolFinishChange> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/finish-changes`,
+    {
+      body: {
+        card_printing_id: cardPrintingId,
+        from_finish: fromFinish,
+        to_finish: toFinish,
+        quantity
+      },
+      method: "POST"
+    }
+  );
+  const body = requireRecord(response, "Invalid card pool finish change response.");
+  return { fromEntry: normalizeCardPoolEntry(body.from_entry), toEntry: normalizeCardPoolEntry(body.to_entry) };
 }
 
 export async function recordWeeklyIntake({
@@ -342,7 +381,8 @@ function normalizeCardPoolCard(value: unknown, errorMessage: string): CardPoolCa
     cmc: readNullableString(card, "cmc"),
     typeLine: readNullableString(card, "type_line"),
     oracleText: readNullableString(card, "oracle_text"),
-    imageUris: readRecord(card, "image_uris")
+    imageUris: readRecord(card, "image_uris"),
+    finishes: readArray(card, "finishes").filter((finish): finish is string => typeof finish === "string")
   };
 }
 
