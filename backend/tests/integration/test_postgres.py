@@ -49,7 +49,9 @@ from app.modules.cards.scryfall_sync import (
 )
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
-from app.modules.decks.models import ProfileDeckCard, SeasonDeck
+from app.modules.decks import services as deck_services
+from app.modules.decks.models import ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.profile_decks import ProfileDeckSaveCard
 from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
@@ -4964,3 +4966,280 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
     assert (
         integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
     )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_weekly_add_removal_changes_only_later_result_deck_snapshots_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # A card the player removes from their Weekly Add leaves their season deck (#335), so the
+    # next result snapshots only owned cards; the result already submitted keeps its snapshot.
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def play() -> tuple[UUID, UUID, list[UUID], list[UUID]]:
+        world = await _seed_sandbox_week(sessionmaker)
+        score = result_services.MatchResultScore(
+            winner_user_id=world.one_id, player_one_game_wins=2, player_two_game_wins=0
+        )
+        kept, removed = await _seed_vault_floor_printings(sessionmaker, 2)
+        later_match_id = uuid4()
+        deck = _season_deck(season_id=world.season_id, user_id=world.one_id)
+        async with sessionmaker.begin() as session:
+            season = cast(Season, await session.get(Season, world.season_id))
+            season.selected_set_id = cast(CardPrinting, await session.get(CardPrinting, kept)).set_id
+            first_match = cast(SeasonMatch, await session.get(SeasonMatch, world.match_id))
+            session.add(
+                SeasonMatch(
+                    id=later_match_id,
+                    season_id=world.season_id,
+                    schedule_id=first_match.schedule_id,
+                    round_id=first_match.round_id,
+                    status=SeasonMatchStatus.SCHEDULED,
+                    is_bye=False,
+                    player_one_participant_id=first_match.player_one_participant_id,
+                    player_two_participant_id=first_match.player_two_participant_id,
+                    player_one_user_id=world.one_id,
+                    player_two_user_id=world.two_id,
+                )
+            )
+            session.add(deck)
+            for card_id in (kept, removed):
+                session.add(_pool_entry(world.season_id, world.one_id, card_id, CardFinish.NONFOIL, 1))
+                session.add(
+                    SeasonCardPoolWeeklyIntakeEntry(
+                        id=uuid4(),
+                        season_id=world.season_id,
+                        user_id=world.one_id,
+                        week_number=1,
+                        card_printing_id=card_id,
+                        finish=CardFinish.NONFOIL,
+                        quantity_delta=1,
+                        entry_type="player_add",
+                        created_by_user_id=world.one_id,
+                        created_at=world.now,
+                    )
+                )
+            await session.flush()
+            session.add_all(
+                [SeasonDeckCard(season_deck_id=deck.id, card_printing_id=card_id) for card_id in (kept, removed)]
+            )
+
+        async def report(match_id: UUID) -> list[UUID]:
+            async with sessionmaker() as session:
+                await result_services.submit_match_result(
+                    session,
+                    season_id=world.season_id,
+                    match_id=match_id,
+                    actor_user_id=world.one_id,
+                    actor_global_roles=(),
+                    score=score,
+                    season_deck_id=deck.id,
+                    now=world.now,
+                )
+            async with sessionmaker() as session:
+                return sorted(
+                    await session.scalars(
+                        select(SeasonResultSubmissionDeckCard.card_printing_id).where(
+                            SeasonResultSubmissionDeckCard.match_id == match_id
+                        )
+                    ),
+                    key=str,
+                )
+
+        earlier = await report(world.match_id)
+        async with sessionmaker() as session:
+            await vault_services.upsert_weekly_submission(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.one_id,
+                week_number=1,
+                items=[{"card_printing_id": kept, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                now=world.now,
+            )
+        later = await report(later_match_id)
+        async with sessionmaker() as session:
+            earlier_now = sorted(
+                await session.scalars(
+                    select(SeasonResultSubmissionDeckCard.card_printing_id).where(
+                        SeasonResultSubmissionDeckCard.match_id == world.match_id
+                    )
+                ),
+                key=str,
+            )
+        assert earlier_now == earlier
+        return kept, removed, earlier, later
+
+    kept, removed, earlier, later = integration_loop.run_until_complete(play())
+
+    assert earlier == sorted([kept, removed], key=str)
+    assert later == [kept]
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pool save fits the owner's season decks and holds the owner intake lock until it
+    # commits. A deck save that adds a copy meanwhile must wait for it, then count the
+    # lowered ownership, so no deck ends up past the pool unwarned (#335 review F1).
+    sessionmaker = db_session.get_sessionmaker()
+    fitted, release = asyncio.Event(), asyncio.Event()
+    weekly_submission_for_owner = vault_services._weekly_submission_for_owner
+
+    async def hold_after_the_fit(*args: Any, **kwargs: Any) -> Any:
+        # The pool save calls this after its fit and before its commit.
+        fitted.set()
+        await release.wait()
+        return await weekly_submission_for_owner(*args, **kwargs)
+
+    monkeypatch.setattr(vault_services, "_weekly_submission_for_owner", hold_after_the_fit)
+
+    async def race() -> tuple[bool, Any]:
+        world = await _seed_sandbox_week(sessionmaker)
+        (card_id,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        deck = _season_deck(season_id=world.season_id, user_id=world.one_id)
+        kept_copy_id = uuid4()
+        async with sessionmaker.begin() as session:
+            season = cast(Season, await session.get(Season, world.season_id))
+            season.selected_set_id = cast(CardPrinting, await session.get(CardPrinting, card_id)).set_id
+            session.add(_pool_entry(world.season_id, world.one_id, card_id, CardFinish.NONFOIL, 2))
+            session.add(
+                SeasonCardPoolWeeklyIntakeEntry(
+                    id=uuid4(),
+                    season_id=world.season_id,
+                    user_id=world.one_id,
+                    week_number=1,
+                    card_printing_id=card_id,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=2,
+                    entry_type="player_add",
+                    created_by_user_id=world.one_id,
+                    created_at=world.now,
+                )
+            )
+            session.add(deck)
+            await session.flush()
+            session.add(
+                SeasonDeckCard(id=kept_copy_id, season_deck_id=deck.id, card_printing_id=card_id)
+            )
+
+        async def pool_save() -> None:
+            # Owns 2, the deck holds 1: lowering to 1 leaves the deck as it is.
+            async with sessionmaker() as session:
+                await vault_services.upsert_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    items=[{"card_printing_id": card_id, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                    now=world.now,
+                )
+
+        async def deck_save() -> Any:
+            async with sessionmaker() as session:
+                return await deck_services.save_season_deck_cards(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    deck_id=deck.id,
+                    cards=[
+                        ProfileDeckSaveCard(selected_card_id=kept_copy_id, card_printing_id=card_id),
+                        ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id),
+                    ],
+                    now=world.now,
+                )
+
+        pool = asyncio.create_task(pool_save())
+        try:
+            await fitted.wait()
+            saving = asyncio.create_task(deck_save())
+            await _wait_for_a_blocked_connection(sessionmaker)
+            waited = not saving.done()
+        finally:
+            # Ends the pool save even when the deck save never waits, so no lock outlives the test.
+            release.set()
+            await pool
+        return waited, await saving
+
+    waited, result = integration_loop.run_until_complete(race())
+
+    assert waited
+    (group,) = result.groups
+    assert (group.total_quantity, group.owned_quantity) == (2, 1)
+    assert result.has_ownership_warnings
+
+
+_EMPTY_POOL_ROWS_REVISION = "20261201_0033"
+
+
+def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    migration = _alembic_scripts().get_revision(_EMPTY_POOL_ROWS_REVISION)
+    assert migration is not None
+    before_migration = migration.down_revision
+    assert isinstance(before_migration, str)
+    player_id, season_id = uuid4(), uuid4()
+
+    async def seed() -> list[UUID]:
+        cards = await _seed_vault_floor_printings(sessionmaker, 2)
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=player_id,
+                    email=f"integration-{player_id}@example.test",
+                    username=f"integration_{player_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    created_by_user_id=player_id,
+                    participant_limit=8,
+                )
+            )
+            await session.flush()
+            session.add_all(
+                [
+                    _pool_entry(season_id, player_id, cards[0], CardFinish.NONFOIL, 0),
+                    _pool_entry(season_id, player_id, cards[0], CardFinish.FOIL, 2),
+                    _pool_entry(season_id, player_id, cards[1], CardFinish.NONFOIL, 0),
+                ]
+            )
+        return cards
+
+    async def pool_rows() -> list[tuple[UUID, CardFinish, int]]:
+        async with sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    SeasonCardPoolEntry.card_printing_id,
+                    SeasonCardPoolEntry.finish,
+                    SeasonCardPoolEntry.quantity,
+                ).where(SeasonCardPoolEntry.user_id == player_id)
+            )
+            return [(card_id, finish, quantity) for card_id, finish, quantity in rows]
+
+    downgraded = _run_alembic("downgrade", before_migration)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        cards = integration_loop.run_until_complete(seed())
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+
+    expected = [(cards[0], CardFinish.FOIL, 2)]
+    assert integration_loop.run_until_complete(pool_rows()) == expected
+
+    # The downgrade restores nothing, and running the migration again changes nothing.
+    assert _run_alembic("downgrade", before_migration).returncode == 0
+    assert integration_loop.run_until_complete(pool_rows()) == expected
+    rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+    assert integration_loop.run_until_complete(pool_rows()) == expected

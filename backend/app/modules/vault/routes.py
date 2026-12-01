@@ -25,6 +25,7 @@ from app.modules.vault.schemas import (
     WeeklyIntakeRequest,
     WeeklySubmissionEnvelope,
     WeeklySubmissionRequest,
+    WeeklySubmissionSaveEnvelope,
 )
 
 router = APIRouter(prefix="/seasons", tags=["card-pools"])
@@ -140,7 +141,7 @@ async def get_weekly_submission(
 
 @router.put(
     "/{season_id}/card-pool/weekly-submission",
-    response_model=WeeklySubmissionEnvelope,
+    response_model=WeeklySubmissionSaveEnvelope,
 )
 async def upsert_weekly_submission(
     season_id: uuid.UUID,
@@ -148,7 +149,7 @@ async def upsert_weekly_submission(
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
-) -> WeeklySubmissionEnvelope:
+) -> WeeklySubmissionSaveEnvelope:
     request_context = request_context_from_request(request)
     try:
         result = await card_pool_services.upsert_weekly_submission(
@@ -169,7 +170,7 @@ async def upsert_weekly_submission(
         )
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
-    return WeeklySubmissionEnvelope.from_result(result)
+    return WeeklySubmissionSaveEnvelope.from_result(result)
 
 
 @router.post("/{season_id}/card-pool/weekly-intake", response_model=WeeklyIntakeEnvelope)

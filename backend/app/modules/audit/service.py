@@ -26,6 +26,7 @@ ALLOWED_AUDIT_PREFIXES = frozenset(
         "schedule",
         "scryfall",
         "season",
+        "season_deck",
         "user",
     }
 )

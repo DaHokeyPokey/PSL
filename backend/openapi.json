@@ -5885,6 +5885,63 @@
         "title": "SeasonDeckCardGroupResponse",
         "type": "object"
       },
+      "SeasonDeckChangeResponse": {
+        "properties": {
+          "card_name": {
+            "title": "Card Name",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "deck_name": {
+            "title": "Deck Name",
+            "type": "string"
+          },
+          "from_card_printing_id": {
+            "format": "uuid",
+            "title": "From Card Printing Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "replaced",
+              "removed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "to_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Card Printing Id"
+          }
+        },
+        "required": [
+          "deck_id",
+          "deck_name",
+          "kind",
+          "card_name",
+          "from_card_printing_id",
+          "to_card_printing_id",
+          "count"
+        ],
+        "title": "SeasonDeckChangeResponse",
+        "type": "object"
+      },
       "SeasonDeckDetailEnvelope": {
         "properties": {
           "deck": {
@@ -7769,6 +7826,26 @@
           "allowance"
         ],
         "title": "WeeklySubmissionResponse",
+        "type": "object"
+      },
+      "WeeklySubmissionSaveEnvelope": {
+        "properties": {
+          "deck_changes": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonDeckChangeResponse"
+            },
+            "title": "Deck Changes",
+            "type": "array"
+          },
+          "submission": {
+            "$ref": "#/components/schemas/WeeklySubmissionResponse"
+          }
+        },
+        "required": [
+          "submission",
+          "deck_changes"
+        ],
+        "title": "WeeklySubmissionSaveEnvelope",
         "type": "object"
       }
     }
@@ -17859,7 +17936,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WeeklySubmissionEnvelope"
+                  "$ref": "#/components/schemas/WeeklySubmissionSaveEnvelope"
                 }
               }
             },

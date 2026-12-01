@@ -138,6 +138,21 @@ export interface WeeklySubmission {
   allowance: WeeklySubmissionAllowance;
 }
 
+// Copies of one card a Weekly Add save moved to another printing or took out of a season deck.
+export interface SeasonDeckChange {
+  deckId: string;
+  deckName: string;
+  kind: "replaced" | "removed";
+  cardName: string;
+  fromCardPrintingId: string;
+  toCardPrintingId: string | null;
+  count: number;
+}
+
+export interface SavedWeeklySubmission extends WeeklySubmission {
+  deckChanges: SeasonDeckChange[];
+}
+
 export async function loadCardPool({
   ownerUserId,
   seasonId,
@@ -255,7 +270,7 @@ export async function upsertWeeklySubmission({
   items,
   seasonId,
   weekNumber
-}: UpsertWeeklySubmissionRequest): Promise<WeeklySubmission> {
+}: UpsertWeeklySubmissionRequest): Promise<SavedWeeklySubmission> {
   const response = await apiFetch<unknown>(
     `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-submission`,
     {
@@ -270,7 +285,11 @@ export async function upsertWeeklySubmission({
       method: "PUT"
     }
   );
-  return normalizeWeeklySubmissionEnvelope(response);
+  const body = requireRecord(response, "Invalid weekly submission response.");
+  return {
+    ...normalizeWeeklySubmissionEnvelope(body),
+    deckChanges: readArray(body, "deck_changes").map(normalizeSeasonDeckChange)
+  };
 }
 
 function normalizeCardPoolEnvelope(response: unknown): CardPoolDetail {
@@ -321,6 +340,23 @@ function normalizeWeeklySubmissionEnvelope(response: unknown): WeeklySubmission 
     weekNumber: readNumber(submission, "week_number", "Invalid weekly submission response."),
     items: readArray(submission, "items").map(normalizeWeeklySubmissionItem),
     allowance: normalizeWeeklySubmissionAllowance(submission.allowance)
+  };
+}
+
+function normalizeSeasonDeckChange(value: unknown): SeasonDeckChange {
+  const change = requireRecord(value, "Invalid weekly submission response.");
+  const kind = change.kind;
+  if (kind !== "replaced" && kind !== "removed") {
+    throw new Error("Invalid weekly submission response.");
+  }
+  return {
+    deckId: readString(change, "deck_id", "Invalid weekly submission response."),
+    deckName: readString(change, "deck_name", "Invalid weekly submission response."),
+    kind,
+    cardName: readString(change, "card_name", "Invalid weekly submission response."),
+    fromCardPrintingId: readString(change, "from_card_printing_id", "Invalid weekly submission response."),
+    toCardPrintingId: readNullableString(change, "to_card_printing_id"),
+    count: readNumber(change, "count", "Invalid weekly submission response.")
   };
 }
 

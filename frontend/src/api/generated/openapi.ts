@@ -3866,6 +3866,32 @@ export interface components {
             /** Uncovered Quantity */
             uncovered_quantity: number;
         };
+        /** SeasonDeckChangeResponse */
+        SeasonDeckChangeResponse: {
+            /** Card Name */
+            card_name: string;
+            /** Count */
+            count: number;
+            /**
+             * Deck Id
+             * Format: uuid
+             */
+            deck_id: string;
+            /** Deck Name */
+            deck_name: string;
+            /**
+             * From Card Printing Id
+             * Format: uuid
+             */
+            from_card_printing_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "replaced" | "removed";
+            /** To Card Printing Id */
+            to_card_printing_id: string | null;
+        };
         /** SeasonDeckDetailEnvelope */
         SeasonDeckDetailEnvelope: {
             deck: components["schemas"]["SeasonDeckDetailResponse"];
@@ -4554,6 +4580,12 @@ export interface components {
             items: components["schemas"]["WeeklySubmissionItemResponse"][];
             /** Week Number */
             week_number: number;
+        };
+        /** WeeklySubmissionSaveEnvelope */
+        WeeklySubmissionSaveEnvelope: {
+            /** Deck Changes */
+            deck_changes: components["schemas"]["SeasonDeckChangeResponse"][];
+            submission: components["schemas"]["WeeklySubmissionResponse"];
         };
     };
     responses: never;
@@ -11539,7 +11571,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WeeklySubmissionEnvelope"];
+                    "application/json": components["schemas"]["WeeklySubmissionSaveEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

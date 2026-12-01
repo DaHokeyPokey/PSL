@@ -112,6 +112,7 @@ function otherVaultPane(pane: VaultPane): VaultPane {
 
 
 export function VaultDeckBuilderPage({
+  changedDeckIds = [],
   poolReloadKey = 0,
   seasonId,
   seasonSets,
@@ -220,6 +221,8 @@ export function VaultDeckBuilderPage({
   const seasonPoolRequestRef = useRef(0);
   // True while the latest Season Pool load is still out.
   const isSeasonPoolLoadOutRef = useRef(false);
+  // Bumped per deck by each deck detail load, so only that deck's latest load may change it.
+  const deckDetailRequestRef = useRef<Record<string, number>>({});
   // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
   const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
@@ -567,6 +570,17 @@ export function VaultDeckBuilderPage({
     if (isSeasonWorkspace && (isWorkspaceVaultLoaded || isLoadingProfileVault) && seasonId && currentUserId) {
       void loadSeasonPool(seasonId, currentUserId);
     }
+    if (changedDeckIds.length > 0) {
+      // The save moved or removed copies in these decks (#335): each loads again, the open one now.
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) =>
+          changedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
+        )
+      );
+      if (activeDeckId && changedDeckIds.includes(activeDeckId)) {
+        void ensureDeckDetailLoaded(activeDeckId, { reload: true });
+      }
+    }
   // Runs only when the season page asks for a reload, not on every pool or session change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [poolReloadKey]);
@@ -842,14 +856,21 @@ export function VaultDeckBuilderPage({
     }
   }
 
-  async function ensureDeckDetailLoaded(deckId: string) {
+  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}) {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
-    if (!deck || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0) {
+    if (!deck || (!reload && (deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
       return;
     }
+    // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
+    const request = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
+    deckDetailRequestRef.current[deckId] = request;
+    const isLatest = () => deckDetailRequestRef.current[deckId] === request;
 
     if (isSeasonWorkspace) {
       await ensureWorkspaceVaultLoaded();
+      if (!isLatest()) {
+        return;
+      }
       if (!seasonId || !deck.ownerUserId) {
         setDeckError("We could not load this season deck.");
         return;
@@ -861,6 +882,9 @@ export function VaultDeckBuilderPage({
     try {
       if (isSeasonWorkspace) {
         const detail = await loadSeasonDeck(seasonId!, deck.ownerUserId!, deckId);
+        if (!isLatest()) {
+          return;
+        }
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === deckId
@@ -870,6 +894,9 @@ export function VaultDeckBuilderPage({
         );
       } else {
         const detail = await loadProfileDeck(deckId);
+        if (!isLatest()) {
+          return;
+        }
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === deckId
@@ -879,9 +906,13 @@ export function VaultDeckBuilderPage({
         );
       }
     } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not load this deck."));
+      if (isLatest()) {
+        setDeckError(safeDeckPersistenceError(caught, "We could not load this deck."));
+      }
     } finally {
-      setIsLoadingActiveDeck(false);
+      if (isLatest()) {
+        setIsLoadingActiveDeck(false);
+      }
     }
   }
 
