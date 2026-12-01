@@ -293,12 +293,14 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
 ) -> None:
     fake_db = FakeDb()
     actor = _user()
+    # Players change their own pool only through the Weekly Add, so this edit targets another owner.
+    owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
     card = _card_record(set_record.id)
     entry = _pool_entry(
         season_id=season.id,
-        user_id=actor.id,
+        user_id=owner.id,
         card_printing_id=card.id,
         finish=CardFinish.FOIL,
         quantity=3,
@@ -323,6 +325,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
         json={
             "card_printing_id": str(card.id),
             "finish": "foil",
+            "owner_user_id": str(owner.id),
             "quantity": 3,
         },
         headers={"X-Request-ID": "pool-request-1"},
@@ -335,7 +338,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
             "season_id": season.id,
             "actor_user_id": actor.id,
             "actor_global_roles": (),
-            "owner_user_id": None,
+            "owner_user_id": owner.id,
             "card_printing_id": card.id,
             "finish": CardFinish.FOIL,
             "quantity": 3,
@@ -343,13 +346,38 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
         }
     ]
     assert response.json()["entry"]["season_id"] == str(season.id)
-    assert response.json()["entry"]["owner_user_id"] == str(actor.id)
+    assert response.json()["entry"]["owner_user_id"] == str(owner.id)
     assert response.json()["entry"]["card"]["name"] == "Test Card"
     assert response.json()["entry"]["finish"] == "foil"
     assert response.json()["entry"]["quantity"] == 3
     assert "email" not in response.text
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text
+
+
+def test_update_card_pool_entry_route_refuses_a_players_own_pool() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, status=SeasonStatus.ACTIVE)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    # Only the season and membership reads: any pool or Vault read or write would run out.
+    db = FakeCardPoolSession(execute_results=[[season], [participant]])
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{season.id}/card-pool/entries",
+        json={
+            "card_printing_id": str(uuid.uuid4()),
+            "finish": "nonfoil",
+            "quantity": 4,
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "card_pool_player_edit_not_allowed"
+    assert [type(item) for item in db.added] == [AuditLog]
 
 
 def test_record_weekly_intake_route_uses_current_user_and_returns_safe_entry(
@@ -991,13 +1019,24 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
 
 
 def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
+    # An admin who also plays edits another member's pool.
     actor = _user()
+    owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
-    participant = _participant(season_id=season.id, user_id=actor.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [(card, set_record)], [], [], [5]]
+        execute_results=[
+            [season],
+            [actor_participant],
+            [owner_participant],
+            [(card, set_record)],
+            [],
+            [],
+            [5],
+        ]
     )
 
     result = asyncio.run(
@@ -1005,7 +1044,8 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
             db,
             season_id=season.id,
             actor_user_id=actor.id,
-            actor_global_roles=(),
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=owner.id,
             card_printing_id=card.id,
             finish=CardFinish.FOIL,
             quantity=5,
@@ -1018,10 +1058,10 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert result.entry is created_entries[0]
     assert created_entries[0].season_id == season.id
-    assert created_entries[0].user_id == actor.id
+    assert created_entries[0].user_id == owner.id
     assert created_entries[0].finish is CardFinish.FOIL
     assert created_entries[0].quantity == 5
-    assert profile_entries[0].user_id == actor.id
+    assert profile_entries[0].user_id == owner.id
     assert profile_entries[0].card_printing_id == card.id
     assert profile_entries[0].personal_quantity == 0
     assert profile_entries[0].season_floor_quantity == 5
@@ -1030,18 +1070,76 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     assert audit_logs[0].season_id == season.id
     assert audit_logs[0].request_id == "request-123"
     assert audit_logs[0].metadata_json == {
-        "owner_user_id": str(actor.id),
+        "owner_user_id": str(owner.id),
         "card_printing_id": str(card.id),
         "finish": "foil",
         "quantity": 5,
         "season_floor_quantity": 5,
-        "elevated_edit": False,
+        "elevated_edit": True,
         "profile_sync_action": "created",
         "profile_personal_quantity": 0,
         "profile_total_quantity": 5,
     }
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+@pytest.mark.parametrize(
+    ("role", "global_roles", "quantity"),
+    [
+        (SeasonParticipantRole.MEMBER, (), 4),
+        (SeasonParticipantRole.MEMBER, (), 0),
+        (SeasonParticipantRole.COMMISSIONER, (), 4),
+        (SeasonParticipantRole.MEMBER, (GlobalRole.ADMIN,), 4),
+    ],
+    ids=["player-add", "player-set-to-zero", "commissioner-who-plays", "admin-who-plays"],
+)
+def test_update_card_pool_entry_refuses_every_role_on_their_own_pool(
+    role: SeasonParticipantRole,
+    global_roles: tuple[GlobalRole, ...],
+    quantity: int,
+) -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id, status=SeasonStatus.ACTIVE)
+    participant = _participant(season_id=season.id, user_id=actor.id, role=role)
+    card = _card_record(set_record.id)
+    # Only the season and membership reads: any pool or Vault read or write would run out.
+    db = FakeCardPoolSession(execute_results=[[season], [participant]])
+
+    with pytest.raises(card_pool_services.CardPoolServiceError) as exc_info:
+        asyncio.run(
+            update_card_pool_entry(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=global_roles,
+                card_printing_id=card.id,
+                finish=CardFinish.NONFOIL,
+                quantity=quantity,
+                request_id="request-own-pool",
+            )
+        )
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == "card_pool_player_edit_not_allowed"
+    assert len(db.executed_statements) == 2
+    (audit_log,) = db.added
+    assert isinstance(audit_log, AuditLog)
+    assert audit_log.action == "card_pool.update_quantity"
+    assert audit_log.outcome is AuditOutcome.FAILED
+    assert audit_log.actor_user_id == actor.id
+    assert audit_log.season_id == season.id
+    assert audit_log.request_id == "request-own-pool"
+    assert audit_log.metadata_json == {
+        "reason": "card_pool_player_edit_not_allowed",
+        "owner_user_id": str(actor.id),
+        "card_printing_id": str(card.id),
+        "finish": "nonfoil",
+        "quantity": quantity,
+    }
+    assert db.rollback_count == 1
+    assert db.commit_count == 1
 
 
 def test_record_weekly_intake_adds_history_and_increments_current_totals() -> None:
@@ -1875,18 +1973,24 @@ def test_update_card_pool_entry_allows_admin_without_membership_to_edit_member()
 
 def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -> None:
     actor = _user()
+    owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    actor_participant = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
     card = _card_record(set_record.id)
     pool_entry = _pool_entry(
         season_id=season.id,
-        user_id=actor.id,
+        user_id=owner.id,
         card_printing_id=card.id,
         quantity=2,
     )
     profile_entry = _profile_entry(
-        user_id=actor.id,
+        user_id=owner.id,
         card_printing_id=card.id,
         personal_quantity=3,
         season_floor_quantity=2,
@@ -1895,6 +1999,7 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
         execute_results=[
             [season],
             [actor_participant],
+            [owner_participant],
             [(card, set_record)],
             [pool_entry],
             [profile_entry],
@@ -1908,6 +2013,7 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             season_id=season.id,
             actor_user_id=actor.id,
             actor_global_roles=(),
+            owner_user_id=owner.id,
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=1,
@@ -1919,12 +2025,12 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
     assert profile_entry.personal_quantity == 3
     assert profile_entry.season_floor_quantity == 1
     assert audit_logs[0].metadata_json == {
-        "owner_user_id": str(actor.id),
+        "owner_user_id": str(owner.id),
         "card_printing_id": str(card.id),
         "finish": "nonfoil",
         "quantity": 1,
         "season_floor_quantity": 1,
-        "elevated_edit": False,
+        "elevated_edit": True,
         "profile_sync_action": "updated",
         "profile_personal_quantity": 3,
         "profile_total_quantity": 4,
@@ -1933,18 +2039,24 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
 
 def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor() -> None:
     actor = _user()
+    owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    actor_participant = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
     card = _card_record(set_record.id)
     pool_entry = _pool_entry(
         season_id=season.id,
-        user_id=actor.id,
+        user_id=owner.id,
         card_printing_id=card.id,
         quantity=1,
     )
     profile_entry = _profile_entry(
-        user_id=actor.id,
+        user_id=owner.id,
         card_printing_id=card.id,
         personal_quantity=0,
         season_floor_quantity=1,
@@ -1953,6 +2065,7 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
         execute_results=[
             [season],
             [actor_participant],
+            [owner_participant],
             [(card, set_record)],
             [pool_entry],
             [profile_entry],
@@ -1967,6 +2080,7 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             season_id=season.id,
             actor_user_id=actor.id,
             actor_global_roles=(),
+            owner_user_id=owner.id,
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=0,
@@ -2031,13 +2145,25 @@ def test_update_card_pool_entry_rejects_non_participant_actor() -> None:
 
 def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
     actor = _user()
+    owner = _user(username="owner", email="owner@example.com")
     selected_set = _set_record()
     other_set = _set_record(code="oth", name="Other Set")
     season = _season(selected_set.id, actor.id)
-    participant = _participant(season_id=season.id, user_id=actor.id)
+    actor_participant = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
     other_card = _card_record(other_set.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [(other_card, other_set)], []]
+        execute_results=[
+            [season],
+            [actor_participant],
+            [owner_participant],
+            [(other_card, other_set)],
+            [],
+        ]
     )
 
     with pytest.raises(CardPoolValidationError) as exc_info:
@@ -2047,6 +2173,7 @@ def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
                 season_id=season.id,
                 actor_user_id=actor.id,
                 actor_global_roles=(),
+                owner_user_id=owner.id,
                 card_printing_id=other_card.id,
                 finish=CardFinish.NONFOIL,
                 quantity=1,

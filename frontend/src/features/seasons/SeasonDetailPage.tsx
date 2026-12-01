@@ -79,8 +79,9 @@ export function SeasonDetailPage() {
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const canManage = isAdmin || season?.currentUserRole === "commissioner";
-  const canEditOwnPool = Boolean(currentUserId && season?.userIsParticipant);
-  const canEditSeasonVault = canEditOwnPool || canManage;
+  // Everyone changes their own pool only through the Weekly Add; managers correct other players' pools.
+  const canEditSeasonVault =
+    canManage && Boolean(selectedSeasonVaultOwnerId) && selectedSeasonVaultOwnerId !== currentUserId;
   const participationCapabilities = participants?.capabilities ?? null;
 
   useEffect(() => {

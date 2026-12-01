@@ -2030,6 +2030,8 @@ describe("season routes", () => {
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Browse set" }));
     expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    // The owner starts as the commissioner, who changes their own pool only through the Weekly Add.
+    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
     await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
     await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
@@ -2051,6 +2053,70 @@ describe("season routes", () => {
         })
       );
     });
+  });
+
+  it("shows admins the quantity controls only for another participant's pool", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["user", "admin"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+
+    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
+  });
+
+  it("quietly resets the quantity form when the server refuses an edit to the user's own pool", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
+      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: {
+              code: "card_pool_player_edit_not_allowed",
+              message: "Your season pool changes only through the Weekly Add."
+            }
+          },
+          { status: 403 }
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("0");
+    });
+    expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
+    expect(screen.queryByText("You do not have access to that PSL area.")).toBeNull();
+    expect(screen.queryByText("Your season pool changes only through the Weekly Add.")).toBeNull();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
   });
 
   it("shows member current-season overview and published schedule with own-match emphasis", async () => {
@@ -2338,8 +2404,6 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -2350,21 +2414,9 @@ describe("season routes", () => {
     await user.click(screen.getByRole("button", { name: "Browse set" }));
     expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
 
-    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
-    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
-    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
-    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
-        "/api/v1/seasons/season-1/card-pool/entries",
-        expect.objectContaining({ method: "PUT" })
-      );
-    });
-    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
-    // The pool's heading names the participant: the participants fixture calls user-1 Commissioner.
-    expect(await screen.findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
+    // Players change their pool only through the Weekly Add, so the selected set is read-only.
+    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
+    expect(screen.queryByLabelText("Quantity for Helpful Hunter")).toBeNull();
 
     await user.selectOptions(screen.getByLabelText("Pool owner"), "user-2");
     await user.click(screen.getByRole("button", { name: "View pool" }));
@@ -2441,7 +2493,8 @@ describe("season details card pools panel", () => {
 
   function renderDetailsPage(
     poolFor: (url: string, ownerId: string) => Promise<Response> = (url, ownerId) =>
-      Promise.resolve(poolPageResponse(url, ownerId))
+      Promise.resolve(poolPageResponse(url, ownerId)),
+    role: "commissioner" | "member" = "member"
   ) {
     const responseFor = (url: string): unknown => {
       if (url.includes("/participants")) {
@@ -2454,7 +2507,7 @@ describe("season details card pools panel", () => {
         return cardPoolEntryEnvelope(3);
       }
       if (url.endsWith("/seasons/season-1")) {
-        return seasonEnvelope("member");
+        return seasonEnvelope(role);
       }
       throw new Error(`Unexpected request: ${url}`);
     };
@@ -2515,15 +2568,17 @@ describe("season details card pools panel", () => {
         ? new Promise<Response>((resolve) => {
             releaseMemberPool = () => resolve(poolPageResponse(url, ownerId));
           })
-        : Promise.resolve(poolPageResponse(url, ownerId))
+        : Promise.resolve(poolPageResponse(url, ownerId)),
+      "commissioner"
     );
 
     const panel = await viewPool(user, "user-2");
     expect(within(panel).getByRole("button", { name: "Loading pool" })).toBeTruthy();
 
-    // Saving a quantity reloads the signed-in player's own pool while Member's is still loading.
+    // A commissioner's save to Member's pool reloads the signed-in player's own pool while Member's is still loading.
     await user.click(screen.getByRole("button", { name: "Browse set" }));
     expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
     await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");

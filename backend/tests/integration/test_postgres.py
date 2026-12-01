@@ -3996,7 +3996,8 @@ async def _edit_the_reduced_card_to_zero(sessionmaker: Any, world: SimpleNamespa
         await vault_services.update_card_pool_entry(
             session,
             season_id=world.season_id,
-            actor_user_id=world.one_id,
+            actor_user_id=world.commissioner_id,
+            owner_user_id=world.one_id,
             card_printing_id=world.reduced,
             finish=CardFinish.NONFOIL,
             quantity=0,
@@ -4366,7 +4367,8 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
             await vault_services.update_card_pool_entry(
                 session,
                 season_id=world.season_id,
-                actor_user_id=world.one_id,
+                actor_user_id=world.commissioner_id,
+                owner_user_id=world.one_id,
                 card_printing_id=card,
                 finish=CardFinish.NONFOIL,
                 quantity=0,

@@ -21,6 +21,7 @@ export function SelectedSetQuantityControls({
   const finishes = availableFinishes(card.finishes);
   const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
   const [quantity, setQuantity] = useState("0");
+  const [saved, setSaved] = useState({ finish, quantity });
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -48,8 +49,15 @@ export function SelectedSetQuantityControls({
       });
       setFinish(entry.finish);
       setQuantity(String(entry.quantity));
+      setSaved({ finish: entry.finish, quantity: String(entry.quantity) });
       onSaved();
     } catch (caught) {
+      // A stale tab tried to edit the user's own pool: put the form back without an error.
+      if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
+        setFinish(saved.finish);
+        setQuantity(saved.quantity);
+        return;
+      }
       onError(safeVaultError(caught, "We could not save this quantity."));
     } finally {
       setIsSaving(false);
