@@ -1,14 +1,16 @@
 import asyncio
+import os
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, status
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from starlette.convertors import PathConvertor, register_url_convertor
+from starlette.staticfiles import PathLike
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import api_router
@@ -128,6 +130,25 @@ def _normalized_referer_origin(value: str) -> str | None:
         return None
 
 
+class _CacheControlStaticFiles(StaticFiles):
+    """StaticFiles that also sends Cache-Control, on 304 answers too."""
+
+    def __init__(self, *, directory: Path, cache_control: str) -> None:
+        super().__init__(directory=directory)
+        self.cache_control = cache_control
+
+    def file_response(
+        self,
+        full_path: PathLike,
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = self.cache_control
+        return response
+
+
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -228,7 +249,15 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     if index_html.is_file():
         assets_dir = frontend_dist / "assets"
         if assets_dir.is_dir():
-            app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+            # Asset names carry a content hash, so a cached copy never goes stale.
+            hashed_assets = _CacheControlStaticFiles(
+                directory=assets_dir, cache_control="public, max-age=31536000, immutable"
+            )
+            app.mount("/assets", hashed_assets, name="frontend-assets")
+        # index.html and the other unhashed files are rechecked on every visit, so updates show at once.
+        build_root_files = _CacheControlStaticFiles(
+            directory=frontend_dist, cache_control="no-cache"
+        )
 
         class _NonApiPathConvertor(PathConvertor):
             # An API path matching this GET-only route would get 405 instead of 404.
@@ -237,15 +266,17 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         register_url_convertor("non_api_path", _NonApiPathConvertor())
 
         @app.get("/{full_path:non_api_path}", include_in_schema=False)
-        async def frontend_spa(full_path: str) -> FileResponse:
+        async def frontend_spa(full_path: str, request: Request) -> Response:
             requested_file = (frontend_dist / full_path).resolve()
             try:
                 requested_file.relative_to(frontend_dist.resolve())
             except ValueError:
                 requested_file = index_html
-            if requested_file.is_file():
-                return FileResponse(requested_file)
-            return FileResponse(index_html)
+            if not requested_file.is_file():
+                requested_file = index_html
+            return build_root_files.file_response(
+                requested_file, requested_file.stat(), request.scope
+            )
 
     return app
 
