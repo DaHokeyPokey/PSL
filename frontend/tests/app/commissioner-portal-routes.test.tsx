@@ -1085,6 +1085,208 @@ describe("Commissioner portal routes", () => {
     expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["embermage", "commish"]);
   });
 
+  it("keeps hidden roster player selectable after last fixture is repaired", async () => {
+    // commish is on the schedule's roster, hidden from the member list, and has no fixture left.
+    const embermage = { id: "user-2", username: "embermage", display_name: "Ember Mage" };
+    const stormcaller = { id: "user-3", username: "stormcaller", display_name: "Storm Caller" };
+    const match = {
+      id: "match-1",
+      round_number: 2,
+      round_label: "Week 2",
+      round_start_date: "2099-07-11",
+      status: "scheduled",
+      is_bye: false,
+      is_main_table: false,
+      player_one: embermage,
+      player_two: stormcaller,
+      bye_player: null,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            include_commissioner_as_member: false,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 3",
+          members: [embermage, stormcaller].map((user, index) => ({
+            user,
+            position: index + 1,
+            match_record: "0-0",
+            total_card_pool_count: 40
+          }))
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope(
+          {
+            matches: [match],
+            participants: [{ id: "user-1", username: "commish", display_name: "Commissioner" }, embermage, stormcaller]
+          },
+          "2099-07-11",
+          "2099-07-18"
+        )
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          match: {
+            ...match,
+            player_one: { id: "user-1", username: "commish", display_name: "Commissioner" }
+          }
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Missing this week: commish")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match embermage vs stormcaller" }));
+
+    const playerOne = within(schedule).getByLabelText("Player one") as HTMLSelectElement;
+    const playerTwo = within(schedule).getByLabelText("Player two") as HTMLSelectElement;
+    expect(Array.from(playerOne.options, (option) => option.value)).toContain("user-1");
+    expect(Array.from(playerTwo.options, (option) => option.value)).toContain("user-1");
+    fireEvent.change(playerOne, { target: { value: "user-1" } });
+    fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/schedule/matches/match-1",
+        expect.objectContaining({
+          body: JSON.stringify({
+            player_one_user_id: "user-1",
+            player_two_user_id: "user-3",
+            round_number: 2
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
+  // After commissioner edits: commish plays twice in week 1 and not at all in week 2, duskblade has
+  // no fixture left, and week 3 has a bye. commish is on the roster but hidden from the member list;
+  // newcomer is a member who isn't on the schedule's roster.
+  async function renderEditedScheduleWeeks() {
+    const commish = { id: "user-1", username: "commish", display_name: "Commissioner" };
+    const embermage = { id: "user-2", username: "embermage", display_name: "Ember Mage" };
+    const stormcaller = { id: "user-3", username: "stormcaller", display_name: "Storm Caller" };
+    const duskblade = { id: "user-4", username: "duskblade", display_name: "Dusk Blade" };
+    const newcomer = { id: "user-5", username: "newcomer", display_name: "Newcomer" };
+    type Player = typeof commish;
+    const weekMatch = (
+      id: string,
+      roundNumber: number,
+      playerOne: Player | null,
+      playerTwo: Player | null,
+      byePlayer: Player | null = null
+    ) => ({
+      id,
+      round_number: roundNumber,
+      round_label: `Week ${roundNumber}`,
+      round_start_date: "2099-07-11",
+      status: "scheduled",
+      is_bye: byePlayer !== null,
+      is_main_table: false,
+      player_one: playerOne,
+      player_two: playerTwo,
+      bye_player: byePlayer,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 5,
+            include_commissioner_as_member: false,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 1",
+          members: [embermage, stormcaller, duskblade, newcomer].map((user, index) => ({
+            user,
+            position: index + 1,
+            match_record: "0-0",
+            total_card_pool_count: 40
+          }))
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            weekMatch("match-1", 1, commish, embermage),
+            weekMatch("match-2", 1, commish, stormcaller),
+            weekMatch("match-3", 2, embermage, stormcaller),
+            weekMatch("match-4", 3, commish, stormcaller),
+            weekMatch("bye-1", 3, null, null, embermage)
+          ],
+          participants: [commish, embermage, stormcaller, duskblade]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    return schedule;
+  }
+
+  it("labels a player with two matches in one week as double-booked", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    expect(within(schedule).getAllByText(/double-booked$/).map((label) => label.textContent)).toEqual([
+      "commish double-booked",
+      "commish double-booked"
+    ]);
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
+    expect(within(schedule).queryByText(/double-booked$/)).toBeNull();
+  });
+
+  it("notes a roster player re-paired out of every fixture as missing each week", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    expect(within(schedule).getByText("Missing this week: duskblade")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
+    // embermage has the bye, so only duskblade is missing.
+    expect(within(schedule).getByText("Missing this week: duskblade")).toBeTruthy();
+  });
+
+  it("notes a roster player hidden from the member list as missing", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
+    expect(within(schedule).getByText("Missing this week: commish, duskblade")).toBeTruthy();
+  });
+
   // null draftBlockers means the season has no draft at all.
   function unpublishedScheduleFetchMock(draftBlockers: string[] | null, generateResponse?: () => Response) {
     let hasFreshDraft = false;

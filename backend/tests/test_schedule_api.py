@@ -127,6 +127,7 @@ def _schedule_result(season_id: uuid.UUID) -> ScheduleResult:
             expected_pairings=1,
         ),
         warnings=("existing_draft_replaced",),
+        participants=(player_one, player_two),
     )
 
 
@@ -236,6 +237,18 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                 "expected_pairings": 1,
             },
             "warnings": ["existing_draft_replaced"],
+            "participants": [
+                {
+                    "id": str(player_one.id),
+                    "username": "player-one",
+                    "display_name": "Player One",
+                },
+                {
+                    "id": str(player_two.id),
+                    "username": "player-two",
+                    "display_name": "Player Two",
+                },
+            ],
         }
     }
 

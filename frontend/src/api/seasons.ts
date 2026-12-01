@@ -293,6 +293,8 @@ export interface SeasonSchedule {
   matches: ScheduleMatch[];
   validation: ScheduleValidation;
   warnings: string[];
+  // The schedule's saved roster, including players an edit left without a fixture.
+  participants: SchedulePlayer[];
 }
 
 export interface SubmittedDeckCard {
@@ -1353,7 +1355,10 @@ function normalizeSchedule(value: ApiSchema<"ScheduleResponse">): SeasonSchedule
     rounds: readArray(schedule, "rounds").map(normalizeScheduleRound),
     matches: readArray(schedule, "matches").map(normalizeScheduleMatch),
     validation: normalizeScheduleValidation(schedule.validation),
-    warnings: readOptionalStringArray(schedule, "warnings")
+    warnings: readOptionalStringArray(schedule, "warnings"),
+    participants: readArray(schedule, "participants").flatMap(
+      (player) => normalizeNullableSchedulePlayer(player) ?? []
+    )
   };
 }
 
