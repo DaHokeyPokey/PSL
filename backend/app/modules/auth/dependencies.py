@@ -27,6 +27,10 @@ _AUTH_RATE_LIMIT_SCOPES = {
     "/auth/password-change": "auth.password_change",
     "/sandbox/switch-user": "auth.sandbox_switch_user",
 }
+# Sign-in attempts per account name from any address (#338); fixed in code, not settings.
+_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
+_LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
+_LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
 _AUTH_RATE_LIMIT_CLEANUP_STATEMENT = text(
     """
     DELETE FROM auth_rate_limit_counters
@@ -85,10 +89,16 @@ class AuthRateLimiter(Protocol):
     async def enforce(self, request: Request, *, settings: Settings) -> None:
         ...
 
+    async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
+        ...
+
 
 class PostgresAuthRateLimiter:
     async def enforce(self, request: Request, *, settings: Settings) -> None:
         await _enforce_auth_rate_limit(request, settings=settings)
+
+    async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
+        await _enforce_login_identifier_rate_limit(identifier, settings=settings)
 
 
 def get_auth_rate_limiter() -> AuthRateLimiter:
@@ -209,11 +219,43 @@ async def _enforce_auth_rate_limit(
         raise AuthRateLimiterUnavailableError() from exc
 
     if not allowed:
-        raise ApiError(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            code="rate_limit_exceeded",
-            message="Too many requests. Please try again later.",
-        )
+        raise _rate_limit_exceeded_error()
+
+
+async def _enforce_login_identifier_rate_limit(identifier: str, *, settings: Settings) -> None:
+    """Spend one sign-in attempt for this account name, whichever address sends it.
+
+    The key is the HMAC of the identifier LoginRequest has already normalised the way
+    login_user looks it up, so real and unknown accounts are counted alike.
+    """
+    allowed = await consume_rate_limit(
+        scope=_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE,
+        client_key_hash=rate_limit_client_key(
+            identifier,
+            purpose=f"{_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE}-rate-limit-identifier",
+            settings=settings,
+        ),
+        max_attempts=_LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS,
+        window_seconds=_LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise _rate_limit_exceeded_error()
+
+
+def _rate_limit_exceeded_error() -> ApiError:
+    return ApiError(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        code="rate_limit_exceeded",
+        message="Too many requests. Please try again later.",
+    )
+
+
+def _auth_rate_limiter_unavailable_error() -> ApiError:
+    return ApiError(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        code="auth_rate_limiter_unavailable",
+        message="Authentication is temporarily unavailable.",
+    )
 
 
 async def enforce_auth_rate_limit(
@@ -224,11 +266,20 @@ async def enforce_auth_rate_limit(
     try:
         await limiter.enforce(request, settings=settings)
     except AuthRateLimiterUnavailableError as exc:
-        raise ApiError(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            code="auth_rate_limiter_unavailable",
-            message="Authentication is temporarily unavailable.",
-        ) from exc
+        raise _auth_rate_limiter_unavailable_error() from exc
+
+
+async def enforce_login_identifier_rate_limit(
+    identifier: str,
+    *,
+    settings: Settings,
+    limiter: AuthRateLimiter,
+) -> None:
+    """The login route's second limit (#338): call it before the password is checked."""
+    try:
+        await limiter.enforce_login_identifier(identifier, settings=settings)
+    except AuthRateLimiterUnavailableError as exc:
+        raise _auth_rate_limiter_unavailable_error() from exc
 
 
 def request_context_from_request(
