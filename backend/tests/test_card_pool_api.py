@@ -20,6 +20,8 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
+from app.modules.decks import services as deck_services
+from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
@@ -46,12 +48,13 @@ from app.modules.vault.models import (
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
 )
-from app.modules.vault.schemas import CardPoolResponse
+from app.modules.vault.schemas import CardPoolResponse, WeeklySubmissionEnvelope
 from app.modules.vault.services import (
     CardPoolEntryResult,
     CardPoolForbiddenError,
     CardPoolNotFoundError,
     CardPoolPage,
+    CardPoolServiceError,
     CardPoolValidationError,
     WeeklyIntakeResult,
     get_weekly_intake_allowance,
@@ -1408,6 +1411,14 @@ def _store(world: SimpleNamespace, *rows: object) -> None:
     world.db.session.commit()
 
 
+class _StoringSQLiteSession(SQLiteSeasonSession):
+    """Also stores the rows a service adds, so its later reads (the allowance) see them."""
+
+    def add(self, value: object) -> None:
+        super().add(value)
+        self.session.add(value)
+
+
 def _read_pool(
     world: SimpleNamespace, *, owner_id: uuid.UUID, limit: int = 100, offset: int = 0
 ) -> dict[str, Any]:
@@ -2596,6 +2607,447 @@ def test_list_card_pool_requires_participant_or_admin_viewer() -> None:
         )
 
 
+def test_weekly_submission_adds_a_second_finish_of_a_picked_card_as_its_own_pick() -> None:
+    # Picks are per printing and finish (#334): a foil pick of a card already picked non-foil
+    # adds its own pick and pool row, leaves the non-foil one alone, and both count.
+    world = _finish_world(nonfoil=1)
+    world.db = _StoringSQLiteSession(world.db.session)
+    _store_weekly_add_pick(world, 1)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=1
+        ),
+    )
+    owner = world.owner.id
+
+    result = asyncio.run(
+        card_pool_services.upsert_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=owner,
+            week_number=1,
+            items=[
+                {"card_printing_id": world.card.id, "finish": CardFinish.NONFOIL, "quantity": 1},
+                {"card_printing_id": world.card.id, "finish": CardFinish.FOIL, "quantity": 1},
+            ],
+            now=datetime(2026, 6, 3, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert _stored_quantities(world) == {(owner, CardFinish.NONFOIL): 1, (owner, CardFinish.FOIL): 1}
+    assert [
+        (entry.finish, entry.quantity_delta)
+        for entry in world.db.session.scalars(
+            select(SeasonCardPoolWeeklyIntakeEntry).order_by(SeasonCardPoolWeeklyIntakeEntry.created_at)
+        ).all()
+    ] == [(CardFinish.NONFOIL, 1), (CardFinish.FOIL, 1)]
+    # Both picks count against the week: 2 of the 6 initial packs' 84 cards.
+    assert (result.allowance.submitted_cards, result.allowance.remaining_cards) == (2, 82)
+    assert world.db.session.scalars(select(ProfileVaultEntry)).one().season_floor_quantity == 2
+    # Each saved pick names its printing's finishes, so a reopened pick can change finish.
+    response = WeeklySubmissionEnvelope.from_result(result).model_dump(mode="json")
+    assert sorted(
+        (item["finish"], item["quantity"], item["card"]["finishes"])
+        for item in response["submission"]["items"]
+    ) == [("foil", 1, ["nonfoil", "foil"]), ("nonfoil", 1, ["nonfoil", "foil"])]
+    assert world.db.commit_count == 1
+
+
+def test_weekly_submission_refuses_a_finish_the_printing_does_not_have() -> None:
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(
+        execute_results=[[season], [participant], [], [(card, set_record)]]
+    )
+
+    with pytest.raises(CardPoolValidationError) as raised:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                week_number=1,
+                items=[
+                    {"card_printing_id": card.id, "finish": CardFinish.ETCHED, "quantity": 1}
+                ],
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert raised.value.code == "finish_not_available"
+    assert db.added == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+# Week 1 runs 2026-06-01 to 2026-06-08; this is in week 3, after week 1's Weekly Add locked.
+_AFTER_WEEK_ONE = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)
+
+
+def _finish_world(*, nonfoil: int = 3, foil: int = 0) -> SimpleNamespace:
+    """A SQLite season whose owner holds non-foil (and foil) copies of a non-foil/foil card."""
+    set_record = _set_record()
+    card = _card_record(set_record.id, cmc=None)
+    world = _pool_world(set_record, cards=(card,))
+    world.card = card
+    world.set_record = set_record
+    rows = [
+        _pool_entry(
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            card_printing_id=card.id,
+            finish=finish,
+            quantity=quantity,
+        )
+        for finish, quantity in ((CardFinish.NONFOIL, nonfoil), (CardFinish.FOIL, foil))
+        if quantity
+    ]
+    _store(world, *rows)
+    return world
+
+
+def _change_finish(
+    world: SimpleNamespace,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    card_printing_id: uuid.UUID | None = None,
+    from_finish: CardFinish = CardFinish.NONFOIL,
+    to_finish: CardFinish = CardFinish.FOIL,
+    quantity: int = 1,
+    now: datetime = _AFTER_WEEK_ONE,
+) -> tuple[CardPoolEntryResult, CardPoolEntryResult]:
+    return asyncio.run(
+        card_pool_services.change_card_pool_finish(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=actor_user_id or world.owner.id,
+            card_printing_id=card_printing_id or world.card.id,
+            from_finish=from_finish,
+            to_finish=to_finish,
+            quantity=quantity,
+            request_id="finish-change-1",
+            now=now,
+        )
+    )
+
+
+def _stored_quantities(world: SimpleNamespace) -> dict[tuple[uuid.UUID, CardFinish], int]:
+    world.db.session.expire_all()
+    return {
+        (entry.user_id, entry.finish): entry.quantity
+        for entry in world.db.session.scalars(select(SeasonCardPoolEntry)).all()
+    }
+
+
+def _deck_owned_copies(world: SimpleNamespace, *, copies_in_deck: int) -> int:
+    """How many of a season deck's copies of the card count as owned, as a deck read works it out."""
+    pool_entries = asyncio.run(
+        deck_services._load_season_card_pool_entries(
+            world.db,
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            card_printing_ids={world.card.id},
+        )
+    )
+    deck = deck_services._build_season_deck_result(
+        SeasonDeck(id=uuid.uuid4(), season_id=world.season.id, user_id=world.owner.id, name="Deck"),
+        season=world.season,
+        detail_rows=[
+            (SeasonDeckCard(id=uuid.uuid4()), world.card, world.set_record)
+            for _ in range(copies_in_deck)
+        ],
+        season_pool_entries=pool_entries,
+        matches=[],
+    )
+    return deck.groups[0].owned_quantity
+
+
+def _store_weekly_add_pick(world: SimpleNamespace, quantity: int, *, week_number: int = 1) -> None:
+    _store(
+        world,
+        SeasonCardPoolWeeklyIntakeEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            week_number=week_number,
+            card_printing_id=world.card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=quantity,
+            entry_type="player_add",
+            created_by_user_id=world.owner.id,
+            created_at=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+        ),
+    )
+
+
+def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_profile_floor() -> None:
+    world = _finish_world(nonfoil=3, foil=1)
+    profile_entry = _profile_entry(
+        user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=4
+    )
+    _store(world, profile_entry)
+    owner = world.owner.id
+    assert _deck_owned_copies(world, copies_in_deck=4) == 4
+
+    from_result, to_result = _change_finish(world, quantity=2)
+
+    # Decks count owned copies per printing, whatever the finish, so the deck still owns all 4.
+    assert _deck_owned_copies(world, copies_in_deck=4) == 4
+    assert (from_result.entry.finish, from_result.entry.quantity) == (CardFinish.NONFOIL, 1)
+    assert (to_result.entry.finish, to_result.entry.quantity) == (CardFinish.FOIL, 3)
+    assert _stored_quantities(world) == {(owner, CardFinish.NONFOIL): 1, (owner, CardFinish.FOIL): 3}
+    # Same printing, same total: the profile Vault floor and the allowance count stay put.
+    assert world.db.session.get(ProfileVaultEntry, profile_entry.id).season_floor_quantity == 4
+    assert not any(isinstance(item, SeasonCardPoolWeeklyIntakeEntry) for item in world.db.added)
+    audit_logs = [item for item in world.db.added if isinstance(item, AuditLog)]
+    assert [(log.action, log.outcome, log.actor_user_id) for log in audit_logs] == [
+        ("card_pool.change_finish", AuditOutcome.SUCCEEDED, owner)
+    ]
+    assert audit_logs[0].resource_id == from_result.entry.id
+    assert audit_logs[0].season_id == world.season.id
+    assert audit_logs[0].metadata_json == {
+        "owner_user_id": str(owner),
+        "card_printing_id": str(world.card.id),
+        "from_finish": "nonfoil",
+        "to_finish": "foil",
+        "quantity": 2,
+        "from_quantity": 1,
+        "to_quantity": 3,
+    }
+    assert world.db.commit_count == 1
+
+
+def test_change_card_pool_finish_adds_the_new_finish_row_and_keeps_an_emptied_row_at_zero() -> None:
+    world = _finish_world(nonfoil=2)
+
+    from_result, to_result = _change_finish(world, quantity=2)
+
+    # Zero-quantity rows stay, as every pool write leaves them.
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 0}
+    assert from_result.entry.quantity == 0
+    new_rows = [item for item in world.db.added if isinstance(item, SeasonCardPoolEntry)]
+    assert new_rows == [to_result.entry]
+    assert (to_result.entry.user_id, to_result.entry.finish, to_result.entry.quantity) == (
+        world.owner.id,
+        CardFinish.FOIL,
+        2,
+    )
+
+
+def test_change_card_pool_finish_is_allowed_once_the_weekly_add_locks() -> None:
+    world = _finish_world(nonfoil=3)
+    _store_weekly_add_pick(world, 3)
+
+    _change_finish(world, quantity=3, now=_AFTER_WEEK_ONE)
+
+    assert world.db.commit_count == 1
+    assert [item.quantity for item in world.db.added if isinstance(item, SeasonCardPoolEntry)] == [3]
+
+
+def _refused_finish_change(world: SimpleNamespace, **change: Any) -> CardPoolServiceError:
+    before = _stored_quantities(world)
+    with pytest.raises(CardPoolServiceError) as raised:
+        _change_finish(world, **change)
+    assert _stored_quantities(world) == before
+    assert world.db.added == []
+    assert world.db.commit_count == 0
+    assert world.db.rollback_count == 1
+    return raised.value
+
+
+def test_change_card_pool_finish_caps_the_move_at_the_copies_outside_the_open_weekly_add() -> None:
+    world = _finish_world(nonfoil=3)
+    _store_weekly_add_pick(world, 2)
+    in_week_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+
+    error = _refused_finish_change(world, quantity=2, now=in_week_one)
+
+    assert (error.status_code, error.code, error.message) == (
+        422,
+        "card_pool_finish_in_open_weekly_add",
+        "Change this card's finish in this week's Weekly Add.",
+    )
+    # The one copy from an earlier, locked add still moves.
+    _change_finish(world, quantity=1, now=in_week_one)
+    assert world.db.commit_count == 1
+
+
+def test_change_card_pool_finish_keeps_this_weeks_picks_when_a_later_open_week_takes_one_out() -> None:
+    # Week 1 (locked) added 1 and week 2 added 2; a later open week's -1 leaves the pool at 2.
+    world = _finish_world(nonfoil=2)
+    _store_weekly_add_pick(world, 1, week_number=1)
+    _store_weekly_add_pick(world, 2, week_number=2)
+    _store_weekly_add_pick(world, -1, week_number=3)
+    in_week_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    # Week 2 still holds both copies: week 3's removal does not free one of them.
+    error = _refused_finish_change(world, quantity=1, now=in_week_two)
+
+    assert error.code == "card_pool_finish_in_open_weekly_add"
+
+
+def test_change_card_pool_finish_counts_a_same_week_removal_against_its_own_picks() -> None:
+    world = _finish_world(nonfoil=3)
+    _store_weekly_add_pick(world, 2)
+    _store_weekly_add_pick(world, -1)
+    in_week_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+
+    # Week 1 nets one pick, so two of the three copies move and the third stays.
+    error = _refused_finish_change(world, quantity=3, now=in_week_one)
+    assert error.code == "card_pool_finish_in_open_weekly_add"
+    _change_finish(world, quantity=2, now=in_week_one)
+    assert world.db.commit_count == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"quantity": 4}, "invalid_quantity_delta"),
+        ({"from_finish": CardFinish.FOIL, "to_finish": CardFinish.NONFOIL}, "invalid_quantity_delta"),
+        ({"to_finish": CardFinish.ETCHED}, "finish_not_available"),
+        ({"to_finish": CardFinish.NONFOIL}, "invalid_finish_change"),
+        ({"quantity": 0}, "invalid_finish_change"),
+    ],
+    ids=["more than owned", "none in that finish", "finish not printed", "same finish", "no copies"],
+)
+def test_change_card_pool_finish_refuses_an_impossible_move(change: dict[str, Any], code: str) -> None:
+    world = _finish_world(nonfoil=3)
+
+    error = _refused_finish_change(world, **change)
+
+    assert (error.status_code, error.code) == (422, code)
+
+
+def test_change_card_pool_finish_refuses_an_archived_season() -> None:
+    world = _finish_world(nonfoil=3)
+    world.db.session.execute(
+        update(Season).where(Season.id == world.season.id).values(status=SeasonStatus.ARCHIVED)
+    )
+    world.db.session.commit()
+
+    error = _refused_finish_change(world)
+
+    assert (error.status_code, error.code) == (422, "season_archived")
+
+
+def test_change_card_pool_finish_changes_only_the_callers_own_pool() -> None:
+    world = _finish_world(nonfoil=3)
+
+    # The viewer, another player in the season, holds none of the owner's copies.
+    error = _refused_finish_change(world, actor_user_id=world.viewer.id)
+    assert (error.status_code, error.code) == (422, "invalid_quantity_delta")
+
+    # Someone outside the season, admins included, has no pool in it to change.
+    outsider = _user(username="outsider", email="outsider@example.com")
+    _store(world, outsider)
+    world.db.rollback_count = 0
+    error = _refused_finish_change(world, actor_user_id=outsider.id)
+    assert (error.status_code, error.code) == (404, "card_pool_not_found")
+
+
+def test_change_card_pool_finish_refuses_an_included_basic_land() -> None:
+    set_record = _set_record()
+    plains = _basic_land(set_record, "Plains", "272")
+    world = _pool_world(set_record, cards=(plains,))
+    world.card = plains
+    assert [row[4] for row in _pool_rows(_read_pool(world, owner_id=world.owner.id))] == [True]
+
+    error = _refused_finish_change(world)
+
+    # The included copy is never stored, so there is no copy to move.
+    assert (error.status_code, error.code) == (422, "invalid_quantity_delta")
+
+
+def test_change_card_pool_finish_route_changes_the_callers_pool_and_returns_both_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    card = _card_record(set_record.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_change_card_pool_finish(
+        *args: object, **kwargs: object
+    ) -> tuple[CardPoolEntryResult, CardPoolEntryResult]:
+        calls.append({"args": args, **kwargs})
+        return tuple(  # type: ignore[return-value]
+            CardPoolEntryResult(
+                entry=_pool_entry(
+                    season_id=season.id,
+                    user_id=actor.id,
+                    card_printing_id=card.id,
+                    finish=finish,
+                    quantity=quantity,
+                ),
+                card=card,
+                set_record=set_record,
+            )
+            for finish, quantity in ((CardFinish.NONFOIL, 1), (CardFinish.FOIL, 2))
+        )
+
+    monkeypatch.setattr(
+        card_pool_services, "change_card_pool_finish", fake_change_card_pool_finish, raising=False
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{season.id}/card-pool/finish-changes",
+        json={
+            "card_printing_id": str(card.id),
+            "from_finish": "nonfoil",
+            "to_finish": "foil",
+            "quantity": 2,
+        },
+        headers={"X-Request-ID": "finish-change-1"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "card_printing_id": card.id,
+            "from_finish": CardFinish.NONFOIL,
+            "to_finish": CardFinish.FOIL,
+            "quantity": 2,
+            "request_id": "finish-change-1",
+        }
+    ]
+    body = response.json()
+    assert [
+        (body[key]["finish"], body[key]["quantity"], body[key]["card"]["finishes"])
+        for key in ("from_entry", "to_entry")
+    ] == [("nonfoil", 1, ["nonfoil", "foil"]), ("foil", 2, ["nonfoil", "foil"])]
+    assert "email" not in response.text
+
+
+def test_change_card_pool_finish_route_needs_at_least_one_copy() -> None:
+    actor = _user()
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+
+    response = TestClient(app).post(
+        f"/api/v1/seasons/{uuid.uuid4()}/card-pool/finish-changes",
+        json={
+            "card_printing_id": str(uuid.uuid4()),
+            "from_finish": "nonfoil",
+            "to_finish": "foil",
+            "quantity": 0,
+        },
+    )
+
+    assert response.status_code == 422
+
+
 _SEASON_ID = uuid.uuid4()
 _INTAKE_WRITES: dict[str, Any] = {
     "weekly submission": lambda db: card_pool_services.upsert_weekly_submission(
@@ -2619,6 +3071,15 @@ _INTAKE_WRITES: dict[str, Any] = {
         card_printing_id=uuid.uuid4(),
         finish=CardFinish.NONFOIL,
         quantity_delta=1,
+    ),
+    "finish change": lambda db: card_pool_services.change_card_pool_finish(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        card_printing_id=uuid.uuid4(),
+        from_finish=CardFinish.NONFOIL,
+        to_finish=CardFinish.FOIL,
+        quantity=1,
     ),
 }
 

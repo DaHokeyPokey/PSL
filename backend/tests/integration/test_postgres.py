@@ -49,7 +49,7 @@ from app.modules.cards.scryfall_sync import (
 )
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
-from app.modules.decks.models import ProfileDeckCard
+from app.modules.decks.models import ProfileDeckCard, SeasonDeck
 from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
@@ -3829,6 +3829,189 @@ def test_cancelling_a_season_releases_its_copies_from_player_vaults_in_postgres(
         assert await _vault_quantities(sessionmaker, world.one_id) == {two_season: (0, 2)}
 
     integration_loop.run_until_complete(cancel_then_delete())
+
+
+async def _seed_draft_season(sessionmaker: Any) -> SimpleNamespace:
+    """A draft season with its commissioner, who also plays, and one member."""
+    commissioner_id, member_id, season_id = uuid4(), uuid4(), uuid4()
+    async with sessionmaker.begin() as session:
+        for user_id in (commissioner_id, member_id):
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"integration-{user_id}@example.test",
+                    username=f"integration_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+        await session.flush()
+        session.add(
+            Season(
+                id=season_id,
+                name=f"Integration Draft {season_id.hex[:12]}",
+                status=SeasonStatus.DRAFT,
+                created_by_user_id=commissioner_id,
+                participant_limit=8,
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                ),
+                SeasonParticipant(season_id=season_id, user_id=member_id),
+            ]
+        )
+    return SimpleNamespace(
+        commissioner_id=commissioner_id, member_id=member_id, season_id=season_id
+    )
+
+
+async def _delete_draft(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    async with sessionmaker() as session:
+        await season_services.delete_draft_season(
+            session,
+            season_id=draft.season_id,
+            actor_user_id=draft.commissioner_id,
+            actor_is_admin=False,
+        )
+
+
+async def _draft_rows(sessionmaker: Any, season_id: UUID) -> dict[str, int]:
+    """The season's own rows, and the audit rows its delete wrote."""
+    filters = {
+        "season": Season.id == season_id,
+        "participants": SeasonParticipant.season_id == season_id,
+        "decks": SeasonDeck.season_id == season_id,
+        "schedules": SeasonSchedule.season_id == season_id,
+        "matches": SeasonMatch.season_id == season_id,
+        "delete_audits": (AuditLog.resource_id == season_id)
+        & (AuditLog.action == "season.delete_draft"),
+    }
+    async with sessionmaker() as session:
+        return {
+            name: await session.scalar(select(func.count()).where(where))
+            for name, where in filters.items()
+        }
+
+
+_SEEDED_DRAFT_ROWS = {
+    "season": 1,
+    "participants": 2,
+    "decks": 0,
+    "schedules": 0,
+    "matches": 0,
+    "delete_audits": 0,
+}
+_DELETED_DRAFT_ROWS = dict.fromkeys(_SEEDED_DRAFT_ROWS, 0) | {"delete_audits": 1}
+
+
+async def _add_nothing(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    return None
+
+
+async def _add_season_deck(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    async with sessionmaker.begin() as session:
+        session.add(_season_deck(season_id=draft.season_id, user_id=draft.member_id))
+
+
+async def _generate_draft_schedule(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    async with sessionmaker() as session:
+        await schedule_services.generate_draft_schedule(
+            session,
+            season_id=draft.season_id,
+            actor_user_id=draft.commissioner_id,
+            actor_global_roles=(),
+            replace_existing=False,
+        )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    ("add_owned_rows", "owned_rows"),
+    [
+        (_add_nothing, {}),
+        (_add_season_deck, {"decks": 1}),
+        (_generate_draft_schedule, {"schedules": 1, "matches": 1}),
+    ],
+    ids=["empty", "season_deck", "draft_schedule"],
+)
+def test_deleting_a_draft_season_deletes_everything_it_owns_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    add_owned_rows: Any,
+    owned_rows: dict[str, int],
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def add_then_delete() -> tuple[dict[str, int], dict[str, int]]:
+        draft = await _seed_draft_season(sessionmaker)
+        await add_owned_rows(sessionmaker, draft)
+        before = await _draft_rows(sessionmaker, draft.season_id)
+        await _delete_draft(sessionmaker, draft)
+        return before, await _draft_rows(sessionmaker, draft.season_id)
+
+    before, after = integration_loop.run_until_complete(add_then_delete())
+
+    assert before == _SEEDED_DRAFT_ROWS | owned_rows
+    assert after == _DELETED_DRAFT_ROWS
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_deleting_a_draft_season_releases_its_pool_from_player_vaults_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def delete_with_pool() -> None:
+        draft = await _seed_draft_season(sessionmaker)
+        kept_personal, floor_only = await _seed_vault_floor_printings(sessionmaker, 2)
+        async with sessionmaker.begin() as session:
+            session.add_all(
+                [
+                    _pool_entry(
+                        draft.season_id, draft.member_id, kept_personal, CardFinish.NONFOIL, 1
+                    ),
+                    _pool_entry(draft.season_id, draft.member_id, floor_only, CardFinish.FOIL, 2),
+                    _vault_entry(draft.member_id, kept_personal, 3, 1),
+                    _vault_entry(draft.member_id, floor_only, 0, 2),
+                ]
+            )
+
+        await _delete_draft(sessionmaker, draft)
+
+        assert await _draft_rows(sessionmaker, draft.season_id) == _DELETED_DRAFT_ROWS
+        # The draft's copies leave the Vault: personal copies stay, the floor-only row goes.
+        assert await _vault_quantities(sessionmaker, draft.member_id) == {kept_personal: (3, 0)}
+
+    integration_loop.run_until_complete(delete_with_pool())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_only_a_draft_season_can_be_deleted_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def delete_a_published_season() -> None:
+        draft = await _seed_draft_season(sessionmaker)
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                update(Season)
+                .where(Season.id == draft.season_id)
+                .values(status=SeasonStatus.SCHEDULED)
+            )
+
+        with pytest.raises(season_services.SeasonValidationError) as refused:
+            await _delete_draft(sessionmaker, draft)
+
+        assert refused.value.code == "season_draft_delete_not_allowed"
+        assert await _draft_rows(sessionmaker, draft.season_id) == _SEEDED_DRAFT_ROWS
+
+    integration_loop.run_until_complete(delete_a_published_season())
 
 
 async def _blocked_connection_count(sessionmaker: Any) -> int:

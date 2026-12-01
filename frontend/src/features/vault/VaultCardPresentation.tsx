@@ -1932,6 +1932,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     oracleText: entry.card.oracleText,
     ownershipId: entry.id,
     personalQuantity: entry.quantity,
+    poolEntry: entry,
     power: null,
     quantity: entry.quantity,
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",

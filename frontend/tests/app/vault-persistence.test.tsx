@@ -1127,6 +1127,107 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
   });
 
+  it("picks one card in two finishes with each pick's Finish select and reopens them as saved", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      putResponse: (body) =>
+        jsonResponse(
+          weeklySubmissionEnvelope(
+            body.items.map((item) => ({ card: boltCard, finish: item.finish, quantity: item.quantity })),
+            { ...EMPTY_WEEK_ALLOWANCE, submitted_cards: 3, remaining_cards: 3 }
+          )
+        ),
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const finishSelect = within(dialog).getByRole("combobox", { name: "Lightning Bolt finish" }) as HTMLSelectElement;
+    // Only the printing's own finishes, starting at the preferred one.
+    expect(Array.from(finishSelect.options).map((option) => option.value)).toEqual(["nonfoil", "foil"]);
+    expect(finishSelect.value).toBe("nonfoil");
+    const allowanceLine = (weeklyAdd: HTMLElement) => weeklyAdd.querySelector(".psl-weekly-add-allowance")?.textContent;
+    const allowanceBeforeFinishChange = allowanceLine(dialog);
+    expect(allowanceBeforeFinishChange).toBe("Week 1: 6 allowed, 0 used, 6 left.Season: 0 used, 84 left.Selected: 1 card.");
+
+    await user.selectOptions(finishSelect, "foil");
+    // A finish change is the same card, so the allowance line and the count stay.
+    expect(allowanceLine(dialog)).toBe(allowanceBeforeFinishChange);
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "foil", "Remove"]]);
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("combobox", { name: "Lightning Bolt finish" }));
+
+    // The card tile adds copies in its preferred finish, so the card is now picked in both.
+    await user.hover(within(dialog).getByRole("article", { name: "Lightning Bolt" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add one Lightning Bolt" }));
+    expect(weeklyAddPickRows(dialog)).toEqual([
+      ["1", "Lightning Bolt", "M10", "foil", "Remove"],
+      ["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]
+    ]);
+    const foilQuantity = within(dialog).getByLabelText("Lightning Bolt (foil) quantity");
+    await user.clear(foilQuantity);
+    await user.type(foilQuantity, "2");
+    expect(within(dialog).getByText("Selected: 3 cards.")).toBeTruthy();
+    // The tile counts the card in every finish.
+    expect(within(dialog).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    const reopened = await reopenWeeklyAdd(user);
+    expect(fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body).toBe(
+      JSON.stringify({
+        week_number: 1,
+        items: [
+          { card_printing_id: boltCard.id, finish: "foil", quantity: 2 },
+          { card_printing_id: boltCard.id, finish: "nonfoil", quantity: 1 }
+        ]
+      })
+    );
+    expect(weeklyAddPickRows(reopened)).toEqual([
+      ["2", "Lightning Bolt", "M10", "foil", "Remove"],
+      ["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]
+    ]);
+    const reopenedSelect = within(reopened).getByRole("combobox", { name: "Lightning Bolt (nonfoil) finish" });
+    expect(Array.from((reopenedSelect as HTMLSelectElement).options).map((option) => option.value)).toEqual([
+      "nonfoil",
+      "foil"
+    ]);
+
+    // Moving a pick to a finish already picked joins the two picks; the allowance line stays.
+    const allowanceBeforeMerge = allowanceLine(reopened);
+    await user.selectOptions(reopenedSelect, "foil");
+    expect(allowanceLine(reopened)).toBe(allowanceBeforeMerge);
+    expect(weeklyAddPickRows(reopened)).toEqual([["3", "Lightning Bolt", "M10", "foil", "Remove"]]);
+    expect(within(reopened).getByText("Selected: 3 cards.")).toBeTruthy();
+  });
+
+  it("keeps an imported row's finish hint as its own pick beside the card's other finish", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const { dialog, user } = await openWeeklyAddVault({
+      importPreview: () =>
+        jsonResponse(
+          weeklyAddPreviewEnvelope([
+            previewRow(1, 1, importPrinting("lightning-bolt-m10-146", "Lightning Bolt", ["nonfoil", "foil"]), "foil"),
+            previewRow(2, 2, importPrinting("lightning-bolt-m10-146", "Lightning Bolt", ["nonfoil", "foil"]))
+          ])
+        ),
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], WEEKLY_ALLOWANCE)
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "1 Lightning Bolt *F*");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+    await user.click(await within(wizard).findByRole("button", { name: "Continue" }));
+    await user.click(within(wizard).getByRole("button", { name: "Add to Weekly Add" }));
+
+    // The foil row is its own pick; the row with no finish joins the pick already there.
+    expect(weeklyAddPickRows(dialog)).toEqual([
+      ["3", "Lightning Bolt", "M10", "nonfoil", "Remove"],
+      ["1", "Lightning Bolt", "M10", "foil", "Remove"]
+    ]);
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+  });
+
   it("keeps the search, filter, order and quantities across Hide and Show, and saves while collapsed", async () => {
     const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
     const { dialog, fetchMock, user } = await openWeeklyAddVault({
@@ -2207,6 +2308,181 @@ describe("Vault and season persistence", () => {
       within(deckPanel).getByText("This deck exceeds the configured copy limit for at least one card.")
     ).toBeTruthy();
   });
+
+  it("changes a Season Pool card's finish from its pop-up and updates the pool without a reload", async () => {
+    const { fetchMock, poolPanel, user } = await openSeasonPool({
+      finishChange: () =>
+        jsonResponse({
+          from_entry: seasonPoolEntry({ quantity: 1 }),
+          to_entry: seasonPoolEntry({ id: "season-entry-lightning-bolt-foil", finish: "foil", quantity: 2 })
+        }),
+      items: [seasonPoolEntry({ quantity: 3 })]
+    });
+    const poolLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/card-pools/user-1")).length;
+    await user.click(await within(poolPanel).findByRole("button", { name: "View details for Lightning Bolt" }));
+    const form = within(await screen.findByRole("dialog", { name: "Lightning Bolt details" })).getByRole("form", {
+      name: "Change finish"
+    });
+    const copies = within(form).getByLabelText("Copies") as HTMLInputElement;
+    expect([copies.value, copies.min, copies.max]).toEqual(["1", "1", "3"]);
+    // Only the printing's other finishes.
+    const newFinish = within(form).getByLabelText("New finish") as HTMLSelectElement;
+    expect(Array.from(newFinish.options).map((option) => option.value)).toEqual(["foil"]);
+    const loadsBeforeChange = poolLoads();
+
+    await user.clear(copies);
+    await user.type(copies, "2");
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+
+    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 2 copies to foil.");
+    const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(requestUrl(postCall?.[0] as RequestInfo).pathname).toBe("/api/v1/seasons/season-1/card-pool/finish-changes");
+    expect(postCall?.[1]?.body).toBe(
+      JSON.stringify({
+        card_printing_id: "lightning-bolt-m10-146",
+        from_finish: "nonfoil",
+        to_finish: "foil",
+        quantity: 2
+      })
+    );
+    // The two rows the change returns replace and join the loaded pool: no reload.
+    expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
+    expect(within(poolPanel).getByLabelText("2 cards in Lightning Bolt stack")).toBeTruthy();
+    expect(within(poolPanel).queryByLabelText("3 cards in Lightning Bolt stack")).toBeNull();
+    expect(poolLoads()).toBe(loadsBeforeChange);
+    expect((within(form).getByLabelText("Copies") as HTMLInputElement).max).toBe("1");
+  });
+
+  it("shows why a Season Pool finish change was refused and leaves the pool as it was", async () => {
+    const { poolPanel, user } = await openSeasonPool({
+      finishChange: () =>
+        jsonResponse(
+          {
+            error: {
+              code: "card_pool_finish_in_open_weekly_add",
+              message: "Change this card's finish in this week's Weekly Add."
+            }
+          },
+          { status: 422 }
+        ),
+      items: [seasonPoolEntry({ quantity: 3 })]
+    });
+    await user.click(await within(poolPanel).findByRole("button", { name: "View details for Lightning Bolt" }));
+    const form = within(await screen.findByRole("dialog", { name: "Lightning Bolt details" })).getByRole("form", {
+      name: "Change finish"
+    });
+
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+
+    expect((await within(form).findByRole("alert")).textContent).toBe(
+      "Change this card's finish in this week's Weekly Add."
+    );
+    expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
+    expect(within(poolPanel).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+  });
+
+  it("keeps a Season Pool finish change when a pool load sent before it answers after it", async () => {
+    const pool: SeasonPoolRowsFixture = {
+      finishChange: () => {
+        pool.items = [
+          seasonPoolEntry({ quantity: 1 }),
+          seasonPoolEntry({ id: "season-entry-lightning-bolt-foil", finish: "foil", quantity: 1 })
+        ];
+        return jsonResponse({ from_entry: pool.items[0], to_entry: pool.items[1] });
+      },
+      items: [seasonPoolEntry({ quantity: 2 })]
+    };
+    const { poolPanel, user } = await openSeasonPool(pool);
+    const boltStacks = () => within(poolPanel).queryAllByRole("article", { name: "Lightning Bolt" });
+    await waitFor(() => expect(boltStacks()).toHaveLength(1));
+    const heldLoads = holdPoolLoads(pool);
+    // A Weekly Add save reloads the pool, and that load reads it before the finish change.
+    const weeklyAddButton = screen.getByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(weeklyAddButton);
+    const weeklyAdd = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(weeklyAdd).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(1));
+
+    await user.click(within(poolPanel).getByRole("button", { name: "View details for Lightning Bolt" }));
+    const form = within(await screen.findByRole("dialog", { name: "Lightning Bolt details" })).getByRole("form", {
+      name: "Change finish"
+    });
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    expect((await within(form).findByRole("status")).textContent).toBe("Moved 1 copy to foil.");
+    expect(boltStacks()).toHaveLength(2);
+
+    // The older load answers with the pool as it was before the change: the change stays.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(boltStacks()).toHaveLength(2);
+    expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    await settlePoolLoads(() => heldLoads.slice(1).forEach((load) => load.release()));
+    expect(boltStacks()).toHaveLength(2);
+    expect(within(form).getByRole("status").textContent).toBe("Moved 1 copy to foil.");
+  });
+
+  it("keeps Change finish off while a change is still out, even in a closed and reopened pop-up", async () => {
+    let answerChange: (response: Response) => void = () => {};
+    const { fetchMock, poolPanel, user } = await openSeasonPool({
+      finishChange: () =>
+        new Promise<Response>((resolve) => {
+          answerChange = resolve;
+        }),
+      items: [seasonPoolEntry({ quantity: 3 })]
+    });
+    const changes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").length;
+    const openChangeFinish = async () => {
+      await user.click(await within(poolPanel).findByRole("button", { name: "View details for Lightning Bolt" }));
+      const dialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+      const form = within(dialog).getByRole("form", { name: "Change finish" });
+      return { dialog, button: within(form).getByRole("button", { name: "Change finish" }) as HTMLButtonElement };
+    };
+
+    const first = await openChangeFinish();
+    await user.click(first.button);
+    await user.click(within(first.dialog).getAllByRole("button", { name: "Close card details" })[0]!);
+    const reopened = await openChangeFinish();
+
+    // A second change could answer before the first and leave the pool on the older rows.
+    expect(reopened.button.disabled).toBe(true);
+    await user.click(reopened.button);
+    expect(changes()).toBe(1);
+
+    await act(async () => {
+      answerChange(
+        jsonResponse({
+          from_entry: seasonPoolEntry({ quantity: 2 }),
+          to_entry: seasonPoolEntry({ id: "season-entry-lightning-bolt-foil", finish: "foil", quantity: 1 })
+        })
+      );
+    });
+    await waitFor(() => expect(reopened.button.disabled).toBe(false));
+    expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
+  });
+
+  it("offers Change finish only for a stored Season Pool card whose printing has another finish", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
+    const { poolPanel, user } = await openSeasonPool({
+      items: [
+        seasonPoolEntry({
+          card: { ...boltCard, id: "plains-m10-230", name: "Plains" },
+          id: "included-plains",
+          included_basic_land: true,
+          quantity: 1
+        }),
+        seasonPoolEntry({ card: { ...ornithopterCard, finishes: ["nonfoil"] }, id: "ornithopter", quantity: 2 })
+      ]
+    });
+
+    for (const name of ["Plains", "Ornithopter"]) {
+      await user.click(await within(poolPanel).findByRole("button", { name: `View details for ${name}` }));
+      const dialog = await screen.findByRole("dialog", { name: `${name} details` });
+      expect(within(dialog).queryByRole("form", { name: "Change finish" })).toBeNull();
+      await user.click(within(dialog).getAllByRole("button", { name: "Close card details" })[0]!);
+    }
+  });
 });
 
 type SeasonSetFixture = { id: string; code: string; name: string };
@@ -2397,7 +2673,7 @@ type SeasonPoolFixture = {
 type HeldPoolLoad = { fail: () => void; release: () => void };
 
 // Holds every later Season Pool load until the test settles it; each answers with the pool as it stood when asked.
-function holdPoolLoads(pool: SeasonPoolFixture): HeldPoolLoad[] {
+function holdPoolLoads(pool: Pick<SeasonPoolFixture, "hold">): HeldPoolLoad[] {
   const heldLoads: HeldPoolLoad[] = [];
   pool.hold = (response) =>
     new Promise((resolve, reject) => {
@@ -2448,7 +2724,7 @@ async function reopenWeeklyAdd(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole("dialog", { name: "Weekly Add" });
 }
 
-// Each picks-table row as its cells' text, with the Qty cell as its input's value.
+// Each picks-table row as its cells' text, with the Qty and Finish cells as their control's value.
 function weeklyAddPickRows(dialog: HTMLElement) {
   const table = within(dialog).getByRole("table", { name: "Weekly Add picks" });
   return within(table)
@@ -2457,8 +2733,70 @@ function weeklyAddPickRows(dialog: HTMLElement) {
     .map((row) =>
       within(row)
         .getAllByRole("cell")
-        .map((cell) => cell.querySelector("input")?.value ?? cell.textContent)
+        .map((cell) => cell.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")?.value ?? cell.textContent)
     );
+}
+
+// A stored Season Pool row of the M10 Lightning Bolt, whose printing is non-foil and foil.
+function seasonPoolEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "season-entry-lightning-bolt",
+    season_id: "season-1",
+    owner_user_id: "user-1",
+    card: BASE_SEARCH_CARDS[0],
+    finish: "nonfoil",
+    quantity: 1,
+    updated_at: "2026-06-05T12:00:00Z",
+    ...overrides
+  };
+}
+
+type SeasonPoolRowsFixture = {
+  finishChange?: (body: unknown) => Response | Promise<Response>;
+  // Read on each load, so a test can change the pool between loads.
+  items: unknown[];
+  hold?: SeasonPoolFixture["hold"];
+};
+
+// Opens the Season Pool in the left pane with these rows; finishChange answers its finish changes.
+async function openSeasonPool(pool: SeasonPoolRowsFixture) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/finish-changes") && pool.finishChange) {
+      return pool.finishChange(JSON.parse(String(init?.body)));
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
+      const response = jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+          items: pool.items,
+          pagination: { limit: 100, offset: 0, has_more: false }
+        }
+      });
+      return pool.hold ? pool.hold(response) : response;
+    }
+    if (url.pathname.endsWith("/seasons/season-1/decks/user-1")) {
+      return jsonResponse({ decks: [] });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-usage")) {
+      return jsonResponse({ decks: [], record: null });
+    }
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+    }
+    return vaultRouteFetch()(input, init);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const user = userEvent.setup();
+
+  renderSeasonVaultRoute();
+  await user.click(await screen.findByRole("button", { name: "Open left Season Pool" }));
+  const poolPanel = await screen.findByRole("region", { name: "Season Pool" });
+  return { fetchMock, poolPanel, user };
 }
 
 // Saved picks named Pick 1, Pick 2, … on copies of the M10 Lightning Bolt fixture.

@@ -517,10 +517,8 @@ async def delete_draft_season(
         await db.execute(
             update(AuditLog).where(AuditLog.season_id == season.id).values(season_id=None)
         )
-        await db.execute(delete(Notification).where(Notification.season_id == season.id))
-        await db.execute(delete(SeasonInvite).where(SeasonInvite.season_id == season.id))
-        await db.execute(delete(SeasonParticipant).where(SeasonParticipant.season_id == season.id))
-        await db.execute(delete(Season).where(Season.id == season.id))
+        # A draft can own decks, schedules and pool rows too; this also deletes the season.
+        await _delete_published_season_owned_rows(db, season_id=season.id, timestamp=utc_now())
         await db.commit()
     except Exception:
         await db.rollback()
