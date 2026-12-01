@@ -13,6 +13,9 @@ export interface CardSetSummary {
   name: string;
   releasedAt: string | null;
   iconSvgUri: string | null;
+  // The set's top-level Scryfall parent, which the set filters group by; null until synced.
+  groupCode: string | null;
+  groupName: string | null;
 }
 
 export interface CardSearchItem {
@@ -58,6 +61,8 @@ export interface SetSearchItem {
   releasedAt: string | null;
   cardCount: number | null;
   iconSvgUri: string | null;
+  groupCode: string | null;
+  groupName: string | null;
 }
 
 export interface SetSearchResponse {
@@ -266,7 +271,9 @@ function normalizeCardSearchItem(value: unknown): CardSearchItem {
       code: readString(set, "code"),
       name: readString(set, "name"),
       releasedAt: readNullableString(set, "released_at"),
-      iconSvgUri: readNullableString(set, "icon_svg_uri")
+      iconSvgUri: readNullableString(set, "icon_svg_uri"),
+      groupCode: readNullableString(set, "group_code"),
+      groupName: readNullableString(set, "group_name")
     },
     collectorNumber: readString(item, "collector_number"),
     rarity: readNullableString(item, "rarity"),
@@ -302,7 +309,9 @@ function normalizeSetSearchItem(value: unknown): SetSearchItem {
     setType: readString(item, "set_type"),
     releasedAt: readNullableString(item, "released_at"),
     cardCount: readNullableNumber(item, "card_count"),
-    iconSvgUri: readNullableString(item, "icon_svg_uri")
+    iconSvgUri: readNullableString(item, "icon_svg_uri"),
+    groupCode: readNullableString(item, "group_code"),
+    groupName: readNullableString(item, "group_name")
   };
 }
 

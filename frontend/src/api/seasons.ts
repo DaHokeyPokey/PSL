@@ -73,6 +73,9 @@ export interface SeasonSelectedSet {
   id: string;
   code: string;
   name: string;
+  // The set's top-level Scryfall parent, which the set filters group by; null until synced.
+  groupCode: string | null;
+  groupName: string | null;
 }
 
 export interface SeasonUserSummary {
@@ -1137,23 +1140,12 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
   const secondarySelectedSet = readNullableRecord(season.secondary_selected_set);
   const fallbackSet = readNullableRecord(season.included_basic_land_fallback_set);
   const additionalSelectedSets = Array.isArray(season.additional_selected_sets)
-    ? season.additional_selected_sets.map((set) => {
-        const record = requireRecord(set, "Invalid season response.");
-        return {
-          id: readString(record, "id", "Invalid season response."),
-          code: readString(record, "code", "Invalid season response."),
-          name: readString(record, "name", "Invalid season response.")
-        };
-      })
+    ? season.additional_selected_sets.map((set) =>
+        normalizeSeasonSelectedSet(requireRecord(set, "Invalid season response."))
+      )
     : secondarySelectedSet === null
       ? []
-      : [
-          {
-            id: readString(secondarySelectedSet, "id", "Invalid season response."),
-            code: readString(secondarySelectedSet, "code", "Invalid season response."),
-            name: readString(secondarySelectedSet, "name", "Invalid season response.")
-          }
-        ];
+      : [normalizeSeasonSelectedSet(secondarySelectedSet)];
   const additionalSelectedSetIds = Array.isArray(season.additional_selected_set_ids)
     ? readStringArray(season, "additional_selected_set_ids")
     : additionalSelectedSets.map((set) => set.id);
@@ -1161,22 +1153,8 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     id: readString(season, "id", "Invalid season response."),
     name: readString(season, "name", "Invalid season response."),
     status: readString(season, "status", "Invalid season response.") as SeasonStatus,
-    selectedSet:
-      selectedSet === null
-        ? null
-        : {
-            id: readString(selectedSet, "id", "Invalid season response."),
-            code: readString(selectedSet, "code", "Invalid season response."),
-            name: readString(selectedSet, "name", "Invalid season response.")
-          },
-    secondarySelectedSet:
-      secondarySelectedSet === null
-        ? null
-        : {
-            id: readString(secondarySelectedSet, "id", "Invalid season response."),
-            code: readString(secondarySelectedSet, "code", "Invalid season response."),
-            name: readString(secondarySelectedSet, "name", "Invalid season response.")
-          },
+    selectedSet: selectedSet === null ? null : normalizeSeasonSelectedSet(selectedSet),
+    secondarySelectedSet: secondarySelectedSet === null ? null : normalizeSeasonSelectedSet(secondarySelectedSet),
     selectedSetId:
       readNullableString(season, "selected_set_id") ??
       (selectedSet === null ? null : readString(selectedSet, "id", "Invalid season response.")),
@@ -1223,6 +1201,16 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
             code: readString(fallbackSet, "code", "Invalid season response."),
             name: readString(fallbackSet, "name", "Invalid season response.")
           }
+  };
+}
+
+function normalizeSeasonSelectedSet(set: ApiSchema<"SeasonSelectedSetResponse">): SeasonSelectedSet {
+  return {
+    id: readString(set, "id", "Invalid season response."),
+    code: readString(set, "code", "Invalid season response."),
+    name: readString(set, "name", "Invalid season response."),
+    groupCode: readNullableString(set, "group_code"),
+    groupName: readNullableString(set, "group_name")
   };
 }
 

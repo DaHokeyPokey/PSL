@@ -272,7 +272,10 @@ def _is_allowed_card(raw_card: JsonMapping, *, allowed_set_codes: set[str]) -> b
     )
 
 
-def _map_set_fields(raw_set: JsonMapping) -> dict[str, object] | None:
+def _map_set_fields(
+    raw_set: JsonMapping,
+    raw_sets_by_code: Mapping[str, JsonMapping],
+) -> dict[str, object] | None:
     scryfall_id = _parse_uuid(raw_set.get("id"))
     code = _as_str(raw_set.get("code"))
     name = _as_str(raw_set.get("name"))
@@ -280,6 +283,7 @@ def _map_set_fields(raw_set: JsonMapping) -> dict[str, object] | None:
     if scryfall_id is None or code is None or name is None or set_type is None:
         return None
 
+    group = _top_level_parent_set(raw_set, raw_sets_by_code)
     return {
         "scryfall_id": scryfall_id,
         "code": _normalize_code(code),
@@ -293,8 +297,37 @@ def _map_set_fields(raw_set: JsonMapping) -> dict[str, object] | None:
         "icon_svg_uri": _as_str(raw_set.get("icon_svg_uri")),
         "scryfall_uri": _as_str(raw_set.get("scryfall_uri")),
         "search_uri": _as_str(raw_set.get("search_uri")),
+        "group_code": _normalize_code(group.get("code")),
+        "group_name": _as_str(group.get("name")),
         "is_allowed_for_beta": True,
     }
+
+
+def _raw_sets_by_code(raw_sets: Sequence[JsonMapping]) -> dict[str, JsonMapping]:
+    # Every set Scryfall lists, digital and disallowed ones too: a set's parent may be either.
+    return {
+        _normalize_code(code): raw_set
+        for raw_set in raw_sets
+        if (code := _as_str(raw_set.get("code"))) is not None
+        and _as_str(raw_set.get("name")) is not None
+    }
+
+
+def _top_level_parent_set(
+    raw_set: JsonMapping,
+    raw_sets_by_code: Mapping[str, JsonMapping],
+) -> JsonMapping:
+    group = raw_set
+    reached_codes = {_normalize_code(raw_set.get("code"))}
+    while (parent_code := _as_str(group.get("parent_set_code"))) is not None:
+        parent_code = _normalize_code(parent_code)
+        parent = raw_sets_by_code.get(parent_code)
+        # A parent Scryfall doesn't list, or a loop back to a set already reached, ends the chain.
+        if parent is None or parent_code in reached_codes:
+            break
+        reached_codes.add(parent_code)
+        group = parent
+    return group
 
 
 def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
@@ -514,11 +547,12 @@ async def sync_scryfall_cards(
 
             sync_run.sets_seen_count = len(raw_sets)
 
+            raw_sets_by_code = _raw_sets_by_code(raw_sets)
             mapped_sets: list[dict[str, object]] = []
             for raw_set in raw_sets:
                 if not _is_allowed_set(raw_set):
                     continue
-                mapped_set = _map_set_fields(raw_set)
+                mapped_set = _map_set_fields(raw_set, raw_sets_by_code)
                 if mapped_set is None:
                     sync_run.sets_failed_count += 1
                     continue

@@ -72,6 +72,9 @@ class ScryfallSet(Base):
     icon_svg_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     scryfall_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     search_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The top of the set's Scryfall parent_set_code chain; null until the card sync fills it.
+    group_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    group_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_allowed_for_beta: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

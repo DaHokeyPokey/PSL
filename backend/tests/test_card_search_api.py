@@ -130,6 +130,8 @@ def _set_record(**overrides: object) -> ScryfallSet:
         "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
         "scryfall_uri": "https://scryfall.com/sets/tst",
         "search_uri": "https://api.scryfall.com/cards/search?order=set&q=e%3Atst",
+        "group_code": "grp",
+        "group_name": "Test Group",
         "is_allowed_for_beta": True,
     }
     values.update(overrides)
@@ -265,6 +267,8 @@ def test_card_search_returns_safe_card_data(monkeypatch: pytest.MonkeyPatch) -> 
                     "name": "Test Set",
                     "released_at": "2026-05-24",
                     "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
+                    "group_code": "grp",
+                    "group_name": "Test Group",
                 },
                 "collector_number": "42",
                 "rarity": "rare",
@@ -566,6 +570,8 @@ def test_set_search_returns_safe_set_data(monkeypatch: pytest.MonkeyPatch) -> No
                 "released_at": "2026-05-24",
                 "card_count": 280,
                 "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
+                "group_code": "grp",
+                "group_name": "Test Group",
             }
         ],
         "pagination": {"limit": 25, "offset": 0, "has_more": False},
@@ -667,6 +673,8 @@ def test_selected_set_card_search_returns_member_visible_safe_data(
         "name": "Foundations",
         "released_at": "2026-05-24",
         "icon_svg_uri": "https://svgs.scryfall.io/sets/tst.svg",
+        "group_code": "grp",
+        "group_name": "Test Group",
     }
     assert "scryfall_id" not in response.text
     assert "legalities" not in response.text

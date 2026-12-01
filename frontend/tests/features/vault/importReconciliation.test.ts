@@ -19,7 +19,15 @@ function printing(id: string): NonNullable<PreviewRow["printing"]> {
     collectorNumber: "1",
     finishes: ["nonfoil"],
     rarity: "common",
-    set: { id: "set-m10", code: "m10", name: "Magic 2010", releasedAt: null, iconSvgUri: null }
+    set: {
+      id: "set-m10",
+      code: "m10",
+      name: "Magic 2010",
+      releasedAt: null,
+      iconSvgUri: null,
+      groupCode: null,
+      groupName: null
+    }
   };
 }
 

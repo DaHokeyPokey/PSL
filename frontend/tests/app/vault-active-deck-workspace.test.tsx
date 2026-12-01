@@ -1046,7 +1046,15 @@ describe("Season Pool ownership", () => {
       card: {
         id: "lightning-bolt-m10-146",
         name: "Lightning Bolt",
-        set: { id: "set-m10", code: "m10", name: "Magic 2010", releasedAt: null, iconSvgUri: null },
+        set: {
+          id: "set-m10",
+          code: "m10",
+          name: "Magic 2010",
+          releasedAt: null,
+          iconSvgUri: null,
+          groupCode: null,
+          groupName: null
+        },
         collectorNumber: "146",
         rarity: "common",
         manaCost: "{R}",

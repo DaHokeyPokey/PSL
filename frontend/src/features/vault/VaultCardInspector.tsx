@@ -379,7 +379,8 @@ function ownedPrintingsOfCard(card: VaultCardSummary, ownedCards: readonly Owned
 
 // Another printing changes the image, set line and printing tags; the card's rules stay.
 function withPrinting(card: VaultCardSummary, printing: OwnedPrinting): VaultCardSummary {
-  const { cardId, collectorNumber, imageUris, rarity, setCode, setIconSvgUri, setName } = printing.card;
+  const { cardId, collectorNumber, imageUris, rarity, setCode, setGroupCode, setGroupName, setIconSvgUri, setName } =
+    printing.card;
   return {
     ...card,
     cardId,
@@ -388,6 +389,8 @@ function withPrinting(card: VaultCardSummary, printing: OwnedPrinting): VaultCar
     imageUris,
     rarity,
     setCode,
+    setGroupCode,
+    setGroupName,
     setIconSvgUri,
     setName
   };

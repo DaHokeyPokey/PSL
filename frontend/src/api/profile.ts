@@ -137,7 +137,12 @@ export interface ProfileVaultOwner {
 export interface ProfileVaultCard {
   id: string;
   name: string;
-  set: ProfileSetSummary & { releasedAt: string | null; iconSvgUri: string | null };
+  set: ProfileSetSummary & {
+    releasedAt: string | null;
+    iconSvgUri: string | null;
+    groupCode: string | null;
+    groupName: string | null;
+  };
   collectorNumber: string;
   rarity: string | null;
   manaCost: string | null;
@@ -417,7 +422,9 @@ function normalizeProfileVaultEntry(value: unknown): ProfileVaultEntry {
         code: readString(set, "code", INVALID_PROFILE_RESPONSE),
         name: readString(set, "name", INVALID_PROFILE_RESPONSE),
         releasedAt: readNullableString(set, "released_at"),
-        iconSvgUri: readNullableString(set, "icon_svg_uri")
+        iconSvgUri: readNullableString(set, "icon_svg_uri"),
+        groupCode: readNullableString(set, "group_code"),
+        groupName: readNullableString(set, "group_name")
       },
       collectorNumber: readString(card, "collector_number", INVALID_PROFILE_RESPONSE),
       rarity: readNullableString(card, "rarity"),

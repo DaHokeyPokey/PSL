@@ -1431,6 +1431,28 @@
             "title": "Code",
             "type": "string"
           },
+          "group_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Code"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
           "icon_svg_uri": {
             "anyOf": [
               {
@@ -1469,7 +1491,9 @@
           "code",
           "name",
           "released_at",
-          "icon_svg_uri"
+          "icon_svg_uri",
+          "group_code",
+          "group_name"
         ],
         "title": "CardSetSummary",
         "type": "object"
@@ -7092,6 +7116,28 @@
             "title": "Code",
             "type": "string"
           },
+          "group_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Code"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -7105,7 +7151,9 @@
         "required": [
           "id",
           "code",
-          "name"
+          "name",
+          "group_code",
+          "group_name"
         ],
         "title": "SeasonSelectedSetResponse",
         "type": "object"
@@ -7331,6 +7379,28 @@
             "title": "Code",
             "type": "string"
           },
+          "group_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Code"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
           "icon_svg_uri": {
             "anyOf": [
               {
@@ -7375,7 +7445,9 @@
           "set_type",
           "released_at",
           "card_count",
-          "icon_svg_uri"
+          "icon_svg_uri",
+          "group_code",
+          "group_name"
         ],
         "title": "SetSearchItem",
         "type": "object"

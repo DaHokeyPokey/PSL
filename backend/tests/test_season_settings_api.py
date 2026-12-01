@@ -120,6 +120,8 @@ def test_season_create_returns_participant_detail_and_safe_fields(
                 "id": str(set_record.id),
                 "code": "tst",
                 "name": "Test Set",
+                "group_code": None,
+                "group_name": None,
             },
             "selected_set_id": str(set_record.id),
             "secondary_selected_set": None,
@@ -297,6 +299,8 @@ def test_season_create_contract_includes_secondary_set_pack_settings(
         "id": str(secondary_set.id),
         "code": "sec",
         "name": "Secondary Set",
+        "group_code": None,
+        "group_name": None,
     }
     assert response.json()["season"]["secondary_season_pack_count"] == 4
 
@@ -306,7 +310,12 @@ def test_season_create_contract_round_trips_ordered_additional_sets(
     fake_db = FakeDb()
     admin = _user(username="admin")
     primary_set = _set_record(code="pri", name="Primary Set")
-    first_additional_set = _set_record(code="one", name="First Additional Set")
+    first_additional_set = _set_record(
+        code="one",
+        name="First Additional Set",
+        group_code="pri",
+        group_name="Primary Set",
+    )
     second_additional_set = _set_record(code="two", name="Second Additional Set")
     season = _season(
         primary_set.id,
@@ -383,11 +392,15 @@ def test_season_create_contract_round_trips_ordered_additional_sets(
             "id": str(first_additional_set.id),
             "code": "one",
             "name": "First Additional Set",
+            "group_code": "pri",
+            "group_name": "Primary Set",
         },
         {
             "id": str(second_additional_set.id),
             "code": "two",
             "name": "Second Additional Set",
+            "group_code": None,
+            "group_name": None,
         },
     ]
 

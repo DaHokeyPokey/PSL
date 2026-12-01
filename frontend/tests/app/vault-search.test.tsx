@@ -511,6 +511,26 @@ describe("Vault search and filters", () => {
     expect(await within(searchPanel).findByRole("img", { name: "EOE Fixture Card 001" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Avatar Aang" })).toBeNull();
   });
+
+  it("groups the Search set filter under Scryfall parent sets and selects a whole group", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    await openSourceFromHome(user, "Card Search");
+    await user.click(screen.getByRole("button", { name: "Set" }));
+    await user.type(screen.getByLabelText("Search sets"), "avatar");
+    await user.click(await screen.findByRole("button", { name: "Expand Avatar: The Last Airbender sets" }));
+    await user.click(screen.getByRole("checkbox", { name: "Avatar: The Last Airbender" }));
+
+    const parentSet = screen.getByRole("checkbox", { name: "Avatar: The Last Airbender (TLA)" }) as HTMLInputElement;
+    const childSet = screen.getByRole("checkbox", { name: "Avatar: The Last Airbender Eternal (TLE)" }) as HTMLInputElement;
+    expect(parentSet.checked).toBe(true);
+    expect(childSet.checked).toBe(true);
+  });
 });
 
 const RELEASE_DATES: Record<string, string> = { dmu: "2022-09-09", eoe: "2025-08-01", m10: "2009-07-17" };
