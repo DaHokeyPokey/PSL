@@ -44,7 +44,7 @@ import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 type CancelSeasonDialogStep = "first" | "final";
 type CommissionerMessageQueue = "ask" | "disputes";
 // Why the published schedule is missing, when the commissioner can fix it from the dashboard.
-type DraftScheduleProblem = "missing" | "roster_changed";
+type DraftScheduleProblem = "missing" | "roster_changed" | "exceeds_regular_season";
 
 interface DashboardMatchEditForm {
   roundNumber: string;
@@ -906,9 +906,13 @@ function DashboardScheduleSection({
       {!isLoading && !schedule && !draftProblem ? (
         <p className="psl-commissioner-empty-copy">Schedule pending.</p>
       ) : null}
-      {!isLoading && draftProblem === "roster_changed" ? (
+      {!isLoading && (draftProblem === "roster_changed" || draftProblem === "exceeds_regular_season") ? (
         <div className="psl-commissioner-empty-copy" role="status">
-          <p>The player list changed after this draft was made, so it can&apos;t be published.</p>
+          <p>
+            {draftProblem === "roster_changed"
+              ? "The player list changed after this draft was made, so it can't be published."
+              : "The schedule's last round starts after the regular season ends. Move the regular season end date or reduce the roster, then regenerate the schedule."}
+          </p>
           <button
             className="button psl-vault-action-button"
             disabled={isGenerating}
@@ -1424,7 +1428,10 @@ async function findDraftScheduleProblem(
   }
   try {
     const validation = await validateDraftSchedule(seasonId);
-    return validation.blockers.includes("schedule_membership_changed") ? "roster_changed" : null;
+    if (validation.blockers.includes("schedule_membership_changed")) {
+      return "roster_changed";
+    }
+    return validation.blockers.includes("schedule_exceeds_regular_season") ? "exceeds_regular_season" : null;
   } catch (caught) {
     // Draft validation answers schedule_not_found when the season has no draft at all.
     return caught instanceof ApiClientError && caught.code === "schedule_not_found" ? "missing" : null;

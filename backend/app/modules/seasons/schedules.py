@@ -1209,15 +1209,25 @@ async def validate_draft_schedule(
         rounds_by_id={round_record.id: round_record for round_record in rounds},
         matches=matches,
     )
+    extra_blockers: list[str] = []
+    last_round_start = _round_start_date(season, validation.expected_rounds)
+    if (
+        last_round_start is not None
+        and season.season_end_date is not None
+        and last_round_start > season.season_end_date
+    ):
+        extra_blockers.append("schedule_exceeds_regular_season")
     current_players = await _load_schedule_players(db, season=season)
-    if {player.user_id for player in current_players} == {
+    if {player.user_id for player in current_players} != {
         participant.user_id for participant in participants
     }:
+        extra_blockers.append("schedule_membership_changed")
+    if not extra_blockers:
         return validation
     return replace(
         validation,
         is_valid=False,
-        blockers=(*validation.blockers, "schedule_membership_changed"),
+        blockers=(*validation.blockers, *extra_blockers),
     )
 
 
@@ -1299,7 +1309,12 @@ async def publish_schedule(
             raise ScheduleValidationError(
                 validation.blockers,
                 code="schedule_publish_blocked",
-                message="Schedule cannot be published until it is a valid round robin.",
+                # The error response carries only the message, so name this blocker in it.
+                message=(
+                    "The schedule's last round starts after the regular season ends."
+                    if "schedule_exceeds_regular_season" in validation.blockers
+                    else "Schedule cannot be published until it is a valid round robin."
+                ),
             )
         draft_schedule.status = SeasonScheduleStatus.PUBLISHED
         draft_schedule.published_at = timestamp
