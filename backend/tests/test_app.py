@@ -345,6 +345,32 @@ def test_frontend_static_spa_is_served_when_build_exists(tmp_path: Path) -> None
     assert image_response.headers["content-type"] == "image/png"
 
 
+def test_frontend_build_files_send_cache_headers(tmp_path: Path) -> None:
+    frontend_dist = tmp_path / "dist"
+    (frontend_dist / "assets").mkdir(parents=True)
+    (frontend_dist / "index.html").write_text("<main>PSL app shell</main>", encoding="utf-8")
+    (frontend_dist / "psl-symbol.png").write_bytes(b"png-data")
+    (frontend_dist / "assets" / "index-abc123.js").write_text("app();", encoding="utf-8")
+    client = TestClient(app_main.create_app(frontend_dist=frontend_dist))
+    expected_cache_control = {
+        "/": "no-cache",
+        "/seasons/some-id": "no-cache",
+        "/psl-symbol.png": "no-cache",
+        "/assets/index-abc123.js": "public, max-age=31536000, immutable",
+    }
+
+    for path, cache_control in expected_cache_control.items():
+        response = client.get(path)
+        revalidated = client.get(path, headers={"if-none-match": response.headers["etag"]})
+        assert response.status_code == 200, path
+        assert response.headers["cache-control"] == cache_control, path
+        assert revalidated.status_code == 304, path
+        assert revalidated.headers["cache-control"] == cache_control, path
+
+    for path in ("/api/v1/missing", "/healthz", "/assets/missing.js"):
+        assert "cache-control" not in client.get(path).headers, path
+
+
 def _packaged_app_client(tmp_path: Path) -> TestClient:
     frontend_dist = tmp_path / "dist"
     frontend_dist.mkdir()
