@@ -59,6 +59,19 @@ describe("frontend payload contracts", () => {
     expect(bulmaSubset).not.toMatch(/(?:^|[,{])\s*\.hero(?:[\s:{>,]|$)/m);
   });
 
+  // AppShell and index.html pin data-theme="dark"; that wins over the device setting only
+  // because Bulma's [data-theme=dark] rules come after its prefers-color-scheme blocks.
+  it("keeps Bulma's dark data-theme rules after its device color-scheme blocks", () => {
+    const bulmaSubset = sourceFile("styles/bulma-subset.css");
+    const lightSchemeBlock = bulmaSubset.lastIndexOf("@media (prefers-color-scheme:light)");
+    const darkSchemeBlock = bulmaSubset.lastIndexOf("@media (prefers-color-scheme:dark)");
+    const darkThemeRules = bulmaSubset.indexOf("[data-theme=dark]");
+
+    expect(lightSchemeBlock).toBeGreaterThanOrEqual(0);
+    expect(darkSchemeBlock).toBeGreaterThanOrEqual(0);
+    expect(darkThemeRules).toBeGreaterThan(Math.max(lightSchemeBlock, darkSchemeBlock));
+  });
+
   it("ships only the Mana rules card symbols use and no archived runtime image", () => {
     const manaPath = join(SOURCE_ROOT, "assets", "mana-font", "css", "mana.css");
     const manaCss = readFileSync(manaPath, "utf8");

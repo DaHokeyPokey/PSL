@@ -78,7 +78,10 @@ export function AppShell() {
   }, [session.status]);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-psl-theme", "dark");
+    const theme = "dark";
+    document.documentElement.setAttribute("data-psl-theme", theme);
+    // Bulma follows the device's light/dark setting unless its data-theme pins the scheme.
+    document.documentElement.setAttribute("data-theme", theme);
   }, []);
 
   useEffect(() => {
