@@ -431,6 +431,58 @@ def _packaged_app_client(tmp_path: Path) -> TestClient:
     return TestClient(app_main.create_app(frontend_dist=frontend_dist))
 
 
+_API_DOCS_PATHS = ("/openapi.json", "/docs", "/redoc")
+
+
+def test_production_does_not_serve_api_docs_or_schema(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(
+            environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+            frontend_base_url="https://psl.example.test",
+        ),
+    )
+    client = _packaged_app_client(tmp_path)
+
+    for path in _API_DOCS_PATHS:
+        response = client.get(path)
+        # Falls through to the frontend like any unknown page.
+        assert response.status_code == 200, path
+        assert "PSL app shell" in response.text, path
+        assert '"openapi"' not in response.text, path
+        assert '"paths"' not in response.text, path
+        assert "swagger" not in response.text.casefold(), path
+        assert "redoc" not in response.text.casefold(), path
+
+
+def test_local_environment_keeps_api_docs_and_schema(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(environment="local", frontend_base_url="http://127.0.0.1:5173"),
+    )
+    client = _packaged_app_client(tmp_path)
+
+    schema_response = client.get("/openapi.json")
+    docs_response = client.get("/docs")
+    redoc_response = client.get("/redoc")
+
+    assert schema_response.status_code == 200
+    assert {"openapi", "paths"} <= schema_response.json().keys()
+    assert docs_response.status_code == 200
+    assert "swagger-ui" in docs_response.text
+    assert redoc_response.status_code == 200
+    assert "redoc" in redoc_response.text
+
+
 _RETIRED_ID = "00000000-0000-0000-0000-000000000001"
 
 
