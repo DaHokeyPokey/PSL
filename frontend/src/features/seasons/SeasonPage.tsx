@@ -949,6 +949,7 @@ function SeasonRulesModal({
         </header>
         <section className="modal-card-body psl-playoff-rules-content">
           <div className="content">
+            <SeasonFourRules />
             <p>Configured season settings:</p>
             <ul>
               {rules.map((rule) => (
@@ -959,6 +960,142 @@ function SeasonRulesModal({
         </section>
       </div>
     </div>
+  );
+}
+
+// shortcut: Season 4 rules are hardcoded and show for every season, remove once #324 lets the commissioner edit rules in the app.
+function SeasonFourRules() {
+  return (
+    <>
+      <h3>Overview</h3>
+      <p>
+        Welcome to the Progressive Sealed League Season 4: Star Trek! In this league, 9 players will engage
+        in a series of matches using Star Trek play boosters and collector's boosters. Below are the rules
+        and guidelines for participation.
+      </p>
+
+      <h3>League Format</h3>
+      <h4>Initial Setup</h4>
+      <ul>
+        <li>
+          Each player will open 6 play packs from Star Trek starting no earlier than 9:00 PM on November 28,
+          2026.
+        </li>
+        <li>These packs must be pulled on stream with at least one league member to verify pulls.</li>
+        <li>Players must register their card pool on the league website.</li>
+      </ul>
+
+      <h4>Match Format</h4>
+      <p>
+        Best of Three (Bo3). Sideboarding is your entire pool. You may swap out an entire deck in between
+        games if you like. Matches will be played using "SpellTable". If you do not know how to use
+        SpellTable, consult league veterans. Matches will be using standard limited rules: 20 life, 40-card
+        decks, flip a coin to go first, loser of the first game gets pick of the second game start.
+      </p>
+      <p>
+        Matches will occur once a week, with players determining their match timing prior to the next week's
+        posting.
+      </p>
+      <ul>
+        <li>
+          Matches open at 12:00 AM Saturday of the corresponding week and end at 11:59 PM the following
+          Friday.
+        </li>
+        <li>Matches can be played at any time in this window.</li>
+        <li>If you play your next week's opponent before the window opens, the match does not count.</li>
+        <li>
+          Each player gets ONE cancellation. If both players use their cancellation and a match time cannot
+          be found within the window, the player that cancelled the soonest to match time will be declared
+          the loser. (If someone cancels the day before, they win over the person that cancels the hour
+          before.) Don't be a dick. If you would win a week this way and I see you in Discord playing a game,
+          I'll DQ the week.
+        </li>
+        <li>
+          Matches cannot be held up for reasons such as "out of packs, waiting for packs, waiting for
+          TCG-adjacent supplies".
+        </li>
+        <li>Have all of your supplies ready by the week's start or risk being at a disadvantage.</li>
+      </ul>
+
+      <h4>Match Outcomes</h4>
+      <ul>
+        <li>Winner must score the match on the league website.</li>
+        <li>
+          <strong>Winner's Reward</strong>: The winner of the match has the option to open{" "}
+          <strong>1 additional pack</strong> at the conclusion of the match.
+        </li>
+        <li>
+          <strong>Loser's Reward</strong>: The loser has the option to open{" "}
+          <strong>2 additional packs</strong> on stream.
+        </li>
+        <li>
+          <strong>Bye Week</strong>: The player on bye has the option to open <strong>1 additional pack</strong>{" "}
+          on stream during that week's match window.
+        </li>
+      </ul>
+
+      <h3>Gameplay Rules</h3>
+      <h4>Observers</h4>
+      <ul>
+        <li>Observers are welcome during matches.</li>
+        <li>Gameplay Assistance: Any help beyond rules checking is strictly prohibited.</li>
+      </ul>
+
+      <h4>Round Robin Format</h4>
+      <ul>
+        <li>
+          Players will compete in a <strong>round robin</strong> format, playing against all other
+          participants one time in the regular season.
+        </li>
+        <li>
+          With 9 players, the regular season runs 9 weeks. Each week one player is on bye, and every player
+          gets exactly one bye week.
+        </li>
+      </ul>
+
+      <h4>Tournament Structure</h4>
+      <ul>
+        <li>
+          At the end of the round robin, players will be sorted by their match records for a
+          single-elimination Bo3 tournament.
+        </li>
+        <li>
+          Players have the option to open 1 Collector Booster (or 2 additional play boosters) at the start of
+          the tournament. There are no extra packs for the rest of the tournament.
+        </li>
+        <li>
+          If you do not have your packs ready prior to the tournament start date, you cannot add them later.
+          If you plan on adding a CBP to your pool, order that shit now.
+        </li>
+      </ul>
+      <p>
+        Tournament seeding: Seed 1 receives a bye for the first playoff week. First-week matchups are 2-9,
+        3-8, 4-7, 5-6. Highest remaining vs. lowest remaining reseeding throughout the rounds.
+      </p>
+
+      <h4>Card Notation</h4>
+      <p>
+        All cards that will possibly be played must be recorded on the league website for verification. The
+        initial pool MUST be listed. If you pull cards that you intend to use in subsequent packs, you must
+        record them. If you play a card at any time that is not in your pool prior to match start, you are
+        DQ'd from the week.
+      </p>
+
+      <h3>Prizes</h3>
+      <ul>
+        <li>Bragging rights. Any side bets participants want to put on their own games are open season.</li>
+        <li>Owner of the Championship Belt until next season.</li>
+      </ul>
+
+      <h3>Misc. Rules</h3>
+      <ul>
+        <li>No card trading, swapping or antes.</li>
+        <li>
+          No proxies for lands. If you don't have the correct lands, you can't substitute lands and expect
+          your opponent to keep track of different colors.
+        </li>
+      </ul>
+    </>
   );
 }
 
