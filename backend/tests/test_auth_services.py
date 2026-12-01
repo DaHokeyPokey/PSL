@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -22,6 +24,7 @@ from app.modules.audit.service import (
     redact_metadata,
     write_audit_event,
 )
+from app.modules.auth import passwords as auth_passwords
 from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
@@ -419,6 +422,77 @@ def test_login_missing_user_runs_password_verification_for_timing(
         )
 
     assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
+
+
+def test_login_password_check_does_not_block_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    started_at: list[float] = []
+    calls: list[tuple[str, str]] = []
+
+    def slow_verify_password(password_hash: str, password: str) -> bool:
+        calls.append((password_hash, password))
+        started_at.append(time.monotonic())
+        started.set()
+        time.sleep(0.15)
+        return False
+
+    monkeypatch.setattr(auth_services, "verify_password", slow_verify_password)
+
+    async def run_login() -> None:
+        login_task = asyncio.create_task(
+            auth_services.login_user(
+                cast(AsyncSession, FakeSession()),
+                identifier="missing@example.com",
+                password="Wrong1!",
+            )
+        )
+        while not started.is_set():
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.02)
+        assert time.monotonic() - started_at[0] < 0.1
+        with pytest.raises(auth_services.InvalidCredentialsError):
+            await login_task
+
+    asyncio.run(run_login())
+
+    assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
+
+
+def test_password_work_runs_at_most_four_at_once_and_queues_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Fresh semaphore: an asyncio.Semaphore binds to the first event loop that waits on it.
+    monkeypatch.setattr(
+        auth_passwords,
+        "_password_hash_slots",
+        asyncio.Semaphore(auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY),
+    )
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+
+    def slow_hash(value: str) -> str:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return f"hashed-{value}"
+
+    async def run_all() -> list[str]:
+        return await asyncio.gather(
+            *(auth_passwords.run_password_work(slow_hash, str(index)) for index in range(10))
+        )
+
+    results = asyncio.run(run_all())
+
+    assert auth_passwords.PASSWORD_HASH_MAX_CONCURRENCY == 4
+    assert peak == 4
+    assert results == [f"hashed-{index}" for index in range(10)]
 
 
 def test_register_user_validates_password_policy_before_duplicate_check(

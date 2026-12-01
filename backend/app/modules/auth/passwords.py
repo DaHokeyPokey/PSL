@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -194,3 +197,36 @@ def password_hash_needs_rehash(password_hash: str) -> bool:
         return _password_hasher.check_needs_rehash(password_hash)
     except InvalidHashError:
         return True
+
+
+PASSWORD_HASH_MAX_CONCURRENCY = 4
+_password_hash_slots = asyncio.Semaphore(PASSWORD_HASH_MAX_CONCURRENCY)
+
+
+def _release_password_hash_slot(task: asyncio.Task[Any]) -> None:
+    try:
+        task.exception()
+    except asyncio.CancelledError:
+        pass
+    _password_hash_slots.release()
+
+
+async def run_password_work[**P, T](
+    func: Callable[P, T],
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> T:
+    """Run a blocking Argon2 call (hash_password, verify_password) off the event loop.
+
+    At most PASSWORD_HASH_MAX_CONCURRENCY run at once; extra calls wait for a slot.
+    """
+    await _password_hash_slots.acquire()
+    try:
+        task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+    except BaseException:
+        _password_hash_slots.release()
+        raise
+    # A thread cannot be stopped, so its slot is freed when it finishes, even if the caller is cancelled.
+    task.add_done_callback(_release_password_hash_slot)
+    return await asyncio.shield(task)

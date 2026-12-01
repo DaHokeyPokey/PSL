@@ -33,6 +33,7 @@ from app.modules.auth.passwords import (
     check_password_strength,
     hash_password,
     password_hash_needs_rehash,
+    run_password_work,
     validate_password,
     verify_password,
 )
@@ -483,7 +484,8 @@ async def register_user(
         timestamp = utc_now()
         user.username = normalized_username
         user.display_name = normalized_display_name
-        user.password_hash = hash_password(
+        user.password_hash = await run_password_work(
+            hash_password,
             password,
             email=user.email,
             username=normalized_username,
@@ -774,7 +776,8 @@ async def reset_password_with_token(
             raise PasswordPolicyFailedError(exc.errors) from exc
 
         timestamp = utc_now()
-        user.password_hash = hash_password(
+        user.password_hash = await run_password_work(
+            hash_password,
             password,
             email=user.email,
             username=user.username,
@@ -809,7 +812,9 @@ async def change_password(
 ) -> None:
     try:
         user = await _load_user_by_id(db, user_id=user_id)
-        if user is None or not verify_password(user.password_hash, current_password):
+        if user is None or not await run_password_work(
+            verify_password, user.password_hash, current_password
+        ):
             await _write_auth_audit(
                 db,
                 action="auth.password_change",
@@ -859,7 +864,8 @@ async def change_password(
             raise PasswordPolicyFailedError(exc.errors) from exc
 
         timestamp = utc_now()
-        user.password_hash = hash_password(
+        user.password_hash = await run_password_work(
+            hash_password,
             new_password,
             email=user.email,
             username=user.username,
@@ -893,7 +899,7 @@ async def login_user(
     try:
         user = await _load_user_by_identifier(db, identifier=identifier)
         if user is None:
-            verify_password(MISSING_USER_PASSWORD_HASH, password)
+            await run_password_work(verify_password, MISSING_USER_PASSWORD_HASH, password)
             await _write_auth_audit(
                 db,
                 action="auth.login",
@@ -904,7 +910,7 @@ async def login_user(
             await db.commit()
             raise InvalidCredentialsError()
 
-        if not verify_password(user.password_hash, password):
+        if not await run_password_work(verify_password, user.password_hash, password):
             await _write_auth_audit(
                 db,
                 action="auth.login",
@@ -930,7 +936,8 @@ async def login_user(
 
         if password_hash_needs_rehash(user.password_hash):
             try:
-                user.password_hash = hash_password(
+                user.password_hash = await run_password_work(
+                    hash_password,
                     password,
                     email=user.email,
                     username=user.username,
