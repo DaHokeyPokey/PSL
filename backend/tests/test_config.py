@@ -116,6 +116,8 @@ def test_production_environment_rejects_missing_or_blank_audit_correlation_key(
         "ftp://psl.example.test",
         "https://psl.example.test/season",
         "https://psl.example.test/?next=1",
+        "https://bücher.example",
+        "https://bad host.example",
     ],
 )
 def test_production_environment_rejects_frontend_base_url_that_is_not_an_http_origin(

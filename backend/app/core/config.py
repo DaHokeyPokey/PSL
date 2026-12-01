@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import secrets
 from functools import lru_cache
@@ -17,10 +18,15 @@ _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 IGNORE_LOCAL_ENV_FILE_VARIABLE = "PSL_IGNORE_LOCAL_ENV_FILE"
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _POSTGRES_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Hostnames and IPv4 literals, after case-folding; IPv6 literals are checked with ipaddress.
+_ORIGIN_HOSTNAME_PATTERN = re.compile(r"[a-z0-9.-]+")
 
 
 def normalized_origin(value: str) -> str | None:
     """The http(s) origin a value names, or None. Shared by the CSRF check and settings validation."""
+    # Browsers send ASCII origins (IDNs as xn-- punycode); checked before urlsplit lowercases the host.
+    if not value.isascii():
+        return None
     try:
         parsed = urlsplit(value.strip())
         if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
@@ -38,8 +44,14 @@ def normalized_origin(value: str) -> str | None:
         return None
 
     host = parsed.hostname.casefold()
-    if ":" in host:
+    if "[" in parsed.netloc:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return None
         host = f"[{host}]"
+    elif _ORIGIN_HOSTNAME_PATTERN.fullmatch(host) is None:
+        return None
     default_port = 80 if parsed.scheme == "http" else 443
     suffix = f":{port}" if port is not None and port != default_port else ""
     return f"{parsed.scheme}://{host}{suffix}"

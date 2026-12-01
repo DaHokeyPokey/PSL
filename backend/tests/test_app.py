@@ -182,16 +182,23 @@ def test_production_security_headers_include_hsts(
 
 
 @pytest.mark.parametrize(
-    ("client_base_url", "origin", "expected_status"),
+    ("frontend_base_url", "client_base_url", "origin", "expected_status"),
     [
-        ("https://evil.example", "https://evil.example", 403),
-        ("http://testserver", "http://testserver", 403),
-        ("https://evil.example", "https://psl.example.test", 405),
+        ("https://psl.example.test", "https://evil.example", "https://evil.example", 403),
+        ("https://psl.example.test", "http://testserver", "http://testserver", 403),
+        ("https://psl.example.test", "https://evil.example", "https://psl.example.test", 405),
+        (
+            "https://xn--bcher-kva.example",
+            "https://evil.example",
+            "https://xn--bcher-kva.example",
+            405,
+        ),
     ],
 )
 def test_production_csrf_trusts_only_the_configured_frontend_origin(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    frontend_base_url: str,
     client_base_url: str,
     origin: str,
     expected_status: int,
@@ -202,7 +209,7 @@ def test_production_csrf_trusts_only_the_configured_frontend_origin(
         lambda: Settings(
             environment="production",
             audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
-            frontend_base_url="https://psl.example.test",
+            frontend_base_url=frontend_base_url,
         ),
     )
     production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
@@ -320,6 +327,15 @@ def test_safe_request_with_session_cookie_skips_browser_csrf_check() -> None:
         ("https://user:password@example.test/", None),
         ("https://example.test/season", None),
         ("not-a-url", None),
+        ("https://bücher.example", None),
+        ("https://Kelvin.example", None),
+        ("https://bad host.example", None),
+        ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example"),
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("http://127.0.0.1:8000/", "http://127.0.0.1:8000"),
+        ("http://[2001:DB8::1]:80/", "http://[2001:db8::1]"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+        ("http://[v1.fe]/", None),
     ],
 )
 def test_normalized_origin_rejects_non_origin_values(
