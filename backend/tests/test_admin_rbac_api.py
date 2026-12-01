@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core.security import utc_now
 from app.db.session import get_db_session
@@ -29,6 +30,11 @@ from app.modules.auth.models import (
 )
 from app.modules.auth.services import AuthenticatedSessionContext, AuthRequestContext
 from app.modules.users.models import User, UserStatus
+from tests.support.season_api_fixtures import (
+    SQLiteSeasonSession,
+    _cancel_cleanup_engine,
+    _create_cancel_cleanup_sqlite_tables,
+)
 
 
 class FakeDb:
@@ -675,6 +681,86 @@ def test_list_admin_audit_logs_route_returns_redacted_feed(
     ]
     assert "ip_hash" not in response.text
     assert "user_agent_hash" not in response.text
+
+
+def _sqlite_admin_db(models: tuple[Any, ...], rows: list[object]) -> SQLiteSeasonSession:
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(session, models=models)
+    session.add_all(rows)
+    session.commit()
+    return SQLiteSeasonSession(session)
+
+
+def _search_user(username: str, display_name: str) -> User:
+    user = make_user()
+    user.username = username
+    user.display_name = display_name
+    return user
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_usernames"),
+    [("_", ["bob_smith"]), ("%", ["carol"]), ("ali", ["alice"])],
+)
+def test_list_admin_members_matches_percent_and_underscore_as_typed(
+    query: str,
+    expected_usernames: list[str],
+) -> None:
+    db = _sqlite_admin_db(
+        (User, Role, UserRole, ModulePermission, RolePermission),
+        [
+            _search_user("alice", "Alice"),
+            _search_user("bob_smith", "Bob Smith"),
+            _search_user("carol", "Carol 100%"),
+        ],
+    )
+
+    page = asyncio.run(admin_services.list_admin_members(db, query=query, limit=25, offset=0))
+
+    assert [view.user.username for view in page.results] == expected_usernames
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_actions"),
+    [
+        ("_", {"card_pool.update_quantity"}),
+        ("%", {"role.revoke"}),
+        ("card_pool", {"card_pool.update_quantity"}),
+        ("ROLE", {"role.grant", "role.revoke"}),
+    ],
+)
+def test_list_admin_audit_logs_matches_percent_and_underscore_as_typed(
+    query: str,
+    expected_actions: set[str],
+) -> None:
+    db = _sqlite_admin_db(
+        (AuditLog,),
+        [
+            AuditLog(
+                id=uuid.uuid4(),
+                action=action,
+                outcome=AuditOutcome.SUCCEEDED,
+                resource_type=resource_type,
+                request_id=request_id,
+                metadata_json={},
+                created_at=datetime(2026, 7, 4, 12, minute, tzinfo=UTC),
+            )
+            for minute, (action, resource_type, request_id) in enumerate(
+                [
+                    ("card_pool.update_quantity", "season", "req-a"),
+                    ("card-pool.import", "season", "req-b"),
+                    ("role.grant", "user", "req-c"),
+                    ("role.revoke", "user", "req-100%"),
+                ]
+            )
+        ],
+    )
+
+    page = asyncio.run(
+        admin_services.list_admin_audit_logs(db, outcome=None, query=query, limit=25, offset=0)
+    )
+
+    assert {log.action for log in page.results} == expected_actions
 
 
 def test_admin_health_route_returns_safe_operational_summary(
