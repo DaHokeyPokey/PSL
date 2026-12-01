@@ -112,6 +112,9 @@ export interface WeeklySubmissionAllowance {
   seasonSubmittedCards: number;
   seasonRemainingCards: number;
   eligible: boolean;
+  // The nominal bye pack before the season cap, 0 when the week is not a bye week. The cap
+  // can leave allowanceCards below it, so it is not a guaranteed part of allowanceCards.
+  byeCards: number;
 }
 
 export interface WeeklySubmissionItem {
@@ -379,7 +382,8 @@ function normalizeWeeklySubmissionAllowance(value: unknown): WeeklySubmissionAll
     seasonCardCap: readNumber(allowance, "season_card_cap", "Invalid weekly submission response."),
     seasonSubmittedCards: readNumber(allowance, "season_submitted_cards", "Invalid weekly submission response."),
     seasonRemainingCards: readNumber(allowance, "season_remaining_cards", "Invalid weekly submission response."),
-    eligible: readBoolean(allowance, "eligible")
+    eligible: readBoolean(allowance, "eligible"),
+    byeCards: readNumber(allowance, "bye_cards", "Invalid weekly submission response.")
   };
 }
 

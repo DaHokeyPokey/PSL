@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Save, Send, Trash2 } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -753,6 +753,7 @@ export function CreateSeasonForm() {
                 />
                 <SelectField
                   className="psl-create-season-span-3"
+                  help="Include 1 pack per bye week."
                   label="Season packs"
                   onChange={(value) => updateField("seasonPackCount", value)}
                   options={SEASON_PACK_OPTIONS}
@@ -856,6 +857,7 @@ function DateField({
 function SelectField({
   className = "",
   disabled = false,
+  help,
   label,
   onChange,
   options,
@@ -864,18 +866,21 @@ function SelectField({
 }: {
   className?: string;
   disabled?: boolean;
+  help?: string;
   label: string;
   onChange: (value: string) => void;
   options: Array<string | { label: string; value: string }>;
   required?: boolean;
   value: string;
 }) {
+  const helpId = useId();
   return (
     <label className={`field psl-create-season-field psl-create-season-select-field ${className}`.trim()}>
       <RequiredLabel required={required}>{label}</RequiredLabel>
       <span className="control">
         <span className="select is-fullwidth">
           <select
+            aria-describedby={help ? helpId : undefined}
             aria-label={label}
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
@@ -893,6 +898,12 @@ function SelectField({
           </select>
         </span>
       </span>
+      {/* A span, not a p: a label holds only phrasing content. */}
+      {help ? (
+        <span className="help" id={helpId}>
+          {help}
+        </span>
+      ) : null}
     </label>
   );
 }

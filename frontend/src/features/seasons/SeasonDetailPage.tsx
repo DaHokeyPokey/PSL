@@ -1058,6 +1058,7 @@ function SeasonSettingsFields({
             Season packs
           </label>
           <input
+            aria-describedby="season-pack-count-help"
             className="input"
             id="season-pack-count"
             min={0}
@@ -1065,6 +1066,9 @@ function SeasonSettingsFields({
             type="number"
             value={form.seasonPackCount}
           />
+          <p className="help" id="season-pack-count-help">
+            Include 1 pack per bye week.
+          </p>
         </div>
         <div className="column">
           <label className="label" htmlFor="max-copies-per-card">

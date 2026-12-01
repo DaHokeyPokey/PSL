@@ -279,6 +279,31 @@ def test_an_early_fill_gives_no_credit_for_a_bye_week_that_has_not_started() -> 
     assert _fill(world, 2, WEEK_TWO) == WeekAddsOutcome(added_cards=14)
 
 
+def test_a_bye_week_fill_adds_the_bye_pack_on_top_of_the_result_packs() -> None:
+    world = _world()
+    _report_round_one(world, winner_user_id=OPPONENT_ID)
+    regular_schedule_id = world.session.execute(select(SeasonSchedule.id)).scalar_one()
+    round_two = SeasonScheduleRound(
+        id=uuid.uuid4(), schedule_id=regular_schedule_id, round_number=2, label="Week 2"
+    )
+    bye = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=regular_schedule_id,
+        round_id=round_two.id,
+        is_bye=True,
+        bye_user_id=PLAYER_ID,
+    )
+    for row in (round_two, bye):
+        world.session.add(row)
+        world.session.flush()
+    world.session.commit()
+
+    # 2 packs for the round 1 loss plus the round 2 bye pack.
+    assert _fill(world, 2, WEEK_TWO) == WeekAddsOutcome(added_cards=42)
+    assert _pool(world).total() == 42
+
+
 def test_the_season_cap_limits_the_adds() -> None:
     world = _world(season_pack_count=7)  # a 98-card cap
     _report_round_one(world, winner_user_id=OPPONENT_ID)

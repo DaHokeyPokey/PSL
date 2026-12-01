@@ -553,7 +553,8 @@ describe("Vault and season persistence", () => {
               season_card_cap: 84,
               season_submitted_cards: 1,
               season_remaining_cards: 83,
-              eligible: true
+              eligible: true,
+              bye_cards: 0
             }
           }
         });
@@ -571,7 +572,8 @@ describe("Vault and season persistence", () => {
               season_card_cap: 84,
               season_submitted_cards: 0,
               season_remaining_cards: 84,
-              eligible: true
+              eligible: true,
+              bye_cards: 0
             }
           }
         });
@@ -1310,6 +1312,40 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Showing 101–101 of 101")).toBeTruthy();
     expect(weeklyAddPickRows(dialog)).toEqual([["1", "Pick 101", "M10", "nonfoil", "Remove"]]);
     expect(within(dialog).getByRole("button", { name: "Next" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("names the bye pack in the week's allowance for a player on bye", async () => {
+    const { dialog } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        ...EMPTY_WEEK_ALLOWANCE,
+        allowance_cards: 20,
+        remaining_cards: 20,
+        bye_cards: 14
+      })
+    });
+
+    expect(await within(dialog).findByText("Week 1: 20 allowed (includes 1 bye pack), 0 used, 20 left.")).toBeTruthy();
+  });
+
+  it("says the season pack limit cut the bye pack when fewer cards are allowed than the pack", async () => {
+    const { dialog } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 7,
+        submitted_cards: 0,
+        remaining_cards: 7,
+        season_submitted_cards: 77,
+        season_remaining_cards: 7,
+        eligible: true,
+        bye_cards: 14
+      })
+    });
+
+    expect(
+      await within(dialog).findByText(
+        "Week 1: 7 allowed (includes the bye pack, cut by the season pack limit), 0 used, 7 left."
+      )
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/includes 1 bye pack/)).toBeNull();
   });
 
   it("hides and shows the card section but keeps the allowance, picks and Save, and reopens expanded", async () => {
@@ -2604,6 +2640,7 @@ type WeeklyAllowanceFixture = {
   season_submitted_cards: number;
   season_remaining_cards: number;
   eligible?: boolean;
+  bye_cards?: number;
   week_number?: number;
 };
 
@@ -2616,7 +2653,7 @@ function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFi
     submission: {
       week_number: 1,
       items,
-      allowance: { week_number: 1, season_card_cap: 84, eligible: true, ...allowance }
+      allowance: { week_number: 1, season_card_cap: 84, eligible: true, bye_cards: 0, ...allowance }
     }
   };
 }

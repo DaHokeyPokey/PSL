@@ -7602,6 +7602,10 @@
             "title": "Allowance Cards",
             "type": "integer"
           },
+          "bye_cards": {
+            "title": "Bye Cards",
+            "type": "integer"
+          },
           "eligible": {
             "title": "Eligible",
             "type": "boolean"
@@ -7639,7 +7643,8 @@
           "season_card_cap",
           "season_submitted_cards",
           "season_remaining_cards",
-          "eligible"
+          "eligible",
+          "bye_cards"
         ],
         "title": "WeeklyIntakeAllowanceResponse",
         "type": "object"

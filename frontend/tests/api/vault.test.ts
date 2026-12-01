@@ -103,7 +103,8 @@ function weeklySubmissionEnvelope(): unknown {
         season_card_cap: 84,
         season_submitted_cards: 84,
         season_remaining_cards: 0,
-        eligible: false
+        eligible: false,
+        bye_cards: 0
       }
     }
   };
@@ -295,6 +296,7 @@ describe("card pool API", () => {
       expect.objectContaining({ credentials: "include" })
     );
     expect(submission.allowance).toMatchObject({
+      byeCards: 0,
       eligible: false,
       remainingCards: 0,
       seasonRemainingCards: 0,

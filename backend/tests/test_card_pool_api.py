@@ -492,6 +492,7 @@ def test_get_weekly_intake_allowance_route_returns_button_state_contract(
             season_submitted_cards=12,
             season_remaining_cards=198,
             eligible=True,
+            bye_cards=14,
         )
 
     monkeypatch.setattr(
@@ -529,6 +530,7 @@ def test_get_weekly_intake_allowance_route_returns_button_state_contract(
             "season_submitted_cards": 12,
             "season_remaining_cards": 198,
             "eligible": True,
+            "bye_cards": 14,
         }
     }
 
@@ -565,6 +567,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                 season_submitted_cards=2,
                 season_remaining_cards=208,
                 eligible=True,
+                bye_cards=14,
             ),
             deck_changes=(
                 card_pool_services.SeasonDeckChange(
@@ -626,6 +629,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
     assert response.json()["submission"]["items"][0]["card"]["name"] == "Test Card"
     assert response.json()["submission"]["items"][0]["quantity"] == 2
     assert response.json()["submission"]["allowance"]["submitted_cards"] == 2
+    assert response.json()["submission"]["allowance"]["bye_cards"] == 14
     # The save names the season deck copies it changed (#335).
     assert response.json()["deck_changes"] == [
         {
@@ -673,6 +677,7 @@ def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submissi
                 season_submitted_cards=2,
                 season_remaining_cards=208,
                 eligible=True,
+                bye_cards=0,
             ),
         )
 
@@ -1886,19 +1891,19 @@ def _bye_world(
 
 
 @pytest.mark.parametrize(
-    ("player", "week_number", "allowance_cards"),
+    ("player", "week_number", "allowance_cards", "bye_cards"),
     [
-        ("a", 2, 42),  # 2 packs for the round 1 loss, plus the round 2 bye pack
-        ("b", 2, 14),  # 1 pack for the round 1 win and no bye: unchanged
-        ("c", 1, 98),  # round 1 bye: the 6 initial packs plus the bye pack
-        ("a", 1, 84),  # no round 1 bye: unchanged
-        ("a", 3, 0),  # the week after a bye earns nothing for it
-        ("c", 2, 0),
-        ("b", 3, 0),  # a playoff bye earns no pack
+        ("a", 2, 42, 14),  # 2 packs for the round 1 loss, plus the round 2 bye pack
+        ("b", 2, 14, 0),  # 1 pack for the round 1 win and no bye: unchanged
+        ("c", 1, 98, 14),  # round 1 bye: the 6 initial packs plus the bye pack
+        ("a", 1, 84, 0),  # no round 1 bye: unchanged
+        ("a", 3, 0, 0),  # the week after a bye earns nothing for it
+        ("c", 2, 0, 0),
+        ("b", 3, 0, 0),  # a playoff bye earns no pack
     ],
 )
 def test_weekly_intake_allowance_adds_one_pack_in_a_regular_season_bye_week(
-    player: str, week_number: int, allowance_cards: int
+    player: str, week_number: int, allowance_cards: int, bye_cards: int
 ) -> None:
     world = _bye_world()
 
@@ -1914,6 +1919,7 @@ def test_weekly_intake_allowance_adds_one_pack_in_a_regular_season_bye_week(
     assert allowance.allowance_cards == allowance_cards
     assert allowance.remaining_cards == allowance_cards
     assert allowance.eligible is (allowance_cards > 0)
+    assert allowance.bye_cards == bye_cards
 
 
 def test_weekly_intake_allowance_gives_no_bye_pack_for_a_cancelled_bye() -> None:
@@ -1957,6 +1963,46 @@ def test_weekly_intake_bye_pack_stops_at_the_season_card_limit() -> None:
     assert allowance.remaining_cards == 35
     assert allowance.season_remaining_cards == 35
     assert allowance.eligible is True
+    # The season limit trims the week's total; the allowance still includes the bye pack.
+    assert allowance.bye_cards == 14
+
+
+def test_weekly_add_saves_the_bye_week_allowance_and_rejects_one_pack_more() -> None:
+    # A's week 2: 28 cards for the round 1 loss plus the 14-card bye pack.
+    world = _bye_world()
+    player_id = world.players["a"]
+    week_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    def add(quantity_delta: int) -> WeeklyIntakeResult:
+        return asyncio.run(
+            record_weekly_intake(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=player_id,
+                week_number=2,
+                card_printing_id=world.card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=quantity_delta,
+                now=week_two,
+            )
+        )
+
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=player_id,
+            week_number=2,
+            now=week_two,
+        )
+    )
+    with pytest.raises(CardPoolValidationError) as one_pack_more:
+        add(42 + 14)
+    saved = add(42)
+
+    assert (allowance.allowance_cards, allowance.bye_cards) == (42, 14)
+    assert one_pack_more.value.code == "weekly_intake_allowance_exceeded"
+    assert saved.intake_entry.quantity_delta == 42
 
 
 def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> None:

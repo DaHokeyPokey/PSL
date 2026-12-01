@@ -95,6 +95,9 @@ class WeeklyIntakeAllowance:
     season_submitted_cards: int
     season_remaining_cards: int
     eligible: bool
+    # The nominal bye pack before the season cap: one pack in a regular-season bye week, else
+    # 0. The cap can leave allowance_cards below it, so it is not a guaranteed part of it.
+    bye_cards: int
     # Internal, not in the API: the season card limit cut this bye week's allowance short.
     season_limited: bool = False
 
@@ -517,6 +520,7 @@ async def _weekly_intake_allowance_for_owner(
     )
     season_card_cap = season.season_pack_count * _PACK_SIZE
     season_limited = False
+    bye_cards = 0
     # The bye lookup goes first, so a round with no bye (any out-of-range week) never builds
     # a date. Week N starts when week N - 1 ends; a bye pack is not given out before its week.
     if (
@@ -535,6 +539,7 @@ async def _weekly_intake_allowance_for_owner(
         season_cards_left = max(season_card_cap - season_cards_before_this_week, 0)
         season_limited = season_cards_left < allowance_cards + _PACK_SIZE
         allowance_cards = min(allowance_cards + _PACK_SIZE, season_cards_left)
+        bye_cards = _PACK_SIZE
     remaining_cards = max(allowance_cards - submitted_cards, 0)
     season_remaining_cards = max(season_card_cap - season_submitted_cards, 0)
     return WeeklyIntakeAllowance(
@@ -546,6 +551,7 @@ async def _weekly_intake_allowance_for_owner(
         season_submitted_cards=season_submitted_cards,
         season_remaining_cards=season_remaining_cards,
         eligible=min(remaining_cards, season_remaining_cards) > 0,
+        bye_cards=bye_cards,
         season_limited=season_limited,
     )
 

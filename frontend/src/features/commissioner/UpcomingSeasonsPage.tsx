@@ -9,7 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -649,6 +649,7 @@ export function UpcomingSeasonsPage() {
                         value={editForm.initialPackCount}
                       />
                       <SelectField
+                        help="Include 1 pack per bye week."
                         label="Season packs"
                         onChange={(value) => updateEditField("seasonPackCount", value)}
                         options={SEASON_PACK_OPTIONS}
@@ -977,22 +978,30 @@ function ReadonlyField({ label, value }: { label: string; value: string }) {
 }
 
 function SelectField({
+  help,
   label,
   onChange,
   options,
   value
 }: {
+  help?: string;
   label: string;
   onChange: (value: string) => void;
   options: Array<string | { label: string; value: string }>;
   value: string;
 }) {
+  const helpId = useId();
   return (
     <label className="field psl-create-season-field">
       <span className="label">{label}</span>
       <span className="control">
         <span className="select is-fullwidth">
-          <select aria-label={label} onChange={(event) => onChange(event.target.value)} value={value}>
+          <select
+            aria-describedby={help ? helpId : undefined}
+            aria-label={label}
+            onChange={(event) => onChange(event.target.value)}
+            value={value}
+          >
             {options.map((option) => {
               const optionValue = typeof option === "string" ? option : option.value;
               const optionLabel = typeof option === "string" ? option : option.label;
@@ -1005,6 +1014,12 @@ function SelectField({
           </select>
         </span>
       </span>
+      {/* A span, not a p: a label holds only phrasing content. */}
+      {help ? (
+        <span className="help" id={helpId}>
+          {help}
+        </span>
+      ) : null}
     </label>
   );
 }
