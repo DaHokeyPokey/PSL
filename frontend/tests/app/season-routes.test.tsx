@@ -742,7 +742,8 @@ function weeklySubmissionEnvelope(eligible = false): unknown {
         season_card_cap: 84,
         season_submitted_cards: eligible ? 20 : 84,
         season_remaining_cards: eligible ? 64 : 0,
-        eligible
+        eligible,
+        bye_cards: 0
       }
     }
   };
@@ -1987,6 +1988,8 @@ describe("season routes", () => {
     const settingsForm = screen.getByRole("button", { name: "Save settings" }).closest("form") as HTMLElement;
     expect(within(settingsForm).queryByLabelText("Playoff slots")).toBeNull();
     expect(within(settingsForm).getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    const seasonPacksHelpId = within(settingsForm).getByLabelText("Season packs").getAttribute("aria-describedby");
+    expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
     await user.clear(screen.getByLabelText("Participant limit"));
     await user.type(screen.getByLabelText("Participant limit"), "9");
     expect(

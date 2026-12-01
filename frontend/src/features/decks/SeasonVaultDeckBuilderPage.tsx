@@ -273,7 +273,8 @@ export function SeasonVaultDeckBuilderPage() {
         {allowance ? (
           <div className="psl-weekly-add-allowance">
             <p>
-              Week {allowance.weekNumber}: {allowance.allowanceCards} allowed, {allowance.submittedCards} used,{" "}
+              Week {allowance.weekNumber}: {allowance.allowanceCards} allowed
+              {allowance.byeCards > 0 ? " (includes 1 bye pack)" : ""}, {allowance.submittedCards} used,{" "}
               {allowance.remainingCards} left.
             </p>
             <p>

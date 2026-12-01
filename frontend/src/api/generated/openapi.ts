@@ -4490,6 +4490,8 @@ export interface components {
         WeeklyIntakeAllowanceResponse: {
             /** Allowance Cards */
             allowance_cards: number;
+            /** Bye Cards */
+            bye_cards: number;
             /** Eligible */
             eligible: boolean;
             /** Remaining Cards */

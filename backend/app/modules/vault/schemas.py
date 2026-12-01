@@ -193,6 +193,7 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
     season_submitted_cards: int
     season_remaining_cards: int
     eligible: bool
+    bye_cards: int
 
     @classmethod
     def from_result(cls, result: WeeklyIntakeAllowance) -> Self:
@@ -205,6 +206,7 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
             season_submitted_cards=result.season_submitted_cards,
             season_remaining_cards=result.season_remaining_cards,
             eligible=result.eligible,
+            bye_cards=result.bye_cards,
         )
 
 

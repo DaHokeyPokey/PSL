@@ -1924,6 +1924,9 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(editButton);
     expect(screen.getByRole("button", { name: "Close upcoming season settings editor" }).querySelector(".ms-untap")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    const seasonPacksHelpId = screen.getByLabelText("Season packs").getAttribute("aria-describedby");
+    expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
+    expect(screen.getByLabelText("Initial pack count").getAttribute("aria-describedby")).toBeNull();
 
     const participantLimit = screen.getByLabelText("Participant limit") as HTMLSelectElement;
     fireEvent.change(participantLimit, { target: { value: "9" } });
@@ -2837,6 +2840,9 @@ describe("Commissioner portal routes", () => {
     expect(Array.from((screen.getByLabelText("Season packs") as HTMLSelectElement).options).map(
       (option) => option.value
     )).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
+    const seasonPacksHelpId = screen.getByLabelText("Season packs").getAttribute("aria-describedby");
+    expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
+    expect(screen.getByLabelText("Initial pack count").getAttribute("aria-describedby")).toBeNull();
 
     expect(screen.getByLabelText("Primary deck set")).toBeTruthy();
     expect(screen.getByLabelText("Additional sets")).toBeTruthy();
