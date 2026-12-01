@@ -73,6 +73,7 @@ import {
   unownedVaultCard,
   vaultCardFromSearchItem,
   vaultCardSelectionKey,
+  vaultCardSelectionLimit,
   vaultCardTotalsLabel,
   vaultDeckTotalCardCount,
   vaultPagination,
@@ -466,7 +467,7 @@ export function VaultDeckBuilderPage({
       syncSelectedCardQuantities(
         currentQuantities,
         vaultSelectedCardIds,
-        new Map(ownedCards.map((ownedCard) => [vaultCardSelectionKey(ownedCard), ownedCard.quantity]))
+        new Map(ownedCards.map((ownedCard) => [vaultCardSelectionKey(ownedCard), vaultCardSelectionLimit(ownedCard)]))
       )
     );
   }, [ownedCards, vaultSelectedCardIds]);

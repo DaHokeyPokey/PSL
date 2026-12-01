@@ -2150,6 +2150,14 @@ export function vaultCardSelectionKey(card: OwnedVaultCard): string {
   return `vault:${card.ownershipId}`;
 }
 
+// A season deck plays any number of basic lands, so one selection of an included copy may hold this many.
+export const INCLUDED_BASIC_LAND_SELECTION_LIMIT = 20;
+
+// How many copies one selection of a Vault or Season Pool card may hold.
+export function vaultCardSelectionLimit(card: OwnedVaultCard): number {
+  return card.isIncluded ? INCLUDED_BASIC_LAND_SELECTION_LIMIT : card.quantity;
+}
+
 export function deckCardSelectionKey(deckId: string, stackKey: string): string {
   return `deck:${deckId}:${stackKey}`;
 }

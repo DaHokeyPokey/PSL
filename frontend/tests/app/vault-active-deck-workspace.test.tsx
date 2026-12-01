@@ -1063,7 +1063,8 @@ describe("Season Pool ownership", () => {
     };
   }
 
-  it("tags the included Plains, leaves it out of the pool counts, and lets a season deck play it several times", async () => {
+  // A Season Pool holding 3 stored Lightning Bolt and the included Plains.
+  function includedPlainsPoolFetch() {
     const plains = {
       ...SEASON_BOLT_SUMMARY,
       id: "plains-fdn-272",
@@ -1090,7 +1091,7 @@ describe("Season Pool ownership", () => {
       quantity: 1,
       included_basic_land: true
     };
-    globalThis.fetch = seasonCardUsageFetch(async () =>
+    return seasonCardUsageFetch(async () =>
       jsonResponse({
         pool: {
           season_id: "season-1",
@@ -1099,7 +1100,37 @@ describe("Season Pool ownership", () => {
           pagination: { limit: 100, offset: 0, has_more: false }
         }
       })
-    ) as unknown as typeof fetch;
+    );
+  }
+
+  async function openIncludedPlainsPool(user: ReturnType<typeof userEvent.setup>) {
+    globalThis.fetch = includedPlainsPoolFetch() as unknown as typeof fetch;
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await within(poolPanel).findByRole("article", { name: "Plains" });
+    return poolPanel;
+  }
+
+  // Selects a tile, then presses its + the given number of times.
+  async function selectTileCopies(
+    user: ReturnType<typeof userEvent.setup>,
+    panel: HTMLElement,
+    cardName: string,
+    presses: number
+  ) {
+    const tile = within(panel).getByRole("article", { name: cardName });
+    await user.click(within(tile).getByRole("checkbox", { name: `Select ${cardName}` }));
+    await user.hover(tile);
+    for (let press = 0; press < presses; press += 1) {
+      fireEvent.click(within(tile).getByRole("button", { name: `Add one ${cardName}` }));
+    }
+    return tile;
+  }
+
+  it("tags the included Plains, leaves it out of the pool counts, and lets a season deck play it several times", async () => {
+    globalThis.fetch = includedPlainsPoolFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderSeasonVaultRoute();
@@ -1124,6 +1155,99 @@ describe("Season Pool ownership", () => {
     expect(within(plainsRow).getByText("3")).toBeTruthy();
     expect(within(plainsRow).queryByText("Ownership")).toBeNull();
     expect(plainsRow.textContent).not.toContain("Copy limit");
+  });
+
+  it("drags as many included Plains as + selects into a season deck and keeps the Plains in the pool", async () => {
+    const user = userEvent.setup();
+    const poolPanel = await openIncludedPlainsPool(user);
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const plainsTile = await selectTileCopies(user, poolPanel, "Plains", 5);
+    expect(within(plainsTile).getByLabelText("6 selected Plains cards").textContent).toBe("x6");
+
+    dragSelectedTileToTarget(plainsTile, deckPanel);
+
+    // The deck already plays 3 Lightning Bolt.
+    expect(await within(deckStatus(deckPanel)).findByText("9 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    const plainsRow = deckListRow(deckPanel, "Plains");
+    expect(within(plainsRow).getByText("6")).toBeTruthy();
+    expect(within(plainsRow).queryByText("Ownership")).toBeNull();
+    expect(plainsRow.textContent).not.toContain("Copy limit");
+    // The included copy stays in the pool, unselected, still one copy.
+    const keptPlains = within(poolPanel).getByRole("article", { name: "Plains" });
+    expect(within(keptPlains).getByText("Included")).toBeTruthy();
+    expect(within(keptPlains).getByRole("checkbox", { name: "Select Plains" })).toHaveProperty("checked", false);
+    expect(within(keptPlains).queryByLabelText(/Plains stack/)).toBeNull();
+  });
+
+  it("stops + at 20 copies of the included Plains, in the grid and the table", async () => {
+    const user = userEvent.setup();
+    const poolPanel = await openIncludedPlainsPool(user);
+    const plainsTile = await selectTileCopies(user, poolPanel, "Plains", 24);
+    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("x20");
+    // A new selection re-checks every selected count against its limit.
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("x20");
+
+    const viewGroup = within(poolPanel).getByRole("group", { name: "Season Pool card view" });
+    await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
+    const table = within(poolPanel).getByRole("table", { name: "Season Pool cards" });
+    const addOne = within(table).getByRole("button", { name: "Add one Plains" });
+    expect(within(table).getByLabelText("20 selected Plains cards")).toBeTruthy();
+    expect(addOne).toHaveProperty("disabled", true);
+    await user.click(within(table).getByRole("button", { name: "Remove one Plains" }));
+    expect(within(table).getByLabelText("19 selected Plains cards")).toBeTruthy();
+    await user.click(addOne);
+    expect(within(table).getByLabelText("20 selected Plains cards")).toBeTruthy();
+    expect(addOne).toHaveProperty("disabled", true);
+  });
+
+  it("keeps the included Plains in the Season Pool when its drag ends outside a drop target", async () => {
+    const user = userEvent.setup();
+    const poolPanel = await openIncludedPlainsPool(user);
+    const selectedPlains = () => within(poolPanel).queryByRole("checkbox", { name: "Select Plains", checked: true });
+
+    // An HTML drag that ends on no target.
+    let plainsTile = await selectTileCopies(user, poolPanel, "Plains", 2);
+    const drag = dragEventInit();
+    fireEvent.dragStart(plainsTile, drag);
+    fireEvent.dragEnd(plainsTile, drag);
+    await waitFor(() => {
+      expect(selectedPlains()).toBeNull();
+    });
+    expect(within(within(poolPanel).getByRole("article", { name: "Plains" })).getByText("Included")).toBeTruthy();
+
+    // A pointer drag released away from every target.
+    plainsTile = await selectTileCopies(user, poolPanel, "Plains", 2);
+    fireEvent.mouseDown(plainsTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(poolPanel, { clientX: 80, clientY: 80 });
+    await waitFor(() => {
+      expect(selectedPlains()).toBeNull();
+    });
+    expect(within(within(poolPanel).getByRole("article", { name: "Plains" })).getByText("Included")).toBeTruthy();
+  });
+
+  it("still stops a stored Season Pool card at its own copies", async () => {
+    const user = userEvent.setup();
+    const poolPanel = await openIncludedPlainsPool(user);
+    const boltTile = await selectTileCopies(user, poolPanel, "Lightning Bolt", 4);
+
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+  });
+
+  it("still stops a profile Vault card at its owned copies", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+
+    // 2 personal copies and 1 held by a season.
+    const boltTile = await selectTileCopies(user, vaultPanel, "Lightning Bolt", 4);
+
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
   });
 
   it.each([
