@@ -1085,6 +1085,100 @@ describe("Commissioner portal routes", () => {
     expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["embermage", "commish"]);
   });
 
+  // After commissioner edits: commish plays twice in week 1 and not at all in week 2; week 3 has a bye.
+  async function renderEditedScheduleWeeks() {
+    const commish = { id: "user-1", username: "commish", display_name: "Commissioner" };
+    const embermage = { id: "user-2", username: "embermage", display_name: "Ember Mage" };
+    const stormcaller = { id: "user-3", username: "stormcaller", display_name: "Storm Caller" };
+    type Player = typeof commish;
+    const weekMatch = (
+      id: string,
+      roundNumber: number,
+      playerOne: Player | null,
+      playerTwo: Player | null,
+      byePlayer: Player | null = null
+    ) => ({
+      id,
+      round_number: roundNumber,
+      round_label: `Week ${roundNumber}`,
+      round_start_date: "2099-07-11",
+      status: "scheduled",
+      is_bye: byePlayer !== null,
+      is_main_table: false,
+      player_one: playerOne,
+      player_two: playerTwo,
+      bye_player: byePlayer,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 3,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 1",
+          members: [commish, embermage, stormcaller].map((user, index) => ({
+            user,
+            position: index + 1,
+            match_record: "0-0",
+            total_card_pool_count: 40
+          }))
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          matches: [
+            weekMatch("match-1", 1, commish, embermage),
+            weekMatch("match-2", 1, commish, stormcaller),
+            weekMatch("match-3", 2, embermage, stormcaller),
+            weekMatch("match-4", 3, commish, stormcaller),
+            weekMatch("bye-1", 3, null, null, embermage)
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    return schedule;
+  }
+
+  it("labels a player with two matches in one week as double-booked", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    expect(within(schedule).getAllByText(/double-booked$/).map((label) => label.textContent)).toEqual([
+      "commish double-booked",
+      "commish double-booked"
+    ]);
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
+    expect(within(schedule).queryByText(/double-booked$/)).toBeNull();
+  });
+
+  it("notes a scheduled player with no match or bye in a week as missing", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    expect(within(schedule).queryByText(/^Missing this week/)).toBeNull();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Missing this week: commish")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
+    expect(within(schedule).queryByText(/^Missing this week/)).toBeNull();
+  });
+
   // null draftBlockers means the season has no draft at all.
   function unpublishedScheduleFetchMock(draftBlockers: string[] | null, generateResponse?: () => Response) {
     let hasFreshDraft = false;

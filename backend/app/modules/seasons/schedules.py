@@ -1380,7 +1380,10 @@ async def edit_published_match(
     now: datetime | None = None,
 ) -> ScheduleMatchResult:
     if player_one_user_id == player_two_user_id:
-        raise ScheduleValidationError(("self_pairing",))
+        raise ScheduleValidationError(
+            ("self_pairing",),
+            message="A player can't play against themselves.",
+        )
     try:
         season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
@@ -1428,7 +1431,10 @@ async def edit_published_match(
             round_number=round_number,
         )
         if target_round is None:
-            raise ScheduleValidationError(("round_not_found",))
+            raise ScheduleValidationError(
+                ("round_not_found",),
+                message="That week isn't on the schedule.",
+            )
         player_one = await _load_active_participant_by_user(
             db,
             season_id=season.id,
@@ -1439,8 +1445,19 @@ async def edit_published_match(
             season_id=season.id,
             user_id=player_two_user_id,
         )
-        if player_one is None or player_two is None:
-            raise ScheduleValidationError(("unknown_participant",))
+        scheduled_user_ids = {
+            participant.user_id
+            for participant in await _load_schedule_participants(db, schedule_id=schedule.id)
+        }
+        if (
+            player_one is None
+            or player_two is None
+            or not {player_one.user_id, player_two.user_id} <= scheduled_user_ids
+        ):
+            raise ScheduleValidationError(
+                ("unknown_participant",),
+                message="Both players must be active players on this schedule.",
+            )
 
         match.round_id = target_round.id
         match.is_bye = False
@@ -1450,17 +1467,8 @@ async def edit_published_match(
         match.player_two_participant_id = player_two.id
         match.player_one_user_id = player_one.user_id
         match.player_two_user_id = player_two.user_id
-
-        rounds = await _load_schedule_rounds(db, schedule_id=schedule.id)
-        matches = await _load_schedule_matches(db, schedule_id=schedule.id)
-        participants = await _load_schedule_participants(db, schedule_id=schedule.id)
-        validation = _validation_from_records(
-            participant_user_ids=tuple(participant.user_id for participant in participants),
-            rounds_by_id={round_record.id: round_record for round_record in rounds},
-            matches=matches,
-        )
-        if not validation.is_valid:
-            raise ScheduleValidationError(validation.blockers)
+        # Only this match is checked: a move may leave a week short or double-book a player,
+        # which the commissioner portal flags instead of refusing.
 
         await db.flush()
         await write_audit_event(

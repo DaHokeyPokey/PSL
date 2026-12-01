@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy import inspect as sa_inspect
 
 from app.modules.audit.models import AuditLog
 from app.modules.seasons import schedules as schedule_services
@@ -20,6 +22,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
@@ -30,7 +33,9 @@ from app.modules.seasons.schedules import (
     ScheduleByeDraft,
     ScheduleForbiddenError,
     ScheduleMatchDraft,
+    ScheduleValidationError,
     create_or_replace_draft_schedule,
+    edit_published_match,
     generate_draft_schedule,
     generate_round_robin_draft,
     get_schedule,
@@ -965,6 +970,237 @@ def test_published_match_edit_blockers_lock_the_round_at_new_york_midnight() -> 
         round_start_date=date(2099, 6, 1),
         now=datetime(2099, 6, 1, 4, 0, tzinfo=UTC),
     )
+
+
+class FilteringScheduleSession(FakeScheduleSession):
+    """Answers each query with the rows of its model whose columns hold every bound value."""
+
+    def __init__(self, rows: list[object]) -> None:
+        super().__init__()
+        self.rows = rows
+
+    async def execute(self, statement: Any) -> FakeExecuteResult:
+        entity = statement.column_descriptions[0]["entity"]
+        params = list(statement.compile().params.values())
+        return FakeExecuteResult(
+            [row for row in self.rows if isinstance(row, entity) and _row_holds(row, params)]
+        )
+
+
+def _row_holds(row: object, params: list[object]) -> bool:
+    values = [getattr(row, column.key) for column in sa_inspect(row, raiseerr=True).mapper.column_attrs]
+    # An IN (...) filter binds a collection: the row matches when it holds one of its items.
+    return all(
+        any(item in values for item in param)
+        if isinstance(param, list | tuple | set | frozenset)
+        else param in values
+        for param in params
+    )
+
+
+@dataclass
+class PublishedSchedule:
+    db: FilteringScheduleSession
+    season: Season
+    commissioner: User
+    player_rows: list[SeasonParticipant]
+    rounds: list[SeasonScheduleRound]
+    matches: list[SeasonMatch]
+
+    def week(self, round_number: int) -> list[SeasonMatch]:
+        round_id = self.rounds[round_number - 1].id
+        return [match for match in self.matches if match.round_id == round_id]
+
+    def edit(
+        self,
+        match: SeasonMatch,
+        *,
+        round_number: int | None = None,
+        player_one_user_id: uuid.UUID | None = None,
+        player_two_user_id: uuid.UUID | None = None,
+    ) -> schedule_services.ScheduleMatchResult:
+        """Edits the match like the form does: fields left out keep their current values."""
+        current_round = next(row for row in self.rounds if row.id == match.round_id)
+        return asyncio.run(
+            edit_published_match(
+                self.db,
+                season_id=self.season.id,
+                match_id=match.id,
+                actor_user_id=self.commissioner.id,
+                actor_global_roles=(),
+                round_number=round_number or current_round.round_number,
+                player_one_user_id=cast(
+                    uuid.UUID, player_one_user_id or match.player_one_user_id
+                ),
+                player_two_user_id=cast(
+                    uuid.UUID, player_two_user_id or match.player_two_user_id
+                ),
+                request_id="request-edit",
+                now=datetime(2099, 5, 1, tzinfo=UTC),
+            )
+        )
+
+
+def _published_schedule() -> PublishedSchedule:
+    """A published four-player round robin: three future weeks of two matches each."""
+    commissioner = _user(username="commissioner")
+    season = _season(commissioner.id, include_commissioner_as_member=False)
+    commissioner_row = _participant(season.id, commissioner.id, 0)
+    users = [_user(username=f"player-{index}") for index in range(1, 5)]
+    player_rows = [
+        _participant(season.id, user.id, index) for index, user in enumerate(users, start=1)
+    ]
+    row_by_user = {row.user_id: row for row in player_rows}
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    rounds = [
+        SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            round_number=number,
+            label=f"Week {number}",
+            round_start_date=date(2099, 6, 7 * number),
+        )
+        for number in (1, 2, 3)
+    ]
+    generated = generate_round_robin_draft(participant_user_ids=tuple(row_by_user))
+    matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=rounds[entry.round_number - 1].id,
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_participant_id=row_by_user[entry.player_one_user_id].id,
+            player_two_participant_id=row_by_user[entry.player_two_user_id].id,
+            player_one_user_id=entry.player_one_user_id,
+            player_two_user_id=entry.player_two_user_id,
+        )
+        for entry in generated.matches
+    ]
+    saved_players = [
+        SeasonScheduleParticipant(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            season_participant_id=row.id,
+            user_id=row.user_id,
+            display_order=order,
+        )
+        for order, row in enumerate(player_rows, start=1)
+    ]
+    db = FilteringScheduleSession(
+        [
+            season,
+            commissioner,
+            *users,
+            commissioner_row,
+            *player_rows,
+            schedule,
+            *rounds,
+            *matches,
+            *saved_players,
+        ]
+    )
+    return PublishedSchedule(db, season, commissioner, player_rows, rounds, matches)
+
+
+def test_edit_published_match_moves_a_match_to_another_week() -> None:
+    schedule = _published_schedule()
+    match = schedule.week(1)[0]
+
+    result = schedule.edit(match, round_number=2)
+
+    assert result.round.round_number == 2
+    assert match.round_id == schedule.rounds[1].id
+    assert [item.action for item in schedule.db.added if isinstance(item, AuditLog)] == [
+        "schedule.published_match_edit"
+    ]
+    assert schedule.db.commit_count == 1
+    assert schedule.db.rollback_count == 0
+
+
+def test_edit_published_match_changes_a_player() -> None:
+    schedule = _published_schedule()
+    match, other_match = schedule.week(1)
+    new_opponent = next(
+        row for row in schedule.player_rows if row.user_id == other_match.player_one_user_id
+    )
+
+    result = schedule.edit(match, player_two_user_id=new_opponent.user_id)
+
+    assert result.player_two is not None
+    assert result.player_two.id == new_opponent.user_id
+    assert match.player_two_participant_id == new_opponent.id
+    assert schedule.db.commit_count == 1
+
+
+def test_edit_published_match_refuses_a_player_against_themselves() -> None:
+    schedule = _published_schedule()
+    match = schedule.week(1)[0]
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, player_two_user_id=match.player_one_user_id)
+
+    assert refusal.value.blockers == ("self_pairing",)
+    assert refusal.value.message == "A player can't play against themselves."
+
+
+def test_edit_published_match_refuses_a_week_not_on_the_schedule() -> None:
+    schedule = _published_schedule()
+    match = schedule.week(1)[0]
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, round_number=4)
+
+    assert refusal.value.blockers == ("round_not_found",)
+    assert refusal.value.message == "That week isn't on the schedule."
+    assert match.round_id == schedule.rounds[0].id
+
+
+@pytest.mark.parametrize("reason", ["removed_from_season", "not_on_schedule"])
+def test_edit_published_match_refuses_a_player_not_active_on_the_schedule(reason: str) -> None:
+    schedule = _published_schedule()
+    match = schedule.week(1)[0]
+    if reason == "removed_from_season":
+        newcomer = next(
+            row
+            for row in schedule.player_rows
+            if row.user_id not in (match.player_one_user_id, match.player_two_user_id)
+        )
+        newcomer.status = SeasonParticipantStatus.REMOVED
+    else:
+        newcomer = _participant(schedule.season.id, uuid.uuid4(), 5)
+        schedule.db.rows.append(newcomer)
+    original_opponent = match.player_two_user_id
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, player_two_user_id=newcomer.user_id)
+
+    assert refusal.value.blockers == ("unknown_participant",)
+    assert refusal.value.message == "Both players must be active players on this schedule."
+    assert match.player_two_user_id == original_opponent
+    assert schedule.db.commit_count == 0
+
+
+def test_edit_published_match_refuses_a_match_that_has_started() -> None:
+    schedule = _published_schedule()
+    match = schedule.week(1)[0]
+    match.result_activity_started_at = datetime(2099, 4, 30, tzinfo=UTC)
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, round_number=2)
+
+    assert refusal.value.code == "published_match_edit_blocked"
+    assert "result_activity_exists" in refusal.value.blockers
+    assert match.round_id == schedule.rounds[0].id
+    assert schedule.db.commit_count == 0
+    assert schedule.db.rollback_count == 1
 
 
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:

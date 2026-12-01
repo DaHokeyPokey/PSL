@@ -873,6 +873,7 @@ function DashboardScheduleSection({
     : [];
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
   const visibleWeek = weeks[safePageIndex];
+  const weekWarnings = scheduleWeekWarnings(visibleWeek?.matches ?? [], schedule?.matches ?? [], members);
   // A fixture can include someone the member list hides, such as an opted-out commissioner.
   const playerOptions = [
     ...new Map([
@@ -962,6 +963,11 @@ function DashboardScheduleSection({
               <ChevronRight aria-hidden="true" size={16} />
             </button>
           </div>
+          {weekWarnings.missingUsernames.length > 0 ? (
+            <p className="notification is-warning is-light">
+              {`Missing this week: ${weekWarnings.missingUsernames.join(", ")}`}
+            </p>
+          ) : null}
           <table className="table is-fullwidth psl-upcoming-schedule-table psl-commissioner-schedule-table">
             <thead>
               <tr>
@@ -990,7 +996,16 @@ function DashboardScheduleSection({
               <Fragment key={match.id}>
                 <tr>
                   <td>{formatScheduleWeekLabel(match.roundLabel)}</td>
-                  <th scope="row">{matchLabel}</th>
+                  <th scope="row">
+                    {matchLabel}
+                    {[match.playerOne, match.playerTwo].map((player) =>
+                      player && weekWarnings.doubleBookedIds.has(player.id) ? (
+                        <span className="tag is-warning is-light ml-2" key={player.id}>
+                          {`${player.username} double-booked`}
+                        </span>
+                      ) : null
+                    )}
+                  </th>
                   <td>{formatDateValue(match.roundStartDate)}</td>
                   <td>
                     {match.isBye ? (
@@ -1277,6 +1292,30 @@ function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): Dashboard
     roundNumber: round.roundNumber
   }));
   return weeks.sort((first, second) => first.roundNumber - second.roundNumber);
+}
+
+// A published-match edit can leave a player with two matches in a week, or with none.
+function scheduleWeekWarnings(
+  weekMatches: ScheduleMatch[],
+  scheduleMatches: ScheduleMatch[],
+  members: CommissionerDashboardResponse["members"]
+): { doubleBookedIds: Set<string>; missingUsernames: string[] } {
+  const playerIds = (matches: ScheduleMatch[]) =>
+    matches.flatMap((match) => [match.playerOne?.id, match.playerTwo?.id, match.byePlayer?.id]);
+  const matchPlayerIds = weekMatches.flatMap((match) => [match.playerOne?.id, match.playerTwo?.id]);
+  // A bye counts as scheduled, and only members the schedule includes can be missing.
+  const weekPlayerIds = new Set(playerIds(weekMatches));
+  const scheduledPlayerIds = new Set(playerIds(scheduleMatches));
+  return {
+    doubleBookedIds: new Set(
+      matchPlayerIds.filter(
+        (id, index): id is string => id !== undefined && matchPlayerIds.indexOf(id) !== index
+      )
+    ),
+    missingUsernames: members
+      .filter(({ user }) => scheduledPlayerIds.has(user.id) && !weekPlayerIds.has(user.id))
+      .map(({ user }) => user.username)
+  };
 }
 
 function DashboardCancelSeasonDialog({
