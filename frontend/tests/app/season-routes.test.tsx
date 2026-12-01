@@ -2902,7 +2902,8 @@ describe("season page player card pool pop-up", () => {
     const { dialog } = await openMemberPool(user);
     expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
     const closeButton = within(dialog).getByRole("button", { name: "Close" });
-    const lastControl = within(dialog).getByRole("button", { name: "Table view" });
+    // The last card on the page; each card opens its card pop-up (#328).
+    const lastControl = within(dialog).getByRole("button", { name: "View details for Pool Card 25" });
     expect(document.activeElement).toBe(closeButton);
 
     await user.tab({ shift: true });
@@ -2917,6 +2918,105 @@ describe("season page player card pool pop-up", () => {
     dialog.focus();
     await user.tab();
     expect(document.activeElement).toBe(closeButton);
+  });
+
+  it("opens a pool card's pop-up from a grid tile and a table row, with only the printed card", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    const requestsAfterLoad = fetchMock.mock.calls.length;
+
+    const tile = within(dialog).getByRole("article", { name: "Pool Card 01" });
+    await user.click(within(tile).getByRole("button", { name: "View details for Pool Card 01" }));
+    let cardDialog = screen.getByRole("dialog", { name: "Pool Card 01 details" });
+    expect(within(cardDialog).getByRole("heading", { name: "Pool Card 01" })).toBeTruthy();
+    expect(within(cardDialog).getByText("When Helpful Hunter enters, gain 1 life.")).toBeTruthy();
+
+    // Another player's pool: none of the signed-in player's copies, decks or card record.
+    expect(within(cardDialog).queryByText(/You own|Loading your/)).toBeNull();
+    expect(within(cardDialog).queryByRole("group", { name: "Printings you own" })).toBeNull();
+    expect(within(cardDialog).queryByRole("group", { name: "Card use" })).toBeNull();
+    expect(within(cardDialog).queryByText("In your decks")).toBeNull();
+    expect(within(cardDialog).queryByText("Card record")).toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(requestsAfterLoad);
+
+    await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
+    expect(screen.queryByRole("dialog", { name: "Pool Card 01 details" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Member's card pool" })).toBe(dialog);
+
+    // A click anywhere on a table row opens its card.
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    const row = within(within(dialog).getByRole("table", { name: "Member's cards" })).getByRole("row", {
+      name: /Pool Card 02/
+    });
+    await user.click(within(row).getByText("Creature - Cat"));
+    cardDialog = screen.getByRole("dialog", { name: "Pool Card 02 details" });
+    expect(within(cardDialog).getByText("When Helpful Hunter enters, gain 1 life.")).toBeTruthy();
+    expect(within(cardDialog).queryByText(/You own|Loading your/)).toBeNull();
+
+    await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
+    expect(screen.queryByRole("dialog", { name: "Pool Card 02 details" })).toBeNull();
+    expect(document.activeElement).toBe(within(row).getByRole("button", { name: "View details for Pool Card 02" }));
+    expect(fetchMock.mock.calls.length).toBe(requestsAfterLoad);
+  });
+
+  it("closes only the card pop-up with Escape, keeping the pool's search, page and view", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+
+    const { dialog, nameButton } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    await user.type(within(dialog).getByLabelText("Card search"), "Pool Card");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+
+    const tileButton = within(within(dialog).getByRole("article", { name: "Pool Card 27" })).getByRole("button", {
+      name: "View details for Pool Card 27"
+    });
+    await user.click(tileButton);
+    expect(screen.getByRole("dialog", { name: "Pool Card 27 details" })).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Pool Card 27 details" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Member's card pool" })).toBe(dialog);
+    expect(document.activeElement).toBe(tileButton);
+    expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("Pool Card");
+
+    // The table view stays too.
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    const rowButton = within(dialog).getByRole("button", { name: "View details for Pool Card 28" });
+    await user.click(rowButton);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Pool Card 28 details" })).toBeNull();
+    expect(document.activeElement).toBe(rowButton);
+    expect(within(dialog).getByRole("table", { name: "Member's cards" })).toBeTruthy();
+    expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
+
+    // A second Escape closes the pool as before.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(nameButton);
+  });
+
+  it("opens a pool card's pop-up with Enter on the focused card, in grid and table view", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+
+    within(dialog).getByRole("button", { name: "View details for Pool Card 03" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Pool Card 03 details" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    within(dialog).getByRole("button", { name: "View details for Pool Card 04" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Pool Card 04 details" })).toBeTruthy();
   });
 
   it("keeps the corner Close button unclipped", () => {

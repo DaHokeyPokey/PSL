@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { loadCompleteCardPool } from "../../api/vault";
 import { LibraryViewToggle, type LibraryView } from "../vault/LibraryPrimitives";
@@ -15,6 +15,7 @@ import {
   VaultCardImage,
   vaultPagination
 } from "../vault/VaultCardPresentation";
+import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
 import {
@@ -50,6 +51,7 @@ export function SeasonPlayerPoolModal({
   const [cards, setCards] = useState<OwnedVaultCard[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [view, setView] = useState<LibraryView>("grid");
+  const [inspectedCard, setInspectedCard] = useState<OwnedVaultCard | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -61,9 +63,10 @@ export function SeasonPlayerPoolModal({
   }, []);
 
   // On the document, so Escape still closes after focus falls out of the dialog (a control turning disabled).
+  // The card pop-up on top marks its own Escape handled, so that Escape closes only the card pop-up.
   useEffect(() => {
     function closeOnEscape(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented) {
         onClose();
       }
     }
@@ -106,6 +109,13 @@ export function SeasonPlayerPoolModal({
       : cards.length === 0
         ? "No cards in this pool yet."
         : "No cards match this search.";
+
+  // A click anywhere on a card's tile or row, or Enter on its button. The button takes focus first:
+  // Safari does not focus a clicked button, and the card pop-up returns focus to the focused element.
+  function inspectCard(event: MouseEvent<HTMLElement>, card: OwnedVaultCard) {
+    event.currentTarget.querySelector("button")?.focus();
+    setInspectedCard(card);
+  }
 
   function trapTab(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Tab") {
@@ -240,9 +250,20 @@ export function SeasonPlayerPoolModal({
             hasResults={pageCards.length > 0}
             items={pageCards}
             renderItem={(card) => (
-              <article aria-label={card.name} className="psl-vault-search-card-tile" key={card.ownershipId}>
+              <article
+                aria-label={card.name}
+                className="psl-vault-search-card-tile"
+                key={card.ownershipId}
+                onClick={(event) => inspectCard(event, card)}
+              >
                 <div className="psl-vault-search-card-frame">
-                  <VaultCardImage card={card} className="psl-vault-search-card-image" />
+                  <button
+                    aria-label={`View details for ${card.name}`}
+                    className="psl-vault-search-card-button"
+                    type="button"
+                  >
+                    <VaultCardImage card={card} className="psl-vault-search-card-image" />
+                  </button>
                   <span className="psl-deck-card-stack-count">x{card.quantity}</span>
                 </div>
                 <span className="psl-season-player-pool-finish">{card.finishes[0]}</span>
@@ -264,8 +285,20 @@ export function SeasonPlayerPoolModal({
                         </thead>
                         <tbody>
                           {tableCards.map((card) => (
-                            <tr className="psl-deck-library-table-row" key={card.ownershipId}>
-                              <td>{card.name}</td>
+                            <tr
+                              className="psl-deck-library-table-row"
+                              key={card.ownershipId}
+                              onClick={(event) => inspectCard(event, card)}
+                            >
+                              <td>
+                                <button
+                                  aria-label={`View details for ${card.name}`}
+                                  className="psl-deck-library-table-open"
+                                  type="button"
+                                >
+                                  {card.name}
+                                </button>
+                              </td>
                               <td className="psl-deck-library-table-number">{card.manaValue}</td>
                               <td>{card.typeLine}</td>
                               <td title={card.setCode}>{card.setName}</td>
@@ -283,6 +316,9 @@ export function SeasonPlayerPoolModal({
           />
         </section>
       </section>
+      {/* Beside the pool dialog, not in it, so each keeps its own Tab trap. No usage: the signed-in
+          player's copies, decks and record do not belong next to another player's pool. */}
+      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={() => setInspectedCard(null)} /> : null}
     </div>
   );
 }
