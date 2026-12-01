@@ -143,6 +143,13 @@ export function SeasonVaultDeckBuilderPage() {
         : addedCards > allowance.seasonRemainingCards
           ? `Too many cards selected: ${allowance.seasonRemainingCards} left this season.`
           : null;
+  // byeCards is the pack before the season cap, so the cap can leave fewer cards allowed.
+  const byeNote =
+    allowance === null || allowance.byeCards <= 0
+      ? ""
+      : allowance.allowanceCards < allowance.byeCards
+        ? " (includes the bye pack, cut by the season pack limit)"
+        : " (includes 1 bye pack)";
   const canAddCards =
     allowance !== null &&
     allowance.allowanceCards > 0 &&
@@ -274,7 +281,7 @@ export function SeasonVaultDeckBuilderPage() {
           <div className="psl-weekly-add-allowance">
             <p>
               Week {allowance.weekNumber}: {allowance.allowanceCards} allowed
-              {allowance.byeCards > 0 ? " (includes 1 bye pack)" : ""}, {allowance.submittedCards} used,{" "}
+              {byeNote}, {allowance.submittedCards} used,{" "}
               {allowance.remainingCards} left.
             </p>
             <p>

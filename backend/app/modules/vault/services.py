@@ -95,7 +95,8 @@ class WeeklyIntakeAllowance:
     season_submitted_cards: int
     season_remaining_cards: int
     eligible: bool
-    # The bye pack included in allowance_cards: one pack in a regular-season bye week, else 0.
+    # The nominal bye pack before the season cap: one pack in a regular-season bye week, else
+    # 0. The cap can leave allowance_cards below it, so it is not a guaranteed part of it.
     bye_cards: int
     # Internal, not in the API: the season card limit cut this bye week's allowance short.
     season_limited: bool = False

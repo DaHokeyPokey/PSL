@@ -112,7 +112,8 @@ export interface WeeklySubmissionAllowance {
   seasonSubmittedCards: number;
   seasonRemainingCards: number;
   eligible: boolean;
-  // The bye pack included in allowanceCards; 0 when the week is not a bye week.
+  // The nominal bye pack before the season cap, 0 when the week is not a bye week. The cap
+  // can leave allowanceCards below it, so it is not a guaranteed part of allowanceCards.
   byeCards: number;
 }
 

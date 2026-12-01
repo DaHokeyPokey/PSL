@@ -1327,6 +1327,27 @@ describe("Vault and season persistence", () => {
     expect(await within(dialog).findByText("Week 1: 20 allowed (includes 1 bye pack), 0 used, 20 left.")).toBeTruthy();
   });
 
+  it("says the season pack limit cut the bye pack when fewer cards are allowed than the pack", async () => {
+    const { dialog } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 7,
+        submitted_cards: 0,
+        remaining_cards: 7,
+        season_submitted_cards: 77,
+        season_remaining_cards: 7,
+        eligible: true,
+        bye_cards: 14
+      })
+    });
+
+    expect(
+      await within(dialog).findByText(
+        "Week 1: 7 allowed (includes the bye pack, cut by the season pack limit), 0 used, 7 left."
+      )
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/includes 1 bye pack/)).toBeNull();
+  });
+
   it("hides and shows the card section but keeps the allowance, picks and Save, and reopens expanded", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
