@@ -17,6 +17,7 @@ from app.core.security import generate_urlsafe_token, hash_secret, secrets_match
 from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
+from app.modules.cards.services import load_included_basic_land_fallback_set
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -103,6 +104,7 @@ class SeasonDetailResult:
     lifecycle: SeasonLifecycleState
     secondary_selected_set: ScryfallSet | None = None
     additional_selected_sets: tuple[ScryfallSet, ...] = ()
+    included_basic_land_fallback_set: ScryfallSet | None = None
 
 @dataclass(frozen=True)
 class CreatedSeasonResult:
@@ -926,6 +928,26 @@ async def _build_detail_result(
             invite.invitee_user_id == actor_user_id for invite in pending_invites
         ),
         lifecycle=_lifecycle_state(season),
+        included_basic_land_fallback_set=await _load_included_basic_land_fallback_set(
+            db,
+            selected_set=selected_set,
+            additional_selected_sets=additional_selected_sets,
+        ),
+    )
+
+
+async def _load_included_basic_land_fallback_set(
+    db: SeasonDbSession,
+    *,
+    selected_set: ScryfallSet | None,
+    additional_selected_sets: tuple[ScryfallSet, ...],
+) -> ScryfallSet | None:
+    if selected_set is None:
+        return None
+    return await load_included_basic_land_fallback_set(
+        db,
+        season_set_ids={selected_set.id, *(set_record.id for set_record in additional_selected_sets)},
+        primary_set_id=selected_set.id,
     )
 
 def _participant_counts_as_member(

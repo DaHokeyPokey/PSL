@@ -145,18 +145,21 @@ export function VaultCardTable({
       }
       case "name":
         return (
-          <button
-            aria-label={`View details for ${card.name}`}
-            className="psl-deck-library-table-open"
-            onClick={(event) => {
-              // Safari does not focus a clicked button; the inspector returns focus to the focused element.
-              event.currentTarget.focus();
-              onSelect(card);
-            }}
-            type="button"
-          >
-            {card.name}
-          </button>
+          <>
+            <button
+              aria-label={`View details for ${card.name}`}
+              className="psl-deck-library-table-open"
+              onClick={(event) => {
+                // Safari does not focus a clicked button; the inspector returns focus to the focused element.
+                event.currentTarget.focus();
+                onSelect(card);
+              }}
+              type="button"
+            >
+              {card.name}
+            </button>
+            {card.isIncluded ? <span className="tag is-success psl-included-tag">Included</span> : null}
+          </>
         );
       case "manaCost":
         return <ManaCost manaCost={card.manaCost} />;

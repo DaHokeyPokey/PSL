@@ -47,6 +47,8 @@ export interface VaultCardSummary {
 }
 
 export interface OwnedVaultCard extends VaultCardSummary {
+  // A Season Pool's included basic land copy: tagged Included and left out of pool counts (#333).
+  isIncluded?: boolean;
   ownershipId: string;
   personalQuantity: number;
   seasonFloorQuantity: number;

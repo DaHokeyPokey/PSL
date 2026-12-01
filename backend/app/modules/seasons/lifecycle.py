@@ -76,6 +76,7 @@ from .shared import (
     _load_active_participants,
     _load_additional_sets,
     _load_allowed_set,
+    _load_included_basic_land_fallback_set,
     _load_live_invites,
     _load_season,
     _load_season_additional_sets,
@@ -250,6 +251,9 @@ async def create_season(
                 "include_commissioner_as_member": include_commissioner_as_member,
             },
         )
+        included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
+            db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
+        )
         await db.commit()
         return CreatedSeasonResult(
             detail=SeasonDetailResult(
@@ -263,6 +267,7 @@ async def create_season(
                 user_is_participant=True,
                 user_has_pending_invite=False,
                 lifecycle=_lifecycle_state(season),
+                included_basic_land_fallback_set=included_basic_land_fallback_set,
             )
         )
     except Exception:
@@ -963,6 +968,9 @@ async def update_season_settings(
             request_id=request_id,
             metadata={"changed_fields": changed_fields},
         )
+        included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
+            db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
+        )
         await db.commit()
         return SeasonDetailResult(
             season=season,
@@ -977,6 +985,7 @@ async def update_season_settings(
                 invite.invitee_user_id == actor_user_id for invite in pending_invites
             ),
             lifecycle=_lifecycle_state(season),
+            included_basic_land_fallback_set=included_basic_land_fallback_set,
         )
     except Exception:
         await db.rollback()

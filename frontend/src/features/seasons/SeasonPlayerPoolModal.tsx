@@ -94,7 +94,8 @@ export function SeasonPlayerPoolModal({
   }, [ownerUserId, seasonId]);
 
   const poolCards = cards ?? [];
-  const copyCount = poolCards.reduce((total, card) => total + card.quantity, 0);
+  // The included basic land copies are not part of the pool's count (#333).
+  const copyCount = poolCards.reduce((total, card) => total + (card.isIncluded ? 0 : card.quantity), 0);
   const sortedCards = orderVaultCards(
     poolCards.filter((card) => cardMatchesVaultFilters(card, submittedFilters)),
     filters.order
@@ -265,6 +266,7 @@ export function SeasonPlayerPoolModal({
                     <VaultCardImage card={card} className="psl-vault-search-card-image" />
                   </button>
                   <span className="psl-deck-card-stack-count">x{card.quantity}</span>
+                  {card.isIncluded ? <span className="tag is-success psl-included-tag">Included</span> : null}
                 </div>
                 <span className="psl-season-player-pool-finish">{card.finishes[0]}</span>
               </article>
@@ -298,6 +300,9 @@ export function SeasonPlayerPoolModal({
                                 >
                                   {card.name}
                                 </button>
+                                {card.isIncluded ? (
+                                  <span className="tag is-success psl-included-tag">Included</span>
+                                ) : null}
                               </td>
                               <td className="psl-deck-library-table-number">{card.manaValue}</td>
                               <td>{card.typeLine}</td>

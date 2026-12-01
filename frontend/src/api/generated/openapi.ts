@@ -2154,6 +2154,11 @@ export interface components {
              */
             id: string;
             /**
+             * Included Basic Land
+             * @default false
+             */
+            included_basic_land: boolean;
+            /**
              * Owner User Id
              * Format: uuid
              */
@@ -3711,6 +3716,13 @@ export interface components {
             /** Offset */
             offset: number;
         };
+        /** SeasonBasicLandSetResponse */
+        SeasonBasicLandSetResponse: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+        };
         /** SeasonCardUsageEnvelope */
         SeasonCardUsageEnvelope: {
             /** Decks */
@@ -4008,6 +4020,7 @@ export interface components {
             id: string;
             /** Include Commissioner As Member */
             include_commissioner_as_member: boolean;
+            included_basic_land_fallback_set: components["schemas"]["SeasonBasicLandSetResponse"] | null;
             /** Initial Pack Count */
             initial_pack_count: number;
             /** Lifecycle Phase */

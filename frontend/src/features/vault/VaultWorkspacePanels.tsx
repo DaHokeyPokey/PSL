@@ -670,6 +670,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     card={ownedCard}
                     isSelected={selectedCardIds.includes(selectionId)}
                     isDraggable={true}
+                    isIncluded={ownedCard.isIncluded}
                     key={ownedCard.ownershipId}
                     onDecreaseQuantity={() =>
                       adjustSourceCardQuantity("Vault", selectionId, -1, ownedCard.quantity)

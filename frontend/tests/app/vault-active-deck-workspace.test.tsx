@@ -10,6 +10,7 @@ import {
   SERRA_ANGEL_CARD,
   addSearchCardToDeck,
   addSearchCardToVault,
+  addVaultCardToDeck,
   createDeckFromHome,
   dragEventInit,
   dragSelectedTileToTarget,
@@ -1056,9 +1057,73 @@ describe("Season Pool ownership", () => {
       },
       finish,
       quantity: 1,
-      updatedAt: "2026-06-05T12:00:00Z"
+      updatedAt: "2026-06-05T12:00:00Z",
+      includedBasicLand: false
     };
   }
+
+  it("tags the included Plains, leaves it out of the pool counts, and lets a season deck play it several times", async () => {
+    const plains = {
+      ...SEASON_BOLT_SUMMARY,
+      id: "plains-fdn-272",
+      name: "Plains",
+      collector_number: "272",
+      mana_cost: null,
+      cmc: 0,
+      type_line: "Basic Land — Plains",
+      image_uris: { normal: "https://cards.example.test/plains-fdn-272.jpg" }
+    };
+    const boltEntry = {
+      id: "season-entry-lightning-bolt",
+      season_id: "season-1",
+      owner_user_id: "user-1",
+      card: SEASON_BOLT_SUMMARY,
+      finish: "nonfoil",
+      quantity: 3,
+      updated_at: "2026-06-05T12:00:00Z"
+    };
+    const includedPlains = {
+      ...boltEntry,
+      id: "included-plains-fdn-272",
+      card: plains,
+      quantity: 1,
+      included_basic_land: true
+    };
+    globalThis.fetch = seasonCardUsageFetch(async () =>
+      jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+          items: [boltEntry, includedPlains],
+          pagination: { limit: 100, offset: 0, has_more: false }
+        }
+      })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const plainsTile = await within(poolPanel).findByRole("article", { name: "Plains" });
+    expect(within(plainsTile).getByText("Included")).toBeTruthy();
+    // On a tile the tag sits over the card image, like the copy count.
+    expect(normalizedAppStyles).toContain(".psl-vault-search-card-frame > .psl-included-tag {\n  position: absolute;");
+    expect(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }).textContent).not.toContain("Included");
+    expect(within(poolPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+
+    // The deck already plays 3 Lightning Bolt over its copy limit of 2.
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" }, 3);
+
+    expect(await within(deckStatus(deckPanel)).findByText("6 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    const plainsRow = deckListRow(deckPanel, "Plains");
+    expect(within(plainsRow).getByText("3")).toBeTruthy();
+    expect(within(plainsRow).queryByText("Ownership")).toBeNull();
+    expect(plainsRow.textContent).not.toContain("Copy limit");
+  });
 
   it.each([
     { copies: 2, warned: false },
@@ -1076,5 +1141,23 @@ describe("Season Pool ownership", () => {
     }));
     const summary = buildSeasonDeckDraftSummary(deckCards, 40, ownedQuantityByCardId, null);
     expect(summary.hasOwnershipWarnings).toBe(warned);
+  });
+
+  it("keeps the ownership and copy-limit warnings on snow basics, which no pool includes", () => {
+    const entry = boltPoolEntry("nonfoil");
+    const snowPlains = ownedVaultCardFromSeasonCardPoolEntry({
+      ...entry,
+      card: { ...entry.card, id: "snow-covered-plains-khm-276", name: "Snow-Covered Plains", typeLine: "Basic Snow Land — Plains" }
+    });
+    const deckCards = Array.from({ length: 3 }, () => ({
+      card: deckCardSummaryFromVaultCard(snowPlains),
+      selectedCardId: null
+    }));
+
+    // One copy owned, copy limit two.
+    const summary = buildSeasonDeckDraftSummary(deckCards, 40, buildOwnedQuantityByCardIdMap([snowPlains]), 2);
+
+    expect(summary.hasOwnershipWarnings).toBe(true);
+    expect(summary.hasCopyLimitWarnings).toBe(true);
   });
 });

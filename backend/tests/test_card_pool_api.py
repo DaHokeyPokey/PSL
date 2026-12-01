@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db_session
@@ -20,8 +20,10 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
+from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Season,
+    SeasonAdditionalSet,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -36,6 +38,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
+from app.modules.seasons.schemas import SeasonDetailResponse
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.models import (
@@ -43,6 +46,7 @@ from app.modules.vault.models import (
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
 )
+from app.modules.vault.schemas import CardPoolResponse
 from app.modules.vault.services import (
     CardPoolEntryResult,
     CardPoolForbiddenError,
@@ -225,6 +229,7 @@ def _participant(
         role=role,
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="commissioner_action",
+        joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
     )
 
 
@@ -1333,6 +1338,389 @@ def test_weekly_intake_allowance_queries_current_published_regular_schedule() ->
     assert allowance.allowance_cards == 0
 
 
+_POOL_WORLD_MODELS: tuple[Any, ...] = (
+    User,
+    *SQLITE_CANCEL_MODELS,
+    ScryfallSet,
+    CardPrinting,
+    SeasonAdditionalSet,
+    ProfileVaultEntry,
+)
+
+
+def _basic_land(
+    set_record: ScryfallSet, name: str, collector_number: str, **overrides: object
+) -> CardPrinting:
+    values: dict[str, object] = {
+        "name": name,
+        "search_name": name.casefold(),
+        "collector_number": collector_number,
+        "rarity": "common",
+        "mana_cost": None,
+        # The SQLite test tables store Numeric as TEXT, which cannot read a Decimal back.
+        "cmc": None,
+        "type_line": f"Basic Land — {name}",
+        "oracle_text": None,
+        "colors": [],
+        "color_identity": [],
+        "keywords": [],
+    }
+    values.update(overrides)
+    return _card_record(set_record.id, **values)
+
+
+def _pool_world(
+    primary_set: ScryfallSet,
+    *,
+    additional_sets: tuple[ScryfallSet, ...] = (),
+    other_sets: tuple[ScryfallSet, ...] = (),
+    cards: tuple[CardPrinting, ...] = (),
+) -> SimpleNamespace:
+    """A SQLite season on primary_set whose owner and viewer are active participants."""
+    owner = _user(username="owner", email="owner@example.com")
+    viewer = _user(username="viewer", email="viewer@example.com")
+    season = _season(primary_set.id, viewer.id)
+    participants = [_participant(season_id=season.id, user_id=user.id) for user in (owner, viewer)]
+    season_sets = [
+        SeasonAdditionalSet(
+            id=uuid.uuid4(), season_id=season.id, set_id=set_record.id, position=position
+        )
+        for position, set_record in enumerate(additional_sets)
+    ]
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(session, models=_POOL_WORLD_MODELS)
+    layers: list[list[object]] = [
+        [owner, viewer, primary_set, *additional_sets, *other_sets],
+        [season, *cards],
+        [*participants, *season_sets],
+    ]
+    for layer in layers:
+        session.add_all(layer)
+        session.flush()
+    session.commit()
+    return SimpleNamespace(
+        db=SQLiteSeasonSession(session), season=season, owner=owner, viewer=viewer
+    )
+
+
+def _store(world: SimpleNamespace, *rows: object) -> None:
+    world.db.session.add_all(rows)
+    world.db.session.commit()
+
+
+def _read_pool(
+    world: SimpleNamespace, *, owner_id: uuid.UUID, limit: int = 100, offset: int = 0
+) -> dict[str, Any]:
+    page = asyncio.run(
+        list_card_pool(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=owner_id,
+            actor_user_id=owner_id,
+            limit=limit,
+            offset=offset,
+        )
+    )
+    return CardPoolResponse.from_page(page).pool.model_dump(mode="json")
+
+
+def _pool_rows(pool: dict[str, Any]) -> list[tuple[str, str, str, int, bool]]:
+    return [
+        (
+            item["card"]["name"],
+            item["card"]["collector_number"],
+            item["finish"],
+            item["quantity"],
+            item["included_basic_land"],
+        )
+        for item in pool["items"]
+    ]
+
+
+def test_list_card_pool_includes_one_of_each_season_set_basic_land_after_the_stored_rows() -> None:
+    primary_set = _set_record(code="tst", name="Test Set")
+    additional_set = _set_record(code="add", name="Additional Set")
+    other_set = _set_record(code="oth", name="Other Set")
+    stored_card = _card_record(primary_set.id, cmc=None)
+    world = _pool_world(
+        primary_set,
+        additional_sets=(additional_set,),
+        other_sets=(other_set,),
+        cards=(
+            stored_card,
+            _basic_land(primary_set, "Plains", "287"),
+            _basic_land(primary_set, "Plains", "272"),
+            _basic_land(additional_set, "Island", "273"),
+            # Snow basics are not basic lands to the deck check, so pools do not include them.
+            _basic_land(
+                primary_set, "Snow-Covered Forest", "290", type_line="Basic Snow Land — Forest"
+            ),
+            _basic_land(other_set, "Swamp", "274"),
+        ),
+    )
+    _store(
+        world,
+        _pool_entry(
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            card_printing_id=stored_card.id,
+            quantity=2,
+        ),
+    )
+
+    pool = _read_pool(world, owner_id=world.owner.id)
+
+    assert _pool_rows(pool) == [
+        ("Test Card", "42", "nonfoil", 2, False),
+        ("Island", "273", "nonfoil", 1, True),
+        ("Plains", "272", "nonfoil", 1, True),
+        ("Plains", "287", "nonfoil", 1, True),
+    ]
+    assert pool["pagination"]["has_more"] is False
+    # Each included copy keeps one id across reads.
+    included_ids = [item["id"] for item in pool["items"][1:]]
+    assert len(set(included_ids)) == 3
+    assert included_ids == [item["id"] for item in _read_pool(world, owner_id=world.owner.id)["items"][1:]]
+    # Reading never stores the included copies.
+    assert world.db.added == []
+    assert world.db.commit_count == 0
+    assert len(world.db.session.scalars(select(SeasonCardPoolEntry)).all()) == 1
+
+
+def test_list_card_pool_pages_through_the_stored_rows_then_the_included_basic_lands() -> None:
+    set_record = _set_record()
+    stored_card = _card_record(set_record.id, cmc=None)
+    world = _pool_world(
+        set_record,
+        cards=(
+            stored_card,
+            _basic_land(set_record, "Plains", "272"),
+            _basic_land(set_record, "Island", "273"),
+        ),
+    )
+    _store(
+        world,
+        _pool_entry(
+            season_id=world.season.id, user_id=world.owner.id, card_printing_id=stored_card.id
+        ),
+    )
+
+    pages = [_read_pool(world, owner_id=world.owner.id, limit=1, offset=offset) for offset in range(3)]
+
+    assert [(_pool_rows(page), page["pagination"]["has_more"]) for page in pages] == [
+        ([("Test Card", "42", "nonfoil", 2, False)], True),
+        ([("Island", "273", "nonfoil", 1, True)], True),
+        ([("Plains", "272", "nonfoil", 1, True)], False),
+    ]
+
+
+def test_list_card_pool_pages_mix_stored_rows_and_included_basic_lands() -> None:
+    set_record = _set_record()
+    stored_cards = [
+        _card_record(set_record.id, cmc=None, name=name, search_name=name.casefold())
+        for name in ("Alpha Card", "Beta Card", "Gamma Card")
+    ]
+    world = _pool_world(
+        set_record,
+        cards=(
+            *stored_cards,
+            _basic_land(set_record, "Plains", "272"),
+            _basic_land(set_record, "Island", "273"),
+            _basic_land(set_record, "Forest", "276"),
+        ),
+    )
+    _store(
+        world,
+        *(
+            _pool_entry(season_id=world.season.id, user_id=world.owner.id, card_printing_id=card.id)
+            for card in stored_cards
+        ),
+    )
+    whole_pool = _read_pool(world, owner_id=world.owner.id)
+
+    pages = {
+        offset: _read_pool(world, owner_id=world.owner.id, limit=2, offset=offset)
+        for offset in (0, 2, 4, 6, 99)
+    }
+
+    assert {
+        offset: ([(row[0], row[4]) for row in _pool_rows(page)], page["pagination"]["has_more"])
+        for offset, page in pages.items()
+    } == {
+        0: ([("Alpha Card", False), ("Beta Card", False)], True),
+        2: ([("Gamma Card", False), ("Forest", True)], True),
+        4: ([("Island", True), ("Plains", True)], False),
+        6: ([], False),
+        99: ([], False),
+    }
+    # Together the pages hold the whole pool once each, in order.
+    paged_ids = [item["id"] for page in pages.values() for item in page["items"]]
+    assert paged_ids == [item["id"] for item in whole_pool["items"]]
+    assert len(set(paged_ids)) == 6
+
+
+def _fallback_world() -> SimpleNamespace:
+    primary_set = _set_record(code="stt", name="Star Trek", released_at=date(2026, 11, 14))
+    foundations = _set_record(
+        code="fdn", name="Foundations", set_type="core", released_at=date(2024, 11, 15)
+    )
+    older_core = _set_record(code="m21", name="Core Set 2021", set_type="core", released_at=date(2020, 7, 3))
+    later_expansion = _set_record(code="nxt", name="Next Set", released_at=date(2026, 12, 5))
+    masters = _set_record(code="mst", name="Masters Set", set_type="masters", released_at=date(2026, 1, 9))
+    digital = _set_record(code="dig", name="Digital Set", digital=True, released_at=date(2026, 2, 6))
+    hidden = _set_record(
+        code="hid", name="Hidden Set", is_allowed_for_beta=False, released_at=date(2026, 3, 6)
+    )
+    no_basics = _set_record(code="nob", name="No Basics Set", released_at=date(2026, 4, 3))
+    other_sets = (foundations, older_core, later_expansion, masters, digital, hidden, no_basics)
+    candidate_basics = tuple(
+        _basic_land(set_record, "Plains", "1")
+        for set_record in (older_core, later_expansion, masters, digital, hidden)
+    )
+    world = _pool_world(
+        primary_set,
+        other_sets=other_sets,
+        cards=(
+            _card_record(primary_set.id, cmc=None),
+            _card_record(no_basics.id, cmc=None, name="Other Card", search_name="other card"),
+            _basic_land(foundations, "Plains", "272"),
+            _basic_land(foundations, "Forest", "276"),
+            _basic_land(
+                foundations, "Snow-Covered Plains", "300", type_line="Basic Snow Land — Plains"
+            ),
+            *candidate_basics,
+        ),
+    )
+    world.primary_set = primary_set
+    return world
+
+
+def test_list_card_pool_falls_back_to_the_latest_core_or_expansion_basic_lands() -> None:
+    world = _fallback_world()
+
+    pool = _read_pool(world, owner_id=world.owner.id)
+
+    assert [(row[0], row[1], row[4]) for row in _pool_rows(pool)] == [
+        ("Forest", "276", True),
+        ("Plains", "272", True),
+    ]
+    assert {item["card"]["set"]["code"] for item in pool["items"]} == {"fdn"}
+
+
+def test_season_detail_names_the_included_basic_land_fallback_set() -> None:
+    world = _fallback_world()
+
+    detail = asyncio.run(
+        season_shared._build_detail_result(
+            world.db,
+            season=world.season,
+            selected_set=world.primary_set,
+            actor_user_id=world.viewer.id,
+        )
+    )
+
+    response = SeasonDetailResponse.from_result(detail).model_dump(mode="json")
+    assert response["included_basic_land_fallback_set"] == {"code": "fdn", "name": "Foundations"}
+
+
+def test_season_detail_has_no_fallback_set_when_the_season_sets_have_basic_lands() -> None:
+    set_record = _set_record()
+    world = _pool_world(set_record, cards=(_basic_land(set_record, "Plains", "272"),))
+
+    detail = asyncio.run(
+        season_shared._build_detail_result(
+            world.db,
+            season=world.season,
+            selected_set=set_record,
+            actor_user_id=world.viewer.id,
+        )
+    )
+
+    assert SeasonDetailResponse.from_result(detail).included_basic_land_fallback_set is None
+
+
+def _make_world_card_a_plains(world: SimpleNamespace) -> None:
+    world.db.session.execute(
+        update(CardPrinting)
+        .where(CardPrinting.id == world.card.id)
+        .values(name="Plains", search_name="plains", type_line="Basic Land — Plains")
+    )
+    world.db.session.commit()
+
+
+def test_included_basic_land_stays_out_of_the_weekly_add_allowance_and_the_profile_vault() -> None:
+    # The same world as test_weekly_intake_bye_pack_stops_at_the_season_card_limit, with
+    # the pool's card a basic Plains: the included copy changes none of its numbers.
+    world = _bye_world(a_pool_cards=175, a_week_two_cards=5)
+    _make_world_card_a_plains(world)
+    player_id = world.players["a"]
+
+    pool = _read_pool(world, owner_id=player_id)
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            world.db, season_id=world.season.id, actor_user_id=player_id, week_number=2
+        )
+    )
+
+    assert [(row[0], row[3], row[4]) for row in _pool_rows(pool)] == [
+        ("Plains", 175, False),
+        ("Plains", 1, True),
+    ]
+    assert allowance.allowance_cards == 40
+    assert allowance.submitted_cards == 5
+    assert allowance.remaining_cards == 35
+    assert allowance.season_remaining_cards == 35
+    assert world.db.session.scalars(select(ProfileVaultEntry)).all() == []
+
+
+def test_weekly_add_pick_of_an_included_basic_land_adds_to_its_row_beside_the_included_copy() -> None:
+    world = _bye_world(a_pool_cards=1)
+    _make_world_card_a_plains(world)
+    player_id = world.players["a"]
+
+    asyncio.run(
+        record_weekly_intake(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=player_id,
+            week_number=2,
+            card_printing_id=world.card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=1,
+            now=datetime(2026, 6, 10, 16, 0, tzinfo=UTC),
+        )
+    )
+
+    assert [(row[0], row[3], row[4]) for row in _pool_rows(_read_pool(world, owner_id=player_id))] == [
+        ("Plains", 2, False),
+        ("Plains", 1, True),
+    ]
+
+
+def test_pool_edit_of_an_included_basic_land_changes_only_the_stored_row() -> None:
+    world = _bye_world(a_pool_cards=2)
+    _make_world_card_a_plains(world)
+    owner_id = world.players["a"]
+
+    asyncio.run(
+        update_card_pool_entry(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["b"],
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=owner_id,
+            card_printing_id=world.card.id,
+            finish=CardFinish.NONFOIL,
+            quantity=0,
+        )
+    )
+
+    assert [(row[0], row[3], row[4]) for row in _pool_rows(_read_pool(world, owner_id=owner_id))] == [
+        ("Plains", 0, False),
+        ("Plains", 1, True),
+    ]
+
+
 def _bye_world(
     *, a_pool_cards: int = 0, a_week_two_cards: int = 0, round_one_result: bool = True
 ) -> SimpleNamespace:
@@ -1346,6 +1734,10 @@ def _bye_world(
     # The SQLite test tables store Numeric as TEXT, which cannot read a Decimal back.
     card = _card_record(set_record.id, cmc=None)
     players = {name: uuid.uuid4() for name in ("a", "b", "c")}
+    users = [
+        _user(id=user_id, username=name, email=f"{name}@example.com")
+        for name, user_id in players.items()
+    ]
     season = _season(set_record.id, players["a"], status=SeasonStatus.ACTIVE)
     participants = {
         name: _participant(season_id=season.id, user_id=user_id)
@@ -1430,12 +1822,10 @@ def _bye_world(
             )
         )
     session = Session(_cancel_cleanup_engine())
-    _create_cancel_cleanup_sqlite_tables(
-        session, models=(*SQLITE_CANCEL_MODELS, ScryfallSet, CardPrinting, ProfileVaultEntry)
-    )
+    _create_cancel_cleanup_sqlite_tables(session, models=_POOL_WORLD_MODELS)
     # The models declare no relationship(), so each layer is flushed before rows that use it.
     layers: list[list[object]] = [
-        [set_record],
+        [*users, set_record],
         [season, card],
         [*participants.values(), regular, playoff],
         [*rounds],

@@ -96,6 +96,8 @@ class CardPoolEntryResponse(BaseModel):
     finish: CardFinish
     quantity: int
     updated_at: datetime
+    # One copy of a season basic land every pool includes: not stored, counted or editable (#333).
+    included_basic_land: bool = False
 
     @classmethod
     def from_result(cls, result: CardPoolEntryResult) -> Self:
@@ -108,6 +110,7 @@ class CardPoolEntryResponse(BaseModel):
             finish=entry.finish,
             quantity=entry.quantity,
             updated_at=entry.updated_at,
+            included_basic_land=result.included_basic_land,
         )
 
 

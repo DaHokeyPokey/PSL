@@ -65,6 +65,11 @@ class SeasonSelectedSetResponse(BaseModel):
     name: str
 
 
+class SeasonBasicLandSetResponse(BaseModel):
+    code: str
+    name: str
+
+
 class PublicSeasonSelectedSetResponse(BaseModel):
     code: str
     name: str
@@ -216,12 +221,15 @@ class SeasonDetailResponse(BaseModel):
     publish_blockers: list[str]
     can_archive: bool
     auto_archive_due_at: date | None
+    # Where the pools' included basic lands come from when none of the season's sets has any.
+    included_basic_land_fallback_set: SeasonBasicLandSetResponse | None
 
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         season = result.season
         selected_set = result.selected_set
         secondary_selected_set = result.secondary_selected_set
+        fallback_set = result.included_basic_land_fallback_set
         additional_selected_sets = result.additional_selected_sets or (
             (secondary_selected_set,) if secondary_selected_set is not None else ()
         )
@@ -278,6 +286,11 @@ class SeasonDetailResponse(BaseModel):
             publish_blockers=list(result.lifecycle.publish_blockers),
             can_archive=result.lifecycle.can_archive,
             auto_archive_due_at=result.lifecycle.auto_archive_due_at,
+            included_basic_land_fallback_set=(
+                SeasonBasicLandSetResponse(code=fallback_set.code, name=fallback_set.name)
+                if fallback_set is not None
+                else None
+            ),
         )
 
 

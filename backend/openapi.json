@@ -1032,6 +1032,11 @@
             "title": "Id",
             "type": "string"
           },
+          "included_basic_land": {
+            "default": false,
+            "title": "Included Basic Land",
+            "type": "boolean"
+          },
           "owner_user_id": {
             "format": "uuid",
             "title": "Owner User Id",
@@ -5547,6 +5552,24 @@
         "title": "SearchPagination",
         "type": "object"
       },
+      "SeasonBasicLandSetResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "SeasonBasicLandSetResponse",
+        "type": "object"
+      },
       "SeasonCardUsageEnvelope": {
         "properties": {
           "decks": {
@@ -6289,6 +6312,16 @@
             "title": "Include Commissioner As Member",
             "type": "boolean"
           },
+          "included_basic_land_fallback_set": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeasonBasicLandSetResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "initial_pack_count": {
             "title": "Initial Pack Count",
             "type": "integer"
@@ -6479,7 +6512,8 @@
           "can_publish",
           "publish_blockers",
           "can_archive",
-          "auto_archive_due_at"
+          "auto_archive_due_at",
+          "included_basic_land_fallback_set"
         ],
         "title": "SeasonDetailResponse",
         "type": "object"
