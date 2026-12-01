@@ -1903,8 +1903,15 @@ describe("season routes", () => {
     expect(within(info).queryByText("Pending invites")).toBeNull();
     expect(within(info).queryByText("Commissioner counted")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Season rules" }));
+    const rulesDialog = screen.getByRole("dialog");
+    for (const heading of ["Overview", "League Format", "Gameplay Rules", "Prizes", "Misc. Rules"]) {
+      expect(within(rulesDialog).getByRole("heading", { name: heading })).toBeTruthy();
+    }
     expect(
-      within(screen.getByRole("dialog")).getByText(
+      within(rulesDialog).getByText(/^Welcome to the Progressive Sealed League Season 4: Star Trek!/)
+    ).toBeTruthy();
+    expect(
+      within(rulesDialog).getByText(
         "Playoffs: All players make the playoffs. With 8 players: an 8-player bracket."
       )
     ).toBeTruthy();
