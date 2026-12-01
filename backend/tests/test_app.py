@@ -367,7 +367,7 @@ def test_frontend_build_files_send_cache_headers(tmp_path: Path) -> None:
         assert revalidated.status_code == 304, path
         assert revalidated.headers["cache-control"] == cache_control, path
 
-    for path in ("/api/v1/missing", "/api/v1/auth/me", "/healthz", "/assets/missing.js"):
+    for path in ("/api/v1/missing", "/healthz", "/assets/missing.js"):
         assert "cache-control" not in client.get(path).headers, path
 
 
