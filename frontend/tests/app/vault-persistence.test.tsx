@@ -1759,6 +1759,171 @@ describe("Vault and season persistence", () => {
     expect(deckLoadError()).toBeNull();
   });
 
+  it("loads a deck again on reopen when its load sent before a Weekly Add save answers while another deck is open", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+    expect(heldLoads).toHaveLength(1);
+
+    // Deck X is still loading when Deck Y opens and the save changes Deck X.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
+    await screen.findByRole("region", { name: "Deck Y" });
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+
+    // The older load answers with Deck X as it was before the save; reopening Deck X loads it again.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await settlePoolLoads(() => heldLoads[1]!.release());
+
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+    const status = within(deckPanel).getByRole("list", { name: "Deck status" });
+    expect(await within(status).findByText("1 / 40 cards")).toBeTruthy();
+    expect(within(status).queryByText("Unsaved changes")).toBeNull();
+    expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
+  });
+
+  it("stops showing an already loaded deck as loading when a Weekly Add save makes another deck's load stale", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+
+    // Deck Y loads, then Deck X loads again while the already loaded Deck Y is open.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
+    await screen.findByText("Empty deck");
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+    // Deck X's loads answer after the save made them stale.
+    await settlePoolLoads(() => heldLoads.forEach((load) => load.release()));
+
+    const deckPanel = screen.getByRole("region", { name: "Deck Y" });
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+    expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
+  });
+
+  it("stops showing a newly created deck as loading when a Weekly Add save makes another deck's load stale", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION
+    });
+
+    // Deck X is still loading when Deck C is created and the save changes Deck X.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await createEmptySeasonDeck(user, "Deck C");
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+    await settlePoolLoads(() => heldLoads[0]!.release());
+
+    const deckPanel = screen.getByRole("region", { name: "Deck C" });
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+    expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
+    expect(screen.queryByText("The request could not be completed. Please try again.")).toBeNull();
+  });
+
+  it("keeps the open deck loading after a Weekly Add save that changes another deck, until its own load answers", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: () =>
+        jsonResponse({
+          ...TWO_BOLTS_SUBMISSION,
+          deck_changes: [
+            { ...seasonDeckChange("replaced", "Serra Angel", "serra-angel-new"), deck_id: "season-deck-2", deck_name: "Deck Y" }
+          ]
+        }),
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+
+    expect(within(deckPanel).getByText("Loading deck.")).toBeTruthy();
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText("2 / 40 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
+    expect(heldLoads).toHaveLength(1);
+  });
+
+  it("stops showing a deck as loading when a Weekly Add save makes the only deck load stale while no deck is open", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+
+    // Deck Y loads, then Deck X loads again; deleting the open Deck C leaves no deck open.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
+    await screen.findByText("Empty deck");
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await createEmptySeasonDeck(user, "Deck C");
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: "Delete Deck C" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck C" })).getByRole("button", { name: "Delete" }));
+    await screen.findByText("Deck deleted.");
+    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+    await settlePoolLoads(() => heldLoads.forEach((load) => load.release()));
+    await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
+
+    const deckPanel = screen.getByRole("region", { name: "Deck Y" });
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+    expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
+  });
+
   it("opens Weekly Add for this week's saved picks when nothing is left to add", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     // As loaded after a reload: the week is used up, so the server marks it ineligible.
@@ -2741,7 +2906,8 @@ async function openWeeklyAddVault({
   importPreview,
   pool,
   putResponse,
-  submission
+  submission,
+  withDeckY = false
 }: {
   additionalSets?: SeasonSetFixture[];
   // With pool: serves season deck "Deck X" holding this many Lightning Bolts and opens it in the Decks pane.
@@ -2751,7 +2917,10 @@ async function openWeeklyAddVault({
   pool?: SeasonPoolFixture;
   putResponse?: (body: WeeklyPutBody) => Response | Promise<Response>;
   submission: unknown;
+  // With deck: also serves an empty season deck "Deck Y" after Deck X.
+  withDeckY?: boolean;
 }) {
+  const deckY = { ...seasonDeckSummary(0), id: "season-deck-2", name: "Deck Y", position: 1 };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/imports/preview") && importPreview) {
@@ -2762,7 +2931,18 @@ async function openWeeklyAddVault({
       return pool.hold ? pool.hold(response) : response;
     }
     if (pool && url.pathname.endsWith("/seasons/season-1/decks/user-1")) {
-      return jsonResponse({ decks: deck ? [seasonDeckSummary(deck.copies)] : [] });
+      return jsonResponse({ decks: deck ? [seasonDeckSummary(deck.copies), ...(withDeckY ? [deckY] : [])] : [] });
+    }
+    if (withDeckY && url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-2")) {
+      return jsonResponse({ deck: { ...seasonDeckDetailEnvelope(0).deck, ...deckY, groups: [] } });
+    }
+    // Creating a season deck answers with an empty "season-deck-3"; deleting any season deck succeeds.
+    if (pool && url.pathname.endsWith("/seasons/season-1/decks") && init?.method === "POST") {
+      const { name } = JSON.parse(String(init.body)) as { name: string };
+      return jsonResponse({ deck: { ...seasonDeckSummary(0), id: "season-deck-3", name, position: 2 } });
+    }
+    if (pool && url.pathname.includes("/seasons/season-1/decks/") && init?.method === "DELETE") {
+      return new Response(null, { status: 204 });
     }
     if (deck && url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
       const response = jsonResponse(seasonDeckDetailEnvelope(deck.copies));
@@ -2813,6 +2993,15 @@ async function openWeeklyAddVault({
     poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
     user
   };
+}
+
+// From Deck home: creates an empty season deck, which opens.
+async function createEmptySeasonDeck(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "Create deck" }));
+  const createDialog = screen.getByRole("dialog", { name: "Create Deck" });
+  await user.type(within(createDialog).getByLabelText("Deck name"), name);
+  await user.click(within(createDialog).getByRole("button", { name: "Save" }));
+  return screen.findByRole("region", { name });
 }
 
 type SeasonPoolFixture = {
