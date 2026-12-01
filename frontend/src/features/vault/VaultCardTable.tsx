@@ -10,7 +10,8 @@ import {
   RarityTag,
   SetSymbol,
   isUnownedVaultCard,
-  vaultCardFaceImageUri
+  vaultCardFaceImageUri,
+  vaultCardSelectionLimit
 } from "./VaultCardPresentation";
 import type { OwnedVaultCard, VaultCardOrder, VaultCardSortKey, VaultCardSummary } from "./vaultDeckBuilderTypes";
 
@@ -215,7 +216,7 @@ export function VaultCardTable({
             <button
               aria-label={`Add one ${card.name}`}
               className="button psl-vault-toolbar-button psl-deck-home-action-button"
-              disabled={copies >= card.quantity}
+              disabled={copies >= vaultCardSelectionLimit(card)}
               draggable={false}
               onClick={() => onAdjustQuantity(card, 1)}
               onMouseDown={stopRowPointerDrag}
