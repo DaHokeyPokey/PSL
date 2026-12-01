@@ -49,7 +49,9 @@ from app.modules.cards.scryfall_sync import (
 )
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
+from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.profile_decks import ProfileDeckSaveCard
 from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
@@ -5071,6 +5073,101 @@ def test_a_weekly_add_removal_changes_only_later_result_deck_snapshots_in_postgr
 
     assert earlier == sorted([kept, removed], key=str)
     assert later == [kept]
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pool save fits the owner's season decks and holds the owner intake lock until it
+    # commits. A deck save that adds a copy meanwhile must wait for it, then count the
+    # lowered ownership, so no deck ends up past the pool unwarned (#335 review F1).
+    sessionmaker = db_session.get_sessionmaker()
+    fitted, release = asyncio.Event(), asyncio.Event()
+    weekly_submission_for_owner = vault_services._weekly_submission_for_owner
+
+    async def hold_after_the_fit(*args: Any, **kwargs: Any) -> Any:
+        # The pool save calls this after its fit and before its commit.
+        fitted.set()
+        await release.wait()
+        return await weekly_submission_for_owner(*args, **kwargs)
+
+    monkeypatch.setattr(vault_services, "_weekly_submission_for_owner", hold_after_the_fit)
+
+    async def race() -> tuple[bool, Any]:
+        world = await _seed_sandbox_week(sessionmaker)
+        (card_id,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        deck = _season_deck(season_id=world.season_id, user_id=world.one_id)
+        kept_copy_id = uuid4()
+        async with sessionmaker.begin() as session:
+            season = cast(Season, await session.get(Season, world.season_id))
+            season.selected_set_id = cast(CardPrinting, await session.get(CardPrinting, card_id)).set_id
+            session.add(_pool_entry(world.season_id, world.one_id, card_id, CardFinish.NONFOIL, 2))
+            session.add(
+                SeasonCardPoolWeeklyIntakeEntry(
+                    id=uuid4(),
+                    season_id=world.season_id,
+                    user_id=world.one_id,
+                    week_number=1,
+                    card_printing_id=card_id,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=2,
+                    entry_type="player_add",
+                    created_by_user_id=world.one_id,
+                    created_at=world.now,
+                )
+            )
+            session.add(deck)
+            await session.flush()
+            session.add(
+                SeasonDeckCard(id=kept_copy_id, season_deck_id=deck.id, card_printing_id=card_id)
+            )
+
+        async def pool_save() -> None:
+            # Owns 2, the deck holds 1: lowering to 1 leaves the deck as it is.
+            async with sessionmaker() as session:
+                await vault_services.upsert_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    items=[{"card_printing_id": card_id, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                    now=world.now,
+                )
+
+        async def deck_save() -> Any:
+            async with sessionmaker() as session:
+                return await deck_services.save_season_deck_cards(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    deck_id=deck.id,
+                    cards=[
+                        ProfileDeckSaveCard(selected_card_id=kept_copy_id, card_printing_id=card_id),
+                        ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id),
+                    ],
+                    now=world.now,
+                )
+
+        pool = asyncio.create_task(pool_save())
+        try:
+            await fitted.wait()
+            saving = asyncio.create_task(deck_save())
+            await _wait_for_a_blocked_connection(sessionmaker)
+            waited = not saving.done()
+        finally:
+            # Ends the pool save even when the deck save never waits, so no lock outlives the test.
+            release.set()
+            await pool
+        return waited, await saving
+
+    waited, result = integration_loop.run_until_complete(race())
+
+    assert waited
+    (group,) = result.groups
+    assert (group.total_quantity, group.owned_quantity) == (2, 1)
+    assert result.has_ownership_warnings
 
 
 _EMPTY_POOL_ROWS_REVISION = "20261201_0033"

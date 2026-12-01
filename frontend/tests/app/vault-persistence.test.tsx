@@ -1675,6 +1675,54 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
   });
 
+  it("keeps the reloaded deck when the deck load sent before a Weekly Add save answers after it", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION
+    });
+    expect(heldLoads).toHaveLength(1);
+
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await settlePoolLoads(() => heldLoads[1]!.release());
+    const status = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
+    expect(await within(status).findByText("1 / 40 cards")).toBeTruthy();
+
+    // The older load answers last, with the deck as it was before the save: the reloaded deck stays.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(within(status).getByText("1 / 40 cards")).toBeTruthy();
+  });
+
+  it("keeps the deck reload loading, with no error, when the deck load sent before the save fails late", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const heldLoads = holdDeckLoads(deck);
+    const { dialog, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION
+    });
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+    const deckLoadError = () => screen.queryByText("The request could not be completed. Please try again.");
+
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await settlePoolLoads(() => heldLoads[0]!.fail());
+
+    expect(within(deckPanel).getByText("Loading deck.")).toBeTruthy();
+    expect(deckLoadError()).toBeNull();
+    await settlePoolLoads(() => heldLoads[1]!.release());
+    const status = within(deckPanel).getByRole("list", { name: "Deck status" });
+    expect(await within(status).findByText("1 / 40 cards")).toBeTruthy();
+    expect(deckLoadError()).toBeNull();
+  });
+
   it("opens Weekly Add for this week's saved picks when nothing is left to add", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     // As loaded after a reload: the week is used up, so the server marks it ineligible.
@@ -2680,7 +2728,8 @@ async function openWeeklyAddVault({
       return jsonResponse({ decks: deck ? [seasonDeckSummary(deck.copies)] : [] });
     }
     if (deck && url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
-      return jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+      const response = jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+      return deck.hold ? deck.hold(response) : response;
     }
     if (url.pathname.endsWith("/seasons/season-1")) {
       // No start date keeps the current week at 1 whatever the clock says.
@@ -2714,7 +2763,9 @@ async function openWeeklyAddVault({
   }
   if (pool && deck) {
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
-    await screen.findByText(`${deck.copies} / 40 cards`);
+    if (!deck.hold) {
+      await screen.findByText(`${deck.copies} / 40 cards`);
+    }
   }
   await user.click(weeklyAddButton);
   const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
@@ -2732,7 +2783,45 @@ type SeasonPoolFixture = {
   hold?: (response: Response) => Promise<Response>;
 };
 
-type SeasonDeckFixture = { copies: number };
+type SeasonDeckFixture = {
+  copies: number;
+  hold?: (response: Response) => Promise<Response>;
+};
+
+// Holds every later deck detail load until the test settles it; each answers with the deck as it stood when
+// asked, and fail answers with a server error.
+function holdDeckLoads(deck: SeasonDeckFixture): HeldPoolLoad[] {
+  const heldLoads: HeldPoolLoad[] = [];
+  deck.hold = (response) =>
+    new Promise((resolve) => {
+      heldLoads.push({
+        fail: () => resolve(jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })),
+        release: () => resolve(response)
+      });
+    });
+  return heldLoads;
+}
+
+const TWO_BOLTS_SUBMISSION = weeklySubmissionEnvelope(
+  [{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity: 2 }],
+  { ...EMPTY_WEEK_ALLOWANCE, submitted_cards: 2, remaining_cards: 4 }
+);
+
+// A save that takes one Lightning Bolt out of the pool, and so out of Deck X.
+function saveRemovingABolt(pool: SeasonPoolFixture, deck: SeasonDeckFixture) {
+  return () => {
+    pool.quantity -= 1;
+    deck.copies -= 1;
+    return jsonResponse({
+      ...weeklySubmissionEnvelope([{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity: 1 }], {
+        ...EMPTY_WEEK_ALLOWANCE,
+        submitted_cards: 1,
+        remaining_cards: 5
+      }),
+      deck_changes: [seasonDeckChange("removed", "Lightning Bolt", null)]
+    });
+  };
+}
 
 function seasonDeckSummary(copies: number) {
   return {

@@ -130,8 +130,9 @@ class WeeklySubmission:
 
 
 _PACK_SIZE = 14
-# Held until commit or rollback. Only weekly intake writes take it, one key per season and
-# owner, so it cannot wait in a cycle with the row locks other paths take.
+# Held until commit or rollback, one key per season and owner. Pool writes take it after the
+# Season and before any Vault, pool or deck row; season deck writes take it before any lock.
+# So it cannot wait in a cycle with the row locks other paths take.
 _OWNER_INTAKE_LOCK = text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))")
 
 
@@ -1074,10 +1075,11 @@ async def _lock_owner_intake(
     season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
 ) -> None:
-    """Serializes weekly intake writes for one season and owner until the transaction ends.
+    """Serializes pool and season deck writes for one season and owner until the transaction ends.
 
-    Without it, two overlapping intakes could both pass the same remaining allowance.
-    PostgreSQL only: the SQLite and fake sessions in unit tests run one writer at a time.
+    Without it, two overlapping intakes could both pass the same remaining allowance, and a
+    deck save could add copies against ownership a pool save is lowering and fitting decks to
+    (#335). PostgreSQL only: the SQLite and fake sessions in unit tests run one writer at a time.
     """
     bind = getattr(db, "bind", None)
     if bind is not None and bind.dialect.name == "postgresql":
