@@ -167,6 +167,10 @@ def test_local_environments_accept_loopback_frontend_base_url(
         "http://localhost.psl.example:5173",
         "http://192.168.1.10:5173",
         "http://[::1",
+        # Browsers read "\" as "/", so both of these go to the public host psl.example.
+        r"https://psl.example\p1.localhost",
+        r"https://psl.example\@localhost",
+        "http://user@localhost:5173",
     ],
 )
 def test_local_environments_reject_frontend_base_url_that_is_not_loopback(

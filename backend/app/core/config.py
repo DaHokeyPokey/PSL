@@ -60,11 +60,14 @@ def normalized_origin(value: str) -> str | None:
 def _is_loopback_url(value: str) -> bool:
     """True when the URL's host is localhost, a *.localhost name, or a loopback IP literal."""
     try:
-        host = urlsplit(value.strip()).hostname
+        parsed = urlsplit(value.strip())
     except ValueError:
         return False
-    if host is None:
+    # Origin rules on the authority only (a path is fine here): urlsplit and browsers disagree
+    # on hosts with "\" or userinfo, e.g. https://psl.example\@localhost goes to psl.example.
+    if normalized_origin(f"{parsed.scheme}://{parsed.netloc}") is None:
         return False
+    host = parsed.hostname or ""
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
