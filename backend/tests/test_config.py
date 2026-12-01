@@ -245,3 +245,61 @@ def test_ignore_flag_falsy_values_keep_loading_backend_env_file(
     settings = get_settings()
 
     assert settings.resend_api_key == "re_sentinel_from_env_file"
+
+
+_FAKE_SECRET_ENVIRONMENT = {
+    "PSL_AUTH_RATE_LIMIT_KEY": "fake-rate-limit-key",
+    "PSL_AUDIT_CORRELATION_KEY": "fake-audit-key",
+    "PSL_DATABASE_URL": "postgresql+asyncpg://fake-user:fake-db-pw@db/psl",
+    "PSL_RESEND_API_KEY": "re_fake_resend_key",
+    "PSL_BOOTSTRAP_ADMIN_PASSWORD": "fake-admin-pw",
+}
+
+
+# A failed check used to end its message with the last setting given: the Resend key
+# under Compose, or the bootstrap admin password when no display name is set.
+@pytest.mark.parametrize(
+    "bootstrap_password_set",
+    [False, True],
+    ids=["resend-key-last", "bootstrap-password-last"],
+)
+def test_failed_production_settings_check_names_the_problem_without_secret_values(
+    monkeypatch: pytest.MonkeyPatch,
+    bootstrap_password_set: bool,
+) -> None:
+    for name, value in _FAKE_SECRET_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    if not bootstrap_password_set:
+        monkeypatch.delenv("PSL_BOOTSTRAP_ADMIN_PASSWORD")
+    monkeypatch.delenv("PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME", raising=False)
+    monkeypatch.setenv("PSL_ENVIRONMENT", "production")
+    monkeypatch.setenv("PSL_SANDBOX_ENABLED", "true")
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings()
+
+    message = str(exc_info.value)
+    assert "PSL_SANDBOX_ENABLED is allowed only in local environments." in message
+    for value in _FAKE_SECRET_ENVIRONMENT.values():
+        _assert_not_exposed(value, message)
+
+
+def test_settings_repr_hides_secret_values_that_callers_still_read_as_strings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in _FAKE_SECRET_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+
+    settings = Settings()
+
+    for value in _FAKE_SECRET_ENVIRONMENT.values():
+        _assert_not_exposed(value, repr(settings))
+        _assert_not_exposed(value, str(settings))
+    # Still plain strings, so email, database, Alembic and bootstrap code read them as before.
+    assert settings.database_url == _FAKE_SECRET_ENVIRONMENT["PSL_DATABASE_URL"]
+    assert settings.resend_api_key == _FAKE_SECRET_ENVIRONMENT["PSL_RESEND_API_KEY"]
+    assert (
+        settings.bootstrap_admin_password
+        == _FAKE_SECRET_ENVIRONMENT["PSL_BOOTSTRAP_ADMIN_PASSWORD"]
+    )
+    assert settings.auth_rate_limit_key == _FAKE_SECRET_ENVIRONMENT["PSL_AUTH_RATE_LIMIT_KEY"]
