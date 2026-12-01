@@ -3,7 +3,12 @@ import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { loadSeason } from "../../api/seasons";
-import { loadWeeklySubmission, upsertWeeklySubmission, type WeeklySubmission } from "../../api/vault";
+import {
+  loadWeeklySubmission,
+  upsertWeeklySubmission,
+  type SeasonDeckChange,
+  type WeeklySubmission
+} from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
@@ -32,6 +37,8 @@ export function SeasonVaultDeckBuilderPage() {
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
   // The server writes a saved Weekly Add into the Season Pool, so each save asks the builder to re-fetch it.
   const [poolReloadKey, setPoolReloadKey] = useState(0);
+  // The season decks that save fitted to the pool (#335), which the builder re-fetches with it.
+  const [changedDeckIds, setChangedDeckIds] = useState<string[]>([]);
   // Bumped on every season or week change, so a save can tell when the page has moved on.
   const weeklyPeriodRef = useRef(0);
 
@@ -179,9 +186,15 @@ export function SeasonVaultDeckBuilderPage() {
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
         setIsWeeklyAddOpen(false);
+        setChangedDeckIds(submission.deckChanges.map((change) => change.deckId));
         setPoolReloadKey((key) => key + 1);
         const { allowanceCards, submittedCards, weekNumber } = submission.allowance;
-        setWeeklyAddNotice(`Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`);
+        const saved = `Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`;
+        setWeeklyAddNotice(
+          submission.deckChanges.length === 0
+            ? saved
+            : [`${saved}.`, ...submission.deckChanges.map(deckChangeSentence)].join(" ")
+        );
       })
       .catch((error: unknown) => {
         if (isStillThisPeriod()) {
@@ -295,6 +308,7 @@ export function SeasonVaultDeckBuilderPage() {
         />
       ) : null}
       <VaultDeckBuilderPage
+        changedDeckIds={changedDeckIds}
         poolReloadKey={poolReloadKey}
         seasonId={seasonId}
         seasonSets={seasonSets ?? undefined}
@@ -313,6 +327,12 @@ const WEEKLY_ADD_RULE_CODES = [
   "card_printing_not_available",
   "finish_not_available"
 ];
+
+function deckChangeSentence({ cardName, count, deckName, kind }: SeasonDeckChange): string {
+  return kind === "replaced"
+    ? `Replaced ${count} ${cardName} with its new version in ${deckName}.`
+    : `Removed ${count} ${cardName} from ${deckName}: it's no longer in your pool.`;
+}
 
 function safeWeeklyAddError(error: unknown): string {
   const message =

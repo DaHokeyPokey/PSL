@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -257,6 +257,31 @@ class WeeklySubmissionEnvelope(BaseModel):
         return cls(submission=WeeklySubmissionResponse.from_result(result))
 
 
+class SeasonDeckChangeResponse(BaseModel):
+    deck_id: uuid.UUID
+    deck_name: str
+    kind: Literal["replaced", "removed"]
+    card_name: str
+    from_card_printing_id: uuid.UUID
+    to_card_printing_id: uuid.UUID | None
+    count: int
+
+
+class WeeklySubmissionSaveEnvelope(WeeklySubmissionEnvelope):
+    # The season deck copies the save moved to another printing or took out (#335).
+    deck_changes: list[SeasonDeckChangeResponse]
+
+    @classmethod
+    def from_result(cls, result: WeeklySubmission) -> Self:
+        return cls(
+            submission=WeeklySubmissionResponse.from_result(result),
+            deck_changes=[
+                SeasonDeckChangeResponse.model_validate(change, from_attributes=True)
+                for change in result.deck_changes
+            ],
+        )
+
+
 class WeeklyIntakeEnvelope(BaseModel):
     intake: WeeklyIntakeResponse
     entry: CardPoolEntryResponse
@@ -301,6 +326,7 @@ __all__ = [
     "CardPoolOwnerResponse",
     "CardPoolResponse",
     "CommissionerWeeklyAdjustmentRequest",
+    "SeasonDeckChangeResponse",
     "WeeklyIntakeAllowanceEnvelope",
     "WeeklyIntakeAllowanceResponse",
     "WeeklyIntakeEnvelope",
@@ -311,4 +337,5 @@ __all__ = [
     "WeeklySubmissionItemResponse",
     "WeeklySubmissionRequest",
     "WeeklySubmissionResponse",
+    "WeeklySubmissionSaveEnvelope",
 ]

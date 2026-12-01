@@ -325,4 +325,47 @@ describe("card pool API", () => {
       })
     );
   });
+
+  it("reads the season deck copies a weekly submission save replaced or removed", async () => {
+    const change = {
+      deck_id: "deck-1",
+      deck_name: "Deck X",
+      card_name: "Helpful Hunter",
+      from_card_printing_id: "card-1",
+      count: 1
+    };
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        ...(weeklySubmissionEnvelope() as Record<string, unknown>),
+        deck_changes: [
+          { ...change, kind: "replaced", to_card_printing_id: "card-2" },
+          { ...change, kind: "removed", to_card_printing_id: null }
+        ]
+      })
+    ) as unknown as typeof fetch;
+
+    const saved = await upsertWeeklySubmission({ seasonId: "season-1", weekNumber: 1, items: [] });
+
+    expect(saved.deckChanges).toEqual([
+      {
+        deckId: "deck-1",
+        deckName: "Deck X",
+        kind: "replaced",
+        cardName: "Helpful Hunter",
+        fromCardPrintingId: "card-1",
+        toCardPrintingId: "card-2",
+        count: 1
+      },
+      {
+        deckId: "deck-1",
+        deckName: "Deck X",
+        kind: "removed",
+        cardName: "Helpful Hunter",
+        fromCardPrintingId: "card-1",
+        toCardPrintingId: null,
+        count: 1
+      }
+    ]);
+    expect(saved.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
+  });
 });

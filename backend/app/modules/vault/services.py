@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from sqlalchemy import delete, func, or_, select, text
 
@@ -13,6 +14,8 @@ from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.cards.services import load_included_basic_lands
+from app.modules.decks.models import SeasonDeck, SeasonDeckCard
+from app.modules.decks.profile_decks import _is_basic_land
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -105,10 +108,25 @@ class WeeklySubmissionItem:
 
 
 @dataclass(frozen=True)
+class SeasonDeckChange:
+    """Copies of one card a pool save moved to another printing or took out of a season deck."""
+
+    deck_id: uuid.UUID
+    deck_name: str
+    kind: Literal["replaced", "removed"]
+    card_name: str
+    from_card_printing_id: uuid.UUID
+    to_card_printing_id: uuid.UUID | None
+    count: int
+
+
+@dataclass(frozen=True)
 class WeeklySubmission:
     week_number: int
     items: list[WeeklySubmissionItem]
     allowance: WeeklyIntakeAllowance
+    # Only a save fills it in (#335).
+    deck_changes: tuple[SeasonDeckChange, ...] = ()
 
 
 _PACK_SIZE = 14
@@ -843,6 +861,7 @@ async def update_card_pool_entry(
             card_printing_id=card.id,
             finish=finish,
         )
+        previous_quantity = 0 if entry is None else entry.quantity
         if entry is None:
             entry = SeasonCardPoolEntry(
                 id=uuid.uuid4(),
@@ -859,6 +878,7 @@ async def update_card_pool_entry(
             entry.quantity = quantity
             entry.updated_at = timestamp
         await db.flush()
+        await _delete_pool_entry_at_zero(db, entry)
         profile_sync = await _sync_profile_vault_floor(
             db,
             owner_user_id=effective_owner_user_id,
@@ -883,6 +903,15 @@ async def update_card_pool_entry(
                 "elevated_edit": effective_owner_user_id != actor_user_id,
                 **profile_sync,
             },
+        )
+        await _fit_owner_season_decks_to_pool(
+            db,
+            season=season,
+            owner_user_id=effective_owner_user_id,
+            actor_user_id=actor_user_id,
+            added_card_printing_ids={card.id} if quantity > previous_quantity else set(),
+            request_id=request_id,
+            timestamp=timestamp,
         )
         await db.commit()
         return CardPoolEntryResult(entry=entry, card=card, set_record=set_record)
@@ -927,8 +956,9 @@ async def change_card_pool_finish(
     """Move copies of one printing in the caller's own pool to another finish (#334).
 
     The printing and the pool total stay the same, so the allowance, the profile Vault floor
-    (per printing) and deck ownership (per printing) do not change. Returns the from-finish
-    and to-finish rows; a row left at 0 copies stays, as every pool write leaves it.
+    (per printing) and deck ownership (per printing) do not change, and season decks need no
+    fitting. Returns the from-finish and to-finish rows; a row left at 0 copies is deleted, as
+    every pool write deletes it (#335).
     """
     timestamp = now or utc_now()
     try:
@@ -1007,6 +1037,7 @@ async def change_card_pool_finish(
         from_entry.quantity -= quantity
         from_entry.updated_at = timestamp
         await db.flush()
+        await _delete_pool_entry_at_zero(db, from_entry)
 
         await write_audit_event(
             db,
@@ -1053,6 +1084,138 @@ async def _lock_owner_intake(
         await db.execute(
             _OWNER_INTAKE_LOCK.bindparams(lock_key=f"vault-intake:{season_id}:{owner_user_id}")
         )
+
+
+async def _delete_pool_entry_at_zero(db: CardPoolDbSession, entry: SeasonCardPoolEntry) -> None:
+    """A card at 0 copies leaves the Season Pool (#335); adding it again makes a new row."""
+    if entry.quantity == 0:
+        await db.execute(delete(SeasonCardPoolEntry).where(SeasonCardPoolEntry.id == entry.id))
+
+
+async def _fit_owner_season_decks_to_pool(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    added_card_printing_ids: set[uuid.UUID],
+    request_id: str | None,
+    timestamp: datetime,
+) -> tuple[SeasonDeckChange, ...]:
+    """Fit the owner's season decks to their Season Pool, once at the end of a pool save (#335).
+
+    A deck owns a printing's copies over all its finishes, so a finish swap changes nothing.
+    A copy past what the owner owns moves to an owned printing of the same card the deck has
+    room for: printings this save added first, then by pool row id. With none, it leaves the
+    deck. The newest copies go first. Basic lands are skipped: included ones have no pool
+    rows (#333).
+    """
+    if season.status is SeasonStatus.ARCHIVED:
+        return ()
+    # Every caller holds it already, except a Weekly Add save that changed nothing.
+    await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
+    result = await db.execute(
+        select(SeasonDeck, SeasonDeckCard, CardPrinting)
+        .join(SeasonDeckCard, SeasonDeckCard.season_deck_id == SeasonDeck.id)
+        .join(CardPrinting, CardPrinting.id == SeasonDeckCard.card_printing_id)
+        .where(SeasonDeck.season_id == season.id, SeasonDeck.user_id == owner_user_id)
+        .order_by(
+            SeasonDeck.sort_order, SeasonDeck.name, SeasonDeckCard.created_at, SeasonDeckCard.id
+        )
+        # A deck save landing meanwhile waits, so it cannot delete a copy this moves.
+        .with_for_update(of=SeasonDeckCard)
+    )
+    rows_by_deck: dict[SeasonDeck, list[tuple[SeasonDeckCard, CardPrinting]]] = defaultdict(list)
+    for deck, deck_card, card in cast(
+        list[tuple[SeasonDeck, SeasonDeckCard, CardPrinting]], result.all()
+    ):
+        rows_by_deck[deck].append((deck_card, card))
+    if not rows_by_deck:
+        return ()
+
+    pool_result = await db.execute(
+        select(
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.quantity,
+            CardPrinting.search_name,
+        )
+        .join(CardPrinting, CardPrinting.id == SeasonCardPoolEntry.card_printing_id)
+        .where(
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+        )
+        .order_by(SeasonCardPoolEntry.id)
+    )
+    owned: Counter[uuid.UUID] = Counter()
+    printings_by_name: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for card_printing_id, quantity, search_name in pool_result.all():
+        owned[card_printing_id] += quantity
+        if card_printing_id not in printings_by_name[search_name]:
+            printings_by_name[search_name].append(card_printing_id)
+
+    changed: Counter[tuple[SeasonDeck, CardPrinting, uuid.UUID | None]] = Counter()
+    removed_deck_card_ids: list[uuid.UUID] = []
+    for deck, rows in rows_by_deck.items():
+        in_deck = Counter(card.id for _, card in rows)
+        for deck_card, card in reversed(rows):
+            if _is_basic_land(card) or in_deck[card.id] <= owned[card.id]:
+                continue
+            in_deck[card.id] -= 1
+            # A stable sort, so each group keeps the pool row id order.
+            candidates = sorted(
+                printings_by_name[card.search_name],
+                key=lambda printing_id: printing_id not in added_card_printing_ids,
+            )
+            to_printing_id = next(
+                (printing_id for printing_id in candidates if in_deck[printing_id] < owned[printing_id]),
+                None,
+            )
+            if to_printing_id is None:
+                removed_deck_card_ids.append(deck_card.id)
+            else:
+                deck_card.card_printing_id = to_printing_id
+                in_deck[to_printing_id] += 1
+            changed[(deck, card, to_printing_id)] += 1
+    if removed_deck_card_ids:
+        await db.execute(
+            delete(SeasonDeckCard).where(SeasonDeckCard.id.in_(removed_deck_card_ids))
+        )
+
+    changes: list[SeasonDeckChange] = []
+    for (deck, card, to_printing_id), count in changed.items():
+        deck.updated_at = timestamp
+        if to_printing_id is None:
+            action = "season_deck.unowned_cards_removed"
+            metadata: dict[str, object] = {"card_printing_id": str(card.id)}
+        else:
+            action = "season_deck.cards_replaced"
+            metadata = {
+                "from_card_printing_id": str(card.id),
+                "to_card_printing_id": str(to_printing_id),
+            }
+        await write_audit_event(
+            db,
+            action=action,
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season_deck",
+            resource_id=deck.id,
+            season_id=season.id,
+            request_id=request_id,
+            metadata={"owner_user_id": str(owner_user_id), **metadata, "count": count},
+        )
+        changes.append(
+            SeasonDeckChange(
+                deck_id=deck.id,
+                deck_name=deck.name,
+                kind="removed" if to_printing_id is None else "replaced",
+                card_name=card.name,
+                from_card_printing_id=card.id,
+                to_card_printing_id=to_printing_id,
+                count=count,
+            )
+        )
+    return tuple(changes)
 
 
 async def _record_weekly_intake_for_owner(
@@ -1132,6 +1295,7 @@ async def _record_weekly_intake_for_owner(
     )
     db.add(intake_entry)
     await db.flush()
+    await _delete_pool_entry_at_zero(db, entry)
 
     profile_sync = await _sync_profile_vault_floor(
         db,
@@ -1336,6 +1500,15 @@ async def upsert_weekly_submission(
                 request_id=request_id,
                 timestamp=timestamp,
             )
+        deck_changes = await _fit_owner_season_decks_to_pool(
+            db,
+            season=season,
+            owner_user_id=actor_user_id,
+            actor_user_id=actor_user_id,
+            added_card_printing_ids={card_id for (card_id, _), delta in deltas if delta > 0},
+            request_id=request_id,
+            timestamp=timestamp,
+        )
         result = await _weekly_submission_for_owner(
             db,
             season=season,
@@ -1344,7 +1517,7 @@ async def upsert_weekly_submission(
             timestamp=timestamp,
         )
         await db.commit()
-        return result
+        return replace(result, deck_changes=deck_changes)
     except Exception:
         await db.rollback()
         raise
@@ -1422,6 +1595,15 @@ async def record_weekly_intake(
             request_id=request_id,
             timestamp=timestamp,
         )
+        await _fit_owner_season_decks_to_pool(
+            db,
+            season=season,
+            owner_user_id=actor_user_id,
+            actor_user_id=actor_user_id,
+            added_card_printing_ids={result.card.id} if quantity_delta > 0 else set(),
+            request_id=request_id,
+            timestamp=timestamp,
+        )
         await db.commit()
         return result
     except Exception:
@@ -1481,6 +1663,15 @@ async def record_commissioner_weekly_adjustment(
             finish=finish,
             quantity_delta=quantity_delta,
             entry_type="commissioner_adjustment",
+            request_id=request_id,
+            timestamp=timestamp,
+        )
+        await _fit_owner_season_decks_to_pool(
+            db,
+            season=season,
+            owner_user_id=owner_user_id,
+            actor_user_id=actor_user_id,
+            added_card_printing_ids={result.card.id} if quantity_delta > 0 else set(),
             request_id=request_id,
             timestamp=timestamp,
         )
@@ -1617,6 +1808,7 @@ __all__ = [
     "CardPoolPlayerEditNotAllowedError",
     "CardPoolServiceError",
     "CardPoolValidationError",
+    "SeasonDeckChange",
     "WeeklyIntakeAllowance",
     "WeeklyIntakeResult",
     "change_card_pool_finish",

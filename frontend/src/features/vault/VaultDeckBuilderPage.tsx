@@ -111,6 +111,7 @@ function otherVaultPane(pane: VaultPane): VaultPane {
 
 
 export function VaultDeckBuilderPage({
+  changedDeckIds = [],
   poolReloadKey = 0,
   seasonId,
   seasonSets,
@@ -566,6 +567,17 @@ export function VaultDeckBuilderPage({
     if (isSeasonWorkspace && (isWorkspaceVaultLoaded || isLoadingProfileVault) && seasonId && currentUserId) {
       void loadSeasonPool(seasonId, currentUserId);
     }
+    if (changedDeckIds.length > 0) {
+      // The save moved or removed copies in these decks (#335): each loads again, the open one now.
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) =>
+          changedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
+        )
+      );
+      if (activeDeckId && changedDeckIds.includes(activeDeckId)) {
+        void ensureDeckDetailLoaded(activeDeckId, { reload: true });
+      }
+    }
   // Runs only when the season page asks for a reload, not on every pool or session change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [poolReloadKey]);
@@ -841,9 +853,9 @@ export function VaultDeckBuilderPage({
     }
   }
 
-  async function ensureDeckDetailLoaded(deckId: string) {
+  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}) {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
-    if (!deck || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0) {
+    if (!deck || (!reload && (deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
       return;
     }
 
