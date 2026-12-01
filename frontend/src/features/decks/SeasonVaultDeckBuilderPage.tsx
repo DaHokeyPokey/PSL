@@ -12,7 +12,7 @@ import { safeSeasonError } from "../seasons/seasonErrors";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
-import { addImportedRows, WeeklyAddVault, type WeeklyAddDraft } from "./WeeklyAddVault";
+import { addImportedRows, WeeklyAddVault, weeklyAddPickKey, type WeeklyAddDraft } from "./WeeklyAddVault";
 
 export function SeasonVaultDeckBuilderPage() {
   const location = useLocation();
@@ -323,9 +323,9 @@ function safeWeeklyAddError(error: unknown): string {
 function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft {
   return Object.fromEntries(
     submission.items.map((item) => [
-      item.card.id,
+      weeklyAddPickKey(item.card.id, item.finish),
       {
-        card: { ...item.card, colorIdentity: [], colors: [], finishes: [item.finish], keywords: [], layout: null, power: null, toughness: null },
+        card: { ...item.card, colorIdentity: [], colors: [], keywords: [], layout: null, power: null, toughness: null },
         finish: item.finish,
         quantity: item.quantity
       }

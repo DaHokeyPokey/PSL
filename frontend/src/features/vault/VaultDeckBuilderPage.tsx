@@ -18,7 +18,7 @@ import {
   type ProfileDeckSummary
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
-import { loadCompleteCardPool } from "../../api/vault";
+import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import {
@@ -217,6 +217,10 @@ export function VaultDeckBuilderPage({
   const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
   // Bumped by each Season Pool load, so only the latest one may change the pool.
   const seasonPoolRequestRef = useRef(0);
+  // True while the latest Season Pool load is still out.
+  const isSeasonPoolLoadOutRef = useRef(false);
+  // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
+  const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
@@ -752,6 +756,7 @@ export function VaultDeckBuilderPage({
   async function loadSeasonPool(poolSeasonId: string, ownerUserId: string) {
     const request = ++seasonPoolRequestRef.current;
     const isLatest = () => seasonPoolRequestRef.current === request;
+    isSeasonPoolLoadOutRef.current = true;
     try {
       const entries = await loadCompleteCardPool(poolSeasonId, ownerUserId);
       if (!isLatest()) {
@@ -774,8 +779,37 @@ export function VaultDeckBuilderPage({
     } finally {
       // A reload that overtakes the first load also ends that load's loading state.
       if (isLatest()) {
+        isSeasonPoolLoadOutRef.current = false;
         setIsLoadingProfileVault(false);
       }
+    }
+  }
+
+  // Change finish in a Season Pool card's pop-up (#334): the two rows it answers with replace or join the
+  // loaded pool, so the pool updates without a reload.
+  async function changePoolFinish(entry: CardPoolEntry, toFinish: CardFinish, quantity: number) {
+    setIsChangingPoolFinish(true);
+    try {
+      const { fromEntry, toEntry } = await changeCardPoolFinish({
+        cardPrintingId: entry.card.id,
+        fromFinish: entry.finish,
+        quantity,
+        seasonId: entry.seasonId,
+        toFinish
+      });
+      const changed = [fromEntry, toEntry].map(ownedVaultCardFromSeasonCardPoolEntry);
+      const withChanges = (cards: OwnedVaultCard[]) => [
+        ...cards.map((card) => changed.find((next) => next.ownershipId === card.ownershipId) ?? card),
+        ...changed.filter((next) => !cards.some((card) => card.ownershipId === next.ownershipId))
+      ];
+      setSavedOwnedCards(withChanges);
+      setOwnedCards(withChanges);
+      // A load still out may have read the pool before this change: a fresh load replaces it and ends its loading.
+      if (isSeasonPoolLoadOutRef.current && seasonId && currentUserId) {
+        void loadSeasonPool(seasonId, currentUserId);
+      }
+    } finally {
+      setIsChangingPoolFinish(false);
     }
   }
 
@@ -1568,6 +1602,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
   // The deck can open in either pane: step 1 is the source pane, step 2 the deck pane.
   const mobileDeckPane: VaultPane = leftPaneModule === "Deck" ? "left" : "right";
+  // The stored Season Pool row the pop-up opened on, as the pool holds it now (#334).
+  const selectedPoolEntry =
+    isSeasonWorkspace && selectedCard && "ownershipId" in selectedCard
+      ? ownedCards.find((owned) => owned.ownershipId === selectedCard.ownershipId)?.poolEntry
+      : undefined;
   const mobileStepPanes: VaultPane[] = mobileDeckPane === "left" ? ["right", "left"] : ["left", "right"];
   function mobilePaneLabel(pane: VaultPane): string {
     const module = paneModule(pane);
@@ -1783,7 +1822,14 @@ return (
                   // The Vault or Season Pool load error; a retry clears it while it runs.
                   ownedCardsError: profileVaultError,
                   seasonId: isSeasonWorkspace ? seasonId : undefined,
-                  onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined
+                  onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined,
+                  finishChange: selectedPoolEntry
+                    ? {
+                        entry: selectedPoolEntry,
+                        isPending: isChangingPoolFinish,
+                        onChange: (toFinish, quantity) => changePoolFinish(selectedPoolEntry, toFinish, quantity)
+                      }
+                    : undefined
                 }
           }
         />

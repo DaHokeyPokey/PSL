@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadCardPool, loadWeeklySubmission, recordWeeklyIntake, updateCardPoolEntry, upsertWeeklySubmission } from "../../src/api/vault";
+import {
+  changeCardPoolFinish,
+  loadCardPool,
+  loadWeeklySubmission,
+  recordWeeklyIntake,
+  updateCardPoolEntry,
+  upsertWeeklySubmission
+} from "../../src/api/vault";
 
 const originalFetch = globalThis.fetch;
 
@@ -145,6 +152,49 @@ describe("card pool API", () => {
     const pool = await loadCardPool({ seasonId: "season-1", ownerUserId: "user-1" });
 
     expect(pool.items[0]?.includedBasicLand).toBe(true);
+  });
+
+  it("reads each pool card's printing finishes", async () => {
+    const envelope = cardPoolEnvelope(1) as { pool: { items: { card: Record<string, unknown> }[] } };
+    envelope.pool.items[0]!.card.finishes = ["nonfoil", "foil", 7];
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const pool = await loadCardPool({ seasonId: "season-1", ownerUserId: "user-1" });
+
+    expect(pool.items[0]?.card.finishes).toEqual(["nonfoil", "foil"]);
+  });
+
+  it("changes a pool card's finish and returns both changed rows", async () => {
+    const fromEntry = (cardPoolEntryEnvelope(1) as { entry: Record<string, unknown> }).entry;
+    const toEntry = { ...fromEntry, id: "entry-2", finish: "foil", quantity: 2 };
+    const fetchMock = vi.fn(async () => jsonResponse({ from_entry: fromEntry, to_entry: toEntry }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const change = await changeCardPoolFinish({
+      cardPrintingId: "card-1",
+      fromFinish: "nonfoil",
+      quantity: 2,
+      seasonId: "season-1",
+      toFinish: "foil"
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/finish-changes",
+      expect.objectContaining({
+        body: JSON.stringify({
+          card_printing_id: "card-1",
+          from_finish: "nonfoil",
+          to_finish: "foil",
+          quantity: 2
+        }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect([change.fromEntry, change.toEntry].map((entry) => [entry.id, entry.finish, entry.quantity])).toEqual([
+      ["entry-1", "nonfoil", 1],
+      ["entry-2", "foil", 2]
+    ]);
   });
 
   it("updates the current user's card-pool quantity with card printing, finish, and quantity", async () => {

@@ -16,6 +16,8 @@ from app.modules.vault import services as card_pool_services
 from app.modules.vault.schemas import (
     CardPoolEntryEnvelope,
     CardPoolEntryUpdateRequest,
+    CardPoolFinishChangeEnvelope,
+    CardPoolFinishChangeRequest,
     CardPoolResponse,
     CommissionerWeeklyAdjustmentRequest,
     WeeklyIntakeAllowanceEnvelope,
@@ -60,6 +62,34 @@ async def update_card_pool_entry(
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
     return CardPoolEntryEnvelope.from_result(result)
+
+
+@router.post(
+    "/{season_id}/card-pool/finish-changes",
+    response_model=CardPoolFinishChangeEnvelope,
+)
+async def change_card_pool_finish(
+    season_id: uuid.UUID,
+    payload: CardPoolFinishChangeRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> CardPoolFinishChangeEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        from_result, to_result = await card_pool_services.change_card_pool_finish(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            card_printing_id=payload.card_printing_id,
+            from_finish=payload.from_finish,
+            to_finish=payload.to_finish,
+            quantity=payload.quantity,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return CardPoolFinishChangeEnvelope.from_results(from_result, to_result)
 
 
 @router.get(

@@ -759,6 +759,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season_id}/card-pool/finish-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Card Pool Finish */
+        post: operations["change_card_pool_finish_api_v1_seasons__season_id__card_pool_finish_changes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season_id}/card-pool/weekly-adjustments": {
         parameters: {
             query?: never;
@@ -2107,6 +2124,8 @@ export interface components {
             cmc: string | null;
             /** Collector Number */
             collector_number: string;
+            /** Finishes */
+            finishes: string[];
             /**
              * Id
              * Format: uuid
@@ -2189,6 +2208,23 @@ export interface components {
             owner_user_id?: string | null;
             /** Quantity */
             quantity: number;
+        };
+        /** CardPoolFinishChangeEnvelope */
+        CardPoolFinishChangeEnvelope: {
+            from_entry: components["schemas"]["CardPoolEntryResponse"];
+            to_entry: components["schemas"]["CardPoolEntryResponse"];
+        };
+        /** CardPoolFinishChangeRequest */
+        CardPoolFinishChangeRequest: {
+            /**
+             * Card Printing Id
+             * Format: uuid
+             */
+            card_printing_id: string;
+            from_finish: components["schemas"]["CardFinish"];
+            /** Quantity */
+            quantity: number;
+            to_finish: components["schemas"]["CardFinish"];
         };
         /** CardPoolOwnerResponse */
         CardPoolOwnerResponse: {
@@ -10758,6 +10794,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardPoolEntryEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    change_card_pool_finish_api_v1_seasons__season_id__card_pool_finish_changes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardPoolFinishChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardPoolFinishChangeEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

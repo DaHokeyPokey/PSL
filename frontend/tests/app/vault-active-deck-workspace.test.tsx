@@ -1053,7 +1053,8 @@ describe("Season Pool ownership", () => {
         cmc: "1",
         typeLine: "Instant",
         oracleText: null,
-        imageUris: {}
+        imageUris: {},
+        finishes: ["nonfoil", "foil"]
       },
       finish,
       quantity: 1,
