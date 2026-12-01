@@ -38,6 +38,9 @@ export interface VaultCardSummary {
   power: string | null;
   rarity: string;
   setCode: string;
+  // The set's Scryfall group, for the set filters (see VaultSetSearchItem).
+  setGroupCode: string | null;
+  setGroupName: string | null;
   // Scryfall's one-color set image, drawn before the set name when present.
   setIconSvgUri: string | null;
   setName: string;
@@ -98,12 +101,16 @@ export interface VaultDeck {
 
 export interface VaultSetSearchItem {
   code: string;
+  // The set's top-level Scryfall parent, which the set filters group by; null until the card sync fills it.
+  groupCode: string | null;
+  groupName: string | null;
   id: string;
   name: string;
 }
 
 export type VaultSetFilterItem =
-  | { groupName: string; kind: "group"; sets: VaultSetSearchItem[] }
+  // groupKey is the group's parent set code, unique where the groupName label may not be.
+  | { groupKey: string; groupName: string; kind: "group"; sets: VaultSetSearchItem[] }
   | { kind: "set"; set: VaultSetSearchItem };
 
 export type VaultCardFilters = VaultCardFilterSnapshot;
@@ -171,6 +178,5 @@ export const VAULT_RARITY_ORDER = new Map([
 ]);
 export const VAULT_FILTER_DROPDOWN_CLOSE_DELAY_MS = 120;
 export const VAULT_SET_FILTER_PAGE_SIZE = 100;
-export const VAULT_SET_GROUP_SUFFIXES = [" Commander", " Mystical Archive"] as const;
 export const PROFILE_WORKSPACE_MODULES: VaultModule[] = ["Search", "Vault", "Deck"];
 export const SEASON_WORKSPACE_MODULES: VaultModule[] = ["Vault", "Deck"];

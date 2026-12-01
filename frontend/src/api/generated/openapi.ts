@@ -2309,6 +2309,10 @@ export interface components {
         CardSetSummary: {
             /** Code */
             code: string;
+            /** Group Code */
+            group_code: string | null;
+            /** Group Name */
+            group_name: string | null;
             /** Icon Svg Uri */
             icon_svg_uri: string | null;
             /**
@@ -4293,6 +4297,10 @@ export interface components {
         SeasonSelectedSetResponse: {
             /** Code */
             code: string;
+            /** Group Code */
+            group_code: string | null;
+            /** Group Name */
+            group_name: string | null;
             /**
              * Id
              * Format: uuid
@@ -4387,6 +4395,10 @@ export interface components {
             card_count: number | null;
             /** Code */
             code: string;
+            /** Group Code */
+            group_code: string | null;
+            /** Group Name */
+            group_name: string | null;
             /** Icon Svg Uri */
             icon_svg_uri: string | null;
             /**

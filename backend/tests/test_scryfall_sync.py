@@ -324,6 +324,76 @@ def test_sync_excludes_non_beta_sets_and_cards() -> None:
     assert [item.name for item in added_cards] == ["Test Card"]
 
 
+def _set_groups(set_records: Sequence[object]) -> dict[str, tuple[str | None, str | None]]:
+    return {
+        item.code: (item.group_code, item.group_name)
+        for item in set_records
+        if isinstance(item, ScryfallSet)
+    }
+
+
+def test_sync_stores_each_sets_top_level_scryfall_parent_as_its_group() -> None:
+    existing_stardates = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="sds",
+        name="Stardates",
+        set_type="expansion",
+        digital=False,
+        is_allowed_for_beta=True,
+    )
+    db = FakeSession(existing_sets=[existing_stardates])
+    client = FakeScryfallClient(
+        sets=[
+            _set_payload(code="tre", name="Star Trek"),
+            _set_payload(
+                id=str(existing_stardates.scryfall_id),
+                code="sds",
+                name="Stardates",
+                parent_set_code="tre",
+            ),
+            _set_payload(code="sdx", name="Stardates Extras", parent_set_code="sds"),
+            _set_payload(code="ydig", name="Digital Parent", digital=True),
+            _set_payload(code="dgc", name="Digital Child", parent_set_code="ydig"),
+            _set_payload(code="pabc", name="Promo Parent", set_type="promo"),
+            _set_payload(code="prc", name="Promo Child", parent_set_code="pabc"),
+        ],
+        cards=[],
+    )
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert _set_groups([*db.added, existing_stardates]) == {
+        "tre": ("tre", "Star Trek"),
+        "sds": ("tre", "Star Trek"),
+        "sdx": ("tre", "Star Trek"),
+        "dgc": ("ydig", "Digital Parent"),
+        "prc": ("pabc", "Promo Parent"),
+    }
+
+
+def test_sync_ends_a_set_group_chain_at_a_missing_parent_or_a_loop() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[
+            _set_payload(code="orp", name="Orphan", parent_set_code="gone"),
+            _set_payload(code="lpa", name="Loop A", parent_set_code="lpb"),
+            _set_payload(code="lpb", name="Loop B", parent_set_code="lpa"),
+        ],
+        cards=[],
+    )
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert _set_groups(db.added) == {
+        "orp": ("orp", "Orphan"),
+        "lpa": ("lpb", "Loop B"),
+        "lpb": ("lpa", "Loop A"),
+    }
+
+
 def test_sync_streams_default_cards() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(

@@ -59,7 +59,7 @@ export function SeasonVaultDeckBuilderPage() {
           setSeasonSets(
             [season.selectedSet, ...season.additionalSelectedSets]
               .filter((set) => set !== null)
-              .map((set) => ({ code: set.code.toUpperCase(), id: set.id, name: set.name }))
+              .map((set) => ({ ...set, code: set.code.toUpperCase() }))
           );
         }
       })

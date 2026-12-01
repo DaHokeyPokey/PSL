@@ -27,6 +27,9 @@ class CardSetSummary(BaseModel):
     name: str
     released_at: date | None
     icon_svg_uri: str | None
+    # The set's top-level Scryfall parent, which the set filters group by; null until synced.
+    group_code: str | None
+    group_name: str | None
 
     @classmethod
     def from_set(cls, set_record: ScryfallSet) -> Self:
@@ -36,6 +39,8 @@ class CardSetSummary(BaseModel):
             name=set_record.name,
             released_at=set_record.released_at,
             icon_svg_uri=set_record.icon_svg_uri,
+            group_code=set_record.group_code,
+            group_name=set_record.group_name,
         )
 
 
@@ -123,6 +128,8 @@ class SetSearchItem(BaseModel):
     released_at: date | None
     card_count: int | None
     icon_svg_uri: str | None
+    group_code: str | None
+    group_name: str | None
 
     @classmethod
     def from_set(cls, set_record: ScryfallSet) -> Self:
@@ -134,6 +141,8 @@ class SetSearchItem(BaseModel):
             released_at=set_record.released_at,
             card_count=set_record.card_count,
             icon_svg_uri=set_record.icon_svg_uri,
+            group_code=set_record.group_code,
+            group_name=set_record.group_name,
         )
 
 

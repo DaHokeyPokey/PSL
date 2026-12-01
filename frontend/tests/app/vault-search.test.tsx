@@ -27,6 +27,7 @@ import {
   dimmingSelectorsFor,
   dragSelectedTileToTarget,
   requestUrl,
+  searchSetFixture,
   verifiedUserResponse,
   type SearchCardFixture
 } from "./vault-test-support";
@@ -510,6 +511,62 @@ describe("Vault search and filters", () => {
     const searchPanel = screen.getByRole("region", { name: "Card Search" });
     expect(await within(searchPanel).findByRole("img", { name: "EOE Fixture Card 001" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Avatar Aang" })).toBeNull();
+  });
+
+  it("groups the Search set filter under Scryfall parent sets and selects a whole group", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    await openSourceFromHome(user, "Card Search");
+    await user.click(screen.getByRole("button", { name: "Set" }));
+    await user.type(screen.getByLabelText("Search sets"), "avatar");
+    await user.click(await screen.findByRole("button", { name: "Expand Avatar: The Last Airbender sets" }));
+    await user.click(screen.getByRole("checkbox", { name: "Avatar: The Last Airbender" }));
+
+    const parentSet = screen.getByRole("checkbox", { name: "Avatar: The Last Airbender (TLA)" }) as HTMLInputElement;
+    const childSet = screen.getByRole("checkbox", { name: "Avatar: The Last Airbender Eternal (TLE)" }) as HTMLInputElement;
+    expect(parentSet.checked).toBe(true);
+    expect(childSet.checked).toBe(true);
+  });
+
+  it("expands one of two same-named Scryfall groups in the Search set filter", async () => {
+    const routeFetch = vaultRouteFetch();
+    const sets = [
+      searchSetFixture("ma1", "Masters One", "mas", "Masters"),
+      searchSetFixture("ma2", "Masters Two", "mas", "Masters"),
+      searchSetFixture("mb1", "Masters Three", "mbs", "Masters"),
+      searchSetFixture("mb2", "Masters Four", "mbs", "Masters")
+    ];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/cards/sets/search")
+        ? jsonResponse({ items: sets, pagination: { limit: 100, offset: 0, has_more: false } })
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const consoleError = vi.spyOn(console, "error");
+    const user = userEvent.setup();
+
+    try {
+      renderVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      await openSourceFromHome(user, "Card Search");
+      await user.click(screen.getByRole("button", { name: "Set" }));
+      const expandButtons = await screen.findAllByRole("button", { name: "Expand Masters sets" });
+      expect(expandButtons).toHaveLength(2);
+
+      await user.click(expandButtons[0]);
+
+      expect(screen.getAllByRole("button", { name: "Collapse Masters sets" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Expand Masters sets" })).toHaveLength(1);
+      expect(screen.getByRole("checkbox", { name: "Masters One (MA1)" })).toBeTruthy();
+      expect(screen.queryByRole("checkbox", { name: "Masters Three (MB1)" })).toBeNull();
+      expect(consoleError.mock.calls.some(([message]) => String(message).includes("same key"))).toBe(false);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
 

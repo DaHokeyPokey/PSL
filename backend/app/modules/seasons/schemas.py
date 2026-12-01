@@ -6,6 +6,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.modules.cards.models import ScryfallSet
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -63,6 +64,18 @@ class SeasonSelectedSetResponse(BaseModel):
     id: uuid.UUID
     code: str
     name: str
+    group_code: str | None
+    group_name: str | None
+
+    @classmethod
+    def from_set(cls, set_record: ScryfallSet) -> Self:
+        return cls(
+            id=set_record.id,
+            code=set_record.code,
+            name=set_record.name,
+            group_code=set_record.group_code,
+            group_name=set_record.group_name,
+        )
 
 
 class SeasonBasicLandSetResponse(BaseModel):
@@ -238,27 +251,19 @@ class SeasonDetailResponse(BaseModel):
             name=season.name,
             status=result.lifecycle.status,
             selected_set=(
-                SeasonSelectedSetResponse(
-                    id=selected_set.id,
-                    code=selected_set.code,
-                    name=selected_set.name,
-                )
+                SeasonSelectedSetResponse.from_set(selected_set)
                 if selected_set is not None
                 else None
             ),
             selected_set_id=season.selected_set_id,
             secondary_selected_set=(
-                SeasonSelectedSetResponse(
-                    id=secondary_selected_set.id,
-                    code=secondary_selected_set.code,
-                    name=secondary_selected_set.name,
-                )
+                SeasonSelectedSetResponse.from_set(secondary_selected_set)
                 if secondary_selected_set is not None
                 else None
             ),
             secondary_selected_set_id=season.secondary_selected_set_id,
             additional_selected_sets=[
-                SeasonSelectedSetResponse(id=set_record.id, code=set_record.code, name=set_record.name)
+                SeasonSelectedSetResponse.from_set(set_record)
                 for set_record in additional_selected_sets
             ],
             additional_selected_set_ids=[set_record.id for set_record in additional_selected_sets],

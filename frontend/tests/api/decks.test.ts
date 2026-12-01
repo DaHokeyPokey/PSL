@@ -109,7 +109,9 @@ function profileDeckDetailEnvelope(): unknown {
                   code: "m10",
                   name: "Magic 2010",
                   released_at: "2009-07-17",
-                  icon_svg_uri: "https://svgs.scryfall.io/sets/m10.svg"
+                  icon_svg_uri: "https://svgs.scryfall.io/sets/m10.svg",
+                  group_code: "m10",
+                  group_name: "Magic 2010"
                 },
                 collector_number: "146",
                 rarity: "common",
@@ -497,8 +499,10 @@ describe("deck API", () => {
     expect(created.name).toBe("Profile Burn");
     expect(detail.groups[0]?.selectedCards[0]?.selectedCardId).toBe("selected-1");
     expect(detail.groups[0]?.selectedCards[0]?.card.set.iconSvgUri).toBe("https://svgs.scryfall.io/sets/m10.svg");
-    // A set without the field normalizes to no icon.
+    expect(detail.groups[0]?.selectedCards[0]?.card.set).toMatchObject({ groupCode: "m10", groupName: "Magic 2010" });
+    // A set without the fields normalizes to no icon and no group.
     expect(detail.groups[0]?.representativeCard.set.iconSvgUri).toBeNull();
+    expect(detail.groups[0]?.representativeCard.set.groupCode).toBeNull();
     expect(saved.hasOwnershipWarnings).toBe(true);
     expect(reordered[0]?.cardCount).toBe(2);
     expect(copied.name).toBe("Profile Burn");

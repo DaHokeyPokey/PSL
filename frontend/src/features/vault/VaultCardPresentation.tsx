@@ -46,7 +46,6 @@ import {
   VAULT_RARITY_OPTIONS,
   VAULT_RARITY_ORDER,
   VAULT_SET_FILTER_PAGE_SIZE,
-  VAULT_SET_GROUP_SUFFIXES,
   type DeckCard,
   type DeckCardStack,
   type OwnedVaultCard,
@@ -523,7 +522,7 @@ export function VaultCardFilterBar({
   onCloseFilter: (filter: VaultFilterFacet) => void;
   onSearchQueryChange: (value: string) => void;
   onSetFilterQueryChange: (value: string) => void;
-  onToggleExpandedSetGroup: (groupName: string) => void;
+  onToggleExpandedSetGroup: (groupKey: string) => void;
   onToggleFilter: (filter: VaultFilterFacet) => void;
   onToggleManaColor: (symbol: string) => void;
   onToggleManaValue: (manaValue: string) => void;
@@ -604,10 +603,10 @@ export function VaultCardFilterBar({
             setFilterItems.map((item) =>
               item.kind === "group" ? (
                 <SetFilterGroup
-                  expanded={expandedSetGroups.includes(item.groupName)}
+                  expanded={expandedSetGroups.includes(item.groupKey)}
                   groupName={item.groupName}
-                  key={item.groupName}
-                  onToggleExpanded={() => onToggleExpandedSetGroup(item.groupName)}
+                  key={item.groupKey}
+                  onToggleExpanded={() => onToggleExpandedSetGroup(item.groupKey)}
                   onToggleGroup={() => onToggleSetGroup(item.sets)}
                   onToggleSet={onToggleSetCode}
                   selectedSetCodes={selectedSetCodes}
@@ -1460,6 +1459,8 @@ export async function loadAllSetCards(setCodes: string[]): Promise<VaultCardSumm
 export function vaultSetFromSearchItem(set: SetSearchItem): VaultSetSearchItem {
   return {
     code: set.code.toUpperCase(),
+    groupCode: set.groupCode,
+    groupName: set.groupName,
     id: set.id,
     name: set.name
   };
@@ -1481,6 +1482,8 @@ export function vaultCardFromSearchItem(card: CardSearchItem): VaultCardSummary 
     power: card.power,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setGroupCode: card.set.groupCode,
+    setGroupName: card.set.groupName,
     setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     setReleasedAt: card.set.releasedAt,
@@ -1520,6 +1523,8 @@ export function setsForCards(cards: VaultCardSummary[]): VaultSetSearchItem[] {
     if (!sets.has(card.setCode)) {
       sets.set(card.setCode, {
         code: card.setCode,
+        groupCode: card.setGroupCode,
+        groupName: card.setGroupName,
         id: `deck-set-${card.setCode.toLowerCase()}`,
         name: card.setName
       });
@@ -1633,6 +1638,8 @@ export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSu
     name: card.name,
     set: {
       code: card.setCode.toLowerCase(),
+      groupCode: card.setGroupCode,
+      groupName: card.setGroupName,
       id: `deck-set-${card.setCode.toLowerCase()}`,
       name: card.setName,
       releasedAt: card.setReleasedAt,
@@ -1666,6 +1673,8 @@ export function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSu
     power: null,
     rarity: card.rarity ? formatDisplayLabel(card.rarity) : "Unknown",
     setCode: card.set.code.toUpperCase(),
+    setGroupCode: card.set.groupCode,
+    setGroupName: card.set.groupName,
     setIconSvgUri: card.set.iconSvgUri,
     setName: card.set.name,
     setReleasedAt: card.set.releasedAt,
@@ -1908,6 +1917,8 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     seasonFloorQuantity: entry.seasonFloorQuantity,
     seasonHolds: entry.seasonHolds,
     setCode: entry.card.set.code.toUpperCase(),
+    setGroupCode: entry.card.set.groupCode,
+    setGroupName: entry.card.set.groupName,
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     setReleasedAt: entry.card.set.releasedAt,
@@ -1939,6 +1950,8 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     seasonFloorQuantity: 0,
     seasonHolds: [],
     setCode: entry.card.set.code.toUpperCase(),
+    setGroupCode: entry.card.set.groupCode,
+    setGroupName: entry.card.set.groupName,
     setIconSvgUri: entry.card.set.iconSvgUri,
     setName: entry.card.set.name,
     setReleasedAt: entry.card.set.releasedAt,
@@ -2168,31 +2181,27 @@ export function filterSetsForQuery(sets: VaultSetSearchItem[], query: string): V
     return sets;
   }
 
-  const setNames = new Set(sets.map((set) => set.name));
   return sets.filter((set) =>
-    [set.name, set.code, setGroupName(set.name, setNames)].some((value) =>
-      value.toLowerCase().includes(normalizedQuery)
-    )
+    [set.name, set.code, set.groupName ?? ""].some((value) => value.toLowerCase().includes(normalizedQuery))
   );
 }
 
 export function groupSetFilterItems(sets: VaultSetSearchItem[]): VaultSetFilterItem[] {
-  const setNames = new Set(sets.map((set) => set.name));
   const setsByGroup = new Map<string, VaultSetSearchItem[]>();
   for (const set of sets) {
-    const groupName = setGroupName(set.name, setNames);
-    setsByGroup.set(groupName, [...(setsByGroup.get(groupName) ?? []), set]);
+    const groupKey = setGroupKey(set);
+    setsByGroup.set(groupKey, [...(setsByGroup.get(groupKey) ?? []), set]);
   }
 
   const emittedGroups = new Set<string>();
   const items: VaultSetFilterItem[] = [];
   for (const set of sets) {
-    const groupName = setGroupName(set.name, setNames);
-    const groupedSets = setsByGroup.get(groupName) ?? [set];
+    const groupKey = setGroupKey(set);
+    const groupedSets = setsByGroup.get(groupKey) ?? [set];
     if (groupedSets.length > 1) {
-      if (!emittedGroups.has(groupName)) {
-        items.push({ groupName, kind: "group", sets: groupedSets });
-        emittedGroups.add(groupName);
+      if (!emittedGroups.has(groupKey)) {
+        items.push({ groupKey, groupName: set.groupName ?? set.name, kind: "group", sets: groupedSets });
+        emittedGroups.add(groupKey);
       }
       continue;
     }
@@ -2203,22 +2212,9 @@ export function groupSetFilterItems(sets: VaultSetSearchItem[]): VaultSetFilterI
   return items;
 }
 
-export function setGroupName(name: string, setNames: Set<string>): string {
-  const separatorIndex = name.indexOf(":");
-  if (separatorIndex <= 0) {
-    for (const suffix of VAULT_SET_GROUP_SUFFIXES) {
-      if (name.endsWith(suffix)) {
-        const baseName = name.slice(0, -suffix.length).trim();
-        if (setNames.has(baseName)) {
-          return baseName;
-        }
-      }
-    }
-
-    return name;
-  }
-
-  return name.slice(0, separatorIndex).trim();
+// A set the card sync has not grouped yet is its own group.
+function setGroupKey(set: VaultSetSearchItem): string {
+  return (set.groupCode ?? set.code).toLowerCase();
 }
 
 export function filterSummary(

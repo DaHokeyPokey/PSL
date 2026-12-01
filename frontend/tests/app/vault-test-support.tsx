@@ -50,9 +50,9 @@ export const SEARCH_SETS = [
   searchSetFixture("dmu", "Dominaria United"),
   searchSetFixture("mh2", "Modern Horizons 2"),
   searchSetFixture("tla", "Avatar: The Last Airbender"),
-  searchSetFixture("tle", "Avatar: The Last Airbender Eternal"),
+  searchSetFixture("tle", "Avatar: The Last Airbender Eternal", "tla", "Avatar: The Last Airbender"),
   searchSetFixture("eoe", "Edge of Eternities"),
-  searchSetFixture("eos", "Edge of Eternities: Stellar Sights")
+  searchSetFixture("eos", "Edge of Eternities: Stellar Sights", "eoe", "Edge of Eternities")
 ];
 
 export const BASE_SEARCH_CARDS: SearchCardFixture[] = [
@@ -202,7 +202,8 @@ export function verifiedUserResponse(): Response {
   });
 }
 
-export function searchSetFixture(code: string, name: string) {
+// A synced set; a set with no Scryfall parent is its own group.
+export function searchSetFixture(code: string, name: string, groupCode = code, groupName = name) {
   return {
     id: `set-${code}`,
     code,
@@ -210,7 +211,9 @@ export function searchSetFixture(code: string, name: string) {
     set_type: "expansion",
     released_at: null,
     card_count: null,
-    icon_svg_uri: null
+    icon_svg_uri: null,
+    group_code: groupCode,
+    group_name: groupName
   };
 }
 

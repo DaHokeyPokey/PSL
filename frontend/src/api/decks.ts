@@ -8,6 +8,8 @@ export interface DeckSetSummary {
   name: string;
   releasedAt: string | null;
   iconSvgUri: string | null;
+  groupCode: string | null;
+  groupName: string | null;
 }
 
 export interface DeckCardSummary {
@@ -492,7 +494,9 @@ function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
       code: readString(set, "code", INVALID_DECK_RESPONSE),
       name: readString(set, "name", INVALID_DECK_RESPONSE),
       releasedAt: readNullableString(set, "released_at"),
-      iconSvgUri: readNullableString(set, "icon_svg_uri")
+      iconSvgUri: readNullableString(set, "icon_svg_uri"),
+      groupCode: readNullableString(set, "group_code"),
+      groupName: readNullableString(set, "group_name")
     },
     collectorNumber: readString(card, "collector_number", INVALID_DECK_RESPONSE),
     rarity: readNullableString(card, "rarity"),

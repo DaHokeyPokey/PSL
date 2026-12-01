@@ -67,13 +67,19 @@ function seasonEnvelope(overrides: Record<string, unknown> = {}): unknown {
       id: "season-1",
       name: "Friday Sealed",
       status: "draft",
-      selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set: { id: "set-1", code: "fdn", name: "Foundations", group_code: "fdn", group_name: "Foundations" },
       selected_set_id: "set-1",
       secondary_selected_set: { id: "set-2", code: "dft", name: "Draft Booster Set" },
       secondary_selected_set_id: "set-2",
       additional_selected_sets: [
         { id: "set-2", code: "dft", name: "Draft Booster Set" },
-        { id: "set-3", code: "mkm", name: "Murders at Karlov Manor" }
+        {
+          id: "set-3",
+          code: "mkm",
+          name: "Murders at Karlov Manor",
+          group_code: "mkm",
+          group_name: "Murders at Karlov Manor"
+        }
       ],
       additional_selected_set_ids: ["set-2", "set-3"],
       season_start_date: "2026-06-06",
@@ -622,6 +628,9 @@ describe("season API", () => {
     expect(created.secondarySelectedSetId).toBe("set-2");
     expect(created.additionalSelectedSetIds).toEqual(["set-2", "set-3"]);
     expect(created.additionalSelectedSets.map((set) => set.code)).toEqual(["dft", "mkm"]);
+    // A set the card sync hasn't grouped yet has no group.
+    expect(created.additionalSelectedSets.map((set) => set.groupCode)).toEqual([null, "mkm"]);
+    expect(created.selectedSet).toMatchObject({ groupCode: "fdn", groupName: "Foundations" });
     expect(created.secondarySeasonPackCount).toBe(4);
     expect(updated.secondarySelectedSetId).toBeNull();
     expect(updated.secondarySeasonPackCount).toBe(0);

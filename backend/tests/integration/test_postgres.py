@@ -16,7 +16,7 @@ import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import event, func, select, text, update
+from sqlalchemy import event, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
@@ -227,13 +227,19 @@ def _run_alembic(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 # 20261129_0032 refuses to downgrade: its Vault repair can't be undone. It changes no schema,
-# so tests that need an older schema stamp over it to the revision before it.
+# so tests that need an older schema undo the revisions above it, then stamp over it to the
+# revision before it.
+_IRREVERSIBLE_REVISION = "20261129_0032"
 _BEFORE_IRREVERSIBLE_REVISION = "20261128_0031"
 
 
 def _downgrade_from_head(revision: str) -> subprocess.CompletedProcess[str]:
-    stamped = _run_alembic("stamp", _BEFORE_IRREVERSIBLE_REVISION)
-    assert stamped.returncode == 0, stamped.stderr
+    # A downgrade refused below the stamp leaves the database at the stamp: start from there.
+    if _BEFORE_IRREVERSIBLE_REVISION not in _run_alembic("current").stdout:
+        above = _run_alembic("downgrade", _IRREVERSIBLE_REVISION)
+        assert above.returncode == 0, above.stderr
+        stamped = _run_alembic("stamp", _BEFORE_IRREVERSIBLE_REVISION)
+        assert stamped.returncode == 0, stamped.stderr
     return _run_alembic("downgrade", revision)
 
 
@@ -3708,19 +3714,12 @@ def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
 
 
 async def _seed_vault_floor_printings(sessionmaker: Any, count: int) -> list[UUID]:
-    card_set = ScryfallSet(
-        id=uuid4(),
-        scryfall_id=uuid4(),
-        code=f"f{uuid4().hex[:8]}",
-        name="Vault Floor Set",
-        set_type="expansion",
-        is_allowed_for_beta=True,
-    )
+    set_id = uuid4()
     printings = [
         CardPrinting(
             id=uuid4(),
             scryfall_id=uuid4(),
-            set_id=card_set.id,
+            set_id=set_id,
             name=f"Floor Card {number}",
             search_name=f"floor card {number}",
             collector_number=str(number),
@@ -3732,8 +3731,17 @@ async def _seed_vault_floor_printings(sessionmaker: Any, count: int) -> list[UUI
         for number in range(count)
     ]
     async with sessionmaker.begin() as session:
-        session.add(card_set)
-        await session.flush()
+        # A Core insert names only these columns, so migration tests can seed older schemas too.
+        await session.execute(
+            insert(ScryfallSet).values(
+                id=set_id,
+                scryfall_id=uuid4(),
+                code=f"f{uuid4().hex[:8]}",
+                name="Vault Floor Set",
+                set_type="expansion",
+                is_allowed_for_beta=True,
+            )
+        )
         session.add_all(printings)
     return [printing.id for printing in printings]
 
@@ -5243,3 +5251,46 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
     assert integration_loop.run_until_complete(pool_rows()) == expected
+
+
+_SET_GROUP_REVISION = "20261201_0034"
+
+
+async def _scryfall_set_group_columns(engine: AsyncEngine) -> dict[str, str]:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                """
+                SELECT column_name, is_nullable
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'scryfall_sets'
+                  AND column_name IN ('group_code', 'group_name')
+                """
+            )
+        )
+        return {column_name: is_nullable for column_name, is_nullable in result}
+
+
+def test_set_group_migration_adds_nullable_group_columns_and_the_downgrade_drops_them(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    migration = _alembic_scripts().get_revision(_SET_GROUP_REVISION)
+    assert migration is not None
+    before_migration = migration.down_revision
+    assert isinstance(before_migration, str)
+    group_columns = {"group_code": "YES", "group_name": "YES"}
+
+    def columns() -> dict[str, str]:
+        return integration_loop.run_until_complete(_scryfall_set_group_columns(postgres_engine))
+
+    assert columns() == group_columns
+    downgraded = _run_alembic("downgrade", before_migration)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+        assert columns() == {}
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert columns() == group_columns

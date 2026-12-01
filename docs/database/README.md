@@ -232,6 +232,14 @@ Scryfall persistence should not expose:
 - invite tokens
 - session data
 
+### Migration 0034 set groups
+
+Migration `20261201_0034` adds nullable `scryfall_sets.group_code` and `scryfall_sets.group_name` with no backfill. The card sync fills them from Scryfall's parent sets; until it runs, every set filter lists sets ungrouped. In each environment:
+
+1. Run `alembic upgrade head`.
+2. Run the card sync from the Admin portal (**Run sync**). The scheduled sync is not registered (see [Known gaps](../../README.md#known-gaps)), so nothing fills the columns on its own.
+3. Open a set filter and check that a known related set family shows as one group, for example `DSK` (Duskmourn: House of Horror) with its Commander set `DSC`.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.
