@@ -972,6 +972,8 @@ export function VaultDeckBuilderPage({
               name: nextDeckName
             })
           );
+      // A new deck is empty, so it has no detail left to load.
+      nextDeck.isLoaded = true;
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
       setAreDecksLoaded(true);
       setActiveDeckId(nextDeck.deckId);
