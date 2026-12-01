@@ -2382,6 +2382,85 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
   });
 
+  it("keeps a Season Pool finish change when a pool load sent before it answers after it", async () => {
+    const pool: SeasonPoolRowsFixture = {
+      finishChange: () => {
+        pool.items = [
+          seasonPoolEntry({ quantity: 1 }),
+          seasonPoolEntry({ id: "season-entry-lightning-bolt-foil", finish: "foil", quantity: 1 })
+        ];
+        return jsonResponse({ from_entry: pool.items[0], to_entry: pool.items[1] });
+      },
+      items: [seasonPoolEntry({ quantity: 2 })]
+    };
+    const { poolPanel, user } = await openSeasonPool(pool);
+    const boltStacks = () => within(poolPanel).queryAllByRole("article", { name: "Lightning Bolt" });
+    await waitFor(() => expect(boltStacks()).toHaveLength(1));
+    const heldLoads = holdPoolLoads(pool);
+    // A Weekly Add save reloads the pool, and that load reads it before the finish change.
+    const weeklyAddButton = screen.getByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(weeklyAddButton);
+    const weeklyAdd = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(weeklyAdd).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(1));
+
+    await user.click(within(poolPanel).getByRole("button", { name: "View details for Lightning Bolt" }));
+    const form = within(await screen.findByRole("dialog", { name: "Lightning Bolt details" })).getByRole("form", {
+      name: "Change finish"
+    });
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    expect((await within(form).findByRole("status")).textContent).toBe("Moved 1 copy to foil.");
+    expect(boltStacks()).toHaveLength(2);
+
+    // The older load answers with the pool as it was before the change: the change stays.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(boltStacks()).toHaveLength(2);
+    expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    await settlePoolLoads(() => heldLoads.slice(1).forEach((load) => load.release()));
+    expect(boltStacks()).toHaveLength(2);
+    expect(within(form).getByRole("status").textContent).toBe("Moved 1 copy to foil.");
+  });
+
+  it("keeps Change finish off while a change is still out, even in a closed and reopened pop-up", async () => {
+    let answerChange: (response: Response) => void = () => {};
+    const { fetchMock, poolPanel, user } = await openSeasonPool({
+      finishChange: () =>
+        new Promise<Response>((resolve) => {
+          answerChange = resolve;
+        }),
+      items: [seasonPoolEntry({ quantity: 3 })]
+    });
+    const changes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").length;
+    const openChangeFinish = async () => {
+      await user.click(await within(poolPanel).findByRole("button", { name: "View details for Lightning Bolt" }));
+      const dialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+      const form = within(dialog).getByRole("form", { name: "Change finish" });
+      return { dialog, button: within(form).getByRole("button", { name: "Change finish" }) as HTMLButtonElement };
+    };
+
+    const first = await openChangeFinish();
+    await user.click(first.button);
+    await user.click(within(first.dialog).getAllByRole("button", { name: "Close card details" })[0]!);
+    const reopened = await openChangeFinish();
+
+    // A second change could answer before the first and leave the pool on the older rows.
+    expect(reopened.button.disabled).toBe(true);
+    await user.click(reopened.button);
+    expect(changes()).toBe(1);
+
+    await act(async () => {
+      answerChange(
+        jsonResponse({
+          from_entry: seasonPoolEntry({ quantity: 2 }),
+          to_entry: seasonPoolEntry({ id: "season-entry-lightning-bolt-foil", finish: "foil", quantity: 1 })
+        })
+      );
+    });
+    await waitFor(() => expect(reopened.button.disabled).toBe(false));
+    expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
+  });
+
   it("offers Change finish only for a stored Season Pool card whose printing has another finish", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
@@ -2594,7 +2673,7 @@ type SeasonPoolFixture = {
 type HeldPoolLoad = { fail: () => void; release: () => void };
 
 // Holds every later Season Pool load until the test settles it; each answers with the pool as it stood when asked.
-function holdPoolLoads(pool: SeasonPoolFixture): HeldPoolLoad[] {
+function holdPoolLoads(pool: Pick<SeasonPoolFixture, "hold">): HeldPoolLoad[] {
   const heldLoads: HeldPoolLoad[] = [];
   pool.hold = (response) =>
     new Promise((resolve, reject) => {
@@ -2672,28 +2751,30 @@ function seasonPoolEntry(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// Opens the Season Pool in the left pane with these rows; finishChange answers its finish changes.
-async function openSeasonPool({
-  finishChange,
-  items
-}: {
-  finishChange?: (body: unknown) => Response;
+type SeasonPoolRowsFixture = {
+  finishChange?: (body: unknown) => Response | Promise<Response>;
+  // Read on each load, so a test can change the pool between loads.
   items: unknown[];
-}) {
+  hold?: SeasonPoolFixture["hold"];
+};
+
+// Opens the Season Pool in the left pane with these rows; finishChange answers its finish changes.
+async function openSeasonPool(pool: SeasonPoolRowsFixture) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
-    if (url.pathname.endsWith("/seasons/season-1/card-pool/finish-changes") && finishChange) {
-      return finishChange(JSON.parse(String(init?.body)));
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/finish-changes") && pool.finishChange) {
+      return pool.finishChange(JSON.parse(String(init?.body)));
     }
     if (url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
-      return jsonResponse({
+      const response = jsonResponse({
         pool: {
           season_id: "season-1",
           owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
-          items,
+          items: pool.items,
           pagination: { limit: 100, offset: 0, has_more: false }
         }
       });
+      return pool.hold ? pool.hold(response) : response;
     }
     if (url.pathname.endsWith("/seasons/season-1/decks/user-1")) {
       return jsonResponse({ decks: [] });

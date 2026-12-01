@@ -633,8 +633,11 @@ async def _load_open_weekly_add_picks(
         return 0
     # Week N stays open until its end date, as _ensure_player_weekly_intake_window_open checks.
     first_open_week = (_business_today(timestamp) - season.season_start_date).days // 7 + 1
+    # Net each week on its own, as its saved picks are: one week's removal frees none of another's picks.
+    quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
     result = await db.execute(
-        select(func.coalesce(func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta), 0)).where(
+        select(quantity_sum)
+        .where(
             SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
             SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
             SeasonCardPoolWeeklyIntakeEntry.card_printing_id == card_printing_id,
@@ -642,9 +645,10 @@ async def _load_open_weekly_add_picks(
             SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
             SeasonCardPoolWeeklyIntakeEntry.week_number >= first_open_week,
         )
+        .group_by(SeasonCardPoolWeeklyIntakeEntry.week_number)
+        .having(quantity_sum > 0)
     )
-    quantity = result.scalars().first()
-    return int(quantity or 0)
+    return sum(int(quantity) for quantity in result.scalars().all())
 
 
 async def _sync_profile_vault_floor(

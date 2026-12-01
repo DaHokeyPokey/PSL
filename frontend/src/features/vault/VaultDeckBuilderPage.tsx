@@ -217,6 +217,10 @@ export function VaultDeckBuilderPage({
   const [isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded] = useState(false);
   // Bumped by each Season Pool load, so only the latest one may change the pool.
   const seasonPoolRequestRef = useRef(0);
+  // True while the latest Season Pool load is still out.
+  const isSeasonPoolLoadOutRef = useRef(false);
+  // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
+  const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
   const [profileVaultError, setProfileVaultError] = useState<string | null>(null);
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
@@ -752,6 +756,7 @@ export function VaultDeckBuilderPage({
   async function loadSeasonPool(poolSeasonId: string, ownerUserId: string) {
     const request = ++seasonPoolRequestRef.current;
     const isLatest = () => seasonPoolRequestRef.current === request;
+    isSeasonPoolLoadOutRef.current = true;
     try {
       const entries = await loadCompleteCardPool(poolSeasonId, ownerUserId);
       if (!isLatest()) {
@@ -774,6 +779,7 @@ export function VaultDeckBuilderPage({
     } finally {
       // A reload that overtakes the first load also ends that load's loading state.
       if (isLatest()) {
+        isSeasonPoolLoadOutRef.current = false;
         setIsLoadingProfileVault(false);
       }
     }
@@ -782,20 +788,29 @@ export function VaultDeckBuilderPage({
   // Change finish in a Season Pool card's pop-up (#334): the two rows it answers with replace or join the
   // loaded pool, so the pool updates without a reload.
   async function changePoolFinish(entry: CardPoolEntry, toFinish: CardFinish, quantity: number) {
-    const { fromEntry, toEntry } = await changeCardPoolFinish({
-      cardPrintingId: entry.card.id,
-      fromFinish: entry.finish,
-      quantity,
-      seasonId: entry.seasonId,
-      toFinish
-    });
-    const changed = [fromEntry, toEntry].map(ownedVaultCardFromSeasonCardPoolEntry);
-    const withChanges = (cards: OwnedVaultCard[]) => [
-      ...cards.map((card) => changed.find((next) => next.ownershipId === card.ownershipId) ?? card),
-      ...changed.filter((next) => !cards.some((card) => card.ownershipId === next.ownershipId))
-    ];
-    setSavedOwnedCards(withChanges);
-    setOwnedCards(withChanges);
+    setIsChangingPoolFinish(true);
+    try {
+      const { fromEntry, toEntry } = await changeCardPoolFinish({
+        cardPrintingId: entry.card.id,
+        fromFinish: entry.finish,
+        quantity,
+        seasonId: entry.seasonId,
+        toFinish
+      });
+      const changed = [fromEntry, toEntry].map(ownedVaultCardFromSeasonCardPoolEntry);
+      const withChanges = (cards: OwnedVaultCard[]) => [
+        ...cards.map((card) => changed.find((next) => next.ownershipId === card.ownershipId) ?? card),
+        ...changed.filter((next) => !cards.some((card) => card.ownershipId === next.ownershipId))
+      ];
+      setSavedOwnedCards(withChanges);
+      setOwnedCards(withChanges);
+      // A load still out may have read the pool before this change: a fresh load replaces it and ends its loading.
+      if (isSeasonPoolLoadOutRef.current && seasonId && currentUserId) {
+        void loadSeasonPool(seasonId, currentUserId);
+      }
+    } finally {
+      setIsChangingPoolFinish(false);
+    }
   }
 
   async function ensureDecksLoaded() {
@@ -1811,6 +1826,7 @@ return (
                   finishChange: selectedPoolEntry
                     ? {
                         entry: selectedPoolEntry,
+                        isPending: isChangingPoolFinish,
                         onChange: (toFinish, quantity) => changePoolFinish(selectedPoolEntry, toFinish, quantity)
                       }
                     : undefined

@@ -265,17 +265,18 @@ export interface VaultCardInspectorUsage {
 
 interface ChangeFinishFormProps {
   entry: CardPoolEntry;
+  // Held by the page, so a closed and reopened pop-up still waits for a change that is out.
+  isPending: boolean;
   onChange: (toFinish: CardFinish, quantity: number) => Promise<void>;
 }
 
-function ChangeFinishForm({ entry, onChange }: ChangeFinishFormProps) {
+function ChangeFinishForm({ entry, isPending, onChange }: ChangeFinishFormProps) {
   const otherFinishes = entry.card.finishes.filter(
     (finish): finish is CardFinish =>
       (finish === "nonfoil" || finish === "foil" || finish === "etched") && finish !== entry.finish
   );
   const [quantity, setQuantity] = useState(1);
   const [toFinish, setToFinish] = useState(otherFinishes[0]);
-  const [isPending, setIsPending] = useState(false);
   const [outcome, setOutcome] = useState<{ role: "alert" | "status"; text: string } | null>(null);
 
   // Included basic lands are never stored (#333), so they have no copies to move.
@@ -285,7 +286,6 @@ function ChangeFinishForm({ entry, onChange }: ChangeFinishFormProps) {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setIsPending(true);
     setOutcome(null);
     try {
       await onChange(toFinish, quantity);
@@ -293,8 +293,6 @@ function ChangeFinishForm({ entry, onChange }: ChangeFinishFormProps) {
       setQuantity(1);
     } catch (caught) {
       setOutcome({ role: "alert", text: finishChangeError(caught) });
-    } finally {
-      setIsPending(false);
     }
   };
 

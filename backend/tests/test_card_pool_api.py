@@ -2612,7 +2612,7 @@ def test_weekly_submission_adds_a_second_finish_of_a_picked_card_as_its_own_pick
     # adds its own pick and pool row, leaves the non-foil one alone, and both count.
     world = _finish_world(nonfoil=1)
     world.db = _StoringSQLiteSession(world.db.session)
-    _store_week_one_pick(world, 1)
+    _store_weekly_add_pick(world, 1)
     _store(
         world,
         _profile_entry(
@@ -2766,14 +2766,14 @@ def _deck_owned_copies(world: SimpleNamespace, *, copies_in_deck: int) -> int:
     return deck.groups[0].owned_quantity
 
 
-def _store_week_one_pick(world: SimpleNamespace, quantity: int) -> None:
+def _store_weekly_add_pick(world: SimpleNamespace, quantity: int, *, week_number: int = 1) -> None:
     _store(
         world,
         SeasonCardPoolWeeklyIntakeEntry(
             id=uuid.uuid4(),
             season_id=world.season.id,
             user_id=world.owner.id,
-            week_number=1,
+            week_number=week_number,
             card_printing_id=world.card.id,
             finish=CardFinish.NONFOIL,
             quantity_delta=quantity,
@@ -2840,7 +2840,7 @@ def test_change_card_pool_finish_adds_the_new_finish_row_and_keeps_an_emptied_ro
 
 def test_change_card_pool_finish_is_allowed_once_the_weekly_add_locks() -> None:
     world = _finish_world(nonfoil=3)
-    _store_week_one_pick(world, 3)
+    _store_weekly_add_pick(world, 3)
 
     _change_finish(world, quantity=3, now=_AFTER_WEEK_ONE)
 
@@ -2861,7 +2861,7 @@ def _refused_finish_change(world: SimpleNamespace, **change: Any) -> CardPoolSer
 
 def test_change_card_pool_finish_caps_the_move_at_the_copies_outside_the_open_weekly_add() -> None:
     world = _finish_world(nonfoil=3)
-    _store_week_one_pick(world, 2)
+    _store_weekly_add_pick(world, 2)
     in_week_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
 
     error = _refused_finish_change(world, quantity=2, now=in_week_one)
@@ -2873,6 +2873,33 @@ def test_change_card_pool_finish_caps_the_move_at_the_copies_outside_the_open_we
     )
     # The one copy from an earlier, locked add still moves.
     _change_finish(world, quantity=1, now=in_week_one)
+    assert world.db.commit_count == 1
+
+
+def test_change_card_pool_finish_keeps_this_weeks_picks_when_a_later_open_week_takes_one_out() -> None:
+    # Week 1 (locked) added 1 and week 2 added 2; a later open week's -1 leaves the pool at 2.
+    world = _finish_world(nonfoil=2)
+    _store_weekly_add_pick(world, 1, week_number=1)
+    _store_weekly_add_pick(world, 2, week_number=2)
+    _store_weekly_add_pick(world, -1, week_number=3)
+    in_week_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    # Week 2 still holds both copies: week 3's removal does not free one of them.
+    error = _refused_finish_change(world, quantity=1, now=in_week_two)
+
+    assert error.code == "card_pool_finish_in_open_weekly_add"
+
+
+def test_change_card_pool_finish_counts_a_same_week_removal_against_its_own_picks() -> None:
+    world = _finish_world(nonfoil=3)
+    _store_weekly_add_pick(world, 2)
+    _store_weekly_add_pick(world, -1)
+    in_week_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+
+    # Week 1 nets one pick, so two of the three copies move and the third stays.
+    error = _refused_finish_change(world, quantity=3, now=in_week_one)
+    assert error.code == "card_pool_finish_in_open_weekly_add"
+    _change_finish(world, quantity=2, now=in_week_one)
     assert world.db.commit_count == 1
 
 
