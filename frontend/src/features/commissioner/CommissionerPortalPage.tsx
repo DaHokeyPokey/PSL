@@ -29,6 +29,7 @@ import {
   type CommissionerDashboardResponse,
   type PlayoffBracket,
   type ScheduleMatch,
+  type SchedulePlayer,
   type SeasonDetail,
   type SeasonSchedule,
   type StandingRow
@@ -873,7 +874,7 @@ function DashboardScheduleSection({
     : [];
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
   const visibleWeek = weeks[safePageIndex];
-  const weekWarnings = scheduleWeekWarnings(visibleWeek?.matches ?? [], schedule?.matches ?? [], members);
+  const weekWarnings = scheduleWeekWarnings(visibleWeek?.matches ?? [], schedule?.participants ?? []);
   // A fixture can include someone the member list hides, such as an opted-out commissioner.
   const playerOptions = [
     ...new Map([
@@ -1297,24 +1298,18 @@ function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): Dashboard
 // A published-match edit can leave a player with two matches in a week, or with none.
 function scheduleWeekWarnings(
   weekMatches: ScheduleMatch[],
-  scheduleMatches: ScheduleMatch[],
-  members: CommissionerDashboardResponse["members"]
+  roster: SchedulePlayer[]
 ): { doubleBookedIds: Set<string>; missingUsernames: string[] } {
-  const playerIds = (matches: ScheduleMatch[]) =>
-    matches.flatMap((match) => [match.playerOne?.id, match.playerTwo?.id, match.byePlayer?.id]);
   const matchPlayerIds = weekMatches.flatMap((match) => [match.playerOne?.id, match.playerTwo?.id]);
-  // A bye counts as scheduled, and only members the schedule includes can be missing.
-  const weekPlayerIds = new Set(playerIds(weekMatches));
-  const scheduledPlayerIds = new Set(playerIds(scheduleMatches));
+  // A bye counts as scheduled.
+  const weekPlayerIds = new Set([...matchPlayerIds, ...weekMatches.map((match) => match.byePlayer?.id)]);
   return {
     doubleBookedIds: new Set(
       matchPlayerIds.filter(
         (id, index): id is string => id !== undefined && matchPlayerIds.indexOf(id) !== index
       )
     ),
-    missingUsernames: members
-      .filter(({ user }) => scheduledPlayerIds.has(user.id) && !weekPlayerIds.has(user.id))
-      .map(({ user }) => user.username)
+    missingUsernames: roster.filter((player) => !weekPlayerIds.has(player.id)).map((player) => player.username)
   };
 }
 

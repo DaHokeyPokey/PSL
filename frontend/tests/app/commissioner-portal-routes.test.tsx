@@ -1085,11 +1085,15 @@ describe("Commissioner portal routes", () => {
     expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["embermage", "commish"]);
   });
 
-  // After commissioner edits: commish plays twice in week 1 and not at all in week 2; week 3 has a bye.
+  // After commissioner edits: commish plays twice in week 1 and not at all in week 2, duskblade has
+  // no fixture left, and week 3 has a bye. commish is on the roster but hidden from the member list;
+  // newcomer is a member who isn't on the schedule's roster.
   async function renderEditedScheduleWeeks() {
     const commish = { id: "user-1", username: "commish", display_name: "Commissioner" };
     const embermage = { id: "user-2", username: "embermage", display_name: "Ember Mage" };
     const stormcaller = { id: "user-3", username: "stormcaller", display_name: "Storm Caller" };
+    const duskblade = { id: "user-4", username: "duskblade", display_name: "Dusk Blade" };
+    const newcomer = { id: "user-5", username: "newcomer", display_name: "Newcomer" };
     type Player = typeof commish;
     const weekMatch = (
       id: string,
@@ -1118,13 +1122,14 @@ describe("Commissioner portal routes", () => {
         commissionerDashboardResponse({
           focus: "current",
           season: seasonDetail({
-            active_participant_count: 3,
+            active_participant_count: 5,
+            include_commissioner_as_member: false,
             lifecycle_phase: "regular_season",
             name: "Current Season",
             status: "active"
           }),
           current_week_label: "Week 1",
-          members: [commish, embermage, stormcaller].map((user, index) => ({
+          members: [embermage, stormcaller, duskblade, newcomer].map((user, index) => ({
             user,
             position: index + 1,
             match_record: "0-0",
@@ -1140,7 +1145,8 @@ describe("Commissioner portal routes", () => {
             weekMatch("match-3", 2, embermage, stormcaller),
             weekMatch("match-4", 3, commish, stormcaller),
             weekMatch("bye-1", 3, null, null, embermage)
-          ]
+          ],
+          participants: [commish, embermage, stormcaller, duskblade]
         })
       )
       .mockResolvedValueOnce(standingsResponse())
@@ -1168,15 +1174,23 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByText(/double-booked$/)).toBeNull();
   });
 
-  it("notes a scheduled player with no match or bye in a week as missing", async () => {
+  it("notes a roster player re-paired out of every fixture as missing each week", async () => {
     const schedule = await renderEditedScheduleWeeks();
 
-    expect(within(schedule).queryByText(/^Missing this week/)).toBeNull();
+    expect(within(schedule).getByText("Missing this week: duskblade")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    expect(within(schedule).getByText("Missing this week: commish")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
-    expect(within(schedule).queryByText(/^Missing this week/)).toBeNull();
+    // embermage has the bye, so only duskblade is missing.
+    expect(within(schedule).getByText("Missing this week: duskblade")).toBeTruthy();
+  });
+
+  it("notes a roster player hidden from the member list as missing", async () => {
+    const schedule = await renderEditedScheduleWeeks();
+
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
+    expect(within(schedule).getByText("Missing this week: commish, duskblade")).toBeTruthy();
   });
 
   // null draftBlockers means the season has no draft at all.

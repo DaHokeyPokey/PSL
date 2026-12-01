@@ -3637,6 +3637,8 @@ export interface components {
             id: string;
             /** Matches */
             matches: components["schemas"]["ScheduleMatchResponse"][];
+            /** Participants */
+            participants?: components["schemas"]["SchedulePlayerResponse"][];
             /** Published At */
             published_at: string | null;
             /** Rounds */

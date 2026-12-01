@@ -814,6 +814,8 @@ class ScheduleResponse(BaseModel):
     matches: list[ScheduleMatchResponse]
     validation: ScheduleValidationResponse
     warnings: list[str] = Field(default_factory=list)
+    # The saved roster, so a player an edit left without a fixture still shows.
+    participants: list[SchedulePlayerResponse] = Field(default_factory=list)
 
     @classmethod
     def from_result(cls, result: ScheduleResult) -> Self:
@@ -835,6 +837,14 @@ class ScheduleResponse(BaseModel):
             matches=[ScheduleMatchResponse.from_result(match) for match in result.matches],
             validation=ScheduleValidationResponse.from_result(result.validation),
             warnings=list(result.warnings),
+            participants=[
+                SchedulePlayerResponse(
+                    id=user.id,
+                    username=user.username,
+                    display_name=user.display_name,
+                )
+                for user in result.participants
+            ],
         )
 
 

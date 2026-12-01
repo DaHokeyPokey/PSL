@@ -188,7 +188,11 @@ function scheduleEnvelope(status = "draft"): unknown {
         expected_rounds: 1,
         expected_pairings: 1
       },
-      warnings: status === "draft" ? ["existing_draft_replaced"] : []
+      warnings: status === "draft" ? ["existing_draft_replaced"] : [],
+      participants: [
+        { id: "user-1", username: "commish", display_name: "Commissioner" },
+        { id: "user-2", username: "member", display_name: "Member" }
+      ]
     }
   };
 }
@@ -996,6 +1000,10 @@ describe("season API", () => {
       isMainTable: false,
       status: "scheduled"
     });
+    expect(published.participants).toEqual([
+      { id: "user-1", username: "commish", displayName: "Commissioner" },
+      { id: "user-2", username: "member", displayName: "Member" }
+    ]);
     expect(validation.isValid).toBe(true);
     expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
     expect(mainTableMatch.isMainTable).toBe(true);

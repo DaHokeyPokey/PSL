@@ -48,6 +48,7 @@ from app.modules.seasons.schedules import (
     validate_draft_schedule,
     validate_round_robin_schedule,
 )
+from app.modules.seasons.schemas import ScheduleResponse
 from app.modules.users.models import User, UserStatus
 
 
@@ -1201,6 +1202,68 @@ def test_edit_published_match_refuses_a_match_that_has_started() -> None:
     assert match.round_id == schedule.rounds[0].id
     assert schedule.db.commit_count == 0
     assert schedule.db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "keeps_agreed_time", "keeps_main_table"),
+    [
+        ("swap_order", True, True),
+        ("re_pair", False, True),
+        ("move_week", False, False),
+    ],
+)
+def test_edit_published_match_keeps_agreed_time_and_main_table_only_while_they_still_fit(
+    change: str,
+    keeps_agreed_time: bool,
+    keeps_main_table: bool,
+) -> None:
+    schedule = _published_schedule()
+    match, other_match = schedule.week(1)
+    agreed_at = datetime(2099, 6, 8, 19, 0, tzinfo=UTC)
+    match.is_main_table = True
+    match.agreed_match_time_at = agreed_at
+    match.agreed_match_time_set_by_user_id = match.player_one_user_id
+
+    if change == "swap_order":
+        schedule.edit(
+            match,
+            player_one_user_id=match.player_two_user_id,
+            player_two_user_id=match.player_one_user_id,
+        )
+    elif change == "re_pair":
+        schedule.edit(match, player_two_user_id=other_match.player_one_user_id)
+    else:
+        schedule.edit(match, round_number=2)
+
+    assert (match.agreed_match_time_at == agreed_at) is keeps_agreed_time
+    assert (match.agreed_match_time_set_by_user_id is not None) is keeps_agreed_time
+    assert match.is_main_table is keeps_main_table
+
+
+def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures() -> None:
+    schedule = _published_schedule()
+    left_out = schedule.player_rows[-1].user_id
+    schedule.db.rows = [
+        row
+        for row in schedule.db.rows
+        if not (
+            isinstance(row, SeasonMatch)
+            and left_out in (row.player_one_user_id, row.player_two_user_id)
+        )
+    ]
+
+    result = asyncio.run(
+        get_schedule(
+            schedule.db,
+            season_id=schedule.season.id,
+            actor_user_id=schedule.commissioner.id,
+            actor_global_roles=(),
+        )
+    )
+
+    roster = [row.user_id for row in schedule.player_rows]
+    assert [player.id for player in result.participants] == roster
+    assert [player.id for player in ScheduleResponse.from_result(result).participants] == roster
 
 
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:

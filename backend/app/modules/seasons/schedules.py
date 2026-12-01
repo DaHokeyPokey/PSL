@@ -119,6 +119,8 @@ class ScheduleResult:
     matches: tuple[ScheduleMatchResult, ...]
     validation: ScheduleValidationResult
     warnings: tuple[str, ...] = ()
+    # The saved roster in display order, including players an edit left without a fixture.
+    participants: tuple[User, ...] = ()
 
 
 class ScheduleServiceError(Exception):
@@ -716,7 +718,7 @@ async def _build_schedule_result(
             match.bye_user_id,
         )
         if user_id is not None
-    }
+    } | {participant.user_id for participant in participants}
     users_by_id = await _load_users_by_ids(db, user_ids=user_ids)
     match_results_by_match_id = await _load_match_results_by_match_id(
         db,
@@ -768,6 +770,18 @@ async def _build_schedule_result(
         matches=match_results,
         validation=validation,
         warnings=warnings,
+        participants=_roster_users(participants, users_by_id),
+    )
+
+
+def _roster_users(
+    participants: tuple[SeasonScheduleParticipant, ...],
+    users_by_id: dict[uuid.UUID, User],
+) -> tuple[User, ...]:
+    return tuple(
+        users_by_id[participant.user_id]
+        for participant in participants
+        if participant.user_id in users_by_id
     )
 
 
@@ -786,7 +800,7 @@ async def _build_created_schedule_result(
             match.bye_user_id,
         )
         if user_id is not None
-    }
+    } | {participant.user_id for participant in created.participant_snapshots}
     users_by_id = await _load_users_by_ids(db, user_ids=user_ids)
     rounds_by_id = {round_record.id: round_record for round_record in created.rounds}
     match_results = tuple(
@@ -815,6 +829,7 @@ async def _build_created_schedule_result(
         matches=match_results,
         validation=created.validation,
         warnings=warnings,
+        participants=_roster_users(created.participant_snapshots, users_by_id),
     )
 
 
@@ -1459,6 +1474,17 @@ async def edit_published_match(
                 message="Both players must be active players on this schedule.",
             )
 
+        moves_week = target_round.id != match.round_id
+        if moves_week or {player_one.user_id, player_two.user_id} != {
+            match.player_one_user_id,
+            match.player_two_user_id,
+        }:
+            # An agreed time was set for the old pairing and week.
+            match.agreed_match_time_at = None
+            match.agreed_match_time_set_by_user_id = None
+        if moves_week:
+            # The destination week may already have its one main-table match.
+            match.is_main_table = False
         match.round_id = target_round.id
         match.is_bye = False
         match.bye_participant_id = None
