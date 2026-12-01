@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 
 from app.core.config import IGNORE_LOCAL_ENV_FILE_VARIABLE, quote_postgres_identifier
 from app.core.security import hash_shared_correlation_value
+from app.modules.auth.dependencies import LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -71,6 +72,7 @@ LOGIN_PATH = "/api/v1/auth/login"
 PASSWORD_RESET_PATH = "/api/v1/auth/password-reset/request"
 HEALTH_PATH = "/healthz"
 LOGIN_SCOPE = "auth.login"
+LOGIN_IDENTIFIER_SCOPE = "auth.login_identifier"
 PASSWORD_RESET_SCOPE = "auth.password_reset_request"
 PROBE_IDENTIFIER = "multiworker-rate-limit-probe"
 PROBE_PASSWORD = "multiworker-probe-credential-never-valid"
@@ -238,6 +240,14 @@ def ensure_safe_configuration(config: HarnessConfig) -> None:
         raise UnsafeHarnessConfigurationError(
             "Multi-worker rate-limit harness requires a positive threshold and window."
         )
+    # Every login phase reuses one probe identifier; at or above the per-account cap (#338)
+    # the login counts would measure that cap instead of the per-address limit.
+    if config.max_attempts >= LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS:
+        raise UnsafeHarnessConfigurationError(
+            "Multi-worker rate-limit harness requires a login threshold below the fixed "
+            f"per-account sign-in cap of {LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS} "
+            "(auth.login_identifier)."
+        )
 
     try:
         database_url = make_url(config.database_url)
@@ -269,6 +279,18 @@ def probe_client_key_hash(config: HarnessConfig, scope: str) -> str:
     hashed = hash_shared_correlation_value(
         config.probe_client_host,
         purpose=f"{scope}-rate-limit-ip",
+        key=config.auth_rate_limit_key,
+    )
+    assert hashed is not None
+    return hashed
+
+
+def probe_identifier_key_hash(config: HarnessConfig) -> str:
+    """The key of the probe's per-identifier login counter (#338), which every login phase
+    also spends; PROBE_IDENTIFIER is already normalised the way LoginRequest does it."""
+    hashed = hash_shared_correlation_value(
+        PROBE_IDENTIFIER,
+        purpose=f"{LOGIN_IDENTIFIER_SCOPE}-rate-limit-identifier",
         key=config.auth_rate_limit_key,
     )
     assert hashed is not None
@@ -865,25 +887,37 @@ def _probe_rows_params(config: HarnessConfig) -> dict[str, str]:
     return {
         "login_scope": LOGIN_SCOPE,
         "login_hash": probe_client_key_hash(config, LOGIN_SCOPE),
+        "identifier_scope": LOGIN_IDENTIFIER_SCOPE,
+        "identifier_hash": probe_identifier_key_hash(config),
         "reset_scope": PASSWORD_RESET_SCOPE,
         "reset_hash": probe_client_key_hash(config, PASSWORD_RESET_SCOPE),
     }
 
 
+_LOGIN_ROWS_PREDICATE = (
+    "(scope = :login_scope AND client_key_hash = :login_hash) "
+    "OR (scope = :identifier_scope AND client_key_hash = :identifier_hash)"
+)
 _PROBE_ROWS_PREDICATE = (
-    "((scope = :login_scope AND client_key_hash = :login_hash) "
-    "OR (scope = :reset_scope AND client_key_hash = :reset_hash))"
+    f"({_LOGIN_ROWS_PREDICATE} OR (scope = :reset_scope AND client_key_hash = :reset_hash))"
 )
 
 
-async def _expire_window(connection: AsyncConnection, config: HarnessConfig, scope: str) -> None:
+async def _expire_login_windows(connection: AsyncConnection, config: HarnessConfig) -> None:
+    """Roll the probe's per-address and per-identifier login windows over together, so each
+    login phase starts with both allowances."""
     await connection.execute(
         text(
             f"UPDATE {_counters_table(config)} "
             "SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' "
-            "WHERE scope = :scope AND client_key_hash = :client_key_hash"
+            f"WHERE {_LOGIN_ROWS_PREDICATE}"
         ),
-        {"scope": scope, "client_key_hash": probe_client_key_hash(config, scope)},
+        {
+            "login_scope": LOGIN_SCOPE,
+            "login_hash": probe_client_key_hash(config, LOGIN_SCOPE),
+            "identifier_scope": LOGIN_IDENTIFIER_SCOPE,
+            "identifier_hash": probe_identifier_key_hash(config),
+        },
     )
     await connection.commit()
 
@@ -1132,7 +1166,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
             )
 
             async with engine.connect() as connection:
-                await _expire_window(connection, config, LOGIN_SCOPE)
+                await _expire_login_windows(connection, config)
             await pin("login_after_rollover")
             phases["login_after_rollover"] = await _burst(
                 pool,
@@ -1158,7 +1192,7 @@ async def _run(config: HarnessConfig, output_dir: Path) -> ScenarioResult:
                         count=config.workers * 2,
                         reached_statuses=login_reached,
                     )
-                await _expire_window(connection, config, LOGIN_SCOPE)
+                await _expire_login_windows(connection, config)
 
             await pin("login_after_recovery")
             phases["login_after_recovery"] = await _burst(

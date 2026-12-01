@@ -180,11 +180,15 @@ def test_counter_rows_store_hmac_client_keys_for_the_probe_only(
     harness_config: harness.HarnessConfig,
 ) -> None:
     rows = scenario.counter_rows
-    assert {row["scope"] for row in rows} == {"auth.login", "auth.password_reset_request"}
+    assert {row["scope"] for row in rows} == {
+        "auth.login",
+        "auth.login_identifier",
+        "auth.password_reset_request",
+    }
     expected_hashes = {
         harness.probe_client_key_hash(harness_config, scope)
         for scope in ("auth.login", "auth.password_reset_request")
-    }
+    } | {harness.probe_identifier_key_hash(harness_config)}
     assert {row["client_key_hash"] for row in rows} == expected_hashes
     for row in rows:
         assert row["client_key_hash"].startswith("hmac-sha256:")

@@ -10,8 +10,11 @@ from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.modules.auth import services as auth_services
 from app.modules.auth.dependencies import (
+    AuthRateLimiter,
     delete_session_cookie,
     enforce_auth_rate_limit,
+    enforce_login_identifier_rate_limit,
+    get_auth_rate_limiter,
     get_current_auth_context,
     get_email_sender,
     get_optional_session_token,
@@ -222,7 +225,11 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
+    limiter: AuthRateLimiter = Depends(get_auth_rate_limiter),
 ) -> AuthUserEnvelope:
+    await enforce_login_identifier_rate_limit(
+        payload.identifier, settings=settings, limiter=limiter
+    )
     try:
         result = await auth_services.login_user(
             db,

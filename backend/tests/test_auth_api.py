@@ -81,6 +81,30 @@ class FakeAuthRateLimiter:
             )
         self.attempts[key] = attempts + 1
 
+    async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
+        return None
+
+
+class CountingRateLimitStore:
+    """Stands in for the PostgreSQL counters behind the real PostgresAuthRateLimiter."""
+
+    def __init__(self) -> None:
+        self.attempts: dict[tuple[str, str], int] = {}
+        self.limits: dict[str, tuple[int, float]] = {}
+
+    async def consume(
+        self,
+        *,
+        scope: str,
+        client_key_hash: str,
+        max_attempts: int,
+        window_seconds: float,
+    ) -> bool:
+        self.limits[scope] = (max_attempts, window_seconds)
+        key = (scope, client_key_hash)
+        self.attempts[key] = self.attempts.get(key, 0) + 1
+        return self.attempts[key] <= max_attempts
+
 
 @pytest.mark.parametrize(
     ("path", "expected_scope"),
@@ -652,6 +676,144 @@ def test_login_rate_limit_uses_configured_attempt_limit(
         }
     }
     assert calls == 1
+
+
+_RATE_LIMITED = {
+    "error": {
+        "code": "rate_limit_exceeded",
+        "message": "Too many requests. Please try again later.",
+    }
+}
+
+
+@pytest.fixture
+def rate_limit_counters(monkeypatch: pytest.MonkeyPatch) -> CountingRateLimitStore:
+    """The real limiter (both counters) over in-memory counters instead of PostgreSQL."""
+    store = CountingRateLimitStore()
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", store.consume)
+    app.dependency_overrides.pop(auth_dependencies.get_auth_rate_limiter)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    return store
+
+
+def _count_login_calls(monkeypatch: pytest.MonkeyPatch, *, succeed: bool = False) -> list[str]:
+    identifiers: list[str] = []
+    user = make_user()
+    session = make_session(user.id)
+
+    async def fake_login_user(*args: object, **kwargs: object) -> LoginResult:
+        identifiers.append(str(kwargs["identifier"]))
+        if not succeed:
+            raise InvalidCredentialsError()
+        return LoginResult(
+            user=user,
+            global_roles=(),
+            session=session,
+            raw_session_token="session-token",
+            session_expires_at=session.expires_at,
+        )
+
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
+    return identifiers
+
+
+def _login_from(address: str, identifier: str) -> Any:
+    client = TestClient(app, client=(address, 50000))
+    return client.post(
+        "/api/v1/auth/login",
+        json={"identifier": identifier, "password": "guess-Passw0rd!"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("identifier", "succeed", "status_code"),
+    [("player@example.com", True, 200), ("missing@example.com", False, 401)],
+    ids=["real-account-signing-in", "unknown-identifier"],
+)
+def test_login_identifier_limit_applies_from_every_address(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    identifier: str,
+    succeed: bool,
+    status_code: int,
+) -> None:
+    calls = _count_login_calls(monkeypatch, succeed=succeed)
+
+    for attempt in range(10):
+        assert _login_from(f"203.0.113.{attempt}", identifier).status_code == status_code
+
+    response = _login_from("198.51.100.7", identifier)
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert "set-cookie" not in response.headers
+    assert len(calls) == 10
+    assert rate_limit_counters.limits["auth.login_identifier"] == (10, 15 * 60)
+    assert all(
+        identifier not in client_key_hash for _, client_key_hash in rate_limit_counters.attempts
+    )
+
+
+def test_login_identifier_limit_ignores_case_and_surrounding_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    calls = _count_login_calls(monkeypatch)
+    spellings = ["Alice", "alice", " ALICE "] * 3 + ["aLiCe"]
+
+    for attempt, identifier in enumerate(spellings):
+        assert _login_from(f"203.0.113.{attempt}", identifier).status_code == 401
+
+    response = _login_from("198.51.100.7", "alice")
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert len(calls) == 10
+
+
+def test_other_identifiers_from_the_same_address_see_only_the_address_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    calls = _count_login_calls(monkeypatch)
+    app.dependency_overrides[get_settings] = lambda: Settings(auth_rate_limit_max_attempts=12)
+    address = "203.0.113.20"
+
+    for _ in range(10):
+        assert _login_from(address, "alice").status_code == 401
+    assert _login_from(address, "alice").status_code == 429
+
+    assert _login_from(address, "bobby").status_code == 401
+    response = _login_from(address, "carol")
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert calls == ["alice"] * 10 + ["bobby"]
+
+
+def test_login_identifier_limiter_failure_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    calls = _count_login_calls(monkeypatch)
+
+    async def fail_identifier_counter(*, scope: str, **kwargs: Any) -> bool:
+        if scope == "auth.login_identifier":
+            raise auth_dependencies.AuthRateLimiterUnavailableError()
+        return await rate_limit_counters.consume(scope=scope, **kwargs)
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", fail_identifier_counter)
+
+    response = _login_from("203.0.113.30", "alice")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "auth_rate_limiter_unavailable",
+            "message": "Authentication is temporarily unavailable.",
+        }
+    }
+    assert calls == []
 
 
 def test_register_rate_limit_blocks_repeated_attempts(

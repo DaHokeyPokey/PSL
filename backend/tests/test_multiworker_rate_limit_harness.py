@@ -53,6 +53,9 @@ def _config(**overrides: object) -> harness.HarnessConfig:
         ({"database_schema": "psl"}, "PSL_DATABASE_SCHEMA"),
         ({"auth_rate_limit_key": ""}, "PSL_AUTH_RATE_LIMIT_KEY"),
         ({"workers": 1}, "at least 2 workers"),
+        # The login phases reuse one probe identifier, capped at 10 attempts per account (#338).
+        ({"max_attempts": 10}, "below the fixed per-account sign-in cap of 10"),
+        ({"max_attempts": 11}, "below the fixed per-account sign-in cap of 10"),
     ],
 )
 def test_harness_refuses_unsafe_configuration_before_any_process_starts(
@@ -72,6 +75,7 @@ def test_harness_refuses_unsafe_configuration_before_any_process_starts(
         {"database_url": "postgresql+asyncpg://psl_ci:pw@localhost:5432/psl_integration"},
         {"database_url": "postgresql+asyncpg://psl_ci:pw@[::1]:5432/psl_ci"},
         {"database_schema": "psl_ci"},
+        {"max_attempts": 9},
     ],
 )
 def test_harness_accepts_loopback_throwaway_configuration(overrides: dict[str, object]) -> None:
@@ -228,6 +232,36 @@ def test_storage_outage_only_targets_the_dedicated_role() -> None:
     assert "usename = :role_name" in terminate[0]
     assert "pid <> pg_backend_pid()" in terminate[0]
     assert connection.statements[-1] == 'ALTER ROLE "psl_mw_test" LOGIN'
+
+
+def test_probe_identifier_key_is_the_one_the_login_identifier_limiter_spends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The harness rolls over and deletes the probe's per-identifier counter (#338) by this key."""
+    import asyncio
+
+    from app.core.config import Settings
+    from app.modules.auth import dependencies as auth_dependencies
+    from app.modules.auth.schemas import LoginRequest
+
+    config = _config()
+    spent: list[tuple[str, str]] = []
+
+    async def capture(*, scope: str, client_key_hash: str, **kwargs: object) -> bool:
+        spent.append((scope, client_key_hash))
+        return True
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", capture)
+    login = LoginRequest(identifier=harness.PROBE_IDENTIFIER, password="probe")
+    settings = Settings(environment="test", auth_rate_limit_key=config.auth_rate_limit_key)
+
+    asyncio.run(
+        auth_dependencies.PostgresAuthRateLimiter().enforce_login_identifier(
+            login.identifier, settings=settings
+        )
+    )
+
+    assert spent == [(harness.LOGIN_IDENTIFIER_SCOPE, harness.probe_identifier_key_hash(config))]
 
 
 def test_find_sensitive_values_flags_raw_ips_and_secrets() -> None:
