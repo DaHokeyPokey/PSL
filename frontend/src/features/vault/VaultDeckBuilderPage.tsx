@@ -1230,8 +1230,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     deckFilters.toggleSetGroup(sets);
   }
 
-  function toggleModuleExpandedSetGroup(module: Extract<VaultModule, "Search" | "Vault">, groupName: string) {
-    sourceFilterStateForModule(module).toggleExpandedSetGroup(groupName);
+  function toggleModuleExpandedSetGroup(module: Extract<VaultModule, "Search" | "Vault">, groupKey: string) {
+    sourceFilterStateForModule(module).toggleExpandedSetGroup(groupKey);
   }
 
   function toggleDeckSetCode(setCode: string) {
@@ -1239,8 +1239,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     deckFilters.toggleSetCode(setCode);
   }
 
-  function toggleDeckExpandedSetGroup(groupName: string) {
-    deckFilters.toggleExpandedSetGroup(groupName);
+  function toggleDeckExpandedSetGroup(groupKey: string) {
+    deckFilters.toggleExpandedSetGroup(groupKey);
   }
 
   function toggleModuleManaColor(module: Extract<VaultModule, "Search" | "Vault">, symbol: string) {

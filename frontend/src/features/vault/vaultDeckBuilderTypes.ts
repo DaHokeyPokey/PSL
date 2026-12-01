@@ -109,7 +109,8 @@ export interface VaultSetSearchItem {
 }
 
 export type VaultSetFilterItem =
-  | { groupName: string; kind: "group"; sets: VaultSetSearchItem[] }
+  // groupKey is the group's parent set code, unique where the groupName label may not be.
+  | { groupKey: string; groupName: string; kind: "group"; sets: VaultSetSearchItem[] }
   | { kind: "set"; set: VaultSetSearchItem };
 
 export type VaultCardFilters = VaultCardFilterSnapshot;

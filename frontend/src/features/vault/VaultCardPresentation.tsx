@@ -522,7 +522,7 @@ export function VaultCardFilterBar({
   onCloseFilter: (filter: VaultFilterFacet) => void;
   onSearchQueryChange: (value: string) => void;
   onSetFilterQueryChange: (value: string) => void;
-  onToggleExpandedSetGroup: (groupName: string) => void;
+  onToggleExpandedSetGroup: (groupKey: string) => void;
   onToggleFilter: (filter: VaultFilterFacet) => void;
   onToggleManaColor: (symbol: string) => void;
   onToggleManaValue: (manaValue: string) => void;
@@ -603,10 +603,10 @@ export function VaultCardFilterBar({
             setFilterItems.map((item) =>
               item.kind === "group" ? (
                 <SetFilterGroup
-                  expanded={expandedSetGroups.includes(item.groupName)}
+                  expanded={expandedSetGroups.includes(item.groupKey)}
                   groupName={item.groupName}
-                  key={item.groupName}
-                  onToggleExpanded={() => onToggleExpandedSetGroup(item.groupName)}
+                  key={item.groupKey}
+                  onToggleExpanded={() => onToggleExpandedSetGroup(item.groupKey)}
                   onToggleGroup={() => onToggleSetGroup(item.sets)}
                   onToggleSet={onToggleSetCode}
                   selectedSetCodes={selectedSetCodes}
@@ -2200,7 +2200,7 @@ export function groupSetFilterItems(sets: VaultSetSearchItem[]): VaultSetFilterI
     const groupedSets = setsByGroup.get(groupKey) ?? [set];
     if (groupedSets.length > 1) {
       if (!emittedGroups.has(groupKey)) {
-        items.push({ groupName: set.groupName ?? set.name, kind: "group", sets: groupedSets });
+        items.push({ groupKey, groupName: set.groupName ?? set.name, kind: "group", sets: groupedSets });
         emittedGroups.add(groupKey);
       }
       continue;

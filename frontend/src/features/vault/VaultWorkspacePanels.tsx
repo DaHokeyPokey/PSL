@@ -213,14 +213,14 @@ export interface VaultWorkspaceRendererModel {
   ) => void;
   switchableModules: (pane: VaultPane, currentModule: VaultModule) => VaultModule[];
   toggleDeckCardSelection: (selectionId: string, isSelected: boolean) => void;
-  toggleDeckExpandedSetGroup: (groupName: string) => void;
+  toggleDeckExpandedSetGroup: (groupKey: string) => void;
   toggleDeckFilter: (filter: VaultFilterFacet) => void;
   toggleDeckManaColor: (symbol: string) => void;
   toggleDeckManaValue: (manaValue: string) => void;
   toggleDeckRarity: (rarity: string) => void;
   toggleDeckSetCode: (setCode: string) => void;
   toggleDeckSetGroup: (sets: VaultSetSearchItem[]) => void;
-  toggleModuleExpandedSetGroup: (module: SourceModule, groupName: string) => void;
+  toggleModuleExpandedSetGroup: (module: SourceModule, groupKey: string) => void;
   toggleModuleFilter: (module: SourceModule, filter: VaultFilterFacet) => void;
   toggleModuleManaColor: (module: SourceModule, symbol: string) => void;
   toggleModuleManaValue: (module: SourceModule, manaValue: string) => void;
@@ -496,7 +496,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             onCloseFilter={(filter) => closeModuleFilter(module, filter)}
             onSearchQueryChange={(value) => updateModuleSearchQuery(module, value)}
             onSetFilterQueryChange={(value) => updateModuleSetFilterQuery(module, value)}
-            onToggleExpandedSetGroup={(groupName) => toggleModuleExpandedSetGroup(module, groupName)}
+            onToggleExpandedSetGroup={(groupKey) => toggleModuleExpandedSetGroup(module, groupKey)}
             onToggleFilter={(filter) => toggleModuleFilter(module, filter)}
             onToggleManaColor={(symbol) => toggleModuleManaColor(module, symbol)}
             onToggleManaValue={(manaValue) => toggleModuleManaValue(module, manaValue)}

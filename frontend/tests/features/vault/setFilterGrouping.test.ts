@@ -20,8 +20,23 @@ const marvelUniverse = set("MAR", "Marvel Universe", "spm", "Marvel's Spider-Man
 describe("set filter grouping", () => {
   it("groups sets under their Scryfall parent set, where the group's first set is", () => {
     expect(groupSetFilterItems([starTrek, spiderMan, stardates, spiderManEternal, marvelUniverse])).toEqual([
-      { groupName: "Star Trek", kind: "group", sets: [starTrek, stardates] },
-      { groupName: "Marvel's Spider-Man", kind: "group", sets: [spiderMan, spiderManEternal, marvelUniverse] }
+      { groupKey: "tre", groupName: "Star Trek", kind: "group", sets: [starTrek, stardates] },
+      {
+        groupKey: "spm",
+        groupName: "Marvel's Spider-Man",
+        kind: "group",
+        sets: [spiderMan, spiderManEternal, marvelUniverse]
+      }
+    ]);
+  });
+
+  it("keeps two groups with the same name apart by their parent set codes", () => {
+    const firstMasters = [set("MA1", "Masters One", "mas", "Masters"), set("MA2", "Masters Two", "mas", "Masters")];
+    const secondMasters = [set("MB1", "Masters Three", "mbs", "Masters"), set("MB2", "Masters Four", "mbs", "Masters")];
+
+    expect(groupSetFilterItems([...firstMasters, ...secondMasters])).toEqual([
+      { groupKey: "mas", groupName: "Masters", kind: "group", sets: firstMasters },
+      { groupKey: "mbs", groupName: "Masters", kind: "group", sets: secondMasters }
     ]);
   });
 
@@ -53,6 +68,7 @@ describe("set filter grouping", () => {
 
     expect(groupSetFilterItems(setsForCards([card("SDS", "Stardates"), card("TRE", "Star Trek")]))).toEqual([
       {
+        groupKey: "tre",
         groupName: "Star Trek",
         kind: "group",
         sets: [

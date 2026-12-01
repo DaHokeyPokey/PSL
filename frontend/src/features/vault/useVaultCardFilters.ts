@@ -46,7 +46,7 @@ export interface VaultCardFilterState<TOrder extends string> {
   closeFilter: (filter: Exclude<VaultCardFilterName, null>) => void;
   filtersAreActive: (submittedFilters?: VaultCardFilterSnapshot | null) => boolean;
   resetFilters: () => void;
-  toggleExpandedSetGroup: (groupName: string) => void;
+  toggleExpandedSetGroup: (groupKey: string) => void;
   toggleFilter: (filter: Exclude<VaultCardFilterName, null>) => void;
   toggleManaColor: (symbol: string) => void;
   toggleManaValue: (manaValue: string) => void;
@@ -127,8 +127,8 @@ export function useVaultCardFilters<TOrder extends string>({
       setPage(1);
       setOpenFilter(null);
     },
-    toggleExpandedSetGroup: (groupName) =>
-      setExpandedSetGroups((current) => toggleSelectedFilterValue(current, groupName)),
+    toggleExpandedSetGroup: (groupKey) =>
+      setExpandedSetGroups((current) => toggleSelectedFilterValue(current, groupKey)),
     toggleFilter: (filter) => setOpenFilter((current) => (current === filter ? null : filter)),
     toggleManaColor: (symbol) => setManaColors((current) => toggleSelectedFilterValue(current, symbol)),
     toggleManaValue: (manaValue) => setManaValues((current) => toggleSelectedFilterValue(current, manaValue)),
