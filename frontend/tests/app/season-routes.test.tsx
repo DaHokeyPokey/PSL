@@ -1915,6 +1915,7 @@ describe("season routes", () => {
         "Playoffs: All players make the playoffs. With 8 players: an 8-player bracket."
       )
     ).toBeTruthy();
+    expect(within(rulesDialog).queryByText(/^Basic lands from/)).toBeNull();
     await userEvent.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
 
     const schedule = screen.getByRole("region", { name: "Upcoming season schedule" });
@@ -2494,7 +2495,8 @@ describe("season details card pools panel", () => {
   function renderDetailsPage(
     poolFor: (url: string, ownerId: string) => Promise<Response> = (url, ownerId) =>
       Promise.resolve(poolPageResponse(url, ownerId)),
-    role: "commissioner" | "member" = "member"
+    role: "commissioner" | "member" = "member",
+    season: unknown = seasonEnvelope(role)
   ) {
     const responseFor = (url: string): unknown => {
       if (url.includes("/participants")) {
@@ -2507,7 +2509,7 @@ describe("season details card pools panel", () => {
         return cardPoolEntryEnvelope(3);
       }
       if (url.endsWith("/seasons/season-1")) {
-        return seasonEnvelope(role);
+        return season;
       }
       throw new Error(`Unexpected request: ${url}`);
     };
@@ -2544,6 +2546,39 @@ describe("season details card pools panel", () => {
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
     ]);
+    // The season's own sets have basic lands, so no fallback set is named.
+    expect(screen.queryByText(/^Basic lands from/)).toBeNull();
+  });
+
+  it("tags the basic lands every pool includes and names the set they fall back to", async () => {
+    const user = userEvent.setup();
+    const { season } = seasonEnvelope("member") as { season: Record<string, unknown> };
+    renderDetailsPage(
+      (_url, ownerId) => {
+        const envelope = cardPoolEnvelope(ownerId, "Member") as {
+          pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
+        };
+        const [hunter] = envelope.pool.items;
+        const plains = {
+          ...hunter,
+          card: { ...(hunter.card as Record<string, unknown>), id: "plains-m21", name: "Plains", type_line: "Basic Land — Plains" },
+          finish: "nonfoil",
+          id: `included-plains-${ownerId}`,
+          included_basic_land: true,
+          quantity: 1
+        };
+        return Promise.resolve(jsonResponse({ pool: { ...envelope.pool, items: [hunter, plains] } }));
+      },
+      "member",
+      { season: { ...season, included_basic_land_fallback_set: { code: "m21", name: "Core Set 2021" } } }
+    );
+
+    expect(await screen.findByText("Basic lands from Core Set 2021 (M21)")).toBeTruthy();
+    const panel = await viewPool(user, "user-2");
+    const plains = (await within(panel).findByRole("heading", { name: "Plains" })).closest("article") as HTMLElement;
+    const hunter = within(panel).getByRole("heading", { name: "Helpful Hunter" }).closest("article") as HTMLElement;
+    expect(within(plains).getByText("Included")).toBeTruthy();
+    expect(within(hunter).queryByText("Included")).toBeNull();
   });
 
   it("loads the newly chosen participant's whole pool when switching owners", async () => {
@@ -2688,7 +2723,8 @@ describe("season page player card pool pop-up", () => {
 
   function renderSeasonPage(
     poolFor: (ownerId: string) => Promise<Response> = defaultPool,
-    onPathChange?: (path: string) => void
+    onPathChange?: (path: string) => void,
+    season: unknown = seasonEnvelope("member", "scheduled")
   ) {
     const responseFor = (url: string): unknown => {
       if (url.includes("/standings")) {
@@ -2704,7 +2740,7 @@ describe("season page player card pool pop-up", () => {
         return playoffBracketEnvelope("published");
       }
       if (url.endsWith("/seasons/season-1")) {
-        return seasonEnvelope("member", "scheduled");
+        return season;
       }
       throw new Error(`Unexpected request: ${url}`);
     };
@@ -2838,6 +2874,60 @@ describe("season page player card pool pop-up", () => {
     expect(fetchMock.mock.calls.every(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === "GET")).toBe(
       true
     );
+  });
+
+  it("tags the basic land copy every pool includes and leaves it out of the pool counts", async () => {
+    const user = userEvent.setup();
+    const plains = [
+      { finish: "nonfoil", name: "Plains", quantity: 2, rarity: "common" },
+      { finish: "nonfoil", name: "Plains", quantity: 1, rarity: "common" }
+    ];
+    renderSeasonPage((ownerId) => {
+      if (ownerId !== "user-2") {
+        return defaultPool(ownerId);
+      }
+      const envelope = playerPoolEnvelope("user-2", "Member", plains) as {
+        pool: { items: Array<Record<string, unknown>> };
+      };
+      envelope.pool.items[1] = { ...envelope.pool.items[1], included_basic_land: true };
+      return Promise.resolve(jsonResponse(envelope));
+    });
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const breakdown = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
+    const memberRow = (await within(breakdown).findByRole("button", { name: "View Member's card pool" })).closest("tr");
+    // Packs, Common, Uncommon, Rare, Mythic, Total.
+    await waitFor(() =>
+      expect(
+        within(memberRow as HTMLElement)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent)
+      ).toEqual(["TBD", "2", "0", "0", "0", "2"])
+    );
+
+    const { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("2 cards")).toBeTruthy();
+    const [stored, included] = within(dialog).getAllByRole("article", { name: "Plains" });
+    expect(within(stored).queryByText("Included")).toBeNull();
+    expect(within(included).getByText("Included")).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    const rows = within(within(dialog).getByRole("table", { name: "Member's cards" })).getAllByRole("row", {
+      name: /Plains/
+    });
+    expect(rows.map((row) => within(row).queryByText("Included") !== null)).toEqual([false, true]);
+  });
+
+  it("names the set the included basic lands fall back to in the season rules", async () => {
+    const user = userEvent.setup();
+    const { season } = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    renderSeasonPage(defaultPool, undefined, {
+      season: { ...season, included_basic_land_fallback_set: { code: "m21", name: "Core Set 2021" } }
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    expect(within(screen.getByRole("dialog")).getByText("Basic lands from Core Set 2021 (M21)")).toBeTruthy();
   });
 
   it("searches, filters, sorts, resizes and pages the pool in the browser", async () => {

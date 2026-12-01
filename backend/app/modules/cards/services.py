@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any, Protocol, cast
 
 from sqlalchemy import Integer, case, func, or_, select
+from sqlalchemy.orm import aliased
 
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -332,6 +333,92 @@ async def search_sets(
     )
 
 
+# The deck check's basic land test (decks.profile_decks._is_basic_land), with card search's
+# allowed-printing filter. Snow basics say "Basic Snow Land", so they stay out.
+def _allowed_basic_land_printing() -> tuple[Any, ...]:
+    return (
+        CardPrinting.type_line.icontains("basic land"),
+        CardPrinting.is_allowed_for_beta.is_(True),
+    )
+
+
+async def load_included_basic_land_fallback_set(
+    db: SearchDbSession,
+    *,
+    season_set_ids: set[uuid.UUID],
+    primary_set_id: uuid.UUID | None,
+) -> ScryfallSet | None:
+    """The set a season's included basic lands come from when none of its sets has any (#333).
+
+    The most recent core or expansion paper set released on or before the primary set.
+    """
+    if primary_set_id is None:
+        return None
+    own_basic_land = await db.execute(
+        select(CardPrinting.id)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(
+            CardPrinting.set_id.in_(season_set_ids),
+            ScryfallSet.is_allowed_for_beta.is_(True),
+            *_allowed_basic_land_printing(),
+        )
+        .limit(1)
+    )
+    if own_basic_land.scalars().first() is not None:
+        return None
+    primary_set = aliased(ScryfallSet)
+    result = await db.execute(
+        select(ScryfallSet)
+        .where(
+            ScryfallSet.set_type.in_(("core", "expansion")),
+            ScryfallSet.digital.is_(False),
+            ScryfallSet.is_allowed_for_beta.is_(True),
+            ScryfallSet.released_at
+            <= select(primary_set.released_at)
+            .where(primary_set.id == primary_set_id)
+            .scalar_subquery(),
+            select(CardPrinting.id)
+            .where(CardPrinting.set_id == ScryfallSet.id, *_allowed_basic_land_printing())
+            .exists(),
+        )
+        .order_by(ScryfallSet.released_at.desc(), ScryfallSet.code.asc())
+        .limit(1)
+    )
+    return cast(ScryfallSet | None, result.scalars().first())
+
+
+async def load_included_basic_lands(
+    db: SearchDbSession,
+    *,
+    season_set_ids: set[uuid.UUID],
+    primary_set_id: uuid.UUID | None,
+) -> list[CardSearchResult]:
+    """Every basic land printing a season's pools include one copy of (#333)."""
+    fallback_set = await load_included_basic_land_fallback_set(
+        db, season_set_ids=season_set_ids, primary_set_id=primary_set_id
+    )
+    set_ids = season_set_ids if fallback_set is None else {fallback_set.id}
+    if not set_ids:
+        return []
+    result = await db.execute(
+        select(CardPrinting, ScryfallSet)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(
+            CardPrinting.set_id.in_(set_ids),
+            ScryfallSet.is_allowed_for_beta.is_(True),
+            *_allowed_basic_land_printing(),
+        )
+        .order_by(
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            CardPrinting.id.asc(),
+        )
+    )
+    return [
+        CardSearchResult(card=card, set_record=set_record) for card, set_record in result.all()
+    ]
+
+
 __all__ = [
     "CardSearchFilters",
     "CardSearchOrder",
@@ -341,6 +428,8 @@ __all__ = [
     "SelectedSetBrowseServiceError",
     "SetSearchPage",
     "SearchDbSession",
+    "load_included_basic_land_fallback_set",
+    "load_included_basic_lands",
     "search_cards",
     "search_selected_set_cards",
     "search_sets",

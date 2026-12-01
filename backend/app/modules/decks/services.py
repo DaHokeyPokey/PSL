@@ -14,6 +14,7 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.services import load_included_basic_land_fallback_set
 from app.modules.decks.models import (
     ProfileDeck,
     ProfileDeckCard,
@@ -37,6 +38,7 @@ from app.modules.decks.profile_decks import (
     ProfileDeckValidationError,
     _build_group_results,
     _copy_name,
+    _is_basic_land,
     _load_card_printings,
     _load_profile_decks,
     _summary_metadata_from_cards,
@@ -646,10 +648,12 @@ async def _write_season_deck_save_failure_audit(
 def _validate_season_card_for_save(
     *,
     allowed_set_ids: set[uuid.UUID],
+    basic_land_set_ids: set[uuid.UUID],
     card: CardPrinting,
     set_record: ScryfallSet,
 ) -> None:
-    if card.set_id not in allowed_set_ids or set_record.id not in allowed_set_ids:
+    card_set_ids = allowed_set_ids | basic_land_set_ids if _is_basic_land(card) else allowed_set_ids
+    if card.set_id not in card_set_ids or set_record.id not in card_set_ids:
         raise SeasonDeckValidationError(
             code="card_not_in_selected_set",
             message="Card printing is not in an allowed season set.",
@@ -1001,6 +1005,17 @@ async def save_season_deck_cards(
 
         # Same set rule as the season card pool: the selected set plus the additional sets.
         allowed_set_ids = await _load_allowed_season_set_ids(db, season=season)
+        # Basic lands may also come from the fallback set every pool includes them from (#333).
+        basic_land_set_ids: set[uuid.UUID] = set()
+        if any(
+            _is_basic_land(card) and card.set_id not in allowed_set_ids
+            for card, _ in loaded_new_cards.values()
+        ):
+            fallback_set = await load_included_basic_land_fallback_set(
+                db, season_set_ids=allowed_set_ids, primary_set_id=season.selected_set_id
+            )
+            if fallback_set is not None:
+                basic_land_set_ids.add(fallback_set.id)
         final_rows: list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]] = []
         for item in cards:
             if item.selected_card_id is not None:
@@ -1010,6 +1025,7 @@ async def save_season_deck_cards(
             card, set_record = loaded_new_cards[item.card_printing_id]
             _validate_season_card_for_save(
                 allowed_set_ids=allowed_set_ids,
+                basic_land_set_ids=basic_land_set_ids,
                 card=card,
                 set_record=set_record,
             )

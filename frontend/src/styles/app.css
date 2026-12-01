@@ -8156,6 +8156,20 @@ html.psl-document-vault {
   transform: translate(-50%, -100%);
 }
 
+/* A Season Pool's included basic land copy (#333). */
+.psl-vault-search-card-frame > .psl-included-tag {
+  position: absolute;
+  z-index: 5;
+  bottom: 0.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+td > .psl-included-tag {
+  margin-left: 0.4rem;
+}
+
 .psl-vault-card-quantity-button {
   position: absolute;
   top: 50%;

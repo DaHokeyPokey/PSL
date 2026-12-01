@@ -917,6 +917,7 @@ function SeasonRulesModal({
   onClose: () => void;
   season: SeasonDetail;
 }) {
+  const fallbackSet = season.includedBasicLandFallbackSet;
   const rules = [
     `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
     `Deck minimum: ${season.deckMinimumSize} cards`,
@@ -924,7 +925,8 @@ function SeasonRulesModal({
     `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
     `Playoff window: ${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
       season.playoffEndDate
-    )}`
+    )}`,
+    ...(fallbackSet ? [`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`] : [])
   ];
 
   return (
@@ -1202,7 +1204,8 @@ function poolBreakdownFromEntries(entries: CardPoolEntry[]): Omit<PoolBreakdownR
     uncommon: 0
   };
 
-  for (const entry of entries) {
+  // The included basic land copies are not part of the pool's counts (#333).
+  for (const entry of entries.filter((poolEntry) => !poolEntry.includedBasicLand)) {
     const quantity = Math.max(0, entry.quantity);
     const rarity = entry.card.rarity?.toLowerCase() ?? "";
     breakdown.total += quantity;

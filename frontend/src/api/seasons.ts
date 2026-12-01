@@ -126,6 +126,8 @@ export interface SeasonDetail extends SeasonSettingsPayload {
   publishBlockers: string[];
   canArchive: boolean;
   autoArchiveDueAt: string | null;
+  // Where the pools' included basic lands come from when none of the season's sets has any.
+  includedBasicLandFallbackSet: { code: string; name: string } | null;
 }
 
 export interface CommissionerSeasonFocusResponse {
@@ -1133,6 +1135,7 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
   const season = requireRecord(value, "Invalid season response.");
   const selectedSet = readNullableRecord(season.selected_set);
   const secondarySelectedSet = readNullableRecord(season.secondary_selected_set);
+  const fallbackSet = readNullableRecord(season.included_basic_land_fallback_set);
   const additionalSelectedSets = Array.isArray(season.additional_selected_sets)
     ? season.additional_selected_sets.map((set) => {
         const record = requireRecord(set, "Invalid season response.");
@@ -1212,7 +1215,14 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     canPublish: readBoolean(season, "can_publish"),
     publishBlockers: readStringArray(season, "publish_blockers"),
     canArchive: readBoolean(season, "can_archive"),
-    autoArchiveDueAt: readNullableString(season, "auto_archive_due_at")
+    autoArchiveDueAt: readNullableString(season, "auto_archive_due_at"),
+    includedBasicLandFallbackSet:
+      fallbackSet === null
+        ? null
+        : {
+            code: readString(fallbackSet, "code", "Invalid season response."),
+            name: readString(fallbackSet, "name", "Invalid season response.")
+          }
   };
 }
 

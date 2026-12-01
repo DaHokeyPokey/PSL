@@ -134,6 +134,17 @@ describe("card pool API", () => {
         set: { code: "fdn", iconSvgUri: "https://svgs.scryfall.io/sets/fdn.svg", name: "Foundations" }
       }
     });
+    expect(pool.items[0]?.includedBasicLand).toBe(false);
+  });
+
+  it("marks the season basic lands every pool includes", async () => {
+    const envelope = cardPoolEnvelope(1) as { pool: { items: Record<string, unknown>[] } };
+    envelope.pool.items[0] = { ...envelope.pool.items[0], included_basic_land: true };
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const pool = await loadCardPool({ seasonId: "season-1", ownerUserId: "user-1" });
+
+    expect(pool.items[0]?.includedBasicLand).toBe(true);
   });
 
   it("updates the current user's card-pool quantity with card printing, finish, and quantity", async () => {

@@ -12,6 +12,7 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
+from app.modules.cards.services import load_included_basic_lands
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -59,6 +60,7 @@ class CardPoolEntryResult:
     entry: SeasonCardPoolEntry
     card: CardPrinting
     set_record: ScryfallSet
+    included_basic_land: bool = False
 
 
 @dataclass(frozen=True)
@@ -1363,35 +1365,89 @@ async def list_card_pool(
     if owner is None:
         raise CardPoolNotFoundError()
 
+    stored_row_conditions = (
+        SeasonCardPoolEntry.season_id == season.id,
+        SeasonCardPoolEntry.user_id == owner_user_id,
+        CardPrinting.set_id.in_(
+            select(SeasonAdditionalSet.set_id)
+            .where(SeasonAdditionalSet.season_id == season.id)
+            .union_all(select(Season.selected_set_id).where(Season.id == season.id))
+        ),
+    )
     result = await db.execute(
         select(SeasonCardPoolEntry, CardPrinting, ScryfallSet)
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            SeasonCardPoolEntry.season_id == season.id,
-            SeasonCardPoolEntry.user_id == owner_user_id,
-            CardPrinting.set_id.in_(
-                select(SeasonAdditionalSet.set_id).where(
-                    SeasonAdditionalSet.season_id == season.id
-                ).union_all(select(Season.selected_set_id).where(Season.id == season.id))
-            ),
-        )
+        .where(*stored_row_conditions)
         .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
         .limit(limit + 1)
         .offset(offset)
     )
     rows = cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
     page_rows = rows[:limit]
+    results = [
+        CardPoolEntryResult(entry=entry, card=card, set_record=set_record)
+        for entry, card, set_record in page_rows
+    ]
+    has_more = len(rows) > limit
+    if not has_more:
+        # The included basic lands follow the stored rows (#333). A page past the stored
+        # rows needs their count to know where it starts in the included copies.
+        if rows or offset == 0:
+            stored_row_count = offset + len(rows)
+        else:
+            count_result = await db.execute(
+                select(func.count())
+                .select_from(SeasonCardPoolEntry)
+                .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+                .where(*stored_row_conditions)
+            )
+            stored_row_count = int(count_result.scalar_one())
+        included = await load_included_basic_lands(
+            db,
+            season_set_ids=await _load_allowed_season_set_ids(db, season=season),
+            primary_set_id=season.selected_set_id,
+        )
+        start = max(0, offset - stored_row_count)
+        end = start + limit - len(page_rows)
+        results.extend(
+            _included_basic_land_result(owner_membership, card=item.card, set_record=item.set_record)
+            for item in included[start:end]
+        )
+        has_more = end < len(included)
     return CardPoolPage(
         season=season,
         owner=owner,
-        results=[
-            CardPoolEntryResult(entry=entry, card=card, set_record=set_record)
-            for entry, card, set_record in page_rows
-        ],
+        results=results,
         limit=limit,
         offset=offset,
-        has_more=len(rows) > limit,
+        has_more=has_more,
+    )
+
+
+def _included_basic_land_result(
+    owner_membership: SeasonParticipant,
+    *,
+    card: CardPrinting,
+    set_record: ScryfallSet,
+) -> CardPoolEntryResult:
+    # A transient row, never added to the session: included copies are computed on read and
+    # never stored, so the Weekly Add, pool edits, imports and the profile Vault never see them.
+    entry = SeasonCardPoolEntry(
+        id=uuid.uuid5(
+            owner_membership.season_id,
+            f"included-basic-land:{owner_membership.user_id}:{card.id}",
+        ),
+        season_id=owner_membership.season_id,
+        user_id=owner_membership.user_id,
+        card_printing_id=card.id,
+        finish=CardFinish.NONFOIL,
+        quantity=1,
+        created_at=owner_membership.joined_at,
+        updated_at=owner_membership.joined_at,
+    )
+    return CardPoolEntryResult(
+        entry=entry, card=card, set_record=set_record, included_basic_land=True
     )
 
 

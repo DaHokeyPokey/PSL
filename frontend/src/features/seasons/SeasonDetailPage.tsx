@@ -604,12 +604,14 @@ function SeasonSummary({ season }: { season: SeasonDetail }) {
   const selectedSetLabel = season.selectedSet
     ? `${season.selectedSet.name} (${season.selectedSet.code.toUpperCase()})`
     : "Not selected";
+  const fallbackSet = season.includedBasicLandFallbackSet;
   return (
     <article className="box psl-tool-panel">
       <div className="psl-detail-grid">
         <div>
           <p className="heading">Selected set</p>
           <p>{selectedSetLabel}</p>
+          {fallbackSet ? <p>{`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`}</p> : null}
         </div>
         <div>
           <p className="heading">Season</p>
@@ -1253,9 +1255,12 @@ function CardPoolResults({ entries, ownerLabel }: { entries: CardPoolEntry[] | n
           headingLevel="h4"
           key={entry.id}
           tagChildren={
-            <span className="tag is-success is-light">
-              {entry.finish} x{entry.quantity}
-            </span>
+            <>
+              <span className="tag is-success is-light">
+                {entry.finish} x{entry.quantity}
+              </span>
+              {entry.includedBasicLand ? <span className="tag is-success psl-included-tag">Included</span> : null}
+            </>
           }
         />
       ))}

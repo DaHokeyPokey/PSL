@@ -89,7 +89,8 @@ export function buildSeasonDeckDraftSummary(
   maxCopiesPerCard: number | null
 ): DeckDraftSummary {
   return buildDeckDraftSummary(cards, {
-    allowBasicLandExemption: false,
+    // Every Season Pool includes the season's basic lands, and decks play any number of them (#333).
+    allowBasicLandExemption: true,
     copyLimit: maxCopiesPerCard,
     minimumLegalCardCount,
     ownedQuantityByCardId
@@ -170,7 +171,11 @@ function buildDeckDraftGroup(
   const uncoveredQuantity = orderedSelectedCards.length - ownedCards.length;
   const representativeCard =
     chooseRepresentativeCard(ownedCards.length > 0 ? ownedCards : orderedSelectedCards) ?? groupCards[0]?.card;
-  const allowedQuantity = options.copyLimit;
+  // Like the backend, basic lands have no copy limit.
+  const allowedQuantity =
+    options.allowBasicLandExemption && representativeCard && isBasicLandCard(representativeCard)
+      ? null
+      : options.copyLimit;
   const excessQuantity =
     allowedQuantity === null ? 0 : Math.max(0, orderedSelectedCards.length - allowedQuantity);
 

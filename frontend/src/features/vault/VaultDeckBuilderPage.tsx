@@ -335,11 +335,13 @@ export function VaultDeckBuilderPage({
     .map(unownedVaultCard)
     .filter((card) => cardMatchesVaultFilters(card, submittedVaultFilters));
   const shownSetCodes = new Set(unownedSetCodes);
+  // Pool counts leave out the included basic land copies (#333).
+  const countedOwnedCards = filteredOwnedCards.filter((ownedCard) => !ownedCard.isIncluded);
   const ownedPrintingsInShownSets = new Set(
-    filteredOwnedCards.filter((ownedCard) => shownSetCodes.has(ownedCard.setCode)).map((ownedCard) => ownedCard.cardId)
+    countedOwnedCards.filter((ownedCard) => shownSetCodes.has(ownedCard.setCode)).map((ownedCard) => ownedCard.cardId)
   ).size;
   const vaultTotalsText = vaultCardTotalsLabel(
-    filteredOwnedCards,
+    countedOwnedCards,
     loadedUnownedSetCards
       ? { owned: ownedPrintingsInShownSets, total: ownedPrintingsInShownSets + filteredUnownedCards.length }
       : null

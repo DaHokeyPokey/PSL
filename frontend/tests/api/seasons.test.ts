@@ -855,6 +855,18 @@ describe("season API", () => {
     );
   });
 
+  it("reads the set a season's included basic lands fall back to", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(seasonEnvelope({ included_basic_land_fallback_set: { code: "fdn", name: "Foundations" } }))
+      )
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope({ included_basic_land_fallback_set: null }))) as unknown as typeof fetch;
+
+    expect((await loadSeason("season-1")).includedBasicLandFallbackSet).toEqual({ code: "fdn", name: "Foundations" });
+    expect((await loadSeason("season-1")).includedBasicLandFallbackSet).toBeNull();
+  });
+
   it("publishes and archives season lifecycle through scoped endpoints", async () => {
     const fetchMock = vi
       .fn()

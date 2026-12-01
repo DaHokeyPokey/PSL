@@ -141,6 +141,7 @@ export function VaultSearchCardTile({
   imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
+  isIncluded = false,
   isUnowned = false,
   onDecreaseQuantity,
   onDragEnd,
@@ -160,6 +161,8 @@ export function VaultSearchCardTile({
   imageButtonLabel?: string;
   isSelected: boolean;
   isDraggable?: boolean;
+  // A Season Pool's included basic land copy, tagged Included.
+  isIncluded?: boolean;
   // A printing the player does not own: dimmed at quantity 0 and never selected.
   isUnowned?: boolean;
   onDecreaseQuantity?: () => void;
@@ -260,6 +263,7 @@ export function VaultSearchCardTile({
             stackCount={stackCount}
           />
         )}
+        {isIncluded ? <span className="tag is-success psl-included-tag">Included</span> : null}
         {canFlip ? (
           <button
             aria-label={`${isShowingBackFace ? "Show front" : "Show back"} of ${card.name}`}
@@ -1919,6 +1923,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     colors: colorsFromManaCost(entry.card.manaCost),
     finishes: [formatDisplayLabel(entry.finish)],
     imageUris: entry.card.imageUris,
+    isIncluded: entry.includedBasicLand,
     keywords: [],
     layout: null,
     manaCost: entry.card.manaCost ?? "",

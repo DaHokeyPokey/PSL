@@ -36,6 +36,8 @@ export interface CardPoolEntry {
   finish: CardFinish;
   quantity: number;
   updatedAt: string;
+  // One copy of a season basic land every pool includes: not stored, counted or editable (#333).
+  includedBasicLand: boolean;
 }
 
 export interface CardPoolDetail {
@@ -316,7 +318,8 @@ function normalizeCardPoolEntry(value: unknown): CardPoolEntry {
     card: normalizeCardPoolCard(entry.card, "Invalid card pool entry response."),
     finish: readCardFinish(entry, "finish", "Invalid card pool entry response."),
     quantity: readNumber(entry, "quantity", "Invalid card pool entry response."),
-    updatedAt: readString(entry, "updated_at", "Invalid card pool entry response.")
+    updatedAt: readString(entry, "updated_at", "Invalid card pool entry response."),
+    includedBasicLand: readBoolean(entry, "included_basic_land")
   };
 }
 
