@@ -374,7 +374,7 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_SANDBOX_ENABLED` - test-only season sandbox switch; defaults to `false`. When truthy, the app mounts the `/api/v1/sandbox` endpoints (signed-in verified users only) and the sandbox clock (see Season sandbox clock); with it off those paths return 404 and stay out of `openapi.json`. Settings validation rejects it outside `local`, `development`, and `test`, so a production container started with it on fails to start. Compose passes it through with a `false` default.
 - `PSL_ENVIRONMENT` - controls environment-sensitive behavior such as Secure cookie handling.
 - `PSL_API_V1_PREFIX` - overrides the default `/api/v1` API prefix.
-- `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification.
+- `PSL_FRONTEND_BASE_URL` - base URL used for local account action links such as email verification. Outside `local`, `development`, and `test` it is the only trusted CSRF origin (the request's own `Host` is trusted only in those local environments), so it must be a valid `http(s)` origin such as `https://psl.example.com` (a trailing `/` is fine; no other path, query, or credentials), with an internationalised domain written in its `xn--` (punycode) form; settings validation rejects a blank or invalid value there and the app fails to start.
 - `PSL_SESSION_COOKIE_NAME` - overrides the default `psl_session` session cookie name.
 - `PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS` - maximum attempts per endpoint/client key in one fixed window; defaults to `10`.
 - `PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS` - PostgreSQL counter window length; defaults to `60` seconds.

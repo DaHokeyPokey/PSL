@@ -1,9 +1,11 @@
+import ipaddress
 import re
 import secrets
 from functools import lru_cache
 from os import environ
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +18,43 @@ _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 IGNORE_LOCAL_ENV_FILE_VARIABLE = "PSL_IGNORE_LOCAL_ENV_FILE"
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _POSTGRES_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Hostnames and IPv4 literals, after case-folding; IPv6 literals are checked with ipaddress.
+_ORIGIN_HOSTNAME_PATTERN = re.compile(r"[a-z0-9.-]+")
+
+
+def normalized_origin(value: str) -> str | None:
+    """The http(s) origin a value names, or None. Shared by the CSRF check and settings validation."""
+    # Browsers send ASCII origins (IDNs as xn-- punycode); checked before urlsplit lowercases the host.
+    if not value.isascii():
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+            return None
+        if (
+            parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            return None
+        port = parsed.port
+    except ValueError:
+        return None
+
+    host = parsed.hostname.casefold()
+    if "[" in parsed.netloc:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return None
+        host = f"[{host}]"
+    elif _ORIGIN_HOSTNAME_PATTERN.fullmatch(host) is None:
+        return None
+    default_port = 80 if parsed.scheme == "http" else 443
+    suffix = f":{port}" if port is not None and port != default_port else ""
+    return f"{parsed.scheme}://{host}{suffix}"
 
 
 class Settings(BaseSettings):
@@ -103,6 +142,14 @@ class Settings(BaseSettings):
             raise ValueError("Debug and SQL echo are allowed only in local environments.")
         if environment not in _LOCAL_ENVIRONMENTS and self.sandbox_enabled:
             raise ValueError("PSL_SANDBOX_ENABLED is allowed only in local environments.")
+        # Outside local environments it is the only trusted CSRF origin, so a bad value would 403 every write.
+        if (
+            environment not in _LOCAL_ENVIRONMENTS
+            and normalized_origin(self.frontend_base_url) is None
+        ):
+            raise ValueError(
+                "PSL_FRONTEND_BASE_URL must be an http(s) origin outside local environments."
+            )
 
         configured_key = (
             self.audit_correlation_key.get_secret_value()

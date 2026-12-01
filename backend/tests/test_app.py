@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from starlette.types import Message
 
 from app import main as app_main
+from app.core import config
 from app.core.config import Settings
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
@@ -181,6 +182,48 @@ def test_production_security_headers_include_hsts(
 
 
 @pytest.mark.parametrize(
+    ("frontend_base_url", "client_base_url", "origin", "expected_status"),
+    [
+        ("https://psl.example.test", "https://evil.example", "https://evil.example", 403),
+        ("https://psl.example.test", "http://testserver", "http://testserver", 403),
+        ("https://psl.example.test", "https://evil.example", "https://psl.example.test", 405),
+        (
+            "https://xn--bcher-kva.example",
+            "https://evil.example",
+            "https://xn--bcher-kva.example",
+            405,
+        ),
+    ],
+)
+def test_production_csrf_trusts_only_the_configured_frontend_origin(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    frontend_base_url: str,
+    client_base_url: str,
+    origin: str,
+    expected_status: int,
+) -> None:
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(
+            environment="production",
+            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+            frontend_base_url=frontend_base_url,
+        ),
+    )
+    production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
+    client = TestClient(production_app, base_url=client_base_url, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+
+    response = client.post("/healthz", headers={"Origin": origin})
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        assert response.json()["error"]["code"] == "csrf_origin_forbidden"
+
+
+@pytest.mark.parametrize(
     ("headers", "expected_status"),
     [
         ({"Origin": "http://testserver"}, 405),
@@ -284,13 +327,22 @@ def test_safe_request_with_session_cookie_skips_browser_csrf_check() -> None:
         ("https://user:password@example.test/", None),
         ("https://example.test/season", None),
         ("not-a-url", None),
+        ("https://bücher.example", None),
+        ("https://Kelvin.example", None),
+        ("https://bad host.example", None),
+        ("https://xn--bcher-kva.example", "https://xn--bcher-kva.example"),
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("http://127.0.0.1:8000/", "http://127.0.0.1:8000"),
+        ("http://[2001:DB8::1]:80/", "http://[2001:db8::1]"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+        ("http://[v1.fe]/", None),
     ],
 )
 def test_normalized_origin_rejects_non_origin_values(
     value: str,
     expected: str | None,
 ) -> None:
-    assert app_main._normalized_origin(value) == expected
+    assert config.normalized_origin(value) == expected
 
 
 def test_not_found_error_shape() -> None:

@@ -14,7 +14,7 @@ from starlette.staticfiles import PathLike
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import api_router
-from app.core.config import get_settings
+from app.core.config import get_settings, normalized_origin
 from app.core.errors import API_ERROR_RESPONSES, _error_response, register_exception_handlers
 from app.db.session import get_sessionmaker
 from app.modules.sandbox.middleware import SandboxClockMiddleware
@@ -95,37 +95,12 @@ def _request_body_too_large(request: Request) -> Response:
     )
 
 
-def _normalized_origin(value: str) -> str | None:
-    try:
-        parsed = urlsplit(value.strip())
-        if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
-            return None
-        if (
-            parsed.username is not None
-            or parsed.password is not None
-            or parsed.path not in {"", "/"}
-            or parsed.query
-            or parsed.fragment
-        ):
-            return None
-        port = parsed.port
-    except ValueError:
-        return None
-
-    host = parsed.hostname.casefold()
-    if ":" in host:
-        host = f"[{host}]"
-    default_port = 80 if parsed.scheme == "http" else 443
-    suffix = f":{port}" if port is not None and port != default_port else ""
-    return f"{parsed.scheme}://{host}{suffix}"
-
-
 def _normalized_referer_origin(value: str) -> str | None:
     try:
         parsed = urlsplit(value.strip())
         if parsed.hostname is None:
             return None
-        return _normalized_origin(f"{parsed.scheme}://{parsed.netloc}")
+        return normalized_origin(f"{parsed.scheme}://{parsed.netloc}")
     except ValueError:
         return None
 
@@ -151,6 +126,7 @@ class _CacheControlStaticFiles(StaticFiles):
 
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     settings = get_settings()
+    is_local_environment = settings.environment.strip().casefold() in _LOCAL_ENVIRONMENTS
     app = FastAPI(
         title=settings.app_name,
         debug=settings.debug,
@@ -170,14 +146,15 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
         trusted_origins = {
             value
             for value in (
-                _normalized_origin(settings.frontend_base_url),
-                _normalized_origin(str(request.base_url)),
+                normalized_origin(settings.frontend_base_url),
+                # The Host header is client-controlled, so the request's own host is trusted only locally.
+                normalized_origin(str(request.base_url)) if is_local_environment else None,
             )
             if value is not None
         }
         if request.method in _UNSAFE_METHODS and request.cookies.get(settings.session_cookie_name):
             if origin is not None:
-                browser_origin = _normalized_origin(origin)
+                browser_origin = normalized_origin(origin)
             elif referer is not None:
                 browser_origin = _normalized_referer_origin(referer)
             else:
@@ -212,7 +189,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             "img-src 'self' data: https://cards.scryfall.io https://svgs.scryfall.io; "
             "font-src 'self'; connect-src 'self'; frame-src 'none'",
         )
-        if settings.environment.strip().casefold() not in _LOCAL_ENVIRONMENTS:
+        if not is_local_environment:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
