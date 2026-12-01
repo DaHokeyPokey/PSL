@@ -57,6 +57,22 @@ def normalized_origin(value: str) -> str | None:
     return f"{parsed.scheme}://{host}{suffix}"
 
 
+def _is_loopback_url(value: str) -> bool:
+    """True when the URL's host is localhost, a *.localhost name, or a loopback IP literal."""
+    try:
+        host = urlsplit(value.strip()).hostname
+    except ValueError:
+        return False
+    if host is None:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Settings(BaseSettings):
     # hide_input_in_errors: a failed check must not print setting values (secrets) to logs.
     model_config = SettingsConfigDict(env_prefix="PSL_", extra="ignore", hide_input_in_errors=True)
@@ -136,8 +152,15 @@ class Settings(BaseSettings):
     )
 
     @model_validator(mode="after")
-    def reject_unsafe_diagnostics_outside_local_environments(self) -> Settings:
+    def reject_unsafe_environment_settings(self) -> Settings:
         environment = self.environment.strip().casefold()
+        # Local mode drops Secure cookies and HSTS, so a real deployment must not land in it by accident.
+        if environment in _LOCAL_ENVIRONMENTS and not _is_loopback_url(self.frontend_base_url):
+            raise ValueError(
+                "PSL_FRONTEND_BASE_URL must use a loopback host (localhost, *.localhost, "
+                "127.0.0.0/8 or [::1]) in local environments; set PSL_ENVIRONMENT=production "
+                "for a real deployment."
+            )
         if environment not in _LOCAL_ENVIRONMENTS and (self.debug or self.sql_echo):
             raise ValueError("Debug and SQL echo are allowed only in local environments.")
         if environment not in _LOCAL_ENVIRONMENTS and self.sandbox_enabled:
