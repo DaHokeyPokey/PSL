@@ -1447,6 +1447,9 @@ function dashboardMatchCloseout(match: ScheduleMatch): { label: string; needsAct
 }
 
 function formatScheduleMatchLabel(match: ScheduleMatch): string {
+  if (match.isBye) {
+    return `${match.byePlayer?.username ?? "TBD"} has a bye`;
+  }
   return `${match.playerOne?.username ?? "TBD"} vs ${match.playerTwo?.username ?? "TBD"}`;
 }
 

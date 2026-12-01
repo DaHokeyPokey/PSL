@@ -36,6 +36,7 @@ export interface ProfileCurrentSeason {
   currentWinRate: string | null;
   packsRemaining: string | null;
   opponent: ProfileOpponentSummary | null;
+  hasBye: boolean;
   message: string | null;
 }
 
@@ -492,6 +493,7 @@ function normalizeCurrentSeason(value: unknown): ProfileCurrentSeason {
     currentWinRate: readNullableString(season, "current_win_rate"),
     packsRemaining: readNullableString(season, "packs_remaining"),
     opponent: isRecord(season.opponent) ? normalizeOpponent(season.opponent) : null,
+    hasBye: season.has_bye === true,
     message: readNullableString(season, "message")
   };
 }

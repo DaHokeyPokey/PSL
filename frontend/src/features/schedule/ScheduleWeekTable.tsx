@@ -111,7 +111,7 @@ export function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWee
 
 function formatScheduleMatch(match: ScheduleMatch): string {
   if (match.isBye) {
-    return `${displaySchedulePlayer(match.byePlayer)} bye`;
+    return `${displaySchedulePlayer(match.byePlayer)} has a bye`;
   }
   return `${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(match.playerTwo)}`;
 }

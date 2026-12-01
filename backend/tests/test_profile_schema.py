@@ -9,7 +9,11 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.services import SeasonDeckStats
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
-from app.modules.profile.schemas import ProfileResponse, ProfileUpdateRequest
+from app.modules.profile.schemas import (
+    ProfileCurrentSeasonResponse,
+    ProfileResponse,
+    ProfileUpdateRequest,
+)
 from app.modules.users.models import User, UserStatus
 
 
@@ -88,6 +92,15 @@ def test_profile_response_dashboard_is_empty_for_a_new_player() -> None:
         "sweep_matches": 0,
     }
     assert body["deck_spotlight"] is None
+
+
+def test_profile_current_season_response_says_when_the_player_has_a_bye() -> None:
+    on_bye = profile_services.CurrentSeasonSummary(state="current", has_bye=True)
+    no_season = profile_services.CurrentSeasonSummary(state="none")
+
+    body = ProfileCurrentSeasonResponse.from_summary(on_bye).model_dump(mode="json")
+    assert body["has_bye"] is True
+    assert ProfileCurrentSeasonResponse.from_summary(no_season).has_bye is False
 
 
 def test_profile_response_serializes_the_dashboard() -> None:

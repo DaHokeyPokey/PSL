@@ -180,6 +180,16 @@ describe("profile API", () => {
     });
   });
 
+  it("reads whether the player has a bye this week", async () => {
+    const envelope = profileEnvelope() as { profile: { current_season: Record<string, unknown> } };
+    Object.assign(envelope.profile.current_season, { opponent: null, has_bye: true });
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    expect(profile.currentSeason).toMatchObject({ hasBye: true, opponent: null });
+  });
+
   it("normalizes the dashboard's streak, matches, history, insights and deck spotlight", async () => {
     const envelope = profileEnvelope() as { profile: Record<string, unknown> };
     Object.assign(envelope.profile, {

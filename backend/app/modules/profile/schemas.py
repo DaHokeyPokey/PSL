@@ -74,6 +74,7 @@ class ProfileCurrentSeasonResponse(BaseModel):
     current_win_rate: str | None
     packs_remaining: str | None
     opponent: ProfileOpponentResponse | None
+    has_bye: bool
     message: str | None
 
     @classmethod
@@ -101,6 +102,7 @@ class ProfileCurrentSeasonResponse(BaseModel):
                 if summary.opponent is not None
                 else None
             ),
+            has_bye=summary.has_bye,
             message=summary.message,
         )
 
