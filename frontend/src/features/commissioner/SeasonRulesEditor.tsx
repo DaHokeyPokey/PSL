@@ -78,7 +78,8 @@ export function SeasonRulesEditor({
             className="textarea"
             maxLength={SEASON_RULES_MAX_LENGTH}
             onChange={(event) => onChange(event.target.value)}
-            readOnly={readOnly}
+            // Read-only while copied rules load, so the copy can't overwrite newer typing.
+            readOnly={readOnly || isCopying}
             rows={14}
             value={value}
           />

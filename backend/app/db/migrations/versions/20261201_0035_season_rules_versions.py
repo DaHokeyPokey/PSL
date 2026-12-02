@@ -9,7 +9,9 @@ newest row is the current rules; a season's rows go when the season is deleted. 
 players with the new season_rules_updated notification type.
 
 The downgrade drops the table but keeps season_rules_updated in notification_type: PostgreSQL
-can't drop an enum value. Code from before this revision never writes it, so it does no harm.
+can't drop an enum value. Code from before this revision can't read that value, so the downgrade
+first turns every season_rules_updated notification into a system one, keeping its title, body,
+resource, metadata and read state. Upgrading again leaves those rows as system notifications.
 """
 
 from collections.abc import Sequence
@@ -52,6 +54,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("UPDATE notifications SET type = 'system' WHERE type = 'season_rules_updated'")
     op.drop_index(
         "season_rules_versions_season_created_idx", table_name="season_rules_versions"
     )

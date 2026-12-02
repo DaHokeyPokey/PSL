@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import os
 import random
 import subprocess
@@ -16,7 +17,8 @@ import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import event, func, insert, select, text, update
+from sqlalchemy import Enum as SqlEnum
+from sqlalchemy import column, event, func, insert, select, table, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
@@ -66,6 +68,7 @@ from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Notification,
+    NotificationStatus,
     NotificationType,
     Season,
     SeasonInvite,
@@ -4070,11 +4073,78 @@ async def _rules_schema(engine: AsyncEngine) -> tuple[bool, bool]:
         return bool(table), bool(enum_value)
 
 
-def test_rules_migration_downgrade_drops_the_table_and_keeps_the_notification_type(
+# notification_type as code from before revision 0035 maps it: no season_rules_updated.
+_PRE_RULES_NOTIFICATION_TYPE = enum.StrEnum(  # type: ignore[misc]
+    "_PRE_RULES_NOTIFICATION_TYPE",
+    {
+        member.name: member.value
+        for member in NotificationType
+        if member is not NotificationType.SEASON_RULES_UPDATED
+    },
+)
+
+
+async def _read_notification_types_as_before_rules(engine: AsyncEngine) -> list[str]:
+    """Reads every notification's type the way pre-0035 code does; unknown values raise."""
+    notification_type = column(
+        "type",
+        SqlEnum(
+            _PRE_RULES_NOTIFICATION_TYPE,
+            name="notification_type",
+            values_callable=lambda members: [member.value for member in members],
+        ),
+    )
+    async with engine.connect() as connection:
+        result = await connection.execute(select(notification_type).select_from(table("notifications")))
+        return [str(value) for value in result.scalars()]
+
+
+async def _seed_read_rules_notification(sessionmaker: Any) -> UUID:
+    season = await _seed_draft_season(sessionmaker)
+    await _save_rules(sessionmaker, season.season_id, season.commissioner_id, "# Rules")
+    async with sessionmaker.begin() as session:
+        notification: Notification = (
+            await session.execute(
+                select(Notification).where(
+                    Notification.season_id == season.season_id,
+                    Notification.type == NotificationType.SEASON_RULES_UPDATED,
+                )
+            )
+        ).scalar_one()
+        notification.status = NotificationStatus.READ
+        notification.read_at = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        return notification.id
+
+
+async def _notification_row(engine: AsyncEngine, notification_id: UUID) -> dict[str, Any]:
+    async with engine.connect() as connection:
+        row = (
+            await connection.execute(
+                text(
+                    "SELECT type::text AS type, status::text AS status, title, body, user_id,"
+                    " season_id, actor_user_id, resource_type, resource_id, metadata_json, read_at,"
+                    " archived_at, created_at FROM notifications WHERE id = :id"
+                ),
+                {"id": notification_id},
+            )
+        ).mappings().one()
+        return dict(row)
+
+
+def test_rules_migration_downgrade_remaps_rules_notifications_to_system_and_keeps_the_type(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    notification_id = integration_loop.run_until_complete(
+        _seed_read_rules_notification(sessionmaker)
+    )
+    before = integration_loop.run_until_complete(_notification_row(postgres_engine, notification_id))
+    assert before["type"] == "season_rules_updated"
+    assert before["status"] == "read"
     assert integration_loop.run_until_complete(_rules_schema(postgres_engine)) == (True, True)
+    with pytest.raises(LookupError):
+        integration_loop.run_until_complete(_read_notification_types_as_before_rules(postgres_engine))
 
     downgraded = _run_alembic("downgrade", _PRE_RULES_REVISION)
     try:
@@ -4084,11 +4154,67 @@ def test_rules_migration_downgrade_drops_the_table_and_keeps_the_notification_ty
             False,
             True,
         )
+        # The rules notifications become system ones, otherwise unchanged, so pre-0035 code
+        # can still load every inbox.
+        after = integration_loop.run_until_complete(
+            _notification_row(postgres_engine, notification_id)
+        )
+        assert after == {**before, "type": "system"}
+        assert "season_rules_updated" not in integration_loop.run_until_complete(
+            _read_notification_types_as_before_rules(postgres_engine)
+        )
     finally:
         restored = _run_alembic("upgrade", "head")
         assert restored.returncode == 0, restored.stderr
 
     assert integration_loop.run_until_complete(_rules_schema(postgres_engine)) == (True, True)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def read_across_seasons() -> None:
+        season_a = await _seed_draft_season(sessionmaker)
+        season_b = await _seed_draft_season(sessionmaker)
+        await _save_rules(sessionmaker, season_a.season_id, season_a.commissioner_id, "# A rules")
+        await _save_rules(sessionmaker, season_b.season_id, season_b.commissioner_id, "# B rules")
+        async with sessionmaker() as session:
+            [version_b] = await season_services.list_season_rules_versions(
+                session,
+                season_id=season_b.season_id,
+                actor_user_id=season_b.commissioner_id,
+                actor_is_admin=False,
+            )
+            own = await season_services.get_season_rules_version(
+                session,
+                season_id=season_b.season_id,
+                version_id=version_b.id,
+                actor_user_id=season_b.commissioner_id,
+                actor_is_admin=False,
+            )
+            assert own.rules_text == "# B rules"
+
+            # Season A's commissioner, and an admin who may read both seasons, ask for
+            # season B's version through season A.
+            for actor_user_id, actor_is_admin in (
+                (season_a.commissioner_id, False),
+                (season_a.commissioner_id, True),
+            ):
+                with pytest.raises(season_services.SeasonServiceError) as raised:
+                    await season_services.get_season_rules_version(
+                        session,
+                        season_id=season_a.season_id,
+                        version_id=version_b.id,
+                        actor_user_id=actor_user_id,
+                        actor_is_admin=actor_is_admin,
+                    )
+                assert raised.value.status_code == 404
+                assert raised.value.code == "season_rules_version_not_found"
+
+    integration_loop.run_until_complete(read_across_seasons())
 
 
 async def _rules_notifications(sessionmaker: Any, season_id: UUID) -> list[Notification]:

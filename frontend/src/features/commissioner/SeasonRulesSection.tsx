@@ -29,6 +29,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const [viewedVersion, setViewedVersion] = useState<ViewedVersion | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
@@ -62,11 +63,18 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     try {
       setSavedRules(await saveSeasonRules(seasonId, rulesText));
       setSuccess("Rules saved.");
-      setVersions(await listSeasonRulesVersions(seasonId));
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not save the rules."));
+      return;
     } finally {
       setIsSaving(false);
+    }
+    // Separate from the save: a failed refresh doesn't mean the rules weren't saved.
+    try {
+      setVersions(await listSeasonRulesVersions(seasonId));
+      setHistoryError(null);
+    } catch {
+      setHistoryError("Version history could not be refreshed.");
     }
   }
 
@@ -134,6 +142,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
           />
           <section aria-label="Version history">
             <h3 className="title is-6">Version history</h3>
+            {historyError ? <p className="help is-danger">{historyError}</p> : null}
             {versions.length === 0 ? (
               <p>No saved versions yet.</p>
             ) : (
