@@ -729,6 +729,85 @@ describe("Vault and season persistence", () => {
     });
   });
 
+  it("opens Weekly Add in catch-up when only a past week has cards to add", async () => {
+    // The season starts 2026-06-02, so Jun 20 is in week 3.
+    vi.useFakeTimers({ now: new Date("2026-06-20T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    // Week 3 waits on results that are not in yet; week 1 still has its pack.
+    const allowedCards: Record<string, number> = { "1": 2 };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ inCatchUp: true });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        const week = init?.method === "PUT"
+          ? String((JSON.parse(String(init.body)) as { week_number: number }).week_number)
+          : (url.searchParams.get("week_number") ?? "1");
+        const allowed = allowedCards[week] ?? 0;
+        return jsonResponse({
+          submission: {
+            week_number: Number(week),
+            items: [],
+            allowance: {
+              week_number: Number(week),
+              allowance_cards: allowed,
+              submitted_cards: 0,
+              remaining_cards: allowed,
+              season_card_cap: 84,
+              season_submitted_cards: 0,
+              season_remaining_cards: 84,
+              eligible: allowed > 0,
+              bye_cards: 0
+            }
+          }
+        });
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await screen.findByText("Week Two Season");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3",
+        expect.anything()
+      );
+    });
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText(/^Week 3: 0 allowed/)).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
+    expect(await within(dialog).findByText(/^Week 1: 2 allowed/)).toBeTruthy();
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission",
+        expect.objectContaining({
+          body: JSON.stringify({
+            week_number: 1,
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
   // The server closes a week at New York midnight, not UTC midnight; the season starts 2026-06-02.
   it.each([
     ["2026-06-09T02:00:00Z", 1], // 22:00 on 2026-06-08 in New York

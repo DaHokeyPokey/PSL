@@ -296,6 +296,14 @@ class SeasonNotInCatchUpError(SeasonServiceError):
             message="This season is not in catch-up.",
         )
 
+class SeasonInCatchUpError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="season_in_catch_up",
+            message="Finish catch-up before archiving this season.",
+        )
+
 def format_display_date(value: date) -> str:
     # The app's full date format for messages people read, "Sat, Jun 6, 2026", not ISO.
     return f"{value:%a}, {value:%b} {value.day}, {value.year}"
@@ -638,7 +646,8 @@ def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLi
         phase=phase,
         can_publish=False,
         publish_blockers=("season_already_published",),
-        can_archive=phase in {"archive_ready", "archive_overdue"},
+        # Catch-up holds a season open until it is finished, whatever its dates say.
+        can_archive=phase in {"archive_ready", "archive_overdue"} and not season.in_catch_up,
         auto_archive_due_at=auto_archive_due_at,
     )
 

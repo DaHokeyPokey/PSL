@@ -768,6 +768,58 @@ def test_commissioner_focus_selects_completed_buffer_before_upcoming(
     assert result.detail is not None
     assert result.detail.season is completed_season
 
+
+@pytest.mark.parametrize(
+    "playoff_end_date",
+    [date(2026, 6, 3), date(2026, 5, 7)],
+    ids=["inside_completed_buffer", "outside_completed_buffer"],
+)
+def test_commissioner_focus_keeps_a_fully_past_season_in_catch_up_current(
+    monkeypatch: pytest.MonkeyPatch,
+    playoff_end_date: date,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    # Every date has passed, so the season reads as completed, but catch-up is still open.
+    season = _season(
+        set_record.id,
+        actor.id,
+        name="Catch-up Season",
+        status=SeasonStatus.ACTIVE,
+        catch_up=True,
+        season_start_date=date(2026, 2, 1),
+        season_end_date=date(2026, 4, 25),
+        playoff_start_date=date(2026, 4, 30),
+        playoff_end_date=playoff_end_date,
+    )
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 1, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(execute_results=[[season], [set_record], [participant], [], []])
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 6, 12, 0, tzinfo=UTC),
+    )
+    assert season_shared._lifecycle_state(season).status is SeasonStatus.COMPLETED
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is season
+
 def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

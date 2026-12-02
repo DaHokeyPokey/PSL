@@ -72,6 +72,7 @@ from .shared import (
     SeasonDbSession,
     SeasonDetailResult,
     SeasonDraftPage,
+    SeasonInCatchUpError,
     SeasonListPage,
     SeasonNotFoundError,
     SeasonNotInCatchUpError,
@@ -337,7 +338,8 @@ def _choose_commissioner_focus(
 
     for season in seasons:
         lifecycle = _lifecycle_state(season, now=now)
-        if lifecycle.status is SeasonStatus.ACTIVE:
+        # A season in catch-up stays current until it is finished, even once every date has passed.
+        if lifecycle.status is SeasonStatus.ACTIVE or season.in_catch_up:
             current.append(season)
         elif lifecycle.status is SeasonStatus.SCHEDULED:
             upcoming.append(season)
@@ -779,12 +781,10 @@ async def update_season_settings(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
-        if (
-            season.in_catch_up
-            and season_start_date is not None
-            and season_start_date >= _business_today()
+        if season.in_catch_up and (
+            season_start_date is None or season_start_date >= _business_today()
         ):
-            # A season in catch-up is published and active, so its start never moves ahead.
+            # A season in catch-up has started, so its start never moves ahead or goes blank.
             raise SeasonValidationError(
                 code="catch_up_start_date_not_past",
                 message="A season in catch-up must start before today.",
@@ -1232,6 +1232,8 @@ async def archive_season(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        if season.in_catch_up:
+            raise SeasonInCatchUpError()
         lifecycle = _lifecycle_state(season, now=timestamp)
         if not lifecycle.can_archive:
             raise SeasonValidationError(

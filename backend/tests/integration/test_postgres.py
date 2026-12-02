@@ -6221,11 +6221,13 @@ def test_season_catch_up_migration_adds_the_columns_and_the_downgrade_drops_them
     assert columns() == expected
 
 
-async def _seed_catch_up_season(sessionmaker: Any) -> SimpleNamespace:
+async def _seed_catch_up_season(
+    sessionmaker: Any, *, start_days_ago: int = 22, regular_season_days: int = 62
+) -> SimpleNamespace:
     """A season in catch-up three weeks and a day after its start: weeks 1 to 3 have ended."""
     now = datetime.now(UTC)
     today = season_shared._business_today(now)
-    start = today - timedelta(days=22)
+    start = today - timedelta(days=start_days_ago)
     (printing_id,) = await _seed_vault_floor_printings(sessionmaker, 1)
     commissioner_id, one_id, two_id = uuid4(), uuid4(), uuid4()
     participant_ids = {one_id: uuid4(), two_id: uuid4()}
@@ -6254,9 +6256,9 @@ async def _seed_catch_up_season(sessionmaker: Any) -> SimpleNamespace:
                 created_by_user_id=commissioner_id,
                 selected_set_id=set_id,
                 season_start_date=start,
-                season_end_date=start + timedelta(days=62),
-                playoff_start_date=start + timedelta(days=70),
-                playoff_end_date=start + timedelta(days=84),
+                season_end_date=start + timedelta(days=regular_season_days),
+                playoff_start_date=start + timedelta(days=regular_season_days + 8),
+                playoff_end_date=start + timedelta(days=regular_season_days + 22),
                 participant_limit=8,
                 include_commissioner_as_member=False,
                 catch_up=True,
@@ -6293,6 +6295,17 @@ async def _seed_catch_up_season(sessionmaker: Any) -> SimpleNamespace:
             )
         )
         await session.flush()
+        for display_order, (user_id, participant_id) in enumerate(
+            participant_ids.items(), start=1
+        ):
+            session.add(
+                SeasonScheduleParticipant(
+                    schedule_id=schedule_id,
+                    season_participant_id=participant_id,
+                    user_id=user_id,
+                    display_order=display_order,
+                )
+            )
         for round_number, match_id in match_ids.items():
             round_id = uuid4()
             session.add(
@@ -6476,5 +6489,90 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
                     actor_is_admin=False,
                 )
         assert again.value.code == "season_not_in_catch_up"
+
+    integration_loop.run_until_complete(check_database())
+
+
+@pytest.mark.parametrize(
+    "start_days_ago",
+    [45, 120],
+    ids=["inside_completed_buffer", "outside_completed_buffer"],
+)
+def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    start_days_ago: int,
+) -> None:
+    async def check_database() -> None:
+        sessionmaker = db_session.get_sessionmaker()
+        # Three regular weeks and the playoffs all ended before today.
+        world = await _seed_catch_up_season(
+            sessionmaker, start_days_ago=start_days_ago, regular_season_days=20
+        )
+
+        async def dashboard() -> season_services.CommissionerDashboardResult:
+            async with sessionmaker() as session:
+                return await season_services.get_commissioner_dashboard(
+                    session, actor_user_id=world.commissioner_id
+                )
+
+        current = await dashboard()
+        assert current.focus == "current"
+        assert current.detail is not None
+        assert current.detail.lifecycle.status is SeasonStatus.COMPLETED
+        assert current.detail.season.in_catch_up
+        assert {member.user.id for member in current.members} == {world.one_id, world.two_id}
+        # The commissioner can still build a past week.
+        async with sessionmaker() as session:
+            edited = await schedule_services.edit_published_match(
+                session,
+                season_id=world.season_id,
+                match_id=world.match_ids[3],
+                actor_user_id=world.commissioner_id,
+                actor_global_roles=(),
+                round_number=3,
+                player_one_user_id=world.two_id,
+                player_two_user_id=world.one_id,
+            )
+        assert edited.match.player_one_user_id == world.two_id
+        # Players can still report a past result and save the last week's Weekly Add,
+        # whose allowance comes from that result.
+        for reporter_id in (world.one_id, world.two_id):
+            async with sessionmaker() as session:
+                reported = await result_services.submit_match_result(
+                    session,
+                    season_id=world.season_id,
+                    match_id=world.match_ids[2],
+                    actor_user_id=reporter_id,
+                    actor_global_roles=(),
+                    score=result_services.MatchResultScore(
+                        winner_user_id=world.one_id, player_one_game_wins=2, player_two_game_wins=0
+                    ),
+                )
+        assert reported.result.status is SeasonMatchResultStatus.CONFIRMED
+        async with sessionmaker() as session:
+            await vault_services.upsert_weekly_submission(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.one_id,
+                week_number=3,
+                items=[
+                    {
+                        "card_printing_id": world.printing_id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 1,
+                    }
+                ],
+                now=world.now,
+            )
+        async with sessionmaker() as session:
+            await season_services.finish_catch_up(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.commissioner_id,
+                actor_is_admin=False,
+            )
+        # Once catch-up is finished, the season falls back to its dates.
+        assert (await dashboard()).focus != "current"
 
     integration_loop.run_until_complete(check_database())

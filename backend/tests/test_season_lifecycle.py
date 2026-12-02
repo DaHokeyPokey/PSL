@@ -1340,14 +1340,19 @@ def test_catch_up_keeps_the_playoff_lock_once_playoffs_start() -> None:
     assert raised.value.code == "playoff_settings_locked"
 
 
-def test_catch_up_start_date_must_stay_before_today() -> None:
+@pytest.mark.parametrize("new_start", ["today", "none"])
+def test_catch_up_start_date_must_stay_before_today(new_start: str) -> None:
     season = _catch_up_season()
+    start_before = season.season_start_date
     db = CatchUpSettingsSession(season)
+    # A season in catch-up has started, so its start can neither move ahead nor be cleared.
+    start = season_shared._business_today() if new_start == "today" else None
 
     with pytest.raises(season_services.SeasonValidationError) as raised:
-        asyncio.run(_save_settings(db, season, season_start_date=season_shared._business_today()))
+        asyncio.run(_save_settings(db, season, season_start_date=start))
 
     assert raised.value.code == "catch_up_start_date_not_past"
+    assert (season.season_start_date, season.in_catch_up) == (start_before, True)
     assert db.commit_count == 0
 
 
@@ -1402,6 +1407,53 @@ def test_finish_catch_up_ends_it_and_audits(actor: str) -> None:
         ("season.catch_up_finish", actor_user_id, season.id)
     ]
     assert audit_logs[0].request_id == "request-finish"
+    assert db.commit_count == 1
+
+
+def test_a_season_in_catch_up_cannot_be_archived_until_catch_up_is_finished() -> None:
+    set_record = _set_record()
+    # Every date, playoffs included, ended weeks ago, so only catch-up holds the season open.
+    season = _catch_up_season(weeks_ago=20, selected_set_id=set_record.id)
+    actor_user_id = season.created_by_user_id
+    participant = _participant(season.id, actor_user_id)
+    lifecycle = season_shared._lifecycle_state(season)
+    assert (lifecycle.phase, lifecycle.can_archive) == ("archive_overdue", False)
+    db = LenientSeasonSession(execute_results=[[season], [participant]])
+
+    with pytest.raises(season_services.SeasonServiceError) as raised:
+        asyncio.run(
+            season_lifecycle.archive_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (409, "season_in_catch_up")
+    assert (season.status, season.archived_at, season.regular_season_finalized_at) == (
+        SeasonStatus.ACTIVE,
+        None,
+        None,
+    )
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+    season.catch_up_finished_at = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
+    assert season_shared._lifecycle_state(season).can_archive is True
+    # The rest (the Vault move, the detail reload) finds nothing.
+    db = LenientSeasonSession(execute_results=[[season], [participant], [set_record]])
+
+    result = asyncio.run(
+        season_lifecycle.archive_season(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=False,
+        )
+    )
+
+    assert result.season.status is SeasonStatus.ARCHIVED
+    assert result.season.archived_by_user_id == actor_user_id
     assert db.commit_count == 1
 
 

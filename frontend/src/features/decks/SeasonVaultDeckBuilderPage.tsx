@@ -145,7 +145,8 @@ export function SeasonVaultDeckBuilderPage() {
   const allowance = weeklySubmission?.allowance ?? null;
   const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
   // Saved picks open Weekly Add even with nothing left, so they can still be swapped.
-  const canOpenWeeklyAdd = allowance?.eligible === true || hasSavedPicks;
+  // Catch-up always opens it: the week picker inside may reach a past week that still has cards.
+  const canOpenWeeklyAdd = catchUpLastWeek !== null || allowance?.eligible === true || hasSavedPicks;
   const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.

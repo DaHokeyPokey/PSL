@@ -464,6 +464,7 @@ async def _notify_match_recipients(
     db: ResultDbSession,
     *,
     season: Season,
+    schedule: SeasonSchedule,
     match: SeasonMatch,
     actor_user_id: uuid.UUID,
     notification_type: NotificationType,
@@ -473,8 +474,9 @@ async def _notify_match_recipients(
 ) -> None:
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(("match_players_required",))
-    if season.in_catch_up:
-        # Catch-up results are silent; disputes still show on the dashboard and audits are written.
+    if season.in_catch_up and schedule.kind is not SeasonScheduleKind.PLAYOFF:
+        # Catch-up regular-season results are silent; disputes still show on the dashboard and
+        # audits are written. Playoff results notify as always.
         return
     recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
@@ -749,6 +751,7 @@ async def submit_match_result(
                 await _notify_match_recipients(
                     db,
                     season=season,
+                    schedule=schedule,
                     match=match,
                     actor_user_id=actor_user_id,
                     notification_type=NotificationType.SYSTEM,
@@ -781,6 +784,7 @@ async def submit_match_result(
                 await _notify_match_recipients(
                     db,
                     season=season,
+                    schedule=schedule,
                     match=match,
                     actor_user_id=actor_user_id,
                     notification_type=NotificationType.MATCH_DISPUTE,
@@ -950,6 +954,7 @@ async def resolve_match_result(
         await _notify_match_recipients(
             db,
             season=season,
+            schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
             notification_type=NotificationType.SYSTEM,
@@ -1034,6 +1039,7 @@ async def reset_match_result(
         await _notify_match_recipients(
             db,
             season=season,
+            schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
             notification_type=NotificationType.SYSTEM,
@@ -1174,6 +1180,7 @@ async def cancel_match(
         await _notify_match_recipients(
             db,
             season=season,
+            schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
             notification_type=NotificationType.SYSTEM,
@@ -1248,6 +1255,7 @@ async def _resolve_without_submission(
         await _notify_match_recipients(
             db,
             season=season,
+            schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
             notification_type=NotificationType.SYSTEM,
