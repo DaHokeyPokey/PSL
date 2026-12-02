@@ -2844,6 +2844,30 @@
       },
       "PlayoffMatchResponse": {
         "properties": {
+          "agreed_match_time_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Match Time At"
+          },
+          "agreed_match_time_set_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Match Time Set By User Id"
+          },
           "bracket_stage": {
             "title": "Bracket Stage",
             "type": "string"
@@ -2984,7 +3008,9 @@
           "winner_user_id",
           "loser_user_id",
           "winner_place",
-          "loser_place"
+          "loser_place",
+          "agreed_match_time_at",
+          "agreed_match_time_set_by_user_id"
         ],
         "title": "PlayoffMatchResponse",
         "type": "object"

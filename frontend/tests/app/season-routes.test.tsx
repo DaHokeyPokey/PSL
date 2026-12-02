@@ -2607,6 +2607,58 @@ describe("season routes", () => {
     expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
   });
 
+  it.each([
+    ["2026-09-06T20:00:00Z", false],
+    [null, true]
+  ])("locks playoff result entry until the agreed time %s has passed", async (agreedAt, locked) => {
+    vi.useFakeTimers({ now: new Date("2026-09-07T12:00:00Z"), toFake: ["Date"] });
+    const bracket = playoffBracketEnvelope("published") as {
+      playoff_bracket: { matches: Record<string, unknown>[] };
+    };
+    Object.assign(bracket.playoff_bracket.matches[0], {
+      agreed_match_time_at: agreedAt,
+      agreed_match_time_set_by_user_id: agreedAt ? "user-1" : null
+    });
+    const responseFor = (url: string): Response => {
+      if (url.includes("/matches/match-5/result")) {
+        return resultNotFoundResponse();
+      }
+      if (url.includes("/decks/")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.includes("/schedule")) {
+        return jsonResponse(scheduleEnvelope());
+      }
+      if (url.includes("/playoffs")) {
+        return jsonResponse(bracket);
+      }
+      if (url.includes("/participants")) {
+        return jsonResponse(participantsResponse(false));
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope("member", "active"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    expect(await screen.findByRole("heading", { name: "Commissioner vs Member" })).toBeTruthy();
+    if (locked) {
+      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+      expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
+    } else {
+      expect(screen.getByText("Choose the season deck you used when you submit your match result.")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+      expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
+    }
+  });
+
   it("unlocks deck entry once the sandbox clock passes the scheduled match time", async () => {
     // Real time is an hour before the match; the sandbox clock runs two hours ahead.
     vi.useFakeTimers({ now: new Date("2026-06-07T19:00:00Z"), toFake: ["Date"] });

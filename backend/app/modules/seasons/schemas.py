@@ -1245,6 +1245,8 @@ class PlayoffMatchResponse(BaseModel):
     loser_user_id: uuid.UUID | None
     winner_place: int | None
     loser_place: int | None
+    agreed_match_time_at: datetime | None
+    agreed_match_time_set_by_user_id: uuid.UUID | None
 
 
 class PlayoffBracketResponse(BaseModel):
@@ -1272,6 +1274,7 @@ class PlayoffBracketResponse(BaseModel):
     def from_result(cls, result: PlayoffBracketResult) -> Self:
         bracket = result.bracket
         schedule = result.schedule
+        season_matches = {season_match.id: season_match for season_match in result.season_matches}
         return cls(
             id=bracket.id,
             season_id=bracket.season_id,
@@ -1321,8 +1324,16 @@ class PlayoffBracketResponse(BaseModel):
                     loser_user_id=match.loser_user_id,
                     winner_place=match.winner_place,
                     loser_place=match.loser_place,
+                    agreed_match_time_at=(
+                        linked.agreed_match_time_at if linked is not None else None
+                    ),
+                    agreed_match_time_set_by_user_id=(
+                        linked.agreed_match_time_set_by_user_id if linked is not None else None
+                    ),
                 )
                 for match in result.matches
+                # The schedule match the bracket slot links to, once it has both players.
+                for linked in [season_matches.get(match.match_id) if match.match_id else None]
             ],
             warnings=list(result.warnings),
         )

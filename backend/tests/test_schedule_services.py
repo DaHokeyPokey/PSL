@@ -33,6 +33,7 @@ from app.modules.seasons.schedules import (
     ScheduleByeDraft,
     ScheduleForbiddenError,
     ScheduleMatchDraft,
+    ScheduleNotFoundError,
     ScheduleValidationError,
     create_or_replace_draft_schedule,
     edit_published_match,
@@ -119,9 +120,10 @@ class FakeScheduleQuerySession(FakeScheduleSession):
     def __init__(self, execute_results: list[list[object]]) -> None:
         super().__init__()
         self.execute_results = execute_results
+        self.statements: list[object] = []
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+        self.statements.append(statement)
         return FakeExecuteResult(self.execute_results.pop(0))
 
 
@@ -1300,7 +1302,10 @@ def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures
 
 
 @pytest.mark.parametrize("in_catch_up", [False, True])
-def test_set_agreed_match_time_notifies_opponent_managers_and_audits(in_catch_up: bool) -> None:
+@pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
+def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
+    in_catch_up: bool, kind: SeasonScheduleKind
+) -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two", display_name="Player Two")
     commissioner = _user(username="commish", display_name="Commissioner")
@@ -1312,6 +1317,7 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(in_catch_up
     schedule = SeasonSchedule(
         id=uuid.uuid4(),
         season_id=season.id,
+        kind=kind,
         status=SeasonScheduleStatus.PUBLISHED,
         version=1,
     )
@@ -1345,8 +1351,8 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(in_catch_up
         execute_results=[
             [season],
             [actor_participant],
-            [schedule],
             [match],
+            [schedule],
             *managers,
             [round_record],
             [opponent, actor],
@@ -1378,3 +1384,67 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(in_catch_up
     assert audit_logs[0].request_id == "request-123"
     assert db.commit_count == 1
     assert db.rollback_count == 0
+    # The match's own schedule counts, whatever its kind.
+    assert not any(
+        "season_schedules.kind" in str(cast(Any, statement).whereclause)
+        for statement in db.statements
+    )
+
+
+@pytest.mark.parametrize(
+    ("schedule_status", "actor_in_match", "both_players_known", "error"),
+    [
+        (SeasonScheduleStatus.DRAFT, True, True, ScheduleNotFoundError),
+        (SeasonScheduleStatus.PUBLISHED, False, True, ScheduleForbiddenError),
+        (SeasonScheduleStatus.PUBLISHED, True, False, ScheduleValidationError),
+    ],
+    ids=["draft-schedule", "outsider", "opponent-unknown"],
+)
+def test_set_agreed_match_time_refuses_playoff_match(
+    schedule_status: SeasonScheduleStatus,
+    actor_in_match: bool,
+    both_players_known: bool,
+    error: type[Exception],
+) -> None:
+    actor = _user(username="actor")
+    player = _user(username="player")
+    opponent = _user(username="opponent")
+    season = _season(actor.id, status=SeasonStatus.ACTIVE)
+    actor_participant = _participant(season.id, actor.id, 1)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.PLAYOFF,
+        status=schedule_status,
+        version=1,
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=actor.id if actor_in_match else player.id,
+        player_two_user_id=opponent.id if both_players_known else None,
+    )
+    db = FakeScheduleQuerySession(
+        execute_results=[[season], [actor_participant], [match], [schedule]]
+    )
+
+    with pytest.raises(error) as raised:
+        asyncio.run(
+            set_agreed_match_time(
+                db,
+                season_id=season.id,
+                match_id=match.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                agreed_match_time_at=datetime(2099, 9, 8, 23, 0, tzinfo=UTC),
+            )
+        )
+
+    if isinstance(raised.value, ScheduleValidationError):
+        assert raised.value.blockers == ("bye_not_editable_as_match",)
+    assert db.commit_count == 0
+    assert not [item for item in db.added if isinstance(item, Notification)]
