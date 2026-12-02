@@ -28,6 +28,7 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import services as card_pool_services
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
 
@@ -1354,6 +1355,51 @@ def test_catch_up_start_date_must_stay_before_today(new_start: str) -> None:
     assert raised.value.code == "catch_up_start_date_not_past"
     assert (season.season_start_date, season.in_catch_up) == (start_before, True)
     assert db.commit_count == 0
+
+
+def test_moving_a_published_start_into_the_past_opens_catch_up_and_its_past_weekly_adds() -> None:
+    # Published to start next week, so no date lock holds yet (#408).
+    season = _catch_up_season(weeks_ago=-1, status=SeasonStatus.SCHEDULED, catch_up=False)
+    db = _dates_session(season)
+    new_start = season_shared._business_today() - timedelta(weeks=3)
+
+    asyncio.run(_save_settings(db, season, season_start_date=new_start))
+
+    assert (season.season_start_date, season.catch_up, season.in_catch_up) == (
+        new_start,
+        True,
+        True,
+    )
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [log.metadata_json for log in audit_logs] == [
+        {"changed_fields": ["season_start_date", "catch_up"]}
+    ]
+    assert db.commit_count == 1
+    # Week 1 ended two weeks ago; catch-up keeps its Weekly Add open.
+    card_pool_services._ensure_player_weekly_intake_window_open(
+        season=season, week_number=1, timestamp=datetime.now(UTC)
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "weeks_ago", "new_weeks_ago"),
+    [
+        (SeasonStatus.SCHEDULED, -1, -2),  # moved to a later future date
+        (SeasonStatus.DRAFT, -1, 3),  # a draft enters catch-up at publish instead
+        (SeasonStatus.ACTIVE, 3, 3),  # already running: a save that keeps its start
+    ],
+)
+def test_catch_up_stays_off_unless_a_published_start_moves_into_the_past(
+    status: SeasonStatus, weeks_ago: int, new_weeks_ago: int
+) -> None:
+    season = _catch_up_season(weeks_ago=weeks_ago, status=status, catch_up=False)
+    db = _dates_session(season)
+    new_start = season_shared._business_today() - timedelta(weeks=new_weeks_ago)
+
+    asyncio.run(_save_settings(db, season, season_start_date=new_start))
+
+    assert (season.season_start_date, season.catch_up) == (new_start, False)
+    assert db.commit_count == 1
 
 
 def test_catch_up_keeps_participant_removal_open_until_the_schedule_is_published() -> None:
