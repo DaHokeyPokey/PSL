@@ -25,8 +25,16 @@ _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dis
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
-# Above the 5 MiB import/avatar caps; those apply when reached first (D-052).
-_MAX_REQUEST_BODY_BYTES = 6 * 1024 * 1024
+# Request body limits (#388). Paths are under the API prefix; a new large-upload route adds its
+# path here.
+_MAX_REQUEST_BODY_BYTES = 1024 * 1024  # Every other route (D-091).
+# Above the 5 MiB import/avatar caps; those apply when reached first (D-052). The Vault save
+# sends the whole Vault, about 85 bytes per printing, with no length cap (D-091).
+_MAX_LARGE_REQUEST_BODY_BYTES = 6 * 1024 * 1024
+_LARGE_BODY_PATH_PREFIXES = ("/imports/",)
+_LARGE_BODY_ROUTES = frozenset({("PUT", "/profile/me/avatar"), ("PUT", "/profile/me/vault")})
+_MAX_AUTH_REQUEST_BODY_BYTES = 16 * 1024  # Sign-in and the other auth forms (D-092).
+_AUTH_BODY_PATH_PREFIX = "/auth/"
 
 
 class _RequestBodyTooLarge(Exception):
@@ -36,20 +44,36 @@ class _RequestBodyTooLarge(Exception):
 class _RequestBodyCapMiddleware:
     """413 for a declared length over the cap, or once reads pass it before the response starts."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, api_prefix: str) -> None:
         self.app = app
+        self.api_prefix = api_prefix.rstrip("/")
+
+    def _body_cap(self, scope: Scope) -> int:
+        path: str = scope["path"]
+        if path.startswith(self.api_prefix):
+            # The sub-paths start with "/", so only whole path segments match.
+            route_path = path[len(self.api_prefix) :]
+            if route_path.startswith(_AUTH_BODY_PATH_PREFIX):
+                return _MAX_AUTH_REQUEST_BODY_BYTES
+            if (
+                route_path.startswith(_LARGE_BODY_PATH_PREFIXES)
+                or (scope["method"], route_path) in _LARGE_BODY_ROUTES
+            ):
+                return _MAX_LARGE_REQUEST_BODY_BYTES
+        return _MAX_REQUEST_BODY_BYTES
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        cap = self._body_cap(scope)
         request = Request(scope)
         try:
             declared = int(request.headers.get("content-length", ""))
         except ValueError:
             declared = 0  # No usable length; the streaming count still applies.
-        if declared > _MAX_REQUEST_BODY_BYTES:
+        if declared > cap:
             await _request_body_too_large(request)(scope, receive, send)
             return
 
@@ -64,7 +88,7 @@ class _RequestBodyCapMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > _MAX_REQUEST_BODY_BYTES:
+                if received > cap:
                     too_large = True
                     raise _RequestBodyTooLarge
             return message
@@ -138,7 +162,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
 
     register_exception_handlers(app)
     # Added before the middleware below, so it runs inside it and its 413 gets the same headers.
-    app.add_middleware(_RequestBodyCapMiddleware)
+    app.add_middleware(_RequestBodyCapMiddleware, api_prefix=settings.api_v1_prefix)
 
     @app.middleware("http")
     async def enforce_browser_security(

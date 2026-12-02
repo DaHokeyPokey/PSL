@@ -592,6 +592,7 @@ def test_password_change_requires_current_password_for_verified_user(
 def test_login_sets_httponly_lax_cookie_without_secure_in_local(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Also the guard for the 16 KiB auth body limit (#388, D-092): a normal sign-in gets through.
     fake_db = FakeDb()
     user = make_user()
     session = make_session(user.id)

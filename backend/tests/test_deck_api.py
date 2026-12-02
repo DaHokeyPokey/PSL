@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
@@ -486,3 +487,35 @@ def test_save_profile_deck_cards_route_uses_current_user(
     assert response.json()["deck"]["groups"][0]["selected_cards"][0]["selected_card_id"] == str(
         first_selected_id
     )
+
+
+def test_save_profile_deck_cards_takes_the_largest_real_deck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Guard for the 1 MiB default request body limit (#388, D-091). A 1,000-card deck, far
+    # past a 40-card Sealed deck or a 100-card Commander deck, is about 118 KB.
+    user = make_user()
+    deck = make_deck(user_id=user.id)
+    cards = [
+        {"selected_card_id": str(uuid.uuid4()), "card_printing_id": str(uuid.uuid4())}
+        for _ in range(1_000)
+    ]
+    seen: dict[str, object] = {}
+
+    async def fake_save_profile_deck_cards(*args: object, **kwargs: object) -> ProfileDeckResult:
+        seen.update(kwargs)
+        return make_result(deck, card_count=len(cards))
+
+    monkeypatch.setattr(deck_services, "save_profile_deck_cards", fake_save_profile_deck_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).put(
+        f"/api/v1/profile/me/decks/{deck.id}/cards",
+        content=json.dumps({"cards": cards}),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 200, response.text
+    saved = seen["cards"]
+    assert isinstance(saved, list) and len(saved) == len(cards)
