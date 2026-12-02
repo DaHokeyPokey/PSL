@@ -601,6 +601,24 @@ export function requestUrl(input: RequestInfo | URL): URL {
   return new URL(rawUrl, "http://localhost");
 }
 
+export type HeldSave = { answer?: (response: Response) => void };
+
+// Serves baseFetch, but holds the save PUT to savePath until the test answers it.
+export function holdSave(
+  baseFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  savePath: string
+): HeldSave {
+  const save: HeldSave = {};
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "PUT" && requestUrl(input).pathname.endsWith(savePath)
+      ? new Promise<Response>((resolve) => {
+          save.answer = resolve;
+        })
+      : baseFetch(input, init)
+  ) as unknown as typeof fetch;
+  return save;
+}
+
 export function setSearchResponse(url: URL): Response {
   const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
   const limit = Number(url.searchParams.get("limit") ?? "25");

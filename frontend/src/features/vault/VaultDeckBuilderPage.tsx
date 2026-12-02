@@ -994,17 +994,29 @@ export function VaultDeckBuilderPage({
       return;
     }
 
+    const sentCards = activeDeck.cards;
+    // Cards changed while the save ran stay on the deck as unsaved changes.
+    const takeSavedDeck = (currentDeck: VaultDeck, savedDeck: VaultDeck) => {
+      if (currentDeck.cards === sentCards) {
+        return savedDeck;
+      }
+      // A Weekly Add save reset this deck (#335) and hands it to its reload, so it stays reset.
+      if (!currentDeck.isLoaded) {
+        return currentDeck;
+      }
+      return { ...savedDeck, cards: currentDeck.cards };
+    };
     setIsSavingDeck(true);
     setDeckError(null);
     setDeckSuccess(null);
     try {
-      const cards = saveDeckCardsFromDraft(activeDeck.cards.map(deckDraftCardFromDeckCard));
+      const cards = saveDeckCardsFromDraft(sentCards.map(deckDraftCardFromDeckCard));
       if (isSeasonWorkspace) {
         const detail = await saveSeasonDeckCards(seasonId!, activeDeck.deckId, cards);
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === activeDeck.deckId
-              ? seasonVaultDeckFromDetail(currentDeck, detail)
+              ? takeSavedDeck(currentDeck, seasonVaultDeckFromDetail(currentDeck, detail))
               : currentDeck
           )
         );
@@ -1013,7 +1025,7 @@ export function VaultDeckBuilderPage({
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === activeDeck.deckId
-              ? profileVaultDeckFromDetail(currentDeck, detail)
+              ? takeSavedDeck(currentDeck, profileVaultDeckFromDetail(currentDeck, detail))
               : currentDeck
           )
         );

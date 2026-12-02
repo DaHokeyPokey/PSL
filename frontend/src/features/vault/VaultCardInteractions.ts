@@ -269,10 +269,13 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     );
   }
 
-  function takeSavedVault(vault: ProfileVaultDetail) {
+  // With sent (the cards a save sent), cards changed while it ran stay as unsaved changes.
+  function takeSavedVault(vault: ProfileVaultDetail, sent?: OwnedVaultCard[]) {
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
-    setOwnedCards(nextOwnedCards);
+    setOwnedCards((currentOwnedCards) =>
+      sent === undefined || currentOwnedCards === sent ? nextOwnedCards : currentOwnedCards
+    );
     setSavedVaultVersion(vault.version);
     setIsWorkspaceVaultLoaded(true);
     setVaultSelectedCardIds([]);
@@ -280,10 +283,14 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
   }
 
   async function handleSaveVault() {
+    const sentOwnedCards = ownedCards;
     setIsSavingProfileVault(true);
     setProfileVaultError(null);
     try {
-      takeSavedVault(await saveProfileVault(profileVaultSaveItems(ownedCards), savedVaultVersion));
+      takeSavedVault(
+        await saveProfileVault(profileVaultSaveItems(sentOwnedCards), savedVaultVersion),
+        sentOwnedCards
+      );
     } catch (caught) {
       if (!(caught instanceof ApiClientError && caught.code === "profile_vault_stale")) {
         setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
