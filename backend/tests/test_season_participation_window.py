@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, date, datetime
 
 import pytest
 
 from app.modules.seasons.models import SeasonStatus
-from app.modules.seasons.shared import _season_participation_window_open
-from tests.support.season_api_fixtures import _season
+from app.modules.seasons.shared import (
+    _season_joining_open,
+    _season_participation_window_open,
+)
+from tests.support.season_api_fixtures import FakeSeasonSession, _season
 
 
 def _midday(day: date) -> datetime:
@@ -35,3 +39,47 @@ def test_regular_season_participation_closes_after_the_first_week_cutoff(
     )
 
     assert _season_participation_window_open(season, now=_midday(today)) is is_open
+
+
+# Three weeks past the 2026-06-05 week-1 cutoff of a season that starts 2026-06-01.
+AFTER_FIRST_WEEK = _midday(date(2026, 6, 25))
+
+
+@pytest.mark.parametrize(
+    ("catch_up_finished_at", "is_open"),
+    [
+        pytest.param(None, True, id="in-catch-up"),
+        pytest.param(datetime(2026, 6, 20, tzinfo=UTC), False, id="catch-up-finished"),
+    ],
+)
+def test_catch_up_keeps_participation_open_after_the_first_week_cutoff(
+    catch_up_finished_at: datetime | None, is_open: bool
+) -> None:
+    season = _season(
+        uuid.uuid4(),
+        uuid.uuid4(),
+        status=SeasonStatus.ACTIVE,
+        catch_up=True,
+        catch_up_finished_at=catch_up_finished_at,
+    )
+
+    assert _season_participation_window_open(season, now=AFTER_FIRST_WEEK) is is_open
+
+
+@pytest.mark.parametrize(
+    ("schedule_published", "is_open"),
+    [
+        pytest.param(False, True, id="no-regular-schedule"),
+        pytest.param(True, False, id="regular-schedule-published"),
+    ],
+)
+def test_catch_up_joining_closes_once_the_regular_schedule_is_published(
+    schedule_published: bool, is_open: bool
+) -> None:
+    season = _season(uuid.uuid4(), uuid.uuid4(), status=SeasonStatus.ACTIVE, catch_up=True)
+    # The only query is the published regular-schedule lookup.
+    db = FakeSeasonSession(execute_results=[[uuid.uuid4()] if schedule_published else []])
+
+    joining_open = asyncio.run(_season_joining_open(db, season=season, now=AFTER_FIRST_WEEK))
+
+    assert joining_open is is_open
