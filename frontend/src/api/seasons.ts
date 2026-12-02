@@ -425,6 +425,8 @@ export interface PlayoffMatch {
   loserUserId: string | null;
   winnerPlace: number | null;
   loserPlace: number | null;
+  agreedMatchTimeAt: string | null;
+  agreedMatchTimeSetByUserId: string | null;
 }
 
 export interface PlayoffBracket {
@@ -1723,7 +1725,9 @@ function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): Playof
     winnerUserId: readNullableString(match, "winner_user_id"),
     loserUserId: readNullableString(match, "loser_user_id"),
     winnerPlace: readNullableNumber(match, "winner_place"),
-    loserPlace: readNullableNumber(match, "loser_place")
+    loserPlace: readNullableNumber(match, "loser_place"),
+    agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id")
   };
 }
 

@@ -80,6 +80,8 @@ class PlayoffBracketResult:
     seeds: tuple[SeasonPlayoffSeed, ...]
     matches: tuple[SeasonPlayoffMatch, ...]
     warnings: tuple[str, ...] = ()
+    # The schedule matches the bracket links to, for their agreed times.
+    season_matches: tuple[SeasonMatch, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -636,6 +638,13 @@ def _sync_season_match_from_playoff_match(
         return
     if playoff_match.player_one_user_id is None or playoff_match.player_two_user_id is None:
         return
+    # A new pairing never agreed to the old one's time; a side swap keeps it.
+    if {playoff_match.player_one_user_id, playoff_match.player_two_user_id} != {
+        season_match.player_one_user_id,
+        season_match.player_two_user_id,
+    }:
+        season_match.agreed_match_time_at = None
+        season_match.agreed_match_time_set_by_user_id = None
     season_match.player_one_participant_id = playoff_match.player_one_participant_id
     season_match.player_two_participant_id = playoff_match.player_two_participant_id
     season_match.player_one_user_id = playoff_match.player_one_user_id
@@ -993,6 +1002,7 @@ async def get_playoff_bracket(
         schedule=schedule,
         seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
         matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+        season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
     )
 
 
@@ -1034,6 +1044,7 @@ async def get_playoff_bracket_by_id(
         schedule=schedule,
         seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
         matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+        season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
     )
 
 
@@ -1161,6 +1172,7 @@ async def adjust_draft_playoff_seeds(
             schedule=schedule,
             seeds=tuple(sorted(seeds, key=lambda seed: seed.seed_number)),
             matches=tuple(sorted(playoff_matches, key=lambda match: match.match_number)),
+            season_matches=tuple(season_match_by_id.values()),
         )
     except Exception:
         await db.rollback()
@@ -1254,6 +1266,7 @@ async def publish_playoff_bracket(
             schedule=schedule,
             seeds=seeds,
             matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+            season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
         )
     except Exception:
         await db.rollback()
@@ -1541,6 +1554,7 @@ async def finalize_playoff_bracket(
             ),
             seeds=seeds,
             matches=matches,
+            season_matches=await _load_schedule_matches(db, schedule_id=bracket.schedule_id),
         )
     except Exception:
         await db.rollback()
@@ -1621,6 +1635,7 @@ async def reopen_playoff_bracket(
             schedule=schedule,
             seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
             matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+            season_matches=playoff_matches,
         )
     except Exception:
         await db.rollback()

@@ -468,8 +468,8 @@ function scheduleMatchFromPlayoffMatch(
   participants: SeasonParticipant[]
 ): ScheduleMatch {
   return {
-    agreedMatchTimeAt: null,
-    agreedMatchTimeSetByUserId: null,
+    agreedMatchTimeAt: match.agreedMatchTimeAt,
+    agreedMatchTimeSetByUserId: match.agreedMatchTimeSetByUserId,
     byePlayer: null,
     id: match.matchId ?? match.id,
     isBye: false,

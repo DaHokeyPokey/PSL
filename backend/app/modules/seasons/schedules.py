@@ -513,19 +513,30 @@ async def _load_match(
     db: ScheduleDbSession,
     *,
     season_id: uuid.UUID,
-    schedule_id: uuid.UUID,
+    schedule_id: uuid.UUID | None,
     match_id: uuid.UUID,
     for_update: bool = False,
 ) -> SeasonMatch | None:
     statement = select(SeasonMatch).where(
         SeasonMatch.id == match_id,
         SeasonMatch.season_id == season_id,
-        SeasonMatch.schedule_id == schedule_id,
     )
+    # None looks the match up in any of the season's schedules.
+    if schedule_id is not None:
+        statement = statement.where(SeasonMatch.schedule_id == schedule_id)
     if for_update:
         statement = statement.with_for_update()
     result = await db.execute(statement)
     return cast(SeasonMatch | None, result.scalars().first())
+
+
+async def _load_schedule_by_id(
+    db: ScheduleDbSession,
+    *,
+    schedule_id: uuid.UUID,
+) -> SeasonSchedule | None:
+    result = await db.execute(select(SeasonSchedule).where(SeasonSchedule.id == schedule_id))
+    return cast(SeasonSchedule | None, result.scalars().first())
 
 
 async def _load_round_by_number(
@@ -1720,23 +1731,21 @@ async def set_agreed_match_time(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
-        schedule = await _load_schedule_by_status(
-            db,
-            season_id=season.id,
-            status=SeasonScheduleStatus.PUBLISHED,
-        )
-        if schedule is None:
-            raise ScheduleNotFoundError()
+        # Regular-season and playoff matches alike, once their own schedule is published.
         match = await _load_match(
             db,
             season_id=season.id,
-            schedule_id=schedule.id,
+            schedule_id=None,
             match_id=match_id,
             for_update=True,
         )
         if match is None:
             raise ScheduleNotFoundError()
-        if match.is_bye:
+        schedule = await _load_schedule_by_id(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ScheduleNotFoundError()
+        # A playoff match still waiting for a player is refused like a bye.
+        if match.is_bye or match.player_one_user_id is None or match.player_two_user_id is None:
             raise ScheduleValidationError(("bye_not_editable_as_match",))
 
         if (

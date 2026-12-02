@@ -2904,6 +2904,10 @@ export interface components {
         PlayoffGenerateRequest: Record<string, never>;
         /** PlayoffMatchResponse */
         PlayoffMatchResponse: {
+            /** Agreed Match Time At */
+            agreed_match_time_at: string | null;
+            /** Agreed Match Time Set By User Id */
+            agreed_match_time_set_by_user_id: string | null;
             /** Bracket Stage */
             bracket_stage: string;
             /**
