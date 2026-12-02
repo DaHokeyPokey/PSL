@@ -210,7 +210,7 @@ class ProfileSeasonProgress:
     trend: tuple[ProfileSeasonTrendPoint, ...] = ()
     # Playoffs and forfeits count; forfeit games do not.
     record: SeasonDeckStats = SeasonDeckStats()
-    # The deck on the player's latest submission this season.
+    # The deck on the player's latest submission this season; None when it names none.
     current_deck: ProfileCurrentDeck | None = None
     # None when the season has no sets.
     pool_progress: ProfilePoolProgress | None = None
@@ -731,13 +731,15 @@ async def _load_current_deck(
     season_id: uuid.UUID,
     counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
 ) -> ProfileCurrentDeck | None:
-    """The deck on the player's latest submission this season that names one.
+    """The deck on the player's latest submission this season.
 
-    Its record is #253's deck stats: the deck's counted matches.
+    None when that submission names no deck (a deck is optional) or its deck is gone: an
+    older submission's deck is never shown. Its record is #253's deck stats: the deck's
+    counted matches.
     """
     result = await db.execute(
-        select(SeasonDeck.id, SeasonDeck.name)
-        .join(SeasonResultSubmission, SeasonResultSubmission.season_deck_id == SeasonDeck.id)
+        select(SeasonResultSubmission.season_deck_id, SeasonDeck.name)
+        .outerjoin(SeasonDeck, SeasonDeck.id == SeasonResultSubmission.season_deck_id)
         .where(
             SeasonResultSubmission.user_id == user_id,
             SeasonResultSubmission.season_id == season_id,
@@ -745,10 +747,12 @@ async def _load_current_deck(
         .order_by(SeasonResultSubmission.submitted_at.desc())
         .limit(1)
     )
-    rows = cast(list[tuple[uuid.UUID, str]], result.all())
+    rows = cast(list[tuple[uuid.UUID | None, str | None]], result.all())
     if not rows:
         return None
     deck_id, name = rows[0]
+    if deck_id is None or name is None:
+        return None
     return ProfileCurrentDeck(
         deck_id=deck_id,
         name=name,

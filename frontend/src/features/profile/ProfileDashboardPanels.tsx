@@ -451,7 +451,7 @@ export function DashboardSeasonProgress({
             <DeckRecordStats stats={deck.stats} />
           </div>
         ) : (
-          <DashboardEmpty>No deck submitted this season yet.</DashboardEmpty>
+          <DashboardEmpty>Shown when your latest submitted result names a deck.</DashboardEmpty>
         )}
       </div>
     </>

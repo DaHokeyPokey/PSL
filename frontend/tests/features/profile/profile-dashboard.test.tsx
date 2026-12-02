@@ -540,7 +540,7 @@ describe("profile dashboard panels", () => {
     expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("—");
     expect(screen.getByText("No played weeks yet.")).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.getByText("No deck submitted this season yet.")).toBeTruthy();
+    expect(screen.getByText("Shown when your latest submitted result names a deck.")).toBeTruthy();
     expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe("0 of 281 cards");
     unmount();
 
@@ -554,6 +554,25 @@ describe("profile dashboard panels", () => {
     expect(screen.getByText("No matches scheduled yet.")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe("—");
+  });
+
+  it("shows no current deck when the latest submitted result names none", () => {
+    renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{
+          ...WEEK_ONE_PROGRESS,
+          matches: [seasonMatch({ result: "W", gameWins: 2, gameLosses: 0, deckName: null })]
+        }}
+        seasonId="season-1"
+      />
+    );
+
+    const deck = screen
+      .getByRole("heading", { name: "Current Deck" })
+      .closest(".psl-profile-panel-section") as HTMLElement;
+    // A deck is optional on a result, so a played season can have no current deck.
+    expect(within(deck).getByText("Shown when your latest submitted result names a deck.")).toBeTruthy();
+    expect(within(deck).queryByText(/No deck submitted/)).toBeNull();
   });
 
   it("shows no trend or history for a new player", () => {

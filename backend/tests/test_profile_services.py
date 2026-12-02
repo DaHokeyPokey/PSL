@@ -2159,7 +2159,7 @@ def _world_result(
 def _world_submission(
     world: SimpleNamespace,
     result: SeasonMatchResult,
-    deck: SeasonDeck,
+    deck: SeasonDeck | None,
     submitted_at: datetime,
 ) -> SeasonResultSubmission:
     return SeasonResultSubmission(
@@ -2171,8 +2171,8 @@ def _world_submission(
         winner_user_id=result.winner_user_id,
         player_one_game_wins=result.player_one_game_wins,
         player_two_game_wins=result.player_two_game_wins,
-        season_deck_id=deck.id,
-        season_deck_name=deck.name,
+        season_deck_id=deck.id if deck is not None else None,
+        season_deck_name=deck.name if deck is not None else None,
         submitted_at=submitted_at,
     )
 
@@ -2312,7 +2312,7 @@ def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() ->
 
 def test_current_season_progress_in_week_one_lists_the_upcoming_weeks_with_no_results() -> None:
     world = _season_progress_world()
-    me, weeks = world.me, world.weeks
+    weeks = world.weeks
     week_one = _world_match(world, weeks[0], world.ash)
     week_two = _world_bye(world, weeks[1])
     _store_rows(world, week_one, week_two)
@@ -2336,18 +2336,84 @@ def test_current_season_progress_in_week_one_lists_the_upcoming_weeks_with_no_re
         owned_card_names=2, total_card_names=4
     )
 
-    # A played week reads with the same statements: never one per match or week.
-    statements = world.db.statement_count
-    deck = _season_deck(season_id=world.season.id, user_id=me.id, name="Izzet Tempo")
-    _store_rows(world, deck)
-    result = _world_result(world, week_one, winner=me, games=(2, 0))
+
+def _season_progress_statement_count(world: SimpleNamespace) -> int:
+    world.db.statement_count = 0
+    asyncio.run(
+        profile_dashboard.build_season_progress(
+            cast(profile_services.ProfileDbSession, world.db),
+            user_id=world.me.id,
+            season=world.season,
+        )
+    )
+    return cast(int, world.db.statement_count)
+
+
+def test_current_season_progress_runs_the_same_statements_for_one_match_or_a_season() -> None:
+    one_match = _season_progress_world()
+    _store_rows(one_match, _world_match(one_match, one_match.weeks[0], one_match.ash))
+
+    season = _season_progress_world()
+    me = season.me
+    deck = _season_deck(season_id=season.season.id, user_id=me.id, name="Izzet Tempo")
+    opponents = (season.ash, season.bree, None, season.cole, season.dana)
+    matches = [
+        _world_bye(season, week) if opponent is None else _world_match(season, week, opponent)
+        for week, opponent in zip(season.weeks, opponents, strict=True)
+    ]
+    semifinal = _world_match(season, season.semifinal, season.ash)
+    played = [match for match in matches if not match.is_bye] + [semifinal]
+    _store_rows(season, deck, *matches, semifinal)
+    results = [_world_result(season, match, winner=me, games=(2, 1)) for match in played]
+    _store_rows(season, *results)
     _store_rows(
-        world, result, _world_submission(world, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC))
+        season,
+        *(
+            _world_submission(
+                season, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC) + timedelta(weeks=number)
+            )
+            for number, result in enumerate(results)
+        ),
     )
 
-    played = _build_world_current_season(world, now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC))
+    one_match_statements = _season_progress_statement_count(one_match)
+    season_statements = _season_progress_statement_count(season)
 
-    assert world.db.statement_count == statements
-    assert played.season_progress is not None
-    assert played.season_progress.current_deck is not None
-    assert played.season_progress.trend[0].match_win_rate == "100%"
+    # Never one statement per match or week: match records, counted matches, season matches,
+    # current deck, season set ids, owned names and total names.
+    assert one_match_statements == season_statements == 7
+    progress = asyncio.run(
+        profile_dashboard.build_season_progress(
+            cast(profile_services.ProfileDbSession, season.db), user_id=me.id, season=season.season
+        )
+    )
+    assert len(progress.matches) == 6
+    assert len(progress.trend) == 5
+
+
+def test_current_deck_is_empty_when_the_latest_submission_names_no_deck() -> None:
+    world = _season_progress_world()
+    me, weeks = world.me, world.weeks
+    izzet = _season_deck(season_id=world.season.id, user_id=me.id, name="Izzet Tempo")
+    week_one = _world_match(world, weeks[0], world.ash)
+    week_two = _world_match(world, weeks[1], world.bree)
+    _store_rows(world, izzet, week_one, week_two)
+    week_one_result = _world_result(world, week_one, winner=me, games=(2, 0))
+    week_two_result = _world_result(world, week_two, winner=me, games=(2, 1))
+    _store_rows(
+        world,
+        week_one_result,
+        week_two_result,
+        _world_submission(world, week_one_result, izzet, datetime(2026, 6, 6, 20, tzinfo=UTC)),
+        # A deck is optional, and the newer result names none.
+        _world_submission(world, week_two_result, None, datetime(2026, 6, 13, 20, tzinfo=UTC)),
+    )
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC))
+
+    progress = summary.season_progress
+    assert progress is not None
+    # Not the older submission's deck.
+    assert progress.current_deck is None
+    # Each week keeps the deck its own result named.
+    assert [row.deck_name for row in progress.matches] == ["Izzet Tempo", None]

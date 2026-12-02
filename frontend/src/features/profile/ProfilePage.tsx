@@ -931,6 +931,12 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
           <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
           <LeagueStat label="Packs Remaining" value={summary.packsRemaining ?? "Not available"} />
         </dl>
+        {progress?.trend.some((point) => point.isPlayoff) ? (
+          <p className="psl-profile-dashboard-note">
+            Record, standing and win rate count the regular season; game record, streak and trend include
+            playoffs.
+          </p>
+        ) : null}
       </div>
     </article>
   );

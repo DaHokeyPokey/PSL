@@ -206,6 +206,80 @@ function renderProfileShell() {
   );
 }
 
+function seasonTrendPoint(roundLabel: string, isPlayoff: boolean, matchWins: number) {
+  return {
+    round_label: roundLabel,
+    is_playoff: isPlayoff,
+    match_wins: matchWins,
+    match_losses: 0,
+    match_win_rate: "100%",
+    game_wins: matchWins * 2,
+    game_losses: 0,
+    is_forfeit: false
+  };
+}
+
+function mockSeasonProgressProfile(trend: ReturnType<typeof seasonTrendPoint>[]) {
+  const stats = {
+    matches_played: 4,
+    match_wins: 3,
+    match_losses: 1,
+    game_wins: 5,
+    game_losses: 3,
+    match_win_rate: "75%",
+    game_win_rate: "63%",
+    last_played_at: null
+  };
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+
+    if (url === "/api/v1/auth/me" && method === "GET") {
+      return verifiedUserResponse();
+    }
+
+    if (url === "/api/v1/profile/me" && method === "GET") {
+      return profileResponse({
+        currentSeason: {
+          state: "current",
+          season_id: "season-1",
+          season_name: "League Season Alpha",
+          current_record: "2-1",
+          current_win_rate: "67%",
+          opponent: null,
+          season_progress: {
+            matches: [
+              {
+                match_id: "match-1",
+                round_label: "Week 1",
+                is_playoff: false,
+                is_bye: false,
+                opponent_display_name: "Ember Mage",
+                result: "W",
+                is_forfeit: false,
+                game_wins: 2,
+                game_losses: 1,
+                deck_name: "Izzet Tempo"
+              }
+            ],
+            current_streak_result: "W",
+            current_streak: 3,
+            trend,
+            record: stats,
+            current_deck: null,
+            pool_progress: { owned_card_names: 120, total_card_names: 281 }
+          }
+        }
+      });
+    }
+
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  }) as unknown as typeof fetch;
+}
+
+const SCOPE_NOTE =
+  "Record, standing and win rate count the regular season; game record, streak and trend include playoffs.";
+
 function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
   const location = useLocation();
 
@@ -931,61 +1005,7 @@ describe("AppShell", () => {
   });
 
   it("shows the game record next to the record, then this season's progress", async () => {
-    const stats = {
-      matches_played: 4,
-      match_wins: 3,
-      match_losses: 1,
-      game_wins: 5,
-      game_losses: 3,
-      match_win_rate: "75%",
-      game_win_rate: "63%",
-      last_played_at: null
-    };
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-
-      if (url === "/api/v1/auth/me" && method === "GET") {
-        return verifiedUserResponse();
-      }
-
-      if (url === "/api/v1/profile/me" && method === "GET") {
-        return profileResponse({
-          currentSeason: {
-            state: "current",
-            season_id: "season-1",
-            season_name: "League Season Alpha",
-            current_record: "2-1",
-            current_win_rate: "67%",
-            opponent: null,
-            season_progress: {
-              matches: [
-                {
-                  match_id: "match-1",
-                  round_label: "Week 1",
-                  is_playoff: false,
-                  is_bye: false,
-                  opponent_display_name: "Ember Mage",
-                  result: "W",
-                  is_forfeit: false,
-                  game_wins: 2,
-                  game_losses: 1,
-                  deck_name: "Izzet Tempo"
-                }
-              ],
-              current_streak_result: "W",
-              current_streak: 3,
-              trend: [],
-              record: stats,
-              current_deck: null,
-              pool_progress: { owned_card_names: 120, total_card_names: 281 }
-            }
-          }
-        });
-      }
-
-      throw new Error(`Unexpected request: ${method} ${url}`);
-    }) as unknown as typeof fetch;
+    mockSeasonProgressProfile([seasonTrendPoint("Week 1", false, 1)]);
 
     renderProfileShell();
 
@@ -1000,6 +1020,28 @@ describe("AppShell", () => {
       "/seasons/season-1/matches/match-1"
     );
     expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("W3");
+    // Regular season only: every tile counts the same matches, so there is nothing to label.
+    expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
+  });
+
+  it("labels the two scopes once a playoff match counts", async () => {
+    mockSeasonProgressProfile([
+      seasonTrendPoint("Week 1", false, 1),
+      seasonTrendPoint("Semifinal", true, 2)
+    ]);
+
+    renderProfileShell();
+
+    const gameRecord = await screen.findByText("Game Record");
+    const note = screen.getByText(SCOPE_NOTE);
+    // Next to the tiles it explains, which keep their labels and values.
+    expect(note.closest(".psl-profile-current-season-details")).toBe(
+      gameRecord.closest(".psl-profile-current-season-details")
+    );
+    expect(gameRecord.nextElementSibling?.textContent).toBe("5-3");
+    const record = gameRecord.closest(".psl-profile-league-stat")?.previousElementSibling;
+    expect(record?.querySelector("dt")?.textContent).toBe("Record");
+    expect(record?.querySelector("dd")?.textContent).toBe("2-1");
   });
 
   it("keeps role-specific portal links out of the demo top navbar", async () => {
