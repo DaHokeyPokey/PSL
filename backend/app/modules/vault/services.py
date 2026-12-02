@@ -1133,7 +1133,7 @@ async def _fit_owner_season_decks_to_pool(
     """
     if season.status is SeasonStatus.ARCHIVED:
         return ()
-    # Every caller holds it already, except a Weekly Add save that changed nothing.
+    # Every caller holds it already; taking it again in the same transaction is harmless.
     await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
     result = await db.execute(
         select(SeasonDeck, SeasonDeckCard, CardPrinting)
@@ -1473,6 +1473,9 @@ async def upsert_weekly_submission(
             week_number=week_number,
             timestamp=timestamp,
         )
+        # Before reading the saved picks, so two saves at once never diff against the same
+        # ones and record the change twice (#405).
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         desired: dict[tuple[uuid.UUID, CardFinish], int] = {}
         for item in items:
             quantity = int(cast(int, item["quantity"]))
@@ -1494,9 +1497,8 @@ async def upsert_weekly_submission(
         ]
         changed_card_ids = {card_id for (card_id, _), delta in deltas if delta != 0}
         if len(changed_card_ids) > 1:
-            # The Season (share, above), then the owner intake lock, as a single intake takes
-            # it before its Vault row, then the Vault rows in id order.
-            await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
+            # The Season (share) and the owner intake lock are held from above, as a single
+            # intake takes them before its Vault row; then the Vault rows in id order.
             await _lock_profile_vault_entries(
                 db,
                 ProfileVaultEntry.user_id == actor_user_id,
