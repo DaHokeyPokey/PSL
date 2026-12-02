@@ -42,7 +42,7 @@ from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
 
 if TYPE_CHECKING:
-    from app.modules.profile.dashboard import ProfileDashboard
+    from app.modules.profile.dashboard import ProfileDashboard, ProfileSeasonProgress
 
 PROFILE_AVATAR_MAX_BYTES = avatars.PROFILE_AVATAR_MAX_BYTES
 PROFILE_AVATAR_MAX_DIMENSION = avatars.PROFILE_AVATAR_MAX_DIMENSION
@@ -101,6 +101,8 @@ class CurrentSeasonSummary:
     opponent: ProfileOpponentSummary | None = None
     has_bye: bool = False
     message: str | None = None
+    # Only for a player in the current season.
+    season_progress: ProfileSeasonProgress | None = None
 
 
 @dataclass(frozen=True)
@@ -588,6 +590,9 @@ async def _build_current_season(
     actor_global_roles: tuple[GlobalRole, ...] = (),
     now: datetime | None = None,
 ) -> CurrentSeasonSummary:
+    # Imported here: the dashboard reads deck stats, and decks/services imports this module.
+    from app.modules.profile.dashboard import build_season_progress
+
     actor_is_admin = GlobalRole.ADMIN in actor_global_roles
     season = await _load_active_season(db)
     if season is None:
@@ -674,6 +679,7 @@ async def _build_current_season(
         packs_remaining=None,
         opponent=opponent,
         has_bye=has_bye,
+        season_progress=await build_season_progress(db, user_id=user_id, season=season),
     )
 
 

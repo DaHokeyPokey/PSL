@@ -192,6 +192,134 @@ describe("profile API", () => {
     expect(profile.currentSeason).toMatchObject({ hasBye: true, opponent: null });
   });
 
+  it("normalizes the current season's matches, streak, trend, deck and pool progress", async () => {
+    const stats = {
+      matches_played: 2,
+      match_wins: 1,
+      match_losses: 1,
+      game_wins: 3,
+      game_losses: 2,
+      match_win_rate: "50%",
+      game_win_rate: "60%",
+      last_played_at: null
+    };
+    const envelope = profileEnvelope() as { profile: { current_season: Record<string, unknown> } };
+    Object.assign(envelope.profile.current_season, {
+      season_progress: {
+        matches: [
+          {
+            match_id: "match-1",
+            round_label: "Week 1",
+            is_playoff: false,
+            is_bye: false,
+            opponent_display_name: "Ember Mage",
+            result: "L",
+            is_forfeit: false,
+            game_wins: 1,
+            game_losses: 2,
+            deck_name: "Izzet Tempo"
+          },
+          {
+            match_id: "match-2",
+            round_label: "Week 2",
+            is_playoff: false,
+            is_bye: true,
+            opponent_display_name: null,
+            result: null,
+            is_forfeit: false,
+            game_wins: null,
+            game_losses: null,
+            deck_name: null
+          }
+        ],
+        current_streak_result: "L",
+        current_streak: 1,
+        trend: [
+          {
+            round_label: "Week 1",
+            is_playoff: false,
+            match_wins: 0,
+            match_losses: 1,
+            match_win_rate: "0%",
+            game_wins: 1,
+            game_losses: 2,
+            is_forfeit: false
+          }
+        ],
+        record: stats,
+        current_deck: { deck_id: "deck-1", name: "Izzet Tempo", stats },
+        pool_progress: { owned_card_names: 120, total_card_names: 281 }
+      }
+    });
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    const normalizedStats = {
+      matchesPlayed: 2,
+      matchWins: 1,
+      matchLosses: 1,
+      gameWins: 3,
+      gameLosses: 2,
+      matchWinRate: "50%",
+      gameWinRate: "60%",
+      lastPlayedAt: null
+    };
+    expect(profile.currentSeason.seasonProgress).toEqual({
+      matches: [
+        {
+          matchId: "match-1",
+          roundLabel: "Week 1",
+          isPlayoff: false,
+          isBye: false,
+          opponentDisplayName: "Ember Mage",
+          result: "L",
+          isForfeit: false,
+          gameWins: 1,
+          gameLosses: 2,
+          deckName: "Izzet Tempo"
+        },
+        {
+          matchId: "match-2",
+          roundLabel: "Week 2",
+          isPlayoff: false,
+          isBye: true,
+          opponentDisplayName: null,
+          result: null,
+          isForfeit: false,
+          gameWins: null,
+          gameLosses: null,
+          deckName: null
+        }
+      ],
+      currentStreakResult: "L",
+      currentStreak: 1,
+      trend: [
+        {
+          roundLabel: "Week 1",
+          isPlayoff: false,
+          matchWins: 0,
+          matchLosses: 1,
+          matchWinRate: "0%",
+          gameWins: 1,
+          gameLosses: 2,
+          isForfeit: false
+        }
+      ],
+      record: normalizedStats,
+      currentDeck: { deckId: "deck-1", name: "Izzet Tempo", stats: normalizedStats },
+      poolProgress: { ownedCardNames: 120, totalCardNames: 281 }
+    });
+  });
+
+  it("reads no season progress for a season the player does not play", async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    expect(profile.currentSeason.seasonProgress).toBeNull();
+  });
+
   it("normalizes the dashboard's streak, matches, history, insights and deck spotlight", async () => {
     const envelope = profileEnvelope() as { profile: Record<string, unknown> };
     Object.assign(envelope.profile, {

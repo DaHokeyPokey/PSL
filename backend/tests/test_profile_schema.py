@@ -103,6 +103,137 @@ def test_profile_current_season_response_says_when_the_player_has_a_bye() -> Non
     assert ProfileCurrentSeasonResponse.from_summary(no_season).has_bye is False
 
 
+def test_profile_current_season_response_serializes_the_season_progress() -> None:
+    match_id, bye_id, deck_id = (uuid.uuid4() for _ in range(3))
+    record = profile_dashboard.ProfileMatchRecord(
+        match_id=match_id,
+        season_id=uuid.uuid4(),
+        season_name="Spring League",
+        round_label="Week 1",
+        is_playoff=False,
+        opponent_user_id=uuid.uuid4(),
+        opponent_display_name="Rival",
+        won=True,
+        is_forfeit=False,
+        game_wins=2,
+        game_losses=1,
+    )
+    week_one = SeasonDeckStats(match_wins=1, game_wins=2, game_losses=1)
+    progress = profile_dashboard.ProfileSeasonProgress(
+        matches=(
+            profile_dashboard.ProfileSeasonMatch(
+                match_id=match_id,
+                round_label="Week 1",
+                is_playoff=False,
+                is_bye=False,
+                opponent_display_name="Rival",
+                record=record,
+                deck_name="Main",
+            ),
+            profile_dashboard.ProfileSeasonMatch(
+                match_id=bye_id,
+                round_label="Week 2",
+                is_playoff=False,
+                is_bye=True,
+                opponent_display_name=None,
+                record=None,
+                deck_name=None,
+            ),
+        ),
+        streak=profile_dashboard.ProfileStreakSummary(
+            recent_results=("W",),
+            current_streak_result="W",
+            current_streak=1,
+            best_win_streak=1,
+        ),
+        trend=(
+            profile_dashboard.ProfileSeasonTrendPoint(
+                round_label="Week 1",
+                is_playoff=False,
+                match_wins=1,
+                match_losses=0,
+                game_wins=2,
+                game_losses=1,
+                is_forfeit=False,
+            ),
+        ),
+        record=week_one,
+        current_deck=profile_dashboard.ProfileCurrentDeck(
+            deck_id=deck_id, name="Main", stats=week_one
+        ),
+        pool_progress=profile_dashboard.ProfilePoolProgress(
+            owned_card_names=12, total_card_names=281
+        ),
+    )
+    stats = {
+        "matches_played": 1,
+        "match_wins": 1,
+        "match_losses": 0,
+        "game_wins": 2,
+        "game_losses": 1,
+        "match_win_rate": "100%",
+        "game_win_rate": "67%",
+        "last_played_at": None,
+    }
+
+    body = ProfileCurrentSeasonResponse.from_summary(
+        profile_services.CurrentSeasonSummary(state="current", season_progress=progress)
+    ).model_dump(mode="json")
+
+    assert body["season_progress"] == {
+        "matches": [
+            {
+                "match_id": str(match_id),
+                "round_label": "Week 1",
+                "is_playoff": False,
+                "is_bye": False,
+                "opponent_display_name": "Rival",
+                "result": "W",
+                "is_forfeit": False,
+                "game_wins": 2,
+                "game_losses": 1,
+                "deck_name": "Main",
+            },
+            {
+                "match_id": str(bye_id),
+                "round_label": "Week 2",
+                "is_playoff": False,
+                "is_bye": True,
+                "opponent_display_name": None,
+                "result": None,
+                "is_forfeit": False,
+                "game_wins": None,
+                "game_losses": None,
+                "deck_name": None,
+            },
+        ],
+        "current_streak_result": "W",
+        "current_streak": 1,
+        "trend": [
+            {
+                "round_label": "Week 1",
+                "is_playoff": False,
+                "match_wins": 1,
+                "match_losses": 0,
+                "match_win_rate": "100%",
+                "game_wins": 2,
+                "game_losses": 1,
+                "is_forfeit": False,
+            }
+        ],
+        "record": stats,
+        "current_deck": {"deck_id": str(deck_id), "name": "Main", "stats": stats},
+        "pool_progress": {"owned_card_names": 12, "total_card_names": 281},
+    }
+    # The upcoming, not-participating and no-season states have none.
+    for summary in (
+        profile_services.CurrentSeasonSummary(state="upcoming"),
+        profile_services.CurrentSeasonSummary(state="not_participating"),
+        profile_services.CurrentSeasonSummary(state="none"),
+    ):
+        assert ProfileCurrentSeasonResponse.from_summary(summary).season_progress is None
+
+
 def test_profile_response_serializes_the_dashboard() -> None:
     season_id, match_id, deck_id, rival_id = (uuid.uuid4() for _ in range(4))
     set_record = ScryfallSet(

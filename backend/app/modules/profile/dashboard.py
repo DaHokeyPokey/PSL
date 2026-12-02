@@ -1,5 +1,5 @@
 """The profile dashboard (#260): streak, recent matches, season history, league insights and the
-deck spotlight, across all the player's seasons.
+deck spotlight, across all the player's seasons. Also the current season's progress (#261).
 
 Counting follows standings and #253: only resolved results count and playoff matches count;
 forfeits count in records and streaks but not in deck stats. A fixed set of queries across
@@ -12,12 +12,14 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Literal, cast
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks.models import SeasonDeck
 from app.modules.decks.services import (
     SeasonDeckMatch,
     SeasonDeckStats,
@@ -31,10 +33,12 @@ from app.modules.seasons.models import (
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
     SeasonPlayoffSeed,
+    SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleKind,
@@ -43,6 +47,8 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.standings import build_regular_season_standings, is_standings_participant
 from app.modules.users.models import User
+from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.services import _load_allowed_season_set_ids
 
 MatchOutcome = Literal["W", "L"]
 ColorCode = Literal["W", "U", "B", "R", "G", "C"]
@@ -144,12 +150,81 @@ class ProfileDashboard:
     deck_spotlight: ProfileDeckSpotlight | None = None
 
 
+@dataclass(frozen=True)
+class ProfileSeasonMatch:
+    """One of the player's matches this season, played or still to come."""
+
+    match_id: uuid.UUID
+    # The regular-season week or the playoff round, as the schedule names it.
+    round_label: str
+    is_playoff: bool
+    is_bye: bool
+    # None for a bye.
+    opponent_display_name: str | None
+    # None until the result counts.
+    record: ProfileMatchRecord | None
+    # None for a forfeit, or when the player named no deck.
+    deck_name: str | None
+
+
+@dataclass(frozen=True)
+class ProfileSeasonTrendPoint:
+    """The season's match record after a played week, with that week's games."""
+
+    round_label: str
+    is_playoff: bool
+    match_wins: int
+    match_losses: int
+    # A forfeit plays no games.
+    game_wins: int
+    game_losses: int
+    is_forfeit: bool
+
+    @property
+    def match_win_rate(self) -> str:
+        return _format_win_rate(self.match_wins, self.match_losses)
+
+
+@dataclass(frozen=True)
+class ProfileCurrentDeck:
+    deck_id: uuid.UUID
+    name: str
+    stats: SeasonDeckStats
+
+
+@dataclass(frozen=True)
+class ProfilePoolProgress:
+    # Distinct card names, so variant printings count once.
+    owned_card_names: int
+    total_card_names: int
+
+
+@dataclass(frozen=True)
+class ProfileSeasonProgress:
+    """The player's current season so far (#261)."""
+
+    # Regular weeks then playoff rounds, oldest first.
+    matches: tuple[ProfileSeasonMatch, ...] = ()
+    streak: ProfileStreakSummary = ProfileStreakSummary()
+    # One point per played week, oldest first.
+    trend: tuple[ProfileSeasonTrendPoint, ...] = ()
+    # Playoffs and forfeits count; forfeit games do not.
+    record: SeasonDeckStats = SeasonDeckStats()
+    # The deck on the player's latest submission this season.
+    current_deck: ProfileCurrentDeck | None = None
+    # None when the season has no sets.
+    pool_progress: ProfilePoolProgress | None = None
+
+
 async def _load_match_records(
     db: ProfileDbSession,
-    *,
+    *conditions: ColumnElement[bool],
     user_id: uuid.UUID,
 ) -> list[ProfileMatchRecord]:
-    """Every season's resolved results for the player, in the order they were played."""
+    """Every season's resolved results for the player, in the order they were played.
+
+    The conditions narrow the matches, such as to one season.
+    """
     player_one = aliased(SeasonParticipant)
     player_two = aliased(SeasonParticipant)
     opponent = aliased(User)
@@ -187,6 +262,7 @@ async def _load_match_records(
                 (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
             ),
             SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            *conditions,
         )
         .order_by(
             Season.season_start_date.asc(),
@@ -571,14 +647,204 @@ async def build_profile_dashboard(
     )
 
 
+async def _load_season_matches(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+) -> list[tuple[uuid.UUID, bool, str, SeasonScheduleKind, str | None, str | None]]:
+    """The player's matches and byes on the season's published schedules, oldest first.
+
+    A playoff round without an opponent yet has no match, so it is not here.
+    """
+    opponent = aliased(User)
+    opponent_user_id = case(
+        (SeasonMatch.player_one_user_id == user_id, SeasonMatch.player_two_user_id),
+        else_=SeasonMatch.player_one_user_id,
+    )
+    result = await db.execute(
+        select(
+            SeasonMatch.id,
+            SeasonMatch.is_bye,
+            SeasonScheduleRound.label,
+            SeasonSchedule.kind,
+            # The name columns only; the opponent's account row stays unloaded.
+            opponent.display_name,
+            opponent.username,
+        )
+        .join(SeasonSchedule, SeasonSchedule.id == SeasonMatch.schedule_id)
+        .join(SeasonScheduleRound, SeasonScheduleRound.id == SeasonMatch.round_id)
+        # A bye has no opponent.
+        .outerjoin(opponent, opponent.id == opponent_user_id)
+        .where(
+            SeasonMatch.season_id == season_id,
+            or_(
+                SeasonMatch.player_one_user_id == user_id,
+                SeasonMatch.player_two_user_id == user_id,
+                SeasonMatch.bye_user_id == user_id,
+            ),
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            # A cancelled match will not be played.
+            SeasonMatch.status != SeasonMatchStatus.CANCELLED,
+        )
+        .order_by(
+            # Playoff rounds restart at 1, so the regular season comes first.
+            case((SeasonSchedule.kind == SeasonScheduleKind.PLAYOFF, 1), else_=0),
+            SeasonScheduleRound.round_number.asc(),
+        )
+    )
+    return cast(
+        list[tuple[uuid.UUID, bool, str, SeasonScheduleKind, str | None, str | None]],
+        result.all(),
+    )
+
+
+def _season_trend(records: Sequence[ProfileMatchRecord]) -> tuple[ProfileSeasonTrendPoint, ...]:
+    """The season's match record after each played week, from records in the order played."""
+    points: list[ProfileSeasonTrendPoint] = []
+    match_wins = match_losses = 0
+    for (is_playoff, round_label), week in groupby(
+        records, key=lambda record: (record.is_playoff, record.round_label)
+    ):
+        week_records = list(week)
+        week_record = _season_record(week_records)
+        match_wins += week_record.match_wins
+        match_losses += week_record.match_losses
+        points.append(
+            ProfileSeasonTrendPoint(
+                round_label=round_label,
+                is_playoff=is_playoff,
+                match_wins=match_wins,
+                match_losses=match_losses,
+                game_wins=week_record.game_wins,
+                game_losses=week_record.game_losses,
+                is_forfeit=all(record.is_forfeit for record in week_records),
+            )
+        )
+    return tuple(points)
+
+
+async def _load_current_deck(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+) -> ProfileCurrentDeck | None:
+    """The deck on the player's latest submission this season that names one.
+
+    Its record is #253's deck stats: the deck's counted matches.
+    """
+    result = await db.execute(
+        select(SeasonDeck.id, SeasonDeck.name)
+        .join(SeasonResultSubmission, SeasonResultSubmission.season_deck_id == SeasonDeck.id)
+        .where(
+            SeasonResultSubmission.user_id == user_id,
+            SeasonResultSubmission.season_id == season_id,
+        )
+        .order_by(SeasonResultSubmission.submitted_at.desc())
+        .limit(1)
+    )
+    rows = cast(list[tuple[uuid.UUID, str]], result.all())
+    if not rows:
+        return None
+    deck_id, name = rows[0]
+    return ProfileCurrentDeck(
+        deck_id=deck_id,
+        name=name,
+        stats=_season_deck_stats(
+            [deck_match for match_deck_id, deck_match in counted if match_deck_id == deck_id]
+        ),
+    )
+
+
+async def _load_pool_progress(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season: Season,
+) -> ProfilePoolProgress | None:
+    """Distinct card names in the player's season pool, of those printed in the season's sets."""
+    set_ids = await _load_allowed_season_set_ids(db, season=season)
+    # The secondary set is also the first additional set; this keeps it if the two ever differ.
+    if season.secondary_selected_set_id is not None:
+        set_ids.add(season.secondary_selected_set_id)
+    if not set_ids:
+        return None
+    card_names = select(func.count(func.distinct(CardPrinting.name))).where(
+        CardPrinting.set_id.in_(set_ids)
+    )
+    owned = await db.execute(
+        card_names.join(
+            SeasonCardPoolEntry, SeasonCardPoolEntry.card_printing_id == CardPrinting.id
+        ).where(
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id == user_id,
+            SeasonCardPoolEntry.quantity > 0,
+        )
+    )
+    total = await db.execute(card_names)
+    return ProfilePoolProgress(
+        owned_card_names=int(owned.scalars().first() or 0),
+        total_card_names=int(total.scalars().first() or 0),
+    )
+
+
+async def build_season_progress(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season: Season,
+) -> ProfileSeasonProgress:
+    """The player's current season so far, counted as the dashboard counts every season."""
+    records = await _load_match_records(db, SeasonMatch.season_id == season.id, user_id=user_id)
+    # Deck stats' counted matches: confirmed results only, so forfeits stay out.
+    counted = await _load_counted_matches(
+        db, SeasonResultSubmission.season_id == season.id, user_id=user_id
+    )
+    records_by_match = {record.match_id: record for record in records}
+    deck_names = {deck_match.match_id: deck_match.deck_name for _, deck_match in counted}
+    season_matches = await _load_season_matches(db, user_id=user_id, season_id=season.id)
+    return ProfileSeasonProgress(
+        matches=tuple(
+            ProfileSeasonMatch(
+                match_id=match_id,
+                round_label=round_label,
+                is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
+                is_bye=is_bye,
+                # The name the app shows for a player everywhere else.
+                opponent_display_name=display_name or username,
+                record=records_by_match.get(match_id),
+                deck_name=deck_names.get(match_id),
+            )
+            for match_id, is_bye, round_label, schedule_kind, display_name, username in (
+                season_matches
+            )
+        ),
+        streak=_streak_summary(records),
+        trend=_season_trend(records),
+        record=_season_record(records),
+        current_deck=await _load_current_deck(
+            db, user_id=user_id, season_id=season.id, counted=counted
+        ),
+        pool_progress=await _load_pool_progress(db, user_id=user_id, season=season),
+    )
+
+
 __all__ = [
+    "ProfileCurrentDeck",
     "ProfileDashboard",
     "ProfileDeckSpotlight",
     "ProfileInsights",
     "ProfileMatchRecord",
     "ProfileOpponentRecord",
+    "ProfilePoolProgress",
     "ProfileRecentMatch",
     "ProfileSeasonHistoryRow",
+    "ProfileSeasonMatch",
+    "ProfileSeasonProgress",
+    "ProfileSeasonTrendPoint",
     "ProfileStreakSummary",
     "build_profile_dashboard",
+    "build_season_progress",
 ]

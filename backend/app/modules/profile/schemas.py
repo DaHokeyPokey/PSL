@@ -18,6 +18,9 @@ from app.modules.profile.dashboard import (
     ProfileOpponentRecord,
     ProfileRecentMatch,
     ProfileSeasonHistoryRow,
+    ProfileSeasonMatch,
+    ProfileSeasonProgress,
+    ProfileSeasonTrendPoint,
     ProfileStreakSummary,
 )
 from app.modules.profile.services import (
@@ -60,6 +63,119 @@ class ProfileOpponentResponse(BaseModel):
         )
 
 
+class ProfileSeasonMatchResponse(BaseModel):
+    match_id: uuid.UUID
+    round_label: str = Field(description="The regular-season week or the playoff round.")
+    is_playoff: bool
+    is_bye: bool
+    opponent_display_name: str | None = Field(description="None for a bye.")
+    result: MatchOutcome | None = Field(description="W or L once the result counts; none before.")
+    is_forfeit: bool
+    game_wins: int | None
+    game_losses: int | None
+    deck_name: str | None = Field(description="The deck the player named; none for a forfeit.")
+
+    @classmethod
+    def from_match(cls, match: ProfileSeasonMatch) -> Self:
+        record = match.record
+        return cls(
+            match_id=match.match_id,
+            round_label=match.round_label,
+            is_playoff=match.is_playoff,
+            is_bye=match.is_bye,
+            opponent_display_name=match.opponent_display_name,
+            result=None if record is None else ("W" if record.won else "L"),
+            is_forfeit=record is not None and record.is_forfeit,
+            game_wins=None if record is None else record.game_wins,
+            game_losses=None if record is None else record.game_losses,
+            deck_name=match.deck_name,
+        )
+
+
+class ProfileSeasonTrendPointResponse(BaseModel):
+    round_label: str
+    is_playoff: bool
+    match_wins: int = Field(description="The season's match wins after this week.")
+    match_losses: int = Field(description="The season's match losses after this week.")
+    match_win_rate: str = Field(description="The season's match win rate after this week.")
+    game_wins: int = Field(description="This week's games won; a forfeit plays none.")
+    game_losses: int = Field(description="This week's games lost; a forfeit plays none.")
+    is_forfeit: bool
+
+    @classmethod
+    def from_point(cls, point: ProfileSeasonTrendPoint) -> Self:
+        return cls(
+            round_label=point.round_label,
+            is_playoff=point.is_playoff,
+            match_wins=point.match_wins,
+            match_losses=point.match_losses,
+            match_win_rate=point.match_win_rate,
+            game_wins=point.game_wins,
+            game_losses=point.game_losses,
+            is_forfeit=point.is_forfeit,
+        )
+
+
+class ProfileCurrentDeckResponse(BaseModel):
+    deck_id: uuid.UUID
+    name: str
+    stats: SeasonDeckStatsResponse
+
+
+class ProfilePoolProgressResponse(BaseModel):
+    owned_card_names: int = Field(
+        description="Distinct card names in the player's season pool, from the season's sets."
+    )
+    total_card_names: int = Field(description="Distinct card names printed in the season's sets.")
+
+
+class ProfileSeasonProgressResponse(BaseModel):
+    matches: list[ProfileSeasonMatchResponse] = Field(
+        description="Regular-season weeks then playoff rounds, oldest first."
+    )
+    current_streak_result: MatchOutcome | None
+    current_streak: int = Field(description="This season, playoffs and forfeits included.")
+    trend: list[ProfileSeasonTrendPointResponse] = Field(
+        description="One point per played week, oldest first."
+    )
+    record: SeasonDeckStatsResponse = Field(
+        description="This season's match and game record; forfeit games do not count."
+    )
+    current_deck: ProfileCurrentDeckResponse | None = Field(
+        description="The deck on the player's latest submission this season, with its record."
+    )
+    pool_progress: ProfilePoolProgressResponse | None
+
+    @classmethod
+    def from_progress(cls, progress: ProfileSeasonProgress) -> Self:
+        deck = progress.current_deck
+        pool = progress.pool_progress
+        return cls(
+            matches=[ProfileSeasonMatchResponse.from_match(match) for match in progress.matches],
+            current_streak_result=progress.streak.current_streak_result,
+            current_streak=progress.streak.current_streak,
+            trend=[ProfileSeasonTrendPointResponse.from_point(point) for point in progress.trend],
+            record=SeasonDeckStatsResponse.from_stats(progress.record),
+            current_deck=(
+                ProfileCurrentDeckResponse(
+                    deck_id=deck.deck_id,
+                    name=deck.name,
+                    stats=SeasonDeckStatsResponse.from_stats(deck.stats),
+                )
+                if deck is not None
+                else None
+            ),
+            pool_progress=(
+                ProfilePoolProgressResponse(
+                    owned_card_names=pool.owned_card_names,
+                    total_card_names=pool.total_card_names,
+                )
+                if pool is not None
+                else None
+            ),
+        )
+
+
 class ProfileCurrentSeasonResponse(BaseModel):
     state: str
     season_id: uuid.UUID | None
@@ -76,6 +192,9 @@ class ProfileCurrentSeasonResponse(BaseModel):
     opponent: ProfileOpponentResponse | None
     has_bye: bool
     message: str | None
+    season_progress: ProfileSeasonProgressResponse | None = Field(
+        description="The player's season so far; only for a player in the current season."
+    )
 
     @classmethod
     def from_summary(cls, summary: CurrentSeasonSummary) -> Self:
@@ -104,6 +223,11 @@ class ProfileCurrentSeasonResponse(BaseModel):
             ),
             has_bye=summary.has_bye,
             message=summary.message,
+            season_progress=(
+                ProfileSeasonProgressResponse.from_progress(summary.season_progress)
+                if summary.season_progress is not None
+                else None
+            ),
         )
 
 
@@ -498,6 +622,7 @@ class ProfileUpdateRequest(BaseModel):
 
 
 __all__ = [
+    "ProfileCurrentDeckResponse",
     "ProfileCurrentSeasonResponse",
     "ProfileDeckSpotlightResponse",
     "ProfileEnvelope",
@@ -506,9 +631,13 @@ __all__ = [
     "ProfileOpponentRecordResponse",
     "ProfileOpponentResponse",
     "ProfilePlayoffStatsResponse",
+    "ProfilePoolProgressResponse",
     "ProfileRecentMatchResponse",
     "ProfileResponse",
     "ProfileSeasonHistoryResponse",
+    "ProfileSeasonMatchResponse",
+    "ProfileSeasonProgressResponse",
+    "ProfileSeasonTrendPointResponse",
     "ProfileStreakResponse",
     "ProfileTitleOptionResponse",
     "ProfileVaultCardResponse",

@@ -3096,6 +3096,29 @@
         "title": "PlayoffSeedResponse",
         "type": "object"
       },
+      "ProfileCurrentDeckResponse": {
+        "properties": {
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse"
+          }
+        },
+        "required": [
+          "deck_id",
+          "name",
+          "stats"
+        ],
+        "title": "ProfileCurrentDeckResponse",
+        "type": "object"
+      },
       "ProfileCurrentSeasonResponse": {
         "properties": {
           "allowed_set": {
@@ -3233,6 +3256,17 @@
             ],
             "title": "Season Name"
           },
+          "season_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileSeasonProgressResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The player's season so far; only for a player in the current season."
+          },
           "start_date": {
             "anyOf": [
               {
@@ -3265,7 +3299,8 @@
           "packs_remaining",
           "opponent",
           "has_bye",
-          "message"
+          "message",
+          "season_progress"
         ],
         "title": "ProfileCurrentSeasonResponse",
         "type": "object"
@@ -3965,6 +4000,26 @@
         "title": "ProfilePlayoffStatsResponse",
         "type": "object"
       },
+      "ProfilePoolProgressResponse": {
+        "properties": {
+          "owned_card_names": {
+            "description": "Distinct card names in the player's season pool, from the season's sets.",
+            "title": "Owned Card Names",
+            "type": "integer"
+          },
+          "total_card_names": {
+            "description": "Distinct card names printed in the season's sets.",
+            "title": "Total Card Names",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owned_card_names",
+          "total_card_names"
+        ],
+        "title": "ProfilePoolProgressResponse",
+        "type": "object"
+      },
       "ProfileRecentMatchResponse": {
         "properties": {
           "deck_name": {
@@ -4253,6 +4308,237 @@
           "playoff_result"
         ],
         "title": "ProfileSeasonHistoryResponse",
+        "type": "object"
+      },
+      "ProfileSeasonMatchResponse": {
+        "properties": {
+          "deck_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck the player named; none for a forfeit.",
+            "title": "Deck Name"
+          },
+          "game_losses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Losses"
+          },
+          "game_wins": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Wins"
+          },
+          "is_bye": {
+            "title": "Is Bye",
+            "type": "boolean"
+          },
+          "is_forfeit": {
+            "title": "Is Forfeit",
+            "type": "boolean"
+          },
+          "is_playoff": {
+            "title": "Is Playoff",
+            "type": "boolean"
+          },
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "opponent_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a bye.",
+            "title": "Opponent Display Name"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "W",
+                  "L"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "W or L once the result counts; none before.",
+            "title": "Result"
+          },
+          "round_label": {
+            "description": "The regular-season week or the playoff round.",
+            "title": "Round Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "match_id",
+          "round_label",
+          "is_playoff",
+          "is_bye",
+          "opponent_display_name",
+          "result",
+          "is_forfeit",
+          "game_wins",
+          "game_losses",
+          "deck_name"
+        ],
+        "title": "ProfileSeasonMatchResponse",
+        "type": "object"
+      },
+      "ProfileSeasonProgressResponse": {
+        "properties": {
+          "current_deck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileCurrentDeckResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck on the player's latest submission this season, with its record."
+          },
+          "current_streak": {
+            "description": "This season, playoffs and forfeits included.",
+            "title": "Current Streak",
+            "type": "integer"
+          },
+          "current_streak_result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "W",
+                  "L"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Streak Result"
+          },
+          "matches": {
+            "description": "Regular-season weeks then playoff rounds, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileSeasonMatchResponse"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "pool_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfilePoolProgressResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "record": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse",
+            "description": "This season's match and game record; forfeit games do not count."
+          },
+          "trend": {
+            "description": "One point per played week, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileSeasonTrendPointResponse"
+            },
+            "title": "Trend",
+            "type": "array"
+          }
+        },
+        "required": [
+          "matches",
+          "current_streak_result",
+          "current_streak",
+          "trend",
+          "record",
+          "current_deck",
+          "pool_progress"
+        ],
+        "title": "ProfileSeasonProgressResponse",
+        "type": "object"
+      },
+      "ProfileSeasonTrendPointResponse": {
+        "properties": {
+          "game_losses": {
+            "description": "This week's games lost; a forfeit plays none.",
+            "title": "Game Losses",
+            "type": "integer"
+          },
+          "game_wins": {
+            "description": "This week's games won; a forfeit plays none.",
+            "title": "Game Wins",
+            "type": "integer"
+          },
+          "is_forfeit": {
+            "title": "Is Forfeit",
+            "type": "boolean"
+          },
+          "is_playoff": {
+            "title": "Is Playoff",
+            "type": "boolean"
+          },
+          "match_losses": {
+            "description": "The season's match losses after this week.",
+            "title": "Match Losses",
+            "type": "integer"
+          },
+          "match_win_rate": {
+            "description": "The season's match win rate after this week.",
+            "title": "Match Win Rate",
+            "type": "string"
+          },
+          "match_wins": {
+            "description": "The season's match wins after this week.",
+            "title": "Match Wins",
+            "type": "integer"
+          },
+          "round_label": {
+            "title": "Round Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "round_label",
+          "is_playoff",
+          "match_wins",
+          "match_losses",
+          "match_win_rate",
+          "game_wins",
+          "game_losses",
+          "is_forfeit"
+        ],
+        "title": "ProfileSeasonTrendPointResponse",
         "type": "object"
       },
       "ProfileStreakResponse": {

@@ -2948,6 +2948,17 @@ export interface components {
              */
             user_id: string;
         };
+        /** ProfileCurrentDeckResponse */
+        ProfileCurrentDeckResponse: {
+            /**
+             * Deck Id
+             * Format: uuid
+             */
+            deck_id: string;
+            /** Name */
+            name: string;
+            stats: components["schemas"]["SeasonDeckStatsResponse"];
+        };
         /** ProfileCurrentSeasonResponse */
         ProfileCurrentSeasonResponse: {
             allowed_set: components["schemas"]["CardSetSummary"] | null;
@@ -2974,6 +2985,8 @@ export interface components {
             season_id: string | null;
             /** Season Name */
             season_name: string | null;
+            /** @description The player's season so far; only for a player in the current season. */
+            season_progress: components["schemas"]["ProfileSeasonProgressResponse"] | null;
             /** Start Date */
             start_date: string | null;
             /** State */
@@ -3231,6 +3244,19 @@ export interface components {
             /** Wins */
             wins: number;
         };
+        /** ProfilePoolProgressResponse */
+        ProfilePoolProgressResponse: {
+            /**
+             * Owned Card Names
+             * @description Distinct card names in the player's season pool, from the season's sets.
+             */
+            owned_card_names: number;
+            /**
+             * Total Card Names
+             * @description Distinct card names printed in the season's sets.
+             */
+            total_card_names: number;
+        };
         /** ProfileRecentMatchResponse */
         ProfileRecentMatchResponse: {
             /**
@@ -3333,6 +3359,103 @@ export interface components {
             season_name: string;
             /** Set Name */
             set_name: string | null;
+        };
+        /** ProfileSeasonMatchResponse */
+        ProfileSeasonMatchResponse: {
+            /**
+             * Deck Name
+             * @description The deck the player named; none for a forfeit.
+             */
+            deck_name: string | null;
+            /** Game Losses */
+            game_losses: number | null;
+            /** Game Wins */
+            game_wins: number | null;
+            /** Is Bye */
+            is_bye: boolean;
+            /** Is Forfeit */
+            is_forfeit: boolean;
+            /** Is Playoff */
+            is_playoff: boolean;
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /**
+             * Opponent Display Name
+             * @description None for a bye.
+             */
+            opponent_display_name: string | null;
+            /**
+             * Result
+             * @description W or L once the result counts; none before.
+             */
+            result: ("W" | "L") | null;
+            /**
+             * Round Label
+             * @description The regular-season week or the playoff round.
+             */
+            round_label: string;
+        };
+        /** ProfileSeasonProgressResponse */
+        ProfileSeasonProgressResponse: {
+            /** @description The deck on the player's latest submission this season, with its record. */
+            current_deck: components["schemas"]["ProfileCurrentDeckResponse"] | null;
+            /**
+             * Current Streak
+             * @description This season, playoffs and forfeits included.
+             */
+            current_streak: number;
+            /** Current Streak Result */
+            current_streak_result: ("W" | "L") | null;
+            /**
+             * Matches
+             * @description Regular-season weeks then playoff rounds, oldest first.
+             */
+            matches: components["schemas"]["ProfileSeasonMatchResponse"][];
+            pool_progress: components["schemas"]["ProfilePoolProgressResponse"] | null;
+            /** @description This season's match and game record; forfeit games do not count. */
+            record: components["schemas"]["SeasonDeckStatsResponse"];
+            /**
+             * Trend
+             * @description One point per played week, oldest first.
+             */
+            trend: components["schemas"]["ProfileSeasonTrendPointResponse"][];
+        };
+        /** ProfileSeasonTrendPointResponse */
+        ProfileSeasonTrendPointResponse: {
+            /**
+             * Game Losses
+             * @description This week's games lost; a forfeit plays none.
+             */
+            game_losses: number;
+            /**
+             * Game Wins
+             * @description This week's games won; a forfeit plays none.
+             */
+            game_wins: number;
+            /** Is Forfeit */
+            is_forfeit: boolean;
+            /** Is Playoff */
+            is_playoff: boolean;
+            /**
+             * Match Losses
+             * @description The season's match losses after this week.
+             */
+            match_losses: number;
+            /**
+             * Match Win Rate
+             * @description The season's match win rate after this week.
+             */
+            match_win_rate: string;
+            /**
+             * Match Wins
+             * @description The season's match wins after this week.
+             */
+            match_wins: number;
+            /** Round Label */
+            round_label: string;
         };
         /** ProfileStreakResponse */
         ProfileStreakResponse: {
