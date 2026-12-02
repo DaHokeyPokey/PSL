@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
 
@@ -10,14 +10,19 @@ from fastapi.dependencies.models import Dependant
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 from starlette.types import Message
 
 from app import main as app_main
 from app.core import config
 from app.core.config import Settings
+from app.db.session import get_db_session
 from app.main import app
 from app.modules.auth.dependencies import require_admin_user, require_verified_user
+from app.modules.imports import limits as import_limits
+from app.modules.imports import routes as import_routes
+from tests.support.import_fakes import FakeImportRateLimiter
+from tests.support.season_api_fixtures import _verified_context
 
 
 class _FakeDatabaseSession:
@@ -548,8 +553,9 @@ def test_non_auth_api_routes_require_verified_or_admin_user() -> None:
     assert unprotected_routes == []
 
 
-_BODY_CAP = 6 * 1024 * 1024  # D-052: just above the 5 MiB import and avatar caps
-_OVER_CAP_CHUNK = b" " * (_BODY_CAP // 4 + 1)  # each under the cap; the fourth crosses it
+_BODY_CAP = 1024 * 1024  # D-091: the default, for every route not below
+_LARGE_BODY_CAP = 6 * 1024 * 1024  # D-052, D-091: imports, avatar and Vault save
+_AUTH_BODY_CAP = 16 * 1024  # D-092: paths under /api/v1/auth/
 _TOO_LARGE = {
     "error": {
         "code": "request_body_too_large",
@@ -559,8 +565,17 @@ _TOO_LARGE = {
 }
 
 
+def _over_cap_chunk(cap: int) -> bytes:
+    return b" " * (cap // 4 + 1)  # each under the cap; the fourth crosses it
+
+
 def _raw_request(
-    asgi_app: FastAPI, path: str, chunks: list[bytes], *, content_length: int | None = None
+    asgi_app: FastAPI,
+    path: str,
+    chunks: list[bytes],
+    *,
+    content_length: int | None = None,
+    method: str = "POST",
 ) -> tuple[list[int], Any, list[tuple[bytes, bytes]], int]:
     """Drive the app with these body chunks; TestClient would buffer the whole body first.
 
@@ -595,7 +610,7 @@ def _raw_request(
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
@@ -646,7 +661,7 @@ def test_a_chunked_body_over_the_cap_is_refused_once_it_passes_the_cap(
     probe_app, calls = probe
 
     statuses, body, headers, pulled = _raw_request(
-        probe_app, "/probe", [b'{"pad": "', *[_OVER_CAP_CHUNK] * 6, b'"}']
+        probe_app, "/probe", [b'{"pad": "', *[_over_cap_chunk(_BODY_CAP)] * 6, b'"}']
     )
 
     # The opening chunk, then four padding chunks; the route's own 400 is never sent.
@@ -666,11 +681,125 @@ def test_a_body_at_the_cap_reaches_the_route(probe: tuple[FastAPI, list[int]]) -
 
 
 def test_the_text_import_preview_refuses_an_oversize_body_without_reading_it_all() -> None:
+    chunk = _over_cap_chunk(_LARGE_BODY_CAP)
     statuses, body, _, pulled = _raw_request(
-        app, "/api/v1/imports/preview", [b'{"text": "', *[_OVER_CAP_CHUNK] * 10, b'"}']
+        app, "/api/v1/imports/preview", [b'{"text": "', *[chunk] * 10, b'"}']
     )
 
     assert (statuses, body, pulled) == ([413], _TOO_LARGE, 5)
+
+
+@pytest.mark.parametrize(
+    ("content_length", "pulled"), [(_AUTH_BODY_CAP + 1, 0), (None, 5)], ids=["declared", "streamed"]
+)
+def test_an_auth_body_over_16_kib_is_refused_before_sign_in_reads_it(
+    content_length: int | None, pulled: int
+) -> None:
+    # Left unclosed, so a body that got through would be FastAPI's 422, not a sign-in.
+    chunks = [b'{"identifier": "', *[_over_cap_chunk(_AUTH_BODY_CAP)] * 6]
+
+    statuses, body, headers, read = _raw_request(
+        app, "/api/v1/auth/login", chunks, content_length=content_length
+    )
+
+    assert (statuses, body, read) == ([413], _TOO_LARGE, pulled)
+    assert (b"x-content-type-options", b"nosniff") in headers
+
+
+def _longest_body_bytes(route: APIRoute) -> int:
+    """Every field at its longest, each character in JSON's widest form: a 12-byte escaped pair."""
+    assert route.body_field is not None
+    model = route.body_field.field_info.annotation
+    assert isinstance(model, type) and issubclass(model, BaseModel)
+    longest = {
+        # A field with no length cap fails here: it has no largest body.
+        name: "\U0001f600" * next(m.max_length for m in field.metadata if hasattr(m, "max_length"))
+        for name, field in model.model_fields.items()
+    }
+    return len(json.dumps(longest).encode())
+
+
+def test_the_largest_auth_body_fits_under_the_auth_limit() -> None:
+    sizes = {
+        route.path: _longest_body_bytes(route)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/api/v1/auth/")
+        and route.body_field is not None
+    }
+
+    assert "/api/v1/auth/login" in sizes
+    assert max(sizes.values()) <= _AUTH_BODY_CAP, sizes
+
+
+class _CommitOnlyDb:
+    async def commit(self) -> None:
+        pass
+
+
+@pytest.fixture
+def vault_importer() -> Generator[None]:
+    """A verified user who may import into the Vault; no database or rate-limit store."""
+    context = _verified_context(permissions=("profile_vault.write",))
+    limiter = FakeImportRateLimiter()
+    app.dependency_overrides[require_verified_user] = lambda: context
+    app.dependency_overrides[get_db_session] = _CommitOnlyDb
+    app.dependency_overrides[import_routes.get_import_rate_limiter] = lambda: limiter
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "code"),
+    [
+        ("POST", "/api/v1/imports/preview", "import_too_large"),
+        (
+            "POST",
+            "/api/v1/imports/preview/file?destination=profile_vault&filename=vault.txt",
+            "import_too_large",
+        ),
+        ("POST", "/api/v1/imports/commit/profile-vault", "import_too_large"),
+        ("POST", "/api/v1/imports/commit/profile-deck", "import_too_large"),
+        ("PUT", "/api/v1/profile/me/avatar", "avatar_too_large"),
+    ],
+)
+@pytest.mark.usefixtures("vault_importer")
+def test_a_body_over_5_mib_reaches_the_large_routes_own_size_check(
+    method: str, path: str, code: str
+) -> None:
+    text = "x" * import_limits.MAX_FILE_BYTES
+    body = json.dumps({"destination": "profile_vault", "text": text}).encode()
+
+    response = TestClient(app).request(
+        method, path, content=body, headers={"content-type": "application/json"}
+    )
+
+    assert (response.status_code, response.json()["error"]["code"]) == (413, code)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "content_length", "status"),
+    [
+        # Not one of the large-body paths: the 1 MiB default.
+        ("POST", "/api/v1/importsX/preview", _BODY_CAP + 1, 413),
+        ("POST", "/api/v1/imports", _BODY_CAP + 1, 413),
+        ("POST", "/imports/preview", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/profile/me/vaults", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/profile/me/avatar/x", _BODY_CAP + 1, 413),
+        ("POST", "/api/v1/profile/me/avatar", _BODY_CAP + 1, 413),
+        # Not under /api/v1/auth/: the default, not the 16 KiB auth limit.
+        ("POST", "/api/v1/auth-something", _AUTH_BODY_CAP + 1, 404),
+        ("POST", "/api/v1/authx/login", _AUTH_BODY_CAP + 1, 404),
+    ],
+)
+def test_a_look_alike_path_gets_the_default_limit(
+    method: str, path: str, content_length: int, status: int
+) -> None:
+    statuses, _, _, _ = _raw_request(
+        app, path, [b"{}"], content_length=content_length, method=method
+    )
+
+    assert statuses == [status]
 
 
 def test_a_body_passing_the_cap_after_the_response_started_gets_no_second_response() -> None:
@@ -685,7 +814,7 @@ def test_a_body_passing_the_cap_after_the_response_started_gets_no_second_respon
         return StreamingResponse(echo_sizes())
 
     sent: list[Message] = []
-    chunks = [_OVER_CAP_CHUNK] * 5
+    chunks = [_over_cap_chunk(_BODY_CAP)] * 5
 
     async def receive() -> Message:
         return {"type": "http.request", "body": chunks.pop(), "more_body": bool(chunks)}

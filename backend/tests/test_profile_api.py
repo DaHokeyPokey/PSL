@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
@@ -539,6 +540,47 @@ def test_save_profile_vault_passes_full_payload(
     assert items[0].personal_quantity == 2
     # The saved Vault's version comes back for the next save.
     assert response.json()["vault"]["vault_version"] == getattr(result, "version")
+
+
+@pytest.mark.parametrize(
+    "printings",
+    # Just over the 1 MiB default; and a Vault far past any real collection (#388 assumption).
+    [12_100, 50_000],
+    ids=["just-over-1-mib", "largest-real-vault"],
+)
+def test_save_profile_vault_takes_a_whole_vault_over_the_default_body_limit(
+    monkeypatch: pytest.MonkeyPatch, printings: int
+) -> None:
+    # Guard for the request body limits (#388, D-091): the Vault save keeps 6 MiB.
+    fake_db = FakeDb()
+    user = make_user()
+    result, _ = make_profile_vault_result(user)
+    seen: dict[str, object] = {}
+    items = [
+        {
+            "card_printing_id": str(uuid.uuid4()),
+            "personal_quantity": profile_vault.MAX_PROFILE_VAULT_QUANTITY,
+        }
+        for _ in range(printings)
+    ]
+    body = json.dumps({"items": items, "vault_version": "f" * 64}, separators=(",", ":"))
+    assert 1024 * 1024 < len(body.encode()) <= 6 * 1024 * 1024
+
+    async def fake_save_profile_vault(*args: object, **kwargs: object) -> object:
+        seen.update(kwargs)
+        return result
+
+    monkeypatch.setattr(profile_services, "save_profile_vault", fake_save_profile_vault)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).put(
+        "/api/v1/profile/me/vault", content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 200, response.text
+    saved = seen["items"]
+    assert isinstance(saved, list) and len(saved) == printings
 
 
 # 100,000 is the Vault bound (D-055); 2**31 no longer fits the PostgreSQL INTEGER column (#304).
