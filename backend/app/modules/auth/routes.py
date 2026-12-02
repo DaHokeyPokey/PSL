@@ -22,6 +22,7 @@ from app.modules.auth.dependencies import (
     request_context_from_request,
     require_verified_user,
     set_session_cookie,
+    set_trusted_browser_cookie,
 )
 from app.modules.auth.email import EmailDeliveryError, EmailPreview, EmailSender
 from app.modules.auth.schemas import (
@@ -232,7 +233,7 @@ async def login(
     limiter: AuthRateLimiter = Depends(get_auth_rate_limiter),
 ) -> AuthUserEnvelope:
     await enforce_login_identifier_rate_limit(
-        payload.identifier, settings=settings, limiter=limiter
+        payload.identifier, request=request, db=db, settings=settings, limiter=limiter
     )
     try:
         result = await auth_services.login_user(
@@ -249,6 +250,7 @@ async def login(
         raw_session_token=result.raw_session_token,
         settings=settings,
     )
+    set_trusted_browser_cookie(response, user_id=result.user.id, settings=settings)
     return _user_envelope(result)
 
 

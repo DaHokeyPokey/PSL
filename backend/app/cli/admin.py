@@ -10,14 +10,18 @@ from datetime import timedelta
 from typing import cast
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.security import utc_now
 from app.db.session import get_sessionmaker
+from app.modules.audit.models import AuditOutcome
+from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
-from app.modules.auth.models import Role, UserRole
+from app.modules.auth.dependencies import login_identifier_rate_limit_key
+from app.modules.auth.models import AuthRateLimitCounter, Role, UserRole
+from app.modules.auth.schemas import LoginRequest
 from app.modules.auth.services import (
     AdminBootstrapUserNotFoundError,
     PasswordValidationError,
@@ -179,6 +183,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Create or reconcile the initial admin from PSL_BOOTSTRAP_ADMIN_* environment variables.",
     )
 
+    clear_login_limit = subparsers.add_parser(
+        "clear-login-limit",
+        help="Clear one email address or username's shared sign-in count.",
+    )
+    clear_login_limit.add_argument(
+        "--identifier",
+        required=True,
+        type=LoginRequest.normalize_identifier,
+        help="Email address or username, normalised the way sign-in normalises it.",
+    )
+
     return parser
 
 
@@ -191,6 +206,51 @@ async def _grant_admin(identifier: str) -> int:
         print("Admin role granted.")
     else:
         print("Admin role already present.")
+    return 0
+
+
+async def clear_login_identifier_count(
+    db: AsyncSession,
+    *,
+    identifier: str,
+    settings: Settings,
+) -> bool:
+    """Delete one normalised account name's shared sign-in count (#387); True if it had one."""
+    scope, client_key_hash = login_identifier_rate_limit_key(identifier, settings=settings)
+    result = await db.execute(
+        delete(AuthRateLimitCounter)
+        .where(
+            AuthRateLimitCounter.scope == scope,
+            AuthRateLimitCounter.client_key_hash == client_key_hash,
+        )
+        .returning(AuthRateLimitCounter.attempt_count)
+    )
+    cleared = result.first() is not None
+    await write_audit_event(
+        db,
+        action="admin.login_rate_limit_clear",
+        outcome=AuditOutcome.SUCCEEDED,
+        metadata={
+            "identifier_type": "email" if "@" in identifier else "username",
+            "cleared": cleared,
+        },
+    )
+    await db.commit()
+    return cleared
+
+
+async def _clear_login_limit(identifier: str) -> int:
+    settings = get_settings()
+    if not settings.auth_rate_limit_key:
+        # Without the shared key each process hashes with its own key, so no count can match.
+        print("Clearing a sign-in count needs PSL_AUTH_RATE_LIMIT_KEY.", file=sys.stderr)
+        return 1
+
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as db:
+        cleared = await clear_login_identifier_count(db, identifier=identifier, settings=settings)
+
+    print("Sign-in count cleared." if cleared else "No sign-in count to clear.")
     return 0
 
 
@@ -705,6 +765,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return asyncio.run(_seed_local_users(args.confirm_local_seed))
         if args.command == "seed-local-active-season":
             return asyncio.run(_seed_local_active_season(args.confirm_local_seed))
+        if args.command == "clear-login-limit":
+            return asyncio.run(_clear_login_limit(args.identifier))
     except AdminBootstrapUserNotFoundError:
         print("No user found for that identifier.", file=sys.stderr)
         return 1

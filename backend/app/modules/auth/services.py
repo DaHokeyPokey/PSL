@@ -256,6 +256,16 @@ async def _load_user_by_identifier(
     return result.scalars().first()
 
 
+async def user_id_for_login_identifier(
+    db: AsyncSession,
+    *,
+    identifier: str,
+) -> uuid.UUID | None:
+    """The account a sign-in identifier names, found the way login_user finds it (#387)."""
+    user = await _load_user_by_identifier(db, identifier=identifier)
+    return user.id if user is not None else None
+
+
 async def _registration_conflicts(
     db: AsyncSession,
     *,

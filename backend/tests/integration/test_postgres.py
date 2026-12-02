@@ -22,6 +22,7 @@ from sqlalchemy import column, event, func, insert, select, table, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+from app.cli import admin as admin_cli
 from app.core.clock import clock_offset, real_utc_now
 from app.core.config import Settings, get_settings, quote_postgres_identifier
 from app.core.errors import ApiError
@@ -1167,6 +1168,100 @@ def test_an_import_request_needs_one_pool_connection_and_invalid_imports_still_c
         integration_loop.run_until_complete(scenario())
     finally:
         integration_loop.run_until_complete(engine.dispose())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_trusted_browser_signs_in_past_a_locked_out_name_and_the_cli_clears_one_count_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # #387: the player's own browser keeps signing in while strangers use up the shared
+    # per-account count (#338), and the admin command clears one name's count.
+    settings = Settings(environment="test", auth_rate_limit_key="integration-trusted-browser-key")
+    suffix = uuid4().hex[:12]
+    username, email = f"trusted_{suffix}", f"trusted-{suffix}@example.test"
+    password, wrong = "Trusted-Browser-Passw0rd!", "Wrong-Browser-Passw0rd!"
+
+    def counter_key(identifier: str) -> str:
+        return auth_dependencies.rate_limit_client_key(
+            identifier, purpose="auth.login_identifier-rate-limit-identifier", settings=settings
+        )
+
+    def client(address: str) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=(address, 50000)),
+            base_url="http://testserver",
+            headers={"origin": "http://testserver"},
+        )
+
+    async def sign_in(browser: httpx.AsyncClient, identifier: str, secret: str = password) -> int:
+        response = await browser.post(
+            "/api/v1/auth/login", json={"identifier": identifier, "password": secret}
+        )
+        return response.status_code
+
+    async def from_address(address: str, identifier: str, secret: str = password) -> int:
+        async with client(address) as stranger:
+            return await sign_in(stranger, identifier, secret)
+
+    async def counts(scope: str) -> dict[str, int]:
+        async with db_session.get_engine().connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT client_key_hash, attempt_count FROM auth_rate_limit_counters"
+                    " WHERE scope = :scope"
+                ),
+                {"scope": scope},
+            )
+            return {key: count for key, count in rows.tuples()}
+
+    async def scenario() -> None:
+        async with db_session.get_sessionmaker().begin() as session:
+            session.add(
+                User(
+                    id=uuid4(),
+                    email=email,
+                    username=username,
+                    password_hash=auth_services.hash_password(
+                        password, email=email, username=username
+                    ),
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=utc_now(),
+                )
+            )
+
+        async with client("198.51.100.10") as browser:
+            assert await sign_in(browser, username) == 200
+            assert browser.cookies.get("psl_trusted_browser")
+            for attempt in range(9):
+                assert await from_address(f"203.0.113.{attempt}", username, wrong) == 401
+            assert await from_address("203.0.113.100", username) == 429
+            assert await sign_in(browser, username) == 200
+
+        trusted = await counts("auth.login_trusted_browser")
+        assert list(trusted.values()) == [1]
+        assert all(key.startswith("hmac-sha256:") for key in trusted)
+        assert await from_address("203.0.113.101", email, wrong) == 401
+
+        async with db_session.get_sessionmaker()() as session:
+            assert await admin_cli.clear_login_identifier_count(
+                session, identifier=username, settings=settings
+            )
+        async with db_session.get_sessionmaker()() as session:
+            assert not await admin_cli.clear_login_identifier_count(
+                session, identifier=username, settings=settings
+            )
+        shared = await counts("auth.login_identifier")
+        assert counter_key(username) not in shared
+        assert shared[counter_key(email)] == 1
+
+        assert await from_address("203.0.113.102", username) == 200
+        assert (await counts("auth.login_identifier"))[counter_key(username)] == 1
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        integration_loop.run_until_complete(scenario())
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
 
 
 class EmptyScryfallClient:

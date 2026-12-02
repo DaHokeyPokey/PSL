@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
@@ -9,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
-from app.core.security import hash_correlation_value, hash_shared_correlation_value
+from app.core.security import (
+    generate_urlsafe_token,
+    hash_correlation_value,
+    hash_shared_correlation_value,
+)
 from app.db.session import get_db_session, get_engine
 from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
@@ -31,6 +37,11 @@ _AUTH_RATE_LIMIT_SCOPES = {
 _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
 LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
 _LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
+# A browser that signed in to an account gets its own count of sign-ins to that account, with
+# the same budget, so guessing the account name can't lock the player's browser out (#387).
+TRUSTED_BROWSER_COOKIE_NAME = "psl_trusted_browser"
+_TRUSTED_BROWSER_RATE_LIMIT_SCOPE = "auth.login_trusted_browser"
+_TRUSTED_BROWSER_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60
 _AUTH_RATE_LIMIT_CLEANUP_STATEMENT = text(
     """
     DELETE FROM auth_rate_limit_counters
@@ -92,6 +103,9 @@ class AuthRateLimiter(Protocol):
     async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
         ...
 
+    async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
+        ...
+
 
 class PostgresAuthRateLimiter:
     async def enforce(self, request: Request, *, settings: Settings) -> None:
@@ -99,6 +113,16 @@ class PostgresAuthRateLimiter:
 
     async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
         await _enforce_login_identifier_rate_limit(identifier, settings=settings)
+
+    async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
+        await _spend_sign_in_attempt(
+            _TRUSTED_BROWSER_RATE_LIMIT_SCOPE,
+            rate_limit_client_key(
+                nonce,
+                purpose=f"{_TRUSTED_BROWSER_RATE_LIMIT_SCOPE}-rate-limit-nonce",
+                settings=settings,
+            ),
+        )
 
 
 def get_auth_rate_limiter() -> AuthRateLimiter:
@@ -228,13 +252,25 @@ async def _enforce_login_identifier_rate_limit(identifier: str, *, settings: Set
     The key is the HMAC of the identifier LoginRequest has already normalised the way
     login_user looks it up, so real and unknown accounts are counted alike.
     """
-    allowed = await consume_rate_limit(
-        scope=_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE,
-        client_key_hash=rate_limit_client_key(
+    await _spend_sign_in_attempt(*login_identifier_rate_limit_key(identifier, settings=settings))
+
+
+def login_identifier_rate_limit_key(identifier: str, *, settings: Settings) -> tuple[str, str]:
+    """The (scope, client key hash) of one normalised account name's shared sign-in count."""
+    return (
+        _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE,
+        rate_limit_client_key(
             identifier,
             purpose=f"{_LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE}-rate-limit-identifier",
             settings=settings,
         ),
+    )
+
+
+async def _spend_sign_in_attempt(scope: str, client_key_hash: str) -> None:
+    allowed = await consume_rate_limit(
+        scope=scope,
+        client_key_hash=client_key_hash,
         max_attempts=LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS,
         window_seconds=_LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS,
     )
@@ -272,14 +308,78 @@ async def enforce_auth_rate_limit(
 async def enforce_login_identifier_rate_limit(
     identifier: str,
     *,
+    request: Request,
+    db: AsyncSession,
     settings: Settings,
     limiter: AuthRateLimiter,
 ) -> None:
-    """The login route's second limit (#338): call it before the password is checked."""
+    """The login route's second limit (#338): call it before the password is checked.
+
+    A browser holding a valid trusted-browser cookie for the account the identifier names
+    spends from that cookie's own count instead (#387), never falling back to the shared one.
+    """
     try:
-        await limiter.enforce_login_identifier(identifier, settings=settings)
+        nonce = await _trusted_browser_nonce(request, identifier, db=db, settings=settings)
+        if nonce is None:
+            await limiter.enforce_login_identifier(identifier, settings=settings)
+        else:
+            await limiter.enforce_trusted_browser_login(nonce, settings=settings)
     except AuthRateLimiterUnavailableError as exc:
         raise _auth_rate_limiter_unavailable_error() from exc
+
+
+def _trusted_browser_signature(user_id: str, nonce: str, *, settings: Settings) -> str:
+    # The rate limiter's key and local fallback under their own purpose: no key, no cookie.
+    return rate_limit_client_key(
+        f"{user_id}.{nonce}",
+        purpose=f"{_TRUSTED_BROWSER_RATE_LIMIT_SCOPE}-cookie",
+        settings=settings,
+    )
+
+
+async def _trusted_browser_nonce(
+    request: Request,
+    identifier: str,
+    *,
+    db: AsyncSession,
+    settings: Settings,
+) -> str | None:
+    """The nonce of a valid trusted-browser cookie for the account `identifier` names."""
+    user_id, _, rest = request.cookies.get(TRUSTED_BROWSER_COOKIE_NAME, "").partition(".")
+    nonce, _, signature = rest.partition(".")
+    if not (user_id and nonce and signature):
+        return None
+    expected = _trusted_browser_signature(user_id, nonce, settings=settings)
+    if not hmac.compare_digest(signature.encode(), expected.encode()):
+        return None
+    # One extra query, only for a genuine cookie. End its read transaction before the
+    # limiter counts, so a request never holds two pool connections (as imports do).
+    account_id = await auth_services.user_id_for_login_identifier(db, identifier=identifier)
+    await db.commit()
+    return nonce if account_id is not None and str(account_id) == user_id else None
+
+
+def set_trusted_browser_cookie(
+    response: Response,
+    *,
+    user_id: uuid.UUID,
+    settings: Settings,
+) -> None:
+    """Set or renew, with a fresh nonce, the cookie behind this browser's own sign-in count."""
+    nonce = generate_urlsafe_token()
+    try:
+        signature = _trusted_browser_signature(str(user_id), nonce, settings=settings)
+    except AuthRateLimiterUnavailableError:
+        return  # no key outside local: no cookie, and the sign-in still succeeds (D-086)
+    response.set_cookie(
+        key=TRUSTED_BROWSER_COOKIE_NAME,
+        value=f"{user_id}.{nonce}.{signature}",
+        max_age=_TRUSTED_BROWSER_COOKIE_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=session_cookie_is_secure(settings),
+        samesite="strict",
+        path=f"{settings.api_v1_prefix}/auth",
+    )
 
 
 def request_context_from_request(

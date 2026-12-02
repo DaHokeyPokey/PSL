@@ -108,6 +108,9 @@ class FakeAuthRateLimiter:
     async def enforce_login_identifier(self, identifier: str, *, settings: Settings) -> None:
         return None
 
+    async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
+        return None
+
 
 class CountingRateLimitStore:
     """Stands in for the PostgreSQL counters behind the real PostgresAuthRateLimiter."""
@@ -661,6 +664,8 @@ def test_login_uses_secure_cookie_outside_local_environment(
 
     assert response.status_code == 200
     assert "Secure" in response.headers["set-cookie"]
+    # Outside local environments no rate-limit key means no trusted-browser cookie (#387).
+    assert _TRUSTED_BROWSER_COOKIE not in response.headers["set-cookie"]
 
 
 def test_login_failure_is_generic_and_does_not_set_cookie(
@@ -902,6 +907,230 @@ def test_login_identifier_limiter_failure_fails_closed(
         }
     }
     assert calls == []
+
+
+_PASSWORD = "right-Passw0rd!"
+_TRUSTED_BROWSER_COOKIE = "psl_trusted_browser"
+
+
+def _two_accounts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """login_user and the account lookup over `player` and `rival`; returns the lookups made."""
+    player = make_user()
+    rival = make_user()
+    rival.email, rival.username = "rival@example.com", "rival"
+    accounts = {name: user for user in (player, rival) for name in (user.email, user.username)}
+    lookups: list[str] = []
+
+    async def fake_login_user(*args: object, **kwargs: object) -> LoginResult:
+        user = accounts.get(str(kwargs["identifier"]))
+        if user is None or kwargs["password"] != _PASSWORD:
+            raise InvalidCredentialsError()
+        session = make_session(user.id)
+        return LoginResult(
+            user=user,
+            global_roles=(),
+            session=session,
+            raw_session_token="session-token",
+            session_expires_at=session.expires_at,
+        )
+
+    async def fake_user_id(db: object, *, identifier: str) -> uuid.UUID | None:
+        lookups.append(identifier)
+        user = accounts.get(identifier)
+        return user.id if user is not None else None
+
+    monkeypatch.setattr(auth_services, "login_user", fake_login_user)
+    monkeypatch.setattr(auth_services, "user_id_for_login_identifier", fake_user_id)
+    return lookups
+
+
+def _browser(address: str, cookie: str | None = None) -> TestClient:
+    cookies = {_TRUSTED_BROWSER_COOKIE: cookie} if cookie is not None else None
+    return TestClient(
+        app,
+        client=(address, 50000),
+        cookies=cookies,
+        headers={"origin": "http://testserver"},
+    )
+
+
+def _sign_in(browser: TestClient, identifier: str, password: str = _PASSWORD) -> Any:
+    return browser.post(
+        "/api/v1/auth/login", json={"identifier": identifier, "password": password}
+    )
+
+
+def _issued_cookie(identifier: str) -> str:
+    browser = _browser("192.0.2.1")
+    assert _sign_in(browser, identifier).status_code == 200
+    cookie = browser.cookies.get(_TRUSTED_BROWSER_COOKIE)
+    assert cookie
+    return str(cookie)
+
+
+def _lock_out(identifier: str) -> None:
+    """Guess wrong from fresh addresses until the shared per-account count is used up."""
+    for attempt in range(11):
+        if _login_from(f"203.0.113.{attempt}", identifier).status_code == 429:
+            return
+    pytest.fail("the shared count never ran out")
+
+
+def _spent(counters: CountingRateLimitStore, scope: str) -> int:
+    return sum(count for (counted, _), count in counters.attempts.items() if counted == scope)
+
+
+def test_a_trusted_browser_signs_in_while_its_account_name_is_locked_out(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    lookups = _two_accounts(monkeypatch)
+    browser = _browser("198.51.100.1")
+    assert _sign_in(browser, "player").status_code == 200
+    assert lookups == []
+
+    _lock_out("player")
+    stranger = _sign_in(_browser("198.51.100.2"), "player")
+    trusted = _sign_in(browser, "player")
+
+    assert stranger.status_code == 429
+    assert stranger.json() == _RATE_LIMITED
+    assert trusted.status_code == 200
+    assert lookups == ["player"]
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 1
+    assert rate_limit_counters.limits["auth.login_trusted_browser"] == (10, 15 * 60)
+
+
+@pytest.mark.parametrize(
+    "case", ["other-account", "swapped-user-id", "tampered-signature", "malformed"]
+)
+def test_a_cookie_for_another_account_or_a_forged_one_gives_no_extra_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    case: str,
+) -> None:
+    _two_accounts(monkeypatch)
+    player_cookie = _issued_cookie("player")
+    rival_cookie = _issued_cookie("rival")
+    player_id = player_cookie.split(".")[0]
+    _, rival_nonce, rival_signature = rival_cookie.split(".")
+    last = "0" if player_cookie[-1] != "0" else "1"
+    cookie = {
+        "other-account": rival_cookie,
+        "swapped-user-id": f"{player_id}.{rival_nonce}.{rival_signature}",
+        "tampered-signature": player_cookie[:-1] + last,
+        "malformed": "not-a-trusted-browser-cookie",
+    }[case]
+    _lock_out("player")
+
+    response = _sign_in(_browser("198.51.100.3", cookie), "player")
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 0
+
+
+def test_a_trusted_browser_has_its_own_limit_and_never_falls_back_to_the_shared_count(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    _two_accounts(monkeypatch)
+    app.dependency_overrides[get_settings] = lambda: Settings(auth_rate_limit_max_attempts=50)
+    browser = _browser("198.51.100.4")
+    assert _sign_in(browser, "player").status_code == 200
+    cookie = browser.cookies.get(_TRUSTED_BROWSER_COOKIE)
+
+    for _ in range(10):
+        assert _sign_in(browser, "player", "guess-Passw0rd!").status_code == 401
+    response = _sign_in(browser, "player")
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert browser.cookies.get(_TRUSTED_BROWSER_COOKIE) == cookie
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 11
+    assert _spent(rate_limit_counters, "auth.login_identifier") == 1
+    assert all(
+        cookie.split(".")[1] not in client_key_hash
+        for _, client_key_hash in rate_limit_counters.attempts
+    )
+
+
+@pytest.mark.parametrize("identifier", ["rival", "missing"])
+def test_a_trusted_browser_gets_the_shared_429_for_real_and_unknown_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    identifier: str,
+) -> None:
+    _two_accounts(monkeypatch)
+    cookie = _issued_cookie("player")
+    _lock_out(identifier)
+
+    response = _sign_in(_browser("198.51.100.5", cookie), identifier)
+
+    assert response.status_code == 429
+    assert response.json() == _RATE_LIMITED
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 0
+
+
+def test_a_trusted_browser_counter_failure_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    _two_accounts(monkeypatch)
+    cookie = _issued_cookie("player")
+
+    async def fail_trusted_counter(*, scope: str, **kwargs: Any) -> bool:
+        if scope == "auth.login_trusted_browser":
+            raise auth_dependencies.AuthRateLimiterUnavailableError()
+        return await rate_limit_counters.consume(scope=scope, **kwargs)
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", fail_trusted_counter)
+
+    response = _sign_in(_browser("198.51.100.7", cookie), "player")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "auth_rate_limiter_unavailable",
+            "message": "Authentication is temporarily unavailable.",
+        }
+    }
+    assert "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize(("environment", "secure"), [("local", False), ("production", True)])
+def test_a_successful_sign_in_sets_and_renews_the_trusted_browser_cookie(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    secure: bool,
+) -> None:
+    _two_accounts(monkeypatch)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        environment=environment,
+        audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
+        auth_rate_limit_key="unit-test-auth-rate-limit-key",
+    )
+    browser = _browser("198.51.100.6")
+
+    issued = [
+        next(
+            header
+            for header in _sign_in(browser, "player").headers.get_list("set-cookie")
+            if header.startswith(f"{_TRUSTED_BROWSER_COOKIE}=")
+        )
+        for _ in range(2)
+    ]
+
+    for header in issued:
+        attributes = {part.strip().casefold() for part in header.split(";")[1:]}
+        assert {"httponly", "samesite=strict", "path=/api/v1/auth", "max-age=31536000"} <= (
+            attributes
+        )
+        assert ("secure" in attributes) is secure
+        assert "domain" not in {attribute.split("=")[0] for attribute in attributes}
+    assert issued[0].split(";")[0] != issued[1].split(";")[0]
+    assert _sign_in(browser, "player", "guess-Passw0rd!").headers.get("set-cookie") is None
 
 
 def test_register_rate_limit_blocks_repeated_attempts(

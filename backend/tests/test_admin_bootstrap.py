@@ -4,13 +4,15 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import admin as admin_cli
+from app.core.config import Settings
 from app.modules.audit.models import AuditLog, AuditOutcome
+from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth import rbac as auth_rbac
 from app.modules.auth.services import (
     AdminBootstrapResult,
@@ -240,6 +242,77 @@ def test_admin_cli_handles_missing_user_without_echoing_identifier(
     assert exit_code == 1
     assert "No user found for that identifier." in captured.err
     assert "missing@example.com" not in captured.out + captured.err
+
+
+class DeletingSession(FakeSession):
+    """Records the statements it runs; each one returns `rows` deleted rows."""
+
+    def __init__(self, rows: list[tuple[int]]) -> None:
+        super().__init__(execute_results=[])
+        self.rows = rows
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: object) -> Any:
+        self.statements.append(statement)
+        return SimpleNamespace(first=lambda: self.rows[0] if self.rows else None)
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [([(3,)], "Sign-in count cleared."), ([], "No sign-in count to clear.")],
+    ids=["counted", "not-counted"],
+)
+def test_admin_cli_clears_one_identifiers_sign_in_count_with_safe_output(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rows: list[tuple[int]],
+    message: str,
+) -> None:
+    settings = Settings(environment="test", auth_rate_limit_key="unit-test-auth-rate-limit-key")
+    db = DeletingSession(rows)
+    monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
+    monkeypatch.setattr(admin_cli, "get_settings", lambda: settings)
+
+    exit_code = admin_cli.main(["clear-login-limit", "--identifier", "  Alice "])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.out.strip() == message
+    assert "alice" not in (captured.out + captured.err).casefold()
+    [statement] = db.statements
+    assert statement.is_delete
+    assert statement.table.name == "auth_rate_limit_counters"
+    assert set(statement.compile().params.values()) == {
+        "auth.login_identifier",
+        auth_dependencies.rate_limit_client_key(
+            "alice",
+            purpose="auth.login_identifier-rate-limit-identifier",
+            settings=settings,
+        ),
+    }
+    assert db.commit_count == 1
+    audit_log = added_audit_log(db)
+    assert audit_log.action == "admin.login_rate_limit_clear"
+    assert audit_log.outcome is AuditOutcome.SUCCEEDED
+    assert audit_log.metadata_json == {"identifier_type": "username", "cleared": bool(rows)}
+
+
+def test_admin_cli_needs_the_shared_rate_limit_key_to_clear_a_sign_in_count(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db = DeletingSession([(3,)])
+    monkeypatch.setattr(admin_cli, "get_sessionmaker", lambda: FakeSessionmaker(db))
+    settings = Settings(environment="local", auth_rate_limit_key=None)
+    monkeypatch.setattr(admin_cli, "get_settings", lambda: settings)
+
+    exit_code = admin_cli.main(["clear-login-limit", "--identifier", "alice@example.com"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "PSL_AUTH_RATE_LIMIT_KEY" in captured.err
+    assert "alice@example.com" not in captured.out + captured.err
+    assert db.statements == []
 
 
 def test_bootstrap_admin_from_env_creates_verified_admin_user(
